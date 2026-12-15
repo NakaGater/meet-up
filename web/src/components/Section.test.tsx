@@ -125,6 +125,7 @@ describe('editing an item', () => {
     expect(app.server.ops).toEqual([
       { editor: '田中', op: { op: 'update', id: 'i1', baseVersion: 3, fields: { text: '求人票を公開する', status: 'done' } } },
     ]);
+    expect(app.submitsHandled()).toBe(true);
     await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
     expect(row('求人票を公開する').getByText('完了')).toBeTruthy();
     expect(row('求人票を公開する').getByText('手動編集済み')).toBeTruthy();

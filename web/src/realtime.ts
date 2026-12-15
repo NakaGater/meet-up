@@ -26,10 +26,11 @@ export const RECONNECT_MAX_MS = 15000;
 function parsePatch(data: unknown): BoardPatch | undefined {
   try {
     const value = JSON.parse(String(data)) as BoardPatch;
-    return value.type === 'patch' ? value : undefined;
+    if (value.type === 'patch') return value;
   } catch {
-    return undefined;
+    // Not JSON (or JSON `null`): not a patch.
   }
+  return undefined;
 }
 
 /** Keeps one WebSocket open, reconnecting with exponential backoff (1s, 2s, 4s .. 15s) until closed. */

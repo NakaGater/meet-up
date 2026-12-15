@@ -117,6 +117,7 @@ export function BoardPage({ env, api, store }: { env: Env; api: Api; store: Stor
     setEditor(name);
   };
 
+  const undo = notice?.action;
   const canEdit = board.access === 'edit';
   const { done, total } = progress(board);
   const sectionProps = { board, fresh: view.fresh, canEdit, actions };
@@ -149,15 +150,15 @@ export function BoardPage({ env, api, store }: { env: Env; api: Api; store: Stor
         {notice && (
           <>
             <span>{notice.text}</span>
-            {notice.action && (
+            {undo && (
               <button
                 type="button"
                 onClick={() => {
-                  notice.action?.run();
+                  undo.run();
                   setNotice(undefined);
                 }}
               >
-                {notice.action.label}
+                {undo.label}
               </button>
             )}
             <button type="button" class="ghost" aria-label="通知を閉じる" onClick={() => setNotice(undefined)}>

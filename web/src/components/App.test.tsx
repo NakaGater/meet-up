@@ -110,6 +110,7 @@ describe('editor name', () => {
     await app.user.click(save);
 
     expect(app.storage.get('meetup.editor')).toBe('山田');
+    expect(app.submitsHandled()).toBe(true);
     expect(screen.queryByRole('form', { name: '表示名の設定' })).toBeNull();
     expect(screen.getByRole('button', { name: '表示名: 山田' })).toBeTruthy();
   });

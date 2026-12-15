@@ -10,11 +10,10 @@ type Field = (typeof FIELDS)[number];
 type Draft = Record<Field, string>;
 type Fields = Partial<Draft>;
 
-const EMPTY: Draft = { text: '', detail: '', status: '', owner: '', due: '' };
-
-/** Status a new item gets when the user does not choose one (mirrors the server default). */
-function defaultStatus(kind: ItemKind): string {
-  return kind === 'topic' ? 'active' : (Object.keys(STATUS_LABELS[kind])[0] as string);
+/** Draft of a new item; its status is what the server would default to, so it is only sent when changed. */
+function blankDraft(kind: ItemKind): Draft {
+  const status = kind === 'topic' ? 'active' : (Object.keys(STATUS_LABELS[kind])[0] as string);
+  return { text: '', detail: '', status, owner: '', due: '' };
 }
 
 interface FormProps {
@@ -237,8 +236,8 @@ export function Section({ kind, board, fresh, canEdit, actions, children }: Sect
         <ItemForm
           title={`${label}を追加`}
           kind={kind}
-          initial={{ ...EMPTY, status: defaultStatus(kind) }}
-          baseline={{ ...EMPTY, status: defaultStatus(kind) }}
+          initial={blankDraft(kind)}
+          baseline={blankDraft(kind)}
           version={0}
           makeOp={(fields) => ({ op: 'add', kind, ...fields }) as HumanOp}
           send={actions.send}

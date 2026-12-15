@@ -168,6 +168,8 @@ export interface Harness {
   /** Lets pending promises settle. */
   settle(): Promise<void>;
   snapshotFetches(): number;
+  /** True when every form submitted so far was handled by the app (no native submit that would reload the page). */
+  submitsHandled(): boolean;
 }
 
 export interface HarnessOptions {
@@ -256,8 +258,11 @@ export async function renderApp(options: HarnessOptions = {}): Promise<Harness> 
       for (let i = 0; i < 10; i++) await Promise.resolve();
     });
   await settle();
+  const submits: boolean[] = [];
+  view.container.addEventListener('submit', (event) => submits.push(event.defaultPrevented));
 
   return {
+    submitsHandled: () => submits.length > 0 && submits.every((prevented) => prevented),
     server,
     timers,
     sockets,

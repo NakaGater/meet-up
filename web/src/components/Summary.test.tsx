@@ -38,6 +38,7 @@ describe('overall summary', () => {
     await app.user.click(button('保存'));
 
     expect(app.server.ops).toEqual([{ editor: '田中', op: { op: 'set_summary', summary: '人が書いた要約' } }]);
+    expect(app.submitsHandled()).toBe(true);
     await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
     expect(summary().getByText('人が書いた要約')).toBeTruthy();
     expect(summary().getByText('手動編集済み')).toBeTruthy();
