@@ -1,7 +1,9 @@
 {
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
   "testRunner": "vitest",
-  "plugins": ["@stryker-mutator/vitest-runner"],
+  "plugins": [
+    "@stryker-mutator/vitest-runner"
+  ],
   "mutate": [
     "src/**/*.ts",
     "web/src/**/*.{ts,tsx}",
@@ -11,14 +13,33 @@
     "!src/core/types.ts",
     "!src/core/ports.ts"
   ],
-  "reporters": ["clear-text", "progress", "html", "json"],
-  "htmlReporter": { "fileName": "reports/mutation/index.html" },
-  "jsonReporter": { "fileName": "reports/mutation/mutation.json" },
-  "clearTextReporter": { "logTests": false, "reportScoreTable": true, "skipFull": true },
+  "reporters": [
+    "clear-text",
+    "progress",
+    "html",
+    "json"
+  ],
+  "htmlReporter": {
+    "fileName": "reports/mutation/index.html"
+  },
+  "jsonReporter": {
+    "fileName": "reports/mutation/mutation.json"
+  },
+  "clearTextReporter": {
+    "logTests": false,
+    "reportScoreTable": true,
+    "skipFull": true
+  },
   "coverageAnalysis": "perTest",
   "incremental": true,
   "incrementalFile": "reports/stryker-incremental.json",
-  "thresholds": { "high": 100, "low": 99, "break": 100 },
+  "thresholds": {
+    "high": 100,
+    "low": 99,
+    "break": 100
+  },
   "concurrency": 4,
-  "tempDirName": ".stryker-tmp"
+  "tempDirName": ".stryker-tmp",
+  "tsconfigFile": "tsconfig.stryker-unused.json",
+  "_comment_tsconfigFile": "TypeScript 7 ships no JS API, which Stryker uses to rewrite tsconfig in its sandbox. Pointing at a non-existent file skips that step (vitest/esbuild do not need it)."
 }

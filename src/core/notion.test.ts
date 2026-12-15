@@ -1,0 +1,303 @@
+import { createHmac } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import {
+  boardLinkBlocks,
+  parseMeetingBlock,
+  parseNotionPageId,
+  parseTranscriptBlocks,
+  parseWebhook,
+  verifySignature,
+} from './notion.js';
+
+const rt = (...parts: string[]) => parts.map((plain_text) => ({ type: 'text', plain_text }));
+const MALFORMED: unknown[] = [undefined, null, 0, 42, true, 'text', [], [1], {}, () => 1];
+
+describe('parseMeetingBlock', () => {
+  const full = {
+    object: 'block',
+    id: 'block-1',
+    type: 'meeting_notes',
+    parent: { type: 'page_id', page_id: 'parent-page' },
+    last_edited_time: '2026-01-01T10:00:00.000Z',
+    meeting_notes: {
+      title: rt('週次', '定例'),
+      status: 'transcription_in_progress',
+      children: { summary_block_id: 's', notes_block_id: 'n', transcript_block_id: 'transcript-1' },
+      recording: { start_time: '2026-01-01T09:00:00.000Z', end_time: '2026-01-01T09:55:00.000Z' },
+    },
+  };
+
+  it('parses a complete meeting_notes block', () => {
+    expect(parseMeetingBlock(full, 'page-1')).toEqual({
+      pageId: 'page-1',
+      blockId: 'block-1',
+      title: '週次定例',
+      state: 'in_progress',
+      transcriptBlockId: 'transcript-1',
+      lastActivityAt: '2026-01-01T09:55:00.000Z',
+    });
+  });
+
+  it('accepts the legacy transcription type with the same payload', () => {
+    const legacy = { id: 'b', type: 'transcription', transcription: full.meeting_notes };
+    expect(parseMeetingBlock(legacy, 'p')).toMatchObject({ blockId: 'b', title: '週次定例', state: 'in_progress' });
+  });
+
+  it('reads the payload only from the key named by the block type', () => {
+    const mixed = { id: 'b', type: 'transcription', meeting_notes: full.meeting_notes };
+    expect(parseMeetingBlock(mixed, 'p')).toMatchObject({ title: '', state: 'not_started' });
+  });
+
+  it('falls back to the parent page id only when no page id is given', () => {
+    expect(parseMeetingBlock(full, '')?.pageId).toBe('parent-page');
+    expect(parseMeetingBlock({ ...full, parent: { type: 'block_id', block_id: 'x' } }, '')?.pageId).toBe('');
+    expect(parseMeetingBlock({ ...full, parent: 'nope' }, '')?.pageId).toBe('');
+  });
+
+  it.each([
+    ['transcription_not_started', 'not_started'],
+    ['transcription_in_progress', 'in_progress'],
+    ['transcription_paused', 'in_progress'],
+    ['summary_in_progress', 'ended'],
+    ['notes_ready', 'ended'],
+    ['transcription_failed', 'ended'],
+    ['something_new', 'not_started'],
+    ['constructor', 'not_started'],
+    [undefined, 'not_started'],
+    [7, 'not_started'],
+  ])('maps status %s to state %s', (status, state) => {
+    const block = { ...full, meeting_notes: { ...full.meeting_notes, status } };
+    expect(parseMeetingBlock(block, 'p')?.state).toBe(state);
+  });
+
+  it('uses last_edited_time when the recording has no end time', () => {
+    const block = { ...full, meeting_notes: { ...full.meeting_notes, recording: { start_time: 'x' } } };
+    expect(parseMeetingBlock(block, 'p')?.lastActivityAt).toBe('2026-01-01T10:00:00.000Z');
+  });
+
+  it('degrades missing or malformed payload parts to empty values', () => {
+    const expected = {
+      pageId: 'p',
+      blockId: 'b',
+      title: '',
+      state: 'not_started',
+      transcriptBlockId: '',
+      lastActivityAt: '',
+    };
+    expect(parseMeetingBlock({ id: 'b', type: 'meeting_notes' }, 'p')).toEqual(expected);
+    for (const bad of MALFORMED.filter((value) => typeof value !== 'string')) {
+      expect(parseMeetingBlock({ id: 'b', type: 'meeting_notes', meeting_notes: bad }, 'p')).toEqual(expected);
+      const payload = { title: bad, status: bad, children: bad, recording: bad };
+      const block = { id: 'b', type: 'meeting_notes', meeting_notes: payload, parent: bad, last_edited_time: bad };
+      expect(parseMeetingBlock(block, 'p')).toEqual(expected);
+      const nested = { title: [bad], children: { transcript_block_id: bad }, recording: { end_time: bad } };
+      expect(parseMeetingBlock({ id: 'b', type: 'meeting_notes', meeting_notes: nested }, 'p')).toEqual(expected);
+    }
+  });
+
+  it('returns undefined for other block types, blocks without an id and non-objects', () => {
+    expect(parseMeetingBlock({ id: 'b', type: 'paragraph', paragraph: {} }, 'p')).toBeUndefined();
+    expect(parseMeetingBlock({ id: 'b' }, 'p')).toBeUndefined();
+    expect(parseMeetingBlock({ type: 'meeting_notes', meeting_notes: {} }, 'p')).toBeUndefined();
+    expect(parseMeetingBlock({ id: 5, type: 'meeting_notes' }, 'p')).toBeUndefined();
+    expect(parseMeetingBlock({ id: '', type: 'transcription' }, 'p')).toBeUndefined();
+    for (const bad of MALFORMED) expect(parseMeetingBlock(bad, 'p')).toBeUndefined();
+  });
+});
+
+describe('parseTranscriptBlocks', () => {
+  const para = (id: unknown, ...parts: string[]) => ({ id, type: 'paragraph', paragraph: { rich_text: rt(...parts) } });
+
+  it('joins the rich text of each block using the block type as the payload key', () => {
+    const blocks = [para('a', 'こんにちは', '、皆さん'), { id: 'b', type: 'quote', quote: { rich_text: rt('引用') } }];
+    expect(parseTranscriptBlocks(blocks)).toEqual([
+      { sourceId: 'a', speaker: '', text: 'こんにちは、皆さん' },
+      { sourceId: 'b', speaker: '', text: '引用' },
+    ]);
+  });
+
+  it.each([
+    ['田中: 始めましょう', '田中', '始めましょう'],
+    ['田中：始めましょう', '田中', '始めましょう'],
+    ['Speaker 1 :   hello there', 'Speaker 1', 'hello there'],
+    ['A:b', 'A', 'b'],
+    ['A: 1行目\n2行目', 'A', '1行目\n2行目'],
+    ['A: 時刻は 10:30 です', 'A', '時刻は 10:30 です'],
+    [`${'x'.repeat(40)}: hi`, 'x'.repeat(40), 'hi'],
+  ])('splits the speaker off %j', (raw, speaker, text) => {
+    expect(parseTranscriptBlocks([para('a', raw)])).toEqual([{ sourceId: 'a', speaker, text }]);
+  });
+
+  it.each([
+    ['コロンなしの発言'],
+    [': 話者なし'],
+    ['話者のみ:'],
+    [`${'x'.repeat(41)}: 長すぎる名前`],
+    [`${'x'.repeat(50)}: 長すぎる名前`],
+    ['1行目\n田中: 2行目だけコロン'.replace('田中: ', `${'y'.repeat(41)}: `)],
+  ])('keeps %j whole with no speaker', (raw) => {
+    expect(parseTranscriptBlocks([para('a', raw)])).toEqual([{ sourceId: 'a', speaker: '', text: raw }]);
+  });
+
+  it('trims surrounding whitespace from the text', () => {
+    expect(parseTranscriptBlocks([para('a', '  hello  ')])).toEqual([{ sourceId: 'a', speaker: '', text: 'hello' }]);
+    expect(parseTranscriptBlocks([para('a', '  B: hello  ')])).toEqual([{ sourceId: 'a', speaker: 'B', text: 'hello' }]);
+  });
+
+  it('skips blocks without text, without a string id, and malformed entries', () => {
+    const blocks = [
+      para('empty'),
+      para('blank', '  ', '\n'),
+      para(undefined, 'no id'),
+      para(12, 'numeric id'),
+      para('', 'empty id'),
+      { id: 'no-type', paragraph: { rich_text: rt('x') } },
+      { id: 'wrong-key', type: 'heading_1', paragraph: { rich_text: rt('x') } },
+      { id: 'no-payload', type: 'divider' },
+      { id: 'bad-rich-text', type: 'paragraph', paragraph: { rich_text: 'x' } },
+      { id: 'bad-parts', type: 'paragraph', paragraph: { rich_text: [null, 3, {}, { plain_text: 9 }] } },
+      ...MALFORMED,
+      para('ok', 'kept'),
+    ];
+    expect(parseTranscriptBlocks(blocks)).toEqual([{ sourceId: 'ok', speaker: '', text: 'kept' }]);
+  });
+
+  it('ignores malformed rich-text parts but keeps the valid ones', () => {
+    const block = { id: 'a', type: 'paragraph', paragraph: { rich_text: [null, { plain_text: 'x' }, 'y', ...rt('z')] } };
+    expect(parseTranscriptBlocks([block])).toEqual([{ sourceId: 'a', speaker: '', text: 'xz' }]);
+  });
+});
+
+describe('parseWebhook', () => {
+  const event = (type: unknown, entity: unknown) => ({ id: 'evt', timestamp: 't', type, entity, data: {} });
+
+  it('recognises the verification handshake', () => {
+    expect(parseWebhook({ verification_token: 'secret_abc' })).toEqual({ kind: 'verification', token: 'secret_abc' });
+  });
+
+  it.each(['page.created', 'page.content_updated'])('maps %s on a page to page_changed', (type) => {
+    expect(parseWebhook(event(type, { id: 'page-1', type: 'page' }))).toEqual({ kind: 'page_changed', pageId: 'page-1' });
+  });
+
+  it('ignores other events, non-page entities and malformed bodies', () => {
+    const ignore = { kind: 'ignore' };
+    expect(parseWebhook(event('page.deleted', { id: 'page-1', type: 'page' }))).toEqual(ignore);
+    expect(parseWebhook(event('page.created', { id: 'db-1', type: 'database' }))).toEqual(ignore);
+    expect(parseWebhook(event('page.created', { id: '', type: 'page' }))).toEqual(ignore);
+    expect(parseWebhook(event('page.created', { id: 5, type: 'page' }))).toEqual(ignore);
+    expect(parseWebhook(event('page.created', { type: 'page' }))).toEqual(ignore);
+    expect(parseWebhook(event(undefined, { id: 'page-1', type: 'page' }))).toEqual(ignore);
+    expect(parseWebhook({ verification_token: '' })).toEqual(ignore);
+    expect(parseWebhook({ verification_token: 123 })).toEqual(ignore);
+    for (const bad of MALFORMED) {
+      expect(parseWebhook(bad)).toEqual(ignore);
+      expect(parseWebhook(event('page.created', bad))).toEqual(ignore);
+    }
+  });
+});
+
+describe('verifySignature', () => {
+  const body = '{"type":"page.created","entity":{"id":"p","type":"page"}}';
+  const token = 'secret_token';
+  const sign = (b: string, t: string) => `sha256=${createHmac('sha256', t).update(b).digest('hex')}`;
+
+  it('accepts the HMAC-SHA256 of the raw body keyed with the token', () => {
+    expect(verifySignature(body, sign(body, token), token)).toBe(true);
+  });
+
+  it('rejects a signature for a different body or token', () => {
+    expect(verifySignature(`${body} `, sign(body, token), token)).toBe(false);
+    expect(verifySignature(body, sign(body, 'other'), token)).toBe(false);
+  });
+
+  it('rejects missing, empty, truncated, unprefixed and wrong-length headers without throwing', () => {
+    const good = sign(body, token);
+    expect(verifySignature(body, undefined, token)).toBe(false);
+    expect(verifySignature(body, '', token)).toBe(false);
+    expect(verifySignature(body, good.slice(0, -1), token)).toBe(false);
+    expect(verifySignature(body, good.slice('sha256='.length), token)).toBe(false);
+    expect(verifySignature(body, `${good}00`, token)).toBe(false);
+    expect(verifySignature(body, good.toUpperCase(), token)).toBe(false);
+  });
+
+  it('never verifies with an empty token, even for a matching HMAC', () => {
+    expect(verifySignature(body, sign(body, ''), '')).toBe(false);
+  });
+});
+
+describe('parseNotionPageId', () => {
+  const HEX = '0123456789abcdef0123456789ABCDEF';
+  const UUID = '01234567-89ab-cdef-0123-456789abcdef';
+  const OTHER = 'ffffffffffffffffffffffffffffffff';
+  const OTHER_UUID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+
+  it.each([
+    HEX,
+    UUID,
+    UUID.toUpperCase(),
+    `  ${HEX}\n`,
+    `https://www.notion.so/${HEX}`,
+    `https://www.notion.so/workspace/Weekly-Sync-${HEX}`,
+    `https://www.notion.so/workspace/Decade-Facade-${HEX}`,
+    `https://www.notion.so/workspace/Title-${HEX}/`,
+    `https://www.notion.so/workspace/${UUID}`,
+    `https://www.notion.so/workspace/Title-${HEX}?pvs=4`,
+    `https://www.notion.so/workspace/Title-${HEX}#${OTHER}`,
+    `https://www.notion.so/workspace/Title-${HEX}?pvs=4\n#frag`,
+    `https://www.notion.so/workspace/Title-${HEX}?zp=${OTHER}`,
+    `https://www.notion.so/workspace/Title-${HEX}?p=${OTHER}f`,
+    `https://www.notion.so/workspace/Title-${HEX}?p=${OTHER}x`,
+    `https://www.notion.so/workspace/Title-${HEX}?p=${OTHER.slice(1)}`,
+    `https://www.notion.so/workspace/Title-${HEX}?q=${OTHER}&x=1`,
+  ])('extracts the dashed lowercase uuid from %j', (input) => {
+    expect(parseNotionPageId(input)).toBe(UUID);
+  });
+
+  it.each([
+    `https://www.notion.so/ws/${HEX}?v=${HEX}&p=${OTHER}&pm=s`,
+    `https://www.notion.so/ws/${HEX}?p=${OTHER}`,
+    `https://www.notion.so/ws/${HEX}?p=${OTHER}#section`,
+    `https://www.notion.so/ws/${HEX}?p=${OTHER.toUpperCase()}`,
+    `https://www.notion.so/ws/view?x=1&p=${OTHER}`,
+  ])('prefers the p= page parameter in %j', (input) => {
+    expect(parseNotionPageId(input)).toBe(OTHER_UUID);
+  });
+
+  it.each([
+    '',
+    'not an id',
+    HEX.slice(1),
+    `${HEX}0`,
+    `a${HEX}`,
+    `${HEX}-`,
+    `${HEX}//`,
+    `${HEX} trailing`,
+    HEX.replace('0', 'g'),
+    'https://www.notion.so/workspace/Just-A-Title',
+    `https://www.notion.so/${HEX}/child`,
+    `https://www.notion.so/page?q=${HEX}`,
+    `https://www.notion.so/page#${HEX}`,
+  ])('returns undefined for %j', (input) => {
+    expect(parseNotionPageId(input)).toBeUndefined();
+  });
+});
+
+describe('boardLinkBlocks', () => {
+  it('builds a single callout block titled ライブ議事ボード that links to the board', () => {
+    const url = 'https://example.com/#/m/abc/key';
+    expect(boardLinkBlocks(url)).toEqual([
+      {
+        object: 'block',
+        type: 'callout',
+        callout: {
+          icon: { type: 'emoji', emoji: '📋' },
+          color: 'blue_background',
+          rich_text: [
+            { type: 'text', text: { content: 'ライブ議事ボード: ' } },
+            { type: 'text', text: { content: url, link: { url } } },
+          ],
+        },
+      },
+    ]);
+  });
+});
