@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>meet-up extension options</title>
+    <style>
+      body { font: 14px/1.5 system-ui, sans-serif; max-width: 720px; margin: 24px auto; padding: 0 16px; }
+      label { display: block; margin-top: 14px; font-weight: 600; }
+      input { width: 100%; box-sizing: border-box; padding: 6px; font: 13px ui-monospace, monospace; }
+      small { display: block; color: #666; font-weight: 400; }
+      .warn { padding: 10px; border: 1px solid #d9a400; background: #fff8dc; border-radius: 6px; }
+      button { margin-top: 16px; padding: 6px 14px; }
+    </style>
+  </head>
+  <body>
+    <h1>meet-up live transcript bridge</h1>
+    <p class="warn">
+      <strong>Experimental.</strong> The default selectors are best guesses and have NOT been verified against the real
+      Notion app. Expect to tune them (see README.md).
+    </p>
+    <form id="form">
+      <h2>Backend</h2>
+      <label>API base URL <small>e.g. https://abc123.execute-api.ap-northeast-1.amazonaws.com (no trailing path)</small>
+        <input id="apiBase" type="url" placeholder="https://..." /></label>
+      <label>Admin key <small>Stored in this browser profile's extension storage; sent only to the API base.</small>
+        <input id="adminKey" type="password" autocomplete="off" /></label>
+      <h2>Notion DOM selectors (CSS)</h2>
+      <label>Meeting block root <small>Element wrapping one AI Meeting Notes block. Leave empty to use the whole page.</small>
+        <input id="root" /></label>
+      <label>Recording-in-progress indicator <small>Exists inside the root only while recording (e.g. the Stop button).</small>
+        <input id="recording" /></label>
+      <label>Transcript line <small>One element per transcript line inside the root. data-block-id on it is used as the stable id.</small>
+        <input id="line" /></label>
+      <label>Title <small>Meeting title inside the root. Empty or no match = the tab title.</small>
+        <input id="title" /></label>
+      <button type="submit">Save</button>
+      <button type="button" id="reset">Restore default selectors</button>
+      <p id="message" role="status"></p>
+    </form>
+    <script src="options.js"></script>
+  </body>
+</html>

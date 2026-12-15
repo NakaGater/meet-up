@@ -14,3 +14,22 @@ export function jsonLogger(write: (line: string) => void): Logger {
       write(JSON.stringify({ level, message, ...data }));
   return { info: at('info'), warn: at('warn'), error: at('error') };
 }
+
+/** Value of a required environment variable; a missing or empty one is a deployment error. */
+export function requireEnv(env: Record<string, string | undefined>, name: string): string {
+  const value = env[name];
+  if (!value) throw new Error(`Missing required environment variable ${name}`);
+  return value;
+}
+
+/** Shares one successful result of `create` between all callers; a failed attempt is retried on the next call. */
+export function memoizeAsync<T>(create: () => Promise<T>): () => Promise<T> {
+  let cached: Promise<T> | undefined;
+  return () => {
+    cached ??= create().catch((error: unknown) => {
+      cached = undefined;
+      throw error;
+    });
+    return cached;
+  };
+}

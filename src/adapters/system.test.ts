@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { jsonLogger, randomIds, systemClock } from './system.js';
+import { jsonLogger, memoizeAsync, randomIds, requireEnv, systemClock } from './system.js';
 
 describe('systemClock', () => {
   it('reports the current time as an ISO-8601 UTC string', () => {
@@ -34,5 +34,39 @@ describe('jsonLogger', () => {
       { level: 'warn', message: 'slow' },
       { level: 'error', message: 'failed', error: 'boom', attempt: 2 },
     ]);
+  });
+});
+
+describe('requireEnv', () => {
+  it('returns the value of a set variable', () => {
+    expect(requireEnv({ TABLE_NAME: 'tbl' }, 'TABLE_NAME')).toBe('tbl');
+  });
+
+  it.each([[{}], [{ TABLE_NAME: '' }]])('names the variable when it is missing or empty (%j)', (env) => {
+    expect(() => requireEnv(env, 'TABLE_NAME')).toThrow('Missing required environment variable TABLE_NAME');
+  });
+});
+
+describe('memoizeAsync', () => {
+  it('creates the value once and shares it, also between concurrent callers', async () => {
+    let created = 0;
+    const get = memoizeAsync(async () => ({ n: ++created }));
+    const [a, b] = await Promise.all([get(), get()]);
+    expect(a).toBe(b);
+    expect(await get()).toBe(a);
+    expect(created).toBe(1);
+  });
+
+  it('reports a failed creation to its callers and tries again on the next call', async () => {
+    let attempts = 0;
+    const boom = new Error('ssm unavailable');
+    const get = memoizeAsync(async () => {
+      if (++attempts === 1) throw boom;
+      return 'ready';
+    });
+    await expect(get()).rejects.toBe(boom);
+    expect(await get()).toBe('ready');
+    expect(await get()).toBe('ready');
+    expect(attempts).toBe(2);
   });
 });

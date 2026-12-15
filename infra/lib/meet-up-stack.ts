@@ -310,7 +310,8 @@ export class MeetUpStack extends Stack {
     new s3deploy.BucketDeployment(this, 'DeploySite', {
       destinationBucket: siteBucket,
       sources: [
-        s3deploy.Source.asset(props.webDistDir),
+        // The local build writes its own config.json; the deployed one is generated below.
+        s3deploy.Source.asset(props.webDistDir, { exclude: ['config.json'] }),
         // apiBaseUrl '' = same origin (CloudFront routes /api/* to the HTTP API).
         s3deploy.Source.jsonData('config.json', { apiBaseUrl: '', wsUrl }),
       ],

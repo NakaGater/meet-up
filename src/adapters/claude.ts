@@ -42,8 +42,8 @@ export class ClaudeSummarizer implements Summarizer {
     if (stopReason === 'refusal' || stopReason === 'max_tokens') {
       throw new Error(`Claude returned no usable board update (stop_reason: ${stopReason})`);
     }
-    const blocks: ResponseBlock[] = response?.content ?? [];
-    const toolUse = blocks.find((block) => block.type === 'tool_use' && block.name === BOARD_TOOL.name);
+    const blocks: ResponseBlock[] | undefined = response?.content;
+    const toolUse = blocks?.find((block) => block.type === 'tool_use' && block.name === BOARD_TOOL.name);
     if (!toolUse) throw new Error(`Claude response has no ${BOARD_TOOL.name} tool call`);
     return parseAiResult(toolUse.input);
   }

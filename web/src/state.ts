@@ -9,9 +9,9 @@ export const KIND_LABEL: Record<ItemKind, string> = {
   action_item: 'アクションアイテム',
 };
 
-/** Status vocabulary per kind, in display order; the first entry is the default for new items. */
+/** Status vocabulary per kind, in display order. */
 export const STATUS_LABELS: Record<ItemKind, Record<string, string>> = {
-  topic: { active: '議論中', pending: '未着手', done: '完了' },
+  topic: { pending: '未着手', active: '議論中', done: '完了' },
   decision: { decided: '決定' },
   open_question: { open: '未決', resolved: '解決済み' },
   action_item: { todo: '未完了', done: '完了' },

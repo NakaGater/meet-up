@@ -3,7 +3,23 @@ import { mockClient } from 'aws-sdk-client-mock';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { SqsTickScheduler } from './sqs.js';
 
-const sqs = mockClient(SQSClient);
+// aws-sdk-client-mock's typings lag behind the installed AWS SDK (its runtime API is compatible),
+// so the mock is used through this minimal structural view.
+interface Stub {
+  resolves(output: unknown): Stub;
+  resolvesOnce(output: unknown): Stub;
+  rejects(error: unknown): Stub;
+}
+interface AwsMock {
+  reset(): void;
+  on(command: unknown): Stub;
+  calls(): unknown[];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  commandCalls(command: unknown): Array<{ args: [{ input: any }] }>;
+}
+const mockAws = mockClient as unknown as (client: unknown) => AwsMock;
+
+const sqs = mockAws(SQSClient);
 const scheduler = new SqsTickScheduler(sqs as unknown as SQSClient, 'https://sqs.example/q');
 
 beforeEach(() => {

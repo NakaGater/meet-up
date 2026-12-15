@@ -15,7 +15,7 @@ export async function loadSecrets(client: SSMClient, prefix: string): Promise<Se
     const out = await client.send(
       new GetParametersByPathCommand({ Path: prefix, WithDecryption: true, NextToken: nextToken }),
     );
-    for (const parameter of out.Parameters ?? []) values.set(String(parameter.Name), String(parameter.Value));
+    out.Parameters?.forEach((parameter) => values.set(String(parameter.Name), String(parameter.Value)));
     nextToken = out.NextToken;
   } while (nextToken);
 

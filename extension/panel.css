@@ -1,0 +1,43 @@
+#meetup-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483000;
+  max-width: 320px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #1f1f1f;
+  color: #fff;
+  font: 12px/1.5 system-ui, sans-serif;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+#meetup-panel[hidden],
+#meetup-panel [hidden] {
+  display: none;
+}
+#meetup-panel strong,
+#meetup-panel em {
+  display: block;
+}
+#meetup-panel em {
+  color: #ffb4a8;
+  font-style: normal;
+  overflow-wrap: anywhere;
+}
+#meetup-panel nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+#meetup-panel a,
+#meetup-panel button {
+  padding: 2px 8px;
+  border: 1px solid #666;
+  border-radius: 4px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}

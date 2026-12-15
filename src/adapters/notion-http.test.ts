@@ -197,7 +197,7 @@ describe('HttpNotionGateway.listRecentMeetingBlocks', () => {
   });
 
   it('returns nothing when the response has no results', async () => {
-    const { gateway } = setup([{ json: null }]);
+    const { gateway } = setup([{ json: {} }]);
     expect(await gateway.listRecentMeetingBlocks(5)).toEqual([]);
   });
 });

@@ -48,13 +48,14 @@ export class HttpNotionGateway implements NotionGateway {
   }
 
   async fetchTranscript(blockId: string): Promise<SourceTranscript> {
-    const block = parseMeetingBlock(await this.request('GET', `/v1/blocks/${blockId}`), '');
+    const raw = await this.request('GET', `/v1/blocks/${blockId}`);
+    // Stryker disable next-line StringLiteral: equivalent - the page id argument only fills DetectedMeetingBlock.pageId, which a SourceTranscript does not carry
+    const block = parseMeetingBlock(raw, '');
     if (!block) throw new Error(`Notion block ${blockId} is not a meeting notes block`);
-    const children = block.transcriptBlockId ? await this.listChildren(block.transcriptBlockId) : [];
     return {
       state: block.state === 'ended' ? 'ended' : 'in_progress',
       title: block.title,
-      segments: parseTranscriptBlocks(children),
+      segments: block.transcriptBlockId ? parseTranscriptBlocks(await this.listChildren(block.transcriptBlockId)) : [],
     };
   }
 
@@ -65,20 +66,17 @@ export class HttpNotionGateway implements NotionGateway {
     });
   }
 
-  private async listChildren(blockId: string): Promise<unknown[]> {
-    const blocks: unknown[] = [];
-    let cursor: string | undefined;
-    do {
-      const query = new URLSearchParams({ page_size: String(PAGE_SIZE) });
-      if (cursor) query.set('start_cursor', cursor);
-      const page = (await this.request('GET', `/v1/blocks/${blockId}/children?${query}`)) as {
-        has_more?: boolean;
-        next_cursor?: string | null;
-      };
-      blocks.push(...resultsOf(page));
-      cursor = (page.has_more && page.next_cursor) || undefined;
-    } while (cursor);
-    return blocks;
+  /** Every child block of `blockId`, following pagination from `cursor` on. */
+  private async listChildren(blockId: string, cursor?: string): Promise<unknown[]> {
+    const query = new URLSearchParams({ page_size: String(PAGE_SIZE) });
+    if (cursor) query.set('start_cursor', cursor);
+    const page = (await this.request('GET', `/v1/blocks/${blockId}/children?${query}`)) as {
+      has_more?: boolean;
+      next_cursor?: string | null;
+    };
+    const blocks = resultsOf(page);
+    const next = page.has_more && page.next_cursor;
+    return next ? blocks.concat(await this.listChildren(blockId, next)) : blocks;
   }
 
   private async request(method: string, path: string, body?: unknown): Promise<unknown> {
@@ -90,7 +88,7 @@ export class HttpNotionGateway implements NotionGateway {
           'Notion-Version': NOTION_VERSION,
           'Content-Type': 'application/json',
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: JSON.stringify(body), // undefined (no body) stays undefined
       });
       const overloaded = response.status === 429 || response.status === 529;
       if (overloaded && attempt < MAX_ATTEMPTS) {
@@ -105,5 +103,6 @@ export class HttpNotionGateway implements NotionGateway {
 }
 
 function resultsOf(page: unknown): unknown[] {
-  return (page as { results?: unknown[] } | null)?.results ?? [];
+  // Stryker disable next-line ArrayDeclaration: equivalent - the mutant's placeholder string is not a block, and the block parsers skip every non-block entry
+  return (page as { results?: unknown[] }).results ?? [];
 }

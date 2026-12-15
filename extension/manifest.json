@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "meet-up live transcript bridge (EXPERIMENTAL)",
+  "version": "0.1.0",
+  "description": "Pushes the live Notion AI Meeting Notes transcript from the page to a meet-up board. Experimental: not verified against the real Notion DOM.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://*.notion.so/*", "https://*.notion.com/*"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "content_scripts": [
+    {
+      "matches": ["https://*.notion.so/*", "https://*.notion.com/*"],
+      "js": ["content.js"],
+      "css": ["panel.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

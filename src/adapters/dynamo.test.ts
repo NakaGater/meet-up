@@ -11,8 +11,24 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { BoardItem, Meeting, TranscriptSegment } from '../core/types.js';
 import { DynamoConfigStore, DynamoConnectionRepository, DynamoMeetingRepository } from './dynamo.js';
 
+// aws-sdk-client-mock's typings lag behind the installed AWS SDK (its runtime API is compatible),
+// so the mock is used through this minimal structural view.
+interface Stub {
+  resolves(output: unknown): Stub;
+  resolvesOnce(output: unknown): Stub;
+  rejects(error: unknown): Stub;
+}
+interface AwsMock {
+  reset(): void;
+  on(command: unknown): Stub;
+  calls(): unknown[];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  commandCalls(command: unknown): Array<{ args: [{ input: any }] }>;
+}
+const mockAws = mockClient as unknown as (client: unknown) => AwsMock;
+
 const TABLE = 'meet-up-table';
-const ddb = mockClient(DynamoDBDocumentClient);
+const ddb = mockAws(DynamoDBDocumentClient);
 const doc = ddb as unknown as DynamoDBDocumentClient;
 
 function named(name: string): Error {
@@ -63,8 +79,7 @@ const item = (id: string, order: number): BoardItem => ({
 
 const segment = (seq: number): TranscriptSegment => ({ seq, sourceId: `s${seq}`, speaker: '', text: `t${seq}` });
 
-const inputs = <T>(command: new (input: never) => { input: T }): T[] =>
-  ddb.commandCalls(command as never).map((call) => (call.args[0] as { input: T }).input);
+const inputs = <T = unknown>(command: unknown): T[] => ddb.commandCalls(command).map((call) => call.args[0].input as T);
 
 beforeEach(() => ddb.reset());
 

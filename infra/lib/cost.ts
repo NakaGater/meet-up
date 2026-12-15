@@ -1,0 +1,605 @@
+/**
+ * Pure cost functions for meet-up. No I/O: the model (unit prices, free tiers, assumptions) is
+ * passed in, normally loaded from docs/cost-model.json by scripts/cost.mjs.
+ *
+ *   usage  = quantities of billable units (requests, GB-seconds, tokens, ...)
+ *   cost   = usage x unit price, optionally after subtracting the always-free monthly allowances
+ */
+
+export interface PricePoint {
+  value: number;
+  unit: string;
+  verified: boolean;
+  source: string;
+  asOf: string;
+  note?: string;
+}
+
+export const PRICE_KEYS = [
+  'lambdaArmGbSecond',
+  'lambdaRequest',
+  'httpApiRequest',
+  'wsMessage',
+  'wsConnectionMinute',
+  'ddbWriteRequestUnit',
+  'ddbReadRequestUnit',
+  'ddbStorageGbMonth',
+  'sqsRequest',
+  'cloudFrontGbOut',
+  'cloudFrontRequest',
+  's3StorageGbMonth',
+  'logsIngestGb',
+  'logsStorageGbMonth',
+  'dataTransferOutGb',
+  'kmsRequest',
+  'eventBridgeScheduledInvocation',
+  'llmInputPerMTok',
+  'llmOutputPerMTok',
+  'llmCacheReadPerMTok',
+  'llmCacheWrite5mPerMTok',
+] as const;
+export type PriceKey = (typeof PRICE_KEYS)[number];
+
+export const FREE_TIER_KEYS = [
+  'lambdaRequests',
+  'lambdaGbSeconds',
+  'sqsRequests',
+  'ddbStorageGb',
+  'cloudFrontGbOut',
+  'cloudFrontRequests',
+  'kmsRequests',
+  'logsIngestGb',
+  'dataTransferOutGb',
+] as const;
+export type FreeTierKey = (typeof FREE_TIER_KEYS)[number];
+
+export interface Assumptions {
+  daysPerMonth: number;
+  tick: {
+    pollIntervalSeconds: number;
+    lambdaSeconds: number;
+    memoryMb: number;
+    sqsRequestsPerMessage: number;
+    ddbReadUnits: number;
+    ddbWriteUnits: number;
+    logKb: number;
+  };
+  summarize: {
+    intervalSeconds: number;
+    cachedPrefixTokens: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheWritesPerMeeting: number;
+    extraLambdaSeconds: number;
+    ddbReadUnits: number;
+    ddbWriteUnits: number;
+    patchKb: number;
+  };
+  llm: { endpointPriceMultiplier: number };
+  humanEdit: { perMeetingHour: number; ddbReadUnits: number; ddbWriteUnits: number; patchKb: number };
+  httpRequest: { lambdaSeconds: number; memoryMb: number; responseKb: number; logKb: number };
+  viewer: {
+    apiRequests: number;
+    ddbReadUnitsPerApiRequest: number;
+    wsConnects: number;
+    wsLambdaSeconds: number;
+    wsMemoryMb: number;
+    wsDdbWriteUnitsPerConnect: number;
+    wsDdbReadUnitsPerConnect: number;
+    spaRequests: number;
+    spaMb: number;
+  };
+  webhook: { perMeetingHour: number; lambdaSeconds: number; ddbReadUnits: number };
+  sweep: { rateMinutes: number; lambdaSeconds: number; memoryMb: number; ddbReadUnits: number; logKb: number };
+  idle: { sqsEmptyReceivesPerMonth: number; kmsRequestsPerMonth: number; s3StorageGb: number };
+  storage: { ddbKbPerMeetingHour: number; retentionMonths: number };
+}
+
+export interface Scenario {
+  name: string;
+  meetingsPerMonth: number;
+  durationMinutes: number;
+  viewers: number;
+}
+
+export interface CostModel {
+  currency: string;
+  region: string;
+  asOf: string;
+  notes?: string[];
+  prices: Record<PriceKey, PricePoint>;
+  freeTier: Record<FreeTierKey, PricePoint>;
+  assumptions: Assumptions;
+  scenarios: Scenario[];
+}
+
+/** Billable quantities. Every field is additive, so usages can be summed and scaled. */
+export interface Usage {
+  lambdaRequests: number;
+  lambdaGbSeconds: number;
+  httpApiRequests: number;
+  wsMessages: number;
+  wsConnectionMinutes: number;
+  ddbWriteUnits: number;
+  ddbReadUnits: number;
+  /** GB-months of table storage held during the month. */
+  ddbStorageGb: number;
+  sqsRequests: number;
+  cloudFrontRequests: number;
+  cloudFrontGb: number;
+  s3StorageGb: number;
+  logsGb: number;
+  dataTransferOutGb: number;
+  kmsRequests: number;
+  scheduledInvocations: number;
+  llmCalls: number;
+  llmInputTokens: number;
+  llmCacheReadTokens: number;
+  llmCacheWriteTokens: number;
+  llmOutputTokens: number;
+}
+
+export const USAGE_KEYS = [
+  'lambdaRequests',
+  'lambdaGbSeconds',
+  'httpApiRequests',
+  'wsMessages',
+  'wsConnectionMinutes',
+  'ddbWriteUnits',
+  'ddbReadUnits',
+  'ddbStorageGb',
+  'sqsRequests',
+  'cloudFrontRequests',
+  'cloudFrontGb',
+  's3StorageGb',
+  'logsGb',
+  'dataTransferOutGb',
+  'kmsRequests',
+  'scheduledInvocations',
+  'llmCalls',
+  'llmInputTokens',
+  'llmCacheReadTokens',
+  'llmCacheWriteTokens',
+  'llmOutputTokens',
+] as const satisfies ReadonlyArray<keyof Usage>;
+
+const KB_PER_GB = 1024 * 1024;
+
+export function emptyUsage(): Usage {
+  const u = {} as Usage;
+  for (const k of USAGE_KEYS) u[k] = 0;
+  return u;
+}
+
+export function addUsage(...usages: Usage[]): Usage {
+  const total = emptyUsage();
+  for (const u of usages) for (const k of USAGE_KEYS) total[k] += u[k];
+  return total;
+}
+
+export function scaleUsage(usage: Usage, factor: number): Usage {
+  const scaled = emptyUsage();
+  for (const k of USAGE_KEYS) scaled[k] = usage[k] * factor;
+  return scaled;
+}
+
+/** Number of tick invocations in a meeting of the given length. */
+export function ticksPerMeeting(a: Assumptions, durationMinutes: number): number {
+  return Math.round((durationMinutes * 60) / a.tick.pollIntervalSeconds);
+}
+
+/** Number of LLM summarization calls in a meeting of the given length. */
+export function llmCallsPerMeeting(a: Assumptions, durationMinutes: number): number {
+  return Math.round((durationMinutes * 60) / a.summarize.intervalSeconds);
+}
+
+/** Sweep Lambda invocations per month (0 when the schedule is disabled with rateMinutes <= 0). */
+export function sweepInvocationsPerMonth(a: Assumptions): number {
+  if (a.sweep.rateMinutes <= 0) return 0;
+  return Math.round((a.daysPerMonth * 24 * 60) / a.sweep.rateMinutes);
+}
+
+/** Marginal usage caused by one meeting (excludes always-on usage and long-term storage). */
+export function meetingUsage(a: Assumptions, meeting: { durationMinutes: number; viewers: number }): Usage {
+  const hours = meeting.durationMinutes / 60;
+  const { viewers } = meeting;
+  const u = emptyUsage();
+
+  // --- poll loop
+  const ticks = ticksPerMeeting(a, meeting.durationMinutes);
+  u.lambdaRequests += ticks;
+  u.lambdaGbSeconds += ticks * a.tick.lambdaSeconds * (a.tick.memoryMb / 1024);
+  u.sqsRequests += ticks * a.tick.sqsRequestsPerMessage;
+  u.ddbReadUnits += ticks * a.tick.ddbReadUnits;
+  u.ddbWriteUnits += ticks * a.tick.ddbWriteUnits;
+  u.logsGb += (ticks * a.tick.logKb) / KB_PER_GB;
+
+  // --- summarization (runs inside a tick: extra duration, LLM tokens, commit, broadcast)
+  const calls = llmCallsPerMeeting(a, meeting.durationMinutes);
+  const cacheWrites = Math.min(calls, a.summarize.cacheWritesPerMeeting);
+  u.llmCalls += calls;
+  u.llmInputTokens += calls * a.summarize.inputTokens;
+  u.llmOutputTokens += calls * a.summarize.outputTokens;
+  u.llmCacheWriteTokens += cacheWrites * a.summarize.cachedPrefixTokens;
+  u.llmCacheReadTokens += (calls - cacheWrites) * a.summarize.cachedPrefixTokens;
+  u.lambdaGbSeconds += calls * a.summarize.extraLambdaSeconds * (a.tick.memoryMb / 1024);
+  u.ddbReadUnits += calls * a.summarize.ddbReadUnits;
+  u.ddbWriteUnits += calls * a.summarize.ddbWriteUnits;
+  u.wsMessages += calls * viewers;
+  u.dataTransferOutGb += (calls * viewers * a.summarize.patchKb) / KB_PER_GB;
+
+  // --- requests through CloudFront -> HTTP API -> http Lambda
+  const edits = a.humanEdit.perMeetingHour * hours;
+  const webhooks = a.webhook.perMeetingHour * hours;
+  const viewerApiRequests = viewers * a.viewer.apiRequests;
+  const httpRequests = edits + webhooks + viewerApiRequests;
+  const httpGb = a.httpRequest.memoryMb / 1024;
+  u.cloudFrontRequests += httpRequests;
+  u.httpApiRequests += httpRequests;
+  u.lambdaRequests += httpRequests;
+  u.lambdaGbSeconds += (edits + viewerApiRequests) * a.httpRequest.lambdaSeconds * httpGb;
+  u.lambdaGbSeconds += webhooks * a.webhook.lambdaSeconds * httpGb;
+  u.cloudFrontGb += (httpRequests * a.httpRequest.responseKb) / KB_PER_GB;
+  u.logsGb += (httpRequests * a.httpRequest.logKb) / KB_PER_GB;
+
+  u.ddbReadUnits += edits * a.humanEdit.ddbReadUnits;
+  u.ddbWriteUnits += edits * a.humanEdit.ddbWriteUnits;
+  u.wsMessages += edits * viewers;
+  u.dataTransferOutGb += (edits * viewers * a.humanEdit.patchKb) / KB_PER_GB;
+  u.ddbReadUnits += webhooks * a.webhook.ddbReadUnits;
+  u.ddbReadUnits += viewerApiRequests * a.viewer.ddbReadUnitsPerApiRequest;
+
+  // --- viewers: SPA load + WebSocket connection
+  u.cloudFrontRequests += viewers * a.viewer.spaRequests;
+  u.cloudFrontGb += (viewers * a.viewer.spaMb) / 1024;
+  u.wsConnectionMinutes += viewers * meeting.durationMinutes;
+  const wsInvocations = viewers * a.viewer.wsConnects * 2; // $connect + $disconnect
+  u.lambdaRequests += wsInvocations;
+  u.lambdaGbSeconds += wsInvocations * a.viewer.wsLambdaSeconds * (a.viewer.wsMemoryMb / 1024);
+  u.logsGb += (wsInvocations * a.httpRequest.logKb) / KB_PER_GB;
+  u.ddbWriteUnits += viewers * a.viewer.wsConnects * a.viewer.wsDdbWriteUnitsPerConnect;
+  u.ddbReadUnits += viewers * a.viewer.wsConnects * a.viewer.wsDdbReadUnitsPerConnect;
+
+  return u;
+}
+
+/** Always-on monthly usage with zero meetings (sweep schedule, queue polling, static assets). */
+export function idleUsage(a: Assumptions): Usage {
+  const u = emptyUsage();
+  const sweeps = sweepInvocationsPerMonth(a);
+  u.scheduledInvocations += sweeps;
+  u.lambdaRequests += sweeps;
+  u.lambdaGbSeconds += sweeps * a.sweep.lambdaSeconds * (a.sweep.memoryMb / 1024);
+  u.ddbReadUnits += sweeps * a.sweep.ddbReadUnits;
+  u.logsGb += (sweeps * a.sweep.logKb) / KB_PER_GB;
+  u.sqsRequests += a.idle.sqsEmptyReceivesPerMonth;
+  u.kmsRequests += a.idle.kmsRequestsPerMonth;
+  u.s3StorageGb += a.idle.s3StorageGb;
+  return u;
+}
+
+/** Table storage (GB-months) held in a month at steady state for a given meeting volume. */
+export function storageGb(a: Assumptions, scenario: Scenario): number {
+  const kbPerMeeting = a.storage.ddbKbPerMeetingHour * (scenario.durationMinutes / 60);
+  return (scenario.meetingsPerMonth * a.storage.retentionMonths * kbPerMeeting) / KB_PER_GB;
+}
+
+/** Total monthly usage for a scenario: idle + meetings + retained storage. */
+export function monthlyUsage(a: Assumptions, scenario: Scenario): Usage {
+  const meetings = scaleUsage(meetingUsage(a, scenario), scenario.meetingsPerMonth);
+  const total = addUsage(idleUsage(a), meetings);
+  total.ddbStorageGb += storageGb(a, scenario);
+  return total;
+}
+
+export const SERVICES = [
+  'LLM (Claude Haiku 5.5)',
+  'Lambda',
+  'DynamoDB',
+  'API Gateway WebSocket',
+  'API Gateway HTTP',
+  'SQS',
+  'CloudFront',
+  'CloudWatch Logs',
+  'Other (S3, KMS, egress, EventBridge)',
+] as const;
+export type Service = (typeof SERVICES)[number];
+
+export interface CostLine {
+  service: Service;
+  cost: number;
+}
+
+export interface PricingOptions {
+  /** Subtract the always-free monthly allowances before pricing. Only meaningful for a whole month. */
+  freeTier: boolean;
+}
+
+const billable = (quantity: number, free: number): number => Math.max(0, quantity - free);
+
+/** Price a usage. Returns one line per service, in the fixed SERVICES order. */
+export function priceUsage(usage: Usage, model: Pick<CostModel, 'prices' | 'freeTier' | 'assumptions'>, options: PricingOptions): CostLine[] {
+  const p = (key: PriceKey): number => model.prices[key].value;
+  const free = (key: FreeTierKey): number => (options.freeTier ? model.freeTier[key].value : 0);
+  const llmMultiplier = model.assumptions.llm.endpointPriceMultiplier;
+  // Log storage: what was ingested this month is kept for the 14-day retention = half a GB-month per GB.
+  const logsStoredGbMonths = usage.logsGb * 0.5;
+  // The free log allowance covers ingestion first; whatever is left covers storage.
+  const logsAllowanceLeftGb = Math.max(0, free('logsIngestGb') - usage.logsGb);
+
+  const cost: Record<Service, number> = {
+    'LLM (Claude Haiku 5.5)':
+      (llmMultiplier *
+        (usage.llmInputTokens * p('llmInputPerMTok') +
+          usage.llmOutputTokens * p('llmOutputPerMTok') +
+          usage.llmCacheReadTokens * p('llmCacheReadPerMTok') +
+          usage.llmCacheWriteTokens * p('llmCacheWrite5mPerMTok'))) /
+      1_000_000,
+    Lambda:
+      billable(usage.lambdaRequests, free('lambdaRequests')) * p('lambdaRequest') +
+      billable(usage.lambdaGbSeconds, free('lambdaGbSeconds')) * p('lambdaArmGbSecond'),
+    DynamoDB:
+      usage.ddbWriteUnits * p('ddbWriteRequestUnit') +
+      usage.ddbReadUnits * p('ddbReadRequestUnit') +
+      billable(usage.ddbStorageGb, free('ddbStorageGb')) * p('ddbStorageGbMonth'),
+    'API Gateway WebSocket': usage.wsMessages * p('wsMessage') + usage.wsConnectionMinutes * p('wsConnectionMinute'),
+    'API Gateway HTTP': usage.httpApiRequests * p('httpApiRequest'),
+    SQS: billable(usage.sqsRequests, free('sqsRequests')) * p('sqsRequest'),
+    CloudFront:
+      billable(usage.cloudFrontRequests, free('cloudFrontRequests')) * p('cloudFrontRequest') +
+      billable(usage.cloudFrontGb, free('cloudFrontGbOut')) * p('cloudFrontGbOut'),
+    'CloudWatch Logs':
+      billable(usage.logsGb, free('logsIngestGb')) * p('logsIngestGb') +
+      billable(logsStoredGbMonths, logsAllowanceLeftGb) * p('logsStorageGbMonth'),
+    'Other (S3, KMS, egress, EventBridge)':
+      usage.s3StorageGb * p('s3StorageGbMonth') +
+      billable(usage.kmsRequests, free('kmsRequests')) * p('kmsRequest') +
+      billable(usage.dataTransferOutGb, free('dataTransferOutGb')) * p('dataTransferOutGb') +
+      usage.scheduledInvocations * p('eventBridgeScheduledInvocation'),
+  };
+  return SERVICES.map((service) => ({ service, cost: cost[service] }));
+}
+
+export const totalCost = (lines: CostLine[]): number => lines.reduce((sum, l) => sum + l.cost, 0);
+
+/** Lines sorted by cost (highest first), each with its share of the total; zero-cost lines dropped. */
+export function topDrivers(lines: CostLine[], limit = 3): Array<CostLine & { share: number }> {
+  const total = totalCost(lines);
+  return lines
+    .filter((l) => l.cost > 0)
+    .sort((x, y) => y.cost - x.cost)
+    .slice(0, limit)
+    .map((l) => ({ ...l, share: l.cost / total }));
+}
+
+export interface ScenarioResult {
+  scenario: Scenario;
+  usage: Usage;
+  /** Marginal list-price cost of one more meeting (no free tier, no fixed costs). */
+  perMeeting: number;
+  perMeetingLines: CostLine[];
+  /** Whole month at list price. */
+  monthlyWithoutFreeTier: number;
+  linesWithoutFreeTier: CostLine[];
+  /** Whole month after the always-free allowances. */
+  monthlyWithFreeTier: number;
+  linesWithFreeTier: CostLine[];
+  /** Monthly list-price total divided by the number of meetings (fixed costs included). */
+  perMeetingAllIn: number;
+  topDrivers: Array<CostLine & { share: number }>;
+}
+
+export function computeScenario(model: CostModel, scenario: Scenario): ScenarioResult {
+  const a = model.assumptions;
+  const perMeetingLines = priceUsage(meetingUsage(a, scenario), model, { freeTier: false });
+  const usage = monthlyUsage(a, scenario);
+  const linesWithoutFreeTier = priceUsage(usage, model, { freeTier: false });
+  const linesWithFreeTier = priceUsage(usage, model, { freeTier: true });
+  const monthlyWithoutFreeTier = totalCost(linesWithoutFreeTier);
+  return {
+    scenario,
+    usage,
+    perMeeting: scenario.meetingsPerMonth > 0 ? totalCost(perMeetingLines) : 0,
+    perMeetingLines,
+    monthlyWithoutFreeTier,
+    linesWithoutFreeTier,
+    monthlyWithFreeTier: totalCost(linesWithFreeTier),
+    linesWithFreeTier,
+    perMeetingAllIn: scenario.meetingsPerMonth > 0 ? monthlyWithoutFreeTier / scenario.meetingsPerMonth : 0,
+    topDrivers: topDrivers(linesWithoutFreeTier),
+  };
+}
+
+/** The zero-meeting month. */
+export function computeIdle(model: CostModel): ScenarioResult {
+  return computeScenario(model, { name: 'idle', meetingsPerMonth: 0, durationMinutes: 60, viewers: 0 });
+}
+
+export interface Lever {
+  name: string;
+  /** Monthly list-price saving for the given scenario (positive = cheaper). */
+  monthlySaving: number;
+  note: string;
+}
+
+type AssumptionPatch = { [K in keyof Assumptions]?: Assumptions[K] extends object ? Partial<Assumptions[K]> : Assumptions[K] };
+
+/** Copy of the model with some assumptions overridden (one level deep). */
+export function withAssumptions(model: CostModel, patch: AssumptionPatch): CostModel {
+  const assumptions = { ...model.assumptions } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(patch)) {
+    const current = assumptions[key];
+    assumptions[key] =
+      typeof value === 'object' && value !== null && typeof current === 'object' ? { ...current, ...value } : value;
+  }
+  return { ...model, assumptions: assumptions as unknown as Assumptions };
+}
+
+/** What-if savings of the main cost-reduction levers for one scenario, largest first. */
+export function costLevers(model: CostModel, scenario: Scenario): Lever[] {
+  const base = computeScenario(model, scenario).monthlyWithoutFreeTier;
+  const saving = (patch: AssumptionPatch): number =>
+    base - computeScenario(withAssumptions(model, patch), scenario).monthlyWithoutFreeTier;
+  const s = model.assumptions.summarize;
+  const levers: Lever[] = [
+    {
+      name: 'Summarize every 90 s instead of 45 s',
+      monthlySaving: saving({ summarize: { intervalSeconds: s.intervalSeconds * 2 } }),
+      note: 'summarize.maxWaitSeconds=90: halves LLM calls and broadcasts; board lags up to 90 s.',
+    },
+    {
+      name: 'Halve LLM output tokens (effort low / terser ops)',
+      monthlySaving: saving({ summarize: { outputTokens: s.outputTokens / 2 } }),
+      note: 'Output (incl. thinking) is 5x the input price; set output_config.effort to "low".',
+    },
+    {
+      name: 'Cap board state sent to the model (-1,000 input tokens)',
+      monthlySaving: saving({ summarize: { inputTokens: Math.max(0, s.inputTokens - 1000) } }),
+      note: 'Send only open/recent items instead of the whole board.',
+    },
+    {
+      name: 'Poll Notion every 30 s instead of 15 s',
+      monthlySaving: saving({ tick: { pollIntervalSeconds: model.assumptions.tick.pollIntervalSeconds * 2 } }),
+      note: 'pollIntervalSeconds=30: halves tick invocations, SQS and bookkeeping writes.',
+    },
+    {
+      name: 'Tick Lambda at 256 MB instead of 512 MB',
+      monthlySaving: saving({ tick: { memoryMb: model.assumptions.tick.memoryMb / 2 } }),
+      note: 'I/O-bound work; only valid if duration does not grow.',
+    },
+    {
+      name: 'Sweep every 5 min instead of every minute',
+      monthlySaving: saving({ sweep: { rateMinutes: model.assumptions.sweep.rateMinutes * 5 } }),
+      note: '-c sweepRateMinutes=5: webhooks stay the primary trigger; worst-case detection delay 5 min.',
+    },
+    {
+      name: 'Disable the sweep (webhook-only detection)',
+      monthlySaving: saving({ sweep: { rateMinutes: 0 } }),
+      note: '-c sweepEnabled=false: removes most of the idle cost; a missed webhook means a missed meeting.',
+    },
+  ];
+  return levers.sort((x, y) => y.monthlySaving - x.monthlySaving);
+}
+
+// ---------------------------------------------------------------- validation + report
+
+/** Throws with a list of every problem found; returns the model typed when it is usable. */
+export function validateModel(input: unknown): CostModel {
+  const problems: string[] = [];
+  const m = (input ?? {}) as Record<string, any>;
+  const checkPoints = (section: string, keys: readonly string[]): void => {
+    const points = (m[section] ?? {}) as Record<string, any>;
+    for (const key of keys) {
+      const point = points[key];
+      if (!point || typeof point.value !== 'number' || !Number.isFinite(point.value) || point.value < 0) {
+        problems.push(`${section}.${key}.value must be a non-negative number`);
+        continue;
+      }
+      if (typeof point.verified !== 'boolean') problems.push(`${section}.${key}.verified must be a boolean`);
+      if (typeof point.source !== 'string' || point.source === '') problems.push(`${section}.${key}.source is required`);
+      if (typeof point.asOf !== 'string' || point.asOf === '') problems.push(`${section}.${key}.asOf is required`);
+      if (point.verified === false && !String(point.source).startsWith('unverified, from memory') && !point.note) {
+        problems.push(`${section}.${key} is unverified and must say why in source or note`);
+      }
+    }
+  };
+  checkPoints('prices', PRICE_KEYS);
+  checkPoints('freeTier', FREE_TIER_KEYS);
+  if (!m.assumptions || typeof m.assumptions !== 'object') problems.push('assumptions is required');
+  if (!Array.isArray(m.scenarios) || m.scenarios.length === 0) problems.push('scenarios must be a non-empty array');
+  for (const s of Array.isArray(m.scenarios) ? m.scenarios : []) {
+    for (const key of ['meetingsPerMonth', 'durationMinutes', 'viewers']) {
+      if (typeof s?.[key] !== 'number' || s[key] < 0) problems.push(`scenario ${s?.name}: ${key} must be a non-negative number`);
+    }
+  }
+  if (problems.length > 0) throw new Error(`Invalid cost model:\n- ${problems.join('\n- ')}`);
+  return m as unknown as CostModel;
+}
+
+export function formatUsd(amount: number): string {
+  const digits = Math.abs(amount) < 1 ? 4 : 2;
+  return `$${amount.toFixed(digits)}`;
+}
+
+/** Plain-text table. The first column and any column listed in `leftAligned` are left-aligned. */
+function table(headers: string[], rows: string[][], leftAligned: number[] = []): string {
+  const widths = headers.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? '').length)));
+  const line = (cells: string[]): string =>
+    cells
+      .map((c, i) => (i === 0 || leftAligned.includes(i) ? c.padEnd(widths[i]!) : c.padStart(widths[i]!)))
+      .join('  ')
+      .trimEnd();
+  return [line(headers), widths.map((w) => '-'.repeat(w)).join('  '), ...rows.map(line)].join('\n');
+}
+
+/** Human-readable report: scenario summary, per-service breakdown, drivers, levers, price provenance. */
+export function formatReport(model: CostModel): string {
+  const idle = computeIdle(model);
+  const results = model.scenarios.map((s) => computeScenario(model, s));
+  const all = [idle, ...results];
+  const out: string[] = [];
+
+  out.push(`meet-up cost model - ${model.region}, ${model.currency}, prices as of ${model.asOf} (list prices, excl. tax)`);
+  out.push('');
+  out.push('Monthly cost by scenario');
+  out.push(
+    table(
+      ['scenario', 'meetings', 'min', 'viewers', 'per meeting', 'month (list)', 'month (free tier)', 'all-in / meeting'],
+      all.map((r) => [
+        r.scenario.name,
+        String(r.scenario.meetingsPerMonth),
+        r.scenario.meetingsPerMonth ? String(r.scenario.durationMinutes) : '-',
+        r.scenario.meetingsPerMonth ? String(r.scenario.viewers) : '-',
+        r.scenario.meetingsPerMonth ? formatUsd(r.perMeeting) : '-',
+        formatUsd(r.monthlyWithoutFreeTier),
+        formatUsd(r.monthlyWithFreeTier),
+        r.scenario.meetingsPerMonth ? formatUsd(r.perMeetingAllIn) : '-',
+      ]),
+    ),
+  );
+  out.push('  per meeting      = marginal list-price cost of one more meeting');
+  out.push('  month (free tier) = after always-free allowances only (sole workload in the account)');
+  out.push('');
+
+  out.push('Monthly cost by service (list price | with free tier)');
+  out.push(
+    table(
+      ['service', ...all.map((r) => r.scenario.name)],
+      SERVICES.map((service, i) => [
+        service,
+        ...all.map((r) => `${formatUsd(r.linesWithoutFreeTier[i]!.cost)} | ${formatUsd(r.linesWithFreeTier[i]!.cost)}`),
+      ]),
+    ),
+  );
+  out.push('');
+
+  out.push('Top cost drivers (share of monthly list price)');
+  for (const r of all) {
+    const drivers = r.topDrivers.map((d) => `${d.service} ${(d.share * 100).toFixed(0)}%`).join(', ');
+    out.push(`  ${r.scenario.name.padEnd(7)} ${drivers}`);
+  }
+  out.push('');
+
+  const reference = model.scenarios.find((s) => s.name === 'medium') ?? model.scenarios[0]!;
+  out.push(`Cost-reduction levers (monthly list-price saving, scenario "${reference.name}")`);
+  out.push(
+    table(
+      ['lever', 'saving', 'note'],
+      costLevers(model, reference).map((l) => [l.name, formatUsd(l.monthlySaving), l.note]),
+      [2],
+    )
+      .split('\n')
+      .map((l) => `  ${l}`)
+      .join('\n'),
+  );
+  out.push('');
+
+  const unverified = [
+    ...PRICE_KEYS.filter((k) => !model.prices[k].verified).map((k) => `prices.${k}`),
+    ...FREE_TIER_KEYS.filter((k) => !model.freeTier[k].verified).map((k) => `freeTier.${k}`),
+  ];
+  const verifiedCount = PRICE_KEYS.length + FREE_TIER_KEYS.length - unverified.length;
+  out.push(`Price provenance: ${verifiedCount} verified against the AWS Price List API, ${unverified.length} not verified:`);
+  for (const key of unverified) out.push(`  - ${key}`);
+  return out.join('\n');
+}
