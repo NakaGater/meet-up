@@ -1,0 +1,356 @@
+<section class="card">
+<h2 id="conventions">共通の決まり</h2>
+<dl class="defs">
+<dt>基底 URL</dt><dd>AWS では CloudFront の URL（スタック出力 <code>SiteUrl</code>、例：<code>https://dxxxxxxxx.cloudfront.net</code>）。ローカルでは <code>http://localhost:8787</code>。以下のパスはこの後ろに付けます。</dd>
+<dt>認証</dt><dd><code>Authorization: Bearer &lt;キー&gt;</code> ヘッダー。キーは、会議の API では編集キーまたは閲覧キー、管理 API では管理キーです。Cookie やセッションはありません。</dd>
+<dt>本文</dt><dd>要求・応答とも JSON（UTF-8）。要求の本文は 256 KB まで（超えると 413）。</dd>
+<dt>CORS</dt><dd>すべての応答に <code>Access-Control-Allow-Origin: *</code> が付きます（許可メソッド <code>GET,POST,OPTIONS</code>、許可ヘッダー <code>authorization,content-type</code>）。<code>OPTIONS</code> は常に 204 を返します。認証を Cookie ではなくヘッダーのキーで行うため、任意のオリジンを許可しても他サイトから勝手に操作されることはありません。Chrome 拡張と、画面を別ドメインに置く構成のために開放しています。</dd>
+<dt>キャッシュ</dt><dd>API の応答には <code>Cache-Control: no-store</code> が付きます。</dd>
+</dl>
+
+<h3 id="errors">エラーの形式</h3>
+<p>失敗時の本文は <code>{"error": "&lt;コード&gt;", "message": "&lt;説明&gt;"}</code> です（500 のときだけ <code>{"error":"internal"}</code>）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>HTTP</th><th>コード</th><th>意味</th></tr></thead>
+<tbody>
+<tr><th>400</th><td><code>invalid</code></td><td>本文が JSON でない、形式が不正、値が上限を超えている、対象外の操作</td></tr>
+<tr><th>401</th><td><code>unauthorized</code></td><td>管理キーがない・違う・未設定。Webhook の署名が不正、または検証トークンが未保存</td></tr>
+<tr><th>403</th><td><code>forbidden</code></td><td>閲覧キーで編集系の操作をした</td></tr>
+<tr><th>404</th><td><code>not_found</code></td><td>会議がない、<strong>または</strong>キーが違う（区別できません）。該当する経路がない。指定した Notion ページにミーティングノートがない</td></tr>
+<tr><th>409</th><td><code>conflict</code></td><td>終了した会議への文字起こしの送信。手動作成で、ページのすべてのミーティングノートにすでにボードがある。（編集の競合は別形式。<a href="#ep-ops">ops</a> 参照）</td></tr>
+<tr><th>413</th><td><code>too_large</code></td><td>本文が 256 KB 超、またはセグメントが 200 件超</td></tr>
+<tr><th>503</th><td><code>busy</code></td><td>書き込みの衝突が 5 回続いた。再試行してください</td></tr>
+<tr><th>500</th><td><code>internal</code></td><td>予期しない失敗（ログに記録されます）</td></tr>
+<tr><th>429</th><td>—</td><td>API Gateway の流量制限（本システムの形式ではなく API Gateway の応答）</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="card">
+<h2 id="http">HTTP エンドポイント</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>メソッドとパス</th><th>必要なキー</th><th>用途</th></tr></thead>
+<tbody>
+<tr><th><a href="#ep-snapshot"><code>GET /api/meetings/{id}</code></a></th><td>編集または閲覧</td><td>ボード全体の取得</td></tr>
+<tr><th><a href="#ep-transcript"><code>GET /api/meetings/{id}/transcript</code></a></th><td>編集または閲覧</td><td>文字起こしの取得</td></tr>
+<tr><th><a href="#ep-ops"><code>POST /api/meetings/{id}/ops</code></a></th><td>編集</td><td>人の編集操作</td></tr>
+<tr><th><a href="#ep-segments"><code>POST /api/meetings/{id}/segments</code></a></th><td>編集</td><td>文字起こしの送り込み（push ソースの会議のみ）</td></tr>
+<tr><th><a href="#ep-end"><code>POST /api/meetings/{id}/end</code></a></th><td>編集</td><td>会議の終了依頼</td></tr>
+<tr><th><a href="#ep-create"><code>POST /api/meetings</code></a></th><td>管理</td><td>会議の手動作成</td></tr>
+<tr><th><a href="#ep-setup"><code>GET /api/admin/setup</code></a></th><td>管理</td><td>Webhook の設定情報の確認</td></tr>
+<tr><th><a href="#ep-reset"><code>POST /api/admin/webhook-reset</code></a></th><td>管理</td><td>保存済み検証トークンの消去</td></tr>
+<tr><th><a href="#ep-webhook"><code>POST /webhooks/notion</code></a></th><td>Notion の署名</td><td>Notion からの Webhook の受け口</td></tr>
+</tbody></table></div>
+
+<h3 id="ep-snapshot">GET /api/meetings/{id}</h3>
+<p>ボードの現在の全体（スナップショット）を返します。<code>items</code> は作成順で、削除済み（墓標）も含みます。<code>access</code> は提示したキーの種類です。</p>
+<pre><code>200 OK
+{
+  "meeting": {
+    "id": "Zk3…", "title": "週次定例", "status": "live",
+    "summary": "直近の議題は「リリース日程」です。…", "summaryLocked": false,
+    "revision": 12, "createdAt": "2026-12-15T01:00:00.000Z", "endedAt": ""
+  },
+  "items": [
+    { "id": "i1", "kind": "topic", "text": "前スプリントの振り返り", "detail": "",
+      "status": "done", "owner": "", "due": "", "topicId": "", "origin": "ai",
+      "lockedFields": [], "deleted": false, "version": 2,
+      "updatedAt": "2026-12-15T01:05:10.000Z", "updatedBy": "AI", "order": 1 }
+  ],
+  "access": "edit"
+}</code></pre>
+<p>キーのハッシュや内部管理用の値（<code>writeCount</code>、<code>tickSeq</code> など）は含まれません。エラー：404。</p>
+
+<h3 id="ep-transcript">GET /api/meetings/{id}/transcript</h3>
+<p>文字起こしの各発話の最新版を、取り込み順（<code>seq</code> 順）で返します。</p>
+<pre><code>200 OK
+{ "segments": [ { "seq": 1, "sourceId": "9f2c…:0", "speaker": "田中", "text": "では始めます。" } ] }</code></pre>
+<p>エラー：404。</p>
+
+<h3 id="ep-ops">POST /api/meetings/{id}/ops</h3>
+<p>人の編集操作を 1 つ適用します。<code>op</code> の種類は <a href="#humanop">HumanOp リファレンス</a> を参照してください。<code>editor</code> は表示名（省略可。空なら <code>anonymous</code> として記録。100 文字まで）。</p>
+<pre><code>POST /api/meetings/Zk3…/ops
+Authorization: Bearer &lt;編集キー&gt;
+{ "editor": "佐藤",
+  "op": { "op": "update", "id": "i4", "baseVersion": 1, "fields": { "text": "リリースは来週金曜 16 時" } } }
+
+200 OK
+{ "outcome": { "ok": true, "item": { "id": "i4", "version": 2, "lockedFields": ["text"], … } } }</code></pre>
+<div class="table-wrap"><table>
+<thead><tr><th>HTTP</th><th>本文の <code>outcome</code></th><th>意味</th></tr></thead>
+<tbody>
+<tr><th>200</th><td><code>{"ok":true,"item":{…}}</code></td><td>成功。変更後の項目</td></tr>
+<tr><th>200</th><td><code>{"ok":true,"summary":true}</code></td><td>サマリーの操作（<code>set_summary</code>／<code>unlock_summary</code>）が成功</td></tr>
+<tr><th>200</th><td><code>{"ok":false,"reason":"noop"}</code></td><td>変更なし（同じ値を保存した等）。何も保存・配信されない</td></tr>
+<tr><th>200</th><td><code>{"ok":false,"reason":"not_found"}</code></td><td>その ID の項目がない</td></tr>
+<tr><th>409</th><td><code>{"ok":false,"reason":"conflict","current":{…}}</code></td><td><code>baseVersion</code> が現在の版と違う。<code>current</code> が現在の項目</td></tr>
+<tr><th>400</th><td><code>{"ok":false,"reason":"invalid"}</code></td><td>値が規則に反する（空の本文、種類に合わない状態、存在しないトピックなど）</td></tr>
+</tbody></table></div>
+<p>その他のエラー：400（<code>op</code> の形が不正。この場合は共通のエラー形式）、403、404、503。成功した変更は、その会議に接続中の全ブラウザへ <a href="#ws">WebSocket</a> で配信されます。</p>
+
+<h3 id="ep-segments">POST /api/meetings/{id}/segments</h3>
+<p>push ソースの会議に文字起こしを送り込みます。<code>sourceId</code> は発話を識別する送信側の ID で、同じ <code>sourceId</code> を違う文面で再送すると「修正」として扱われます。同じ内容の再送は無視されます（何度送っても安全）。</p>
+<pre><code>POST /api/meetings/Zk3…/segments
+Authorization: Bearer &lt;編集キー&gt;
+{ "segments": [ { "sourceId": "u-17", "speaker": "田中", "text": "リリースは金曜に決定です。" } ] }
+
+200 OK
+{ "accepted": 1 }</code></pre>
+<p><code>accepted</code> は新規または変更として保存された件数です。制限：1 回 200 件まで（超えると 413）。<code>sourceId</code> は 1〜200 文字、<code>speaker</code> は 100 文字まで、<code>text</code> は 4,000 文字まで（違反は 400。切り詰めません）。エラー：400（Notion ソースの会議に対して呼んだ場合を含む）、403、404、409（終了済み）、413。送り込みは保存だけを行い、要約は tick が行います。</p>
+
+<h3 id="ep-end">POST /api/meetings/{id}/end</h3>
+<p>会議の終了を依頼します。応答はすぐ返り（<code>{"ok":true}</code>）、<strong>実際の最終要約と終了は直後の tick が行います</strong>。そのため応答の時点では <code>status</code> はまだ <code>live</code> で、通常は数秒後に <code>ended</code> になります。何度呼んでも同じ結果で、終了済みの会議には何もしません。エラー：403、404。</p>
+
+<h3 id="ep-create">POST /api/meetings</h3>
+<p>管理キーで会議を手動作成します。</p>
+<pre><code>POST /api/meetings
+Authorization: Bearer &lt;管理キー&gt;
+{ "notionPage": "https://www.notion.so/acme/Weekly-0123456789abcdef0123456789abcdef", "title": "週次定例" }
+
+201 Created
+{ "meetingId": "Zk3…",
+  "editUrl": "https://dxxxx.cloudfront.net/#/m/Zk3…/Qm9…",
+  "viewUrl": "https://dxxxx.cloudfront.net/#/m/Zk3…/b1X…" }</code></pre>
+<ul>
+<li><code>notionPage</code>（省略可）：Notion ページの URL または ID。指定すると、そのページのミーティングノートのうち「まだボードがないもの」から、録音中のものを優先して 1 つ選び、状態にかかわらずひもづけます。省略すると push ソースの会議になります。</li>
+<li><code>title</code>（省略可）：会議名。省略時は Notion のタイトル（push ソースでは空）。200 文字まで。</li>
+<li><strong>キーが平文で得られるのはこの応答だけです</strong>（サーバーはハッシュしか保存しません）。</li>
+</ul>
+<p>エラー：400（ページの指定を解釈できない）、401、404（ページにミーティングノートがない）、409（すべてにボードが既にある）。</p>
+
+<h3 id="ep-setup">GET /api/admin/setup</h3>
+<pre><code>200 OK
+{ "webhookUrl": "https://dxxxx.cloudfront.net/webhooks/notion", "verificationToken": "secret_…" }</code></pre>
+<p><code>verificationToken</code> は Notion から確認リクエストが届いた後にだけ含まれます。Notion の購読設定画面に貼り付けるために使います。エラー：401。</p>
+
+<h3 id="ep-reset">POST /api/admin/webhook-reset</h3>
+<p>保存済みの検証トークンを消去します（<code>{"ok":true}</code>）。次に届いた確認リクエストのトークンが新たに保存されます。それまでのあいだ、すべての Webhook イベントは 401 で拒否されます。Notion で購読を作り直す直前に実行してください。トークンがなくても成功します。エラー：401。</p>
+
+<h3 id="ep-webhook">POST /webhooks/notion</h3>
+<p>Notion 専用です。詳細は <a href="#notion">Notion との連携</a>。応答は <code>{"ok":true,"result":"verification"|"page_changed"|"ignore"}</code>。エラー：400（JSON でない）、401（署名不正・トークン未保存）。</p>
+</section>
+
+<section class="card">
+<h2 id="ws">WebSocket</h2>
+<dl class="defs">
+<dt>接続先</dt><dd>AWS：スタック出力 <code>WsUrl</code>（<code>wss://&lt;id&gt;.execute-api.&lt;region&gt;.amazonaws.com/prod</code>）。ローカル：<code>ws://localhost:8787/ws</code>。画面は起動時に <code>/config.json</code>（<code>{"apiBaseUrl":"","wsUrl":"…"}</code>）を読んで接続先を知ります。</dd>
+<dt>接続</dt><dd><code>&lt;接続先&gt;?meetingId=&lt;会議ID&gt;&amp;key=&lt;キー&gt;</code>。編集キー・閲覧キーのどちらでも接続できます。キーが無効なら接続は拒否されます（HTTP 404 相当）。</dd>
+<dt>方向</dt><dd>サーバーからブラウザへの一方向。ブラウザから送ったメッセージは無視されます。編集は HTTP で行います。</dd>
+<dt>接続の寿命</dt><dd>サーバー側の接続記録は 24 時間で消えます。API Gateway 自体にも接続時間の上限（2 時間）と無通信切断（10 分）があるため、ブラウザは切断されたら自動で再接続します。</dd>
+</dl>
+<h3 id="ws-patch">メッセージ：BoardPatch</h3>
+<pre><code>{ "type": "patch", "meetingId": "Zk3…", "revision": 13,
+  "items": [ { "id": "i7", "kind": "decision", "text": "…", "version": 1, … } ],
+  "meeting": { "id": "Zk3…", "title": "…", "status": "live", "summary": "…",
+               "summaryLocked": false, "revision": 13, "createdAt": "…", "endedAt": "" } }</code></pre>
+<ul>
+<li><code>revision</code>：この変更を適用した後の改訂番号。画面に見える変更 1 回につき 1 増えます。</li>
+<li><code>items</code>：変更された項目だけ（完全な形。削除は <code>deleted: true</code> の項目として届きます）。</li>
+<li><code>meeting</code>：会議の情報（タイトル、状態、サマリーなど）が変わったときだけ付きます。</li>
+</ul>
+<p>受信側の規則（<code>web/src/state.ts</code>）：<code>revision</code> が手元の値以下なら無視、手元＋1 なら適用、それより大きければ抜けがあるのでスナップショットを取り直します。</p>
+</section>
+
+<section class="card">
+<h2 id="types">データ型</h2>
+<p>正は <code>src/core/types.ts</code> です。</p>
+<h3 id="type-item">BoardItem（項目）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>フィールド</th><th>型</th><th>説明</th></tr></thead>
+<tbody>
+<tr><th><code>id</code></th><td>文字列</td><td><code>i1</code>、<code>i2</code>…（会議内の連番）</td></tr>
+<tr><th><code>kind</code></th><td><code>topic</code>｜<code>decision</code>｜<code>open_question</code>｜<code>action_item</code></td><td>種類。作成後は変えられません</td></tr>
+<tr><th><code>text</code></th><td>文字列（500 文字まで）</td><td>1 行の見出し。空は不可</td></tr>
+<tr><th><code>detail</code></th><td>文字列（2,000 文字まで）</td><td>補足。なければ空文字</td></tr>
+<tr><th><code>status</code></th><td>種類ごとに決まった値</td><td>topic：<code>pending</code>（未着手）・<code>active</code>（議論中）・<code>done</code>（完了）／decision：<code>decided</code>／open_question：<code>open</code>・<code>resolved</code>／action_item：<code>todo</code>・<code>done</code></td></tr>
+<tr><th><code>owner</code>、<code>due</code></th><td>文字列（各 100 文字まで）</td><td>担当と期限（自由記述）</td></tr>
+<tr><th><code>topicId</code></th><td>文字列</td><td>親トピックの ID。なければ空文字</td></tr>
+<tr><th><code>origin</code></th><td><code>ai</code>｜<code>human</code></td><td>誰が作ったか</td></tr>
+<tr><th><code>lockedFields</code></th><td>配列</td><td>人が編集した欄の名前（<code>text</code>・<code>detail</code>・<code>status</code>・<code>owner</code>・<code>due</code>・<code>topicId</code>）。AI はこれらを変更できません</td></tr>
+<tr><th><code>deleted</code></th><td>真偽値</td><td>墓標</td></tr>
+<tr><th><code>version</code></th><td>整数</td><td>1 から始まり、保存される変更ごとに 1 増える</td></tr>
+<tr><th><code>updatedAt</code>、<code>updatedBy</code></th><td>文字列</td><td>最終変更の時刻（ISO 8601）と、人の表示名または <code>AI</code></td></tr>
+<tr><th><code>order</code></th><td>整数</td><td>作成順</td></tr>
+</tbody></table></div>
+
+<h3 id="humanop">HumanOp（人の編集操作）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>op</th><th>形</th><th>効果</th></tr></thead>
+<tbody>
+<tr><th><code>add</code></th><td><code>{op, kind, text, detail?, status?, owner?, due?, topicId?}</code></td><td>項目を追加（<code>origin: human</code>）。値を入れた欄はロックされます。人が作った項目は AI からは削除できません</td></tr>
+<tr><th><code>update</code></th><td><code>{op, id, baseVersion, fields:{…}}</code></td><td><code>fields</code> に含めた欄を変更し、実際に値が変わった欄をロック。空文字は「消去」（<code>text</code> と <code>status</code> は消去不可）</td></tr>
+<tr><th><code>delete</code></th><td><code>{op, id, baseVersion}</code></td><td>墓標にする</td></tr>
+<tr><th><code>restore</code></th><td><code>{op, id, baseVersion}</code></td><td>墓標を解除</td></tr>
+<tr><th><code>unlock</code></th><td><code>{op, id, baseVersion, fields:[…]}</code></td><td>指定した欄のロックを外し、AI に返す</td></tr>
+<tr><th><code>set_summary</code></th><td><code>{op, summary}</code></td><td>全体サマリーを書き換えてロック（2,000 文字まで）</td></tr>
+<tr><th><code>unlock_summary</code></th><td><code>{op}</code></td><td>サマリーのロックを外す</td></tr>
+</tbody></table></div>
+<p><code>baseVersion</code> は編集者が見ていた <code>version</code> です。各操作の正確な規則と例は <a href="spec.html#rules-human">仕様の「人の書き込みルール」</a> にあります。</p>
+</section>
+
+<section class="card">
+<h2 id="notion">Notion との連携</h2>
+<div class="callout unverified"><span class="label">未検証</span><p>この節の Notion 側の形式は調査に基づくもので、本物の Notion に対して確認していません（<a href="worklog.html#research-notion">経緯</a>）。</p></div>
+<h3 id="notion-calls">本システムが呼ぶ Notion API</h3>
+<p>すべて <code>Authorization: Bearer &lt;Notion トークン&gt;</code> と <code>Notion-Version: 2026-12-01</code> を付けます。各リクエストは 10 秒で打ち切り、429／529 のときは <code>Retry-After</code>（なければ 1 秒、最長 5 秒）待って、合計 3 回まで試みます。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>呼び出し</th><th>使う場面</th></tr></thead>
+<tbody>
+<tr><th><code>GET /v1/blocks/{id}/children?page_size=100</code></th><td>ページ直下のブロックの列挙（検知）。文字起こしの子ブロックの取得（tick）。<code>has_more</code> と <code>next_cursor</code> がある限り続きを取得</td></tr>
+<tr><th><code>GET /v1/blocks/{id}</code></th><td>ミーティングノートの状態の取得（tick）。ページ自身や名指しされたブロックの確認（検知）</td></tr>
+<tr><th><code>POST /v1/blocks/meeting_notes/query</code> 本文 <code>{"limit":20}</code></th><td>定期巡回</td></tr>
+<tr><th><code>PATCH /v1/blocks/{親}/children</code></th><td>ボードのリンクの書き込み。本文は下記のコールアウト 1 個と、挿入位置 <code>{"type":"after_block","after_block":{"id":"&lt;ブロック&gt;"}}</code>（全画面のミーティングノートでは位置なし＝末尾）</td></tr>
+</tbody></table></div>
+<p>書き込むブロックは、絵文字アイコンつきの青いコールアウトで、文面は「ライブ議事ボード: &lt;編集リンク&gt;」です。</p>
+
+<h3 id="notion-block">読み取るブロックの形</h3>
+<pre><code>{ "id": "…", "type": "meeting_notes",            // 旧 API では "transcription"
+  "parent": { "page_id": "…" },                   // または { "block_id": "…" }
+  "last_edited_time": "2026-12-15T01:00:00.000Z",
+  "meeting_notes": {
+    "title": [ { "plain_text": "週次定例" } ],
+    "status": "transcription_in_progress",
+    "children": { "transcript_block_id": "…", "summary_block_id": "…", "notes_block_id": "…" },
+    "recording": { "start_time": "…", "end_time": "…" } } }</code></pre>
+<div class="table-wrap"><table>
+<thead><tr><th>Notion の <code>status</code></th><th>本システムでの扱い</th></tr></thead>
+<tbody>
+<tr><th><code>transcription_not_started</code>、不明・欠落</th><td>未開始（会議を作らない）</td></tr>
+<tr><th><code>transcription_in_progress</code>、<code>transcription_paused</code></th><td>録音中</td></tr>
+<tr><th><code>summary_in_progress</code>、<code>notes_ready</code>、<code>transcription_failed</code></th><td>終了</td></tr>
+</tbody></table></div>
+<p>文字起こしは <code>transcript_block_id</code> の子ブロックから読みます。各子ブロックの <code>&lt;type&gt;.rich_text[].plain_text</code> をつなげた文章を行ごとに分け、行頭が「名前:」「名前：」（コロンの前が 40 文字以内）ならそれを話者とします。解析はどんな入力でも例外を出さず、読めない部分は空として扱います。</p>
+
+<h3 id="notion-webhook">Webhook の処理</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>届いた本文</th><th>処理</th><th><code>result</code></th></tr></thead>
+<tbody>
+<tr><th><code>{"verification_token":"secret_…"}</code></th><td>未保存なら保存（署名は確認しない）</td><td><code>verification</code></td></tr>
+<tr><th><code>type</code> が <code>page.created</code>／<code>page.content_updated</code>、<code>entity.type</code> が <code>page</code></th><td>署名を検証し、<code>entity.id</code> のページを調べる。<code>data.updated_blocks</code> のうち <code>type</code> が <code>block</code> のものの <code>id</code>（先頭 20 件）も調べる</td><td><code>page_changed</code></td></tr>
+<tr><th>その他</th><td>署名を検証し、何もしない</td><td><code>ignore</code></td></tr>
+</tbody></table></div>
+<p>署名は <code>X-Notion-Signature: sha256=&lt;16 進小文字&gt;</code> で、値は「受け取った本文そのもの（1 バイトも変えない）を、検証トークンを鍵として HMAC-SHA256 したもの」です。</p>
+</section>
+
+<section class="card">
+<h2 id="llm-tool">LLM のツールスキーマ</h2>
+<p>LLM には <code>update_board</code> というツールを 1 つだけ渡し、必ずそれを呼ぶよう強制します。入力の形は次のとおりです（厳密モードのため全項目が必須で、「指定なし」は <code>null</code> または空文字で表します）。</p>
+<pre><code>{ "summary": "新しい全体サマリー" | null,          // null = 変更しない
+  "ops": [
+    { "op": "add" | "update" | "remove",
+      "id": "i4",                                  // update / remove の対象。add では ""
+      "ref": "t1",                                 // add のみ：同じ呼び出しの後続の操作から topicId で参照するための仮の名前。不要なら ""
+      "kind": "topic" | "decision" | "open_question" | "action_item" | null,   // add で必須
+      "text": "…" | null, "detail": "…" | null, "status": "…" | null,
+      "owner": "…" | null, "due": "…" | null, "topicId": "…" | null } ] }</code></pre>
+<ul>
+<li><code>add</code>：<code>null</code> と空文字はどちらも「指定なし」。<code>status</code> が <code>null</code> なら種類ごとの既定値（topic：<code>active</code>、decision：<code>decided</code>、open_question：<code>open</code>、action_item：<code>todo</code>）。</li>
+<li><code>update</code>：<code>null</code> は「変更しない」、空文字は「消去」。</li>
+<li>応答の解釈（<code>parseAiResult</code>）は寛容で、形の崩れた操作だけを捨て、例外は出しません。そのうえで <a href="spec.html#rules-ai">AI の書き込みルール</a> による検証を受けます。1 回に適用するのは先頭 40 件までです。</li>
+</ul>
+<p>呼び出しのパラメーター：<code>model</code>（Bedrock：<code>anthropic.claude-haiku-5-5</code>、直販：<code>claude-haiku-5-5</code>）、<code>max_tokens: 8000</code>、<code>system</code>（キャッシュ指定つき）、<code>tools: [update_board]</code>、<code>tool_choice: {type:"tool", name:"update_board"}</code>、<code>messages</code>（ユーザーメッセージ 1 件）。</p>
+</section>
+
+<section class="card">
+<h2 id="config">設定</h2>
+<h3 id="cdk-context">デプロイ設定（CDK のコンテキスト）</h3>
+<p><code>npx cdk deploy -c 名前=値</code> の形で指定します（<code>infra/lib/config.ts</code>）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>名前</th><th>既定値</th><th>意味</th></tr></thead>
+<tbody>
+<tr><th><code>llmProvider</code></th><td><code>bedrock</code></td><td><code>bedrock</code> または <code>anthropic</code></td></tr>
+<tr><th><code>llmModel</code></th><td>（プロバイダーごとの既定）</td><td>モデル ID の上書き</td></tr>
+<tr><th><code>bedrockRegion</code></th><td>（デプロイ先と同じ）</td><td>Bedrock を呼ぶリージョン</td></tr>
+<tr><th><code>sweepEnabled</code></th><td><code>true</code></td><td>定期巡回の有無</td></tr>
+<tr><th><code>sweepRateMinutes</code></th><td><code>1</code></td><td>定期巡回の間隔（分）</td></tr>
+<tr><th><code>retentionDays</code></th><td><code>90</code></td><td>会議データの保存日数。<code>0</code> で無期限</td></tr>
+<tr><th><code>pointInTimeRecovery</code></th><td><code>false</code></td><td>DynamoDB の時点復旧（有料）</td></tr>
+<tr><th><code>budgetEmail</code></th><td>（なし）</td><td>指定すると予算アラートを作成</td></tr>
+<tr><th><code>budgetUsd</code></th><td><code>10</code></td><td>予算アラートの月額（米ドル）</td></tr>
+<tr><th><code>httpRateLimit</code>／<code>httpBurstLimit</code></th><td><code>20</code>／<code>50</code></td><td>HTTP API の流量制限</td></tr>
+<tr><th><code>wsRateLimit</code>／<code>wsBurstLimit</code></th><td><code>20</code>／<code>50</code></td><td>WebSocket API の流量制限</td></tr>
+</tbody></table></div>
+
+<h3 id="env">Lambda の環境変数</h3>
+<p>スタックが自動で設定します。手で触る必要はありません。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>名前</th><th>内容</th></tr></thead>
+<tbody>
+<tr><th><code>TABLE_NAME</code></th><td>DynamoDB テーブル名（必須）</td></tr>
+<tr><th><code>TICK_QUEUE_URL</code></th><td>tick キューの URL（必須）</td></tr>
+<tr><th><code>WS_ENDPOINT</code></th><td>WebSocket 配信用のエンドポイント（必須）</td></tr>
+<tr><th><code>PUBLIC_BASE_URL</code></th><td>ボードのリンクの基底 URL（必須。CloudFront の URL）</td></tr>
+<tr><th><code>SSM_PREFIX</code></th><td>秘密情報のパス（<code>/meet-up/</code>）</td></tr>
+<tr><th><code>LLM_PROVIDER</code>、<code>LLM_MODEL</code>、<code>BEDROCK_REGION</code></th><td>LLM の選択</td></tr>
+<tr><th><code>RETENTION_DAYS</code></th><td>保存日数</td></tr>
+<tr><th><code>API_BASE_URL</code></th><td>（任意。スタックは設定しません）API を画面と別のドメインに置く場合の Webhook URL 表示用</td></tr>
+</tbody></table></div>
+
+<h3 id="ssm">SSM パラメーター</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>名前（SecureString）</th><th>必須</th><th>内容</th></tr></thead>
+<tbody>
+<tr><th><code>/meet-up/notion-token</code></th><td>必須</td><td>Notion インテグレーションのトークン</td></tr>
+<tr><th><code>/meet-up/admin-key</code></th><td>必須</td><td>管理 API の鍵（自分で決める長い乱数）</td></tr>
+<tr><th><code>/meet-up/anthropic-api-key</code></th><td><code>llmProvider=anthropic</code> のときだけ</td><td>Anthropic の API キー</td></tr>
+</tbody></table></div>
+
+<h3 id="app-config">アプリケーションの既定値</h3>
+<p><code>src/app/config.ts</code> の <code>defaultConfig()</code> の値です。<strong>デプロイ時の設定からは変更できません</strong>（変更するにはコードの修正が必要です）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>名前</th><th>既定値</th><th>意味</th></tr></thead>
+<tbody>
+<tr><th><code>pollIntervalSeconds</code></th><td>15</td><td>tick の間隔</td></tr>
+<tr><th><code>summarize.minChars</code>／<code>maxWaitSeconds</code></th><td>400／45</td><td>要約の条件</td></tr>
+<tr><th><code>maxCharsPerSummarize</code></th><td>12,000</td><td>1 回の要約に渡す文字数</td></tr>
+<tr><th><code>maxSummarizeFailures</code></th><td>3</td><td>連続失敗で区間を飛ばす回数</td></tr>
+<tr><th><code>contextSegments</code></th><td>3</td><td>文脈として渡す要約済みの発話数</td></tr>
+<tr><th><code>lifecycle.maxDurationSeconds</code></th><td>14,400（4 時間）</td><td>会議の最長時間</td></tr>
+<tr><th><code>lifecycle.idleTimeoutSeconds</code></th><td>1,800（30 分）</td><td>無発話での終了（録音中を除く）</td></tr>
+<tr><th><code>lifecycle.settleSeconds</code>／<code>endGraceSeconds</code></th><td>60／900</td><td>録音終了後の待ち時間（最短／最長）</td></tr>
+<tr><th><code>recentlyEndedWindowSeconds</code></th><td>1,800</td><td>終了済みでも拾う期間</td></tr>
+<tr><th><code>tickLeaseSeconds</code></th><td>150</td><td>tick のリース</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="card">
+<h2 id="ddb-rows">DynamoDB の行形式</h2>
+<p>テーブルは 1 つ、キーは <code>pk</code>（パーティションキー）と <code>sk</code>（ソートキー）です。<code>ttl</code> はその時刻（UNIX 秒）を過ぎると DynamoDB が自動的に行を削除する属性です。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>pk</th><th>sk</th><th>属性</th><th>ttl</th></tr></thead>
+<tbody>
+<tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>META</code></td><td><code>writeCount</code>、<code>data</code>（Meeting 全体）</td><td>作成＋保存期間</td></tr>
+<tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>ITEM#&lt;項目ID&gt;</code></td><td><code>data</code>（BoardItem）</td><td>会議の作成＋保存期間</td></tr>
+<tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>SEG#&lt;seq を 8 桁にゼロ埋め&gt;</code></td><td><code>data</code>（TranscriptSegment）</td><td>書き込み＋保存期間</td></tr>
+<tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>CONN#&lt;接続ID&gt;</code></td><td><code>connectionId</code></td><td>24 時間</td></tr>
+<tr><th><code>CONN#&lt;接続ID&gt;</code></th><td><code>META</code></td><td><code>meetingId</code></td><td>24 時間</td></tr>
+<tr><th><code>SRC#notion:&lt;ブロックID&gt;</code></th><td><code>META</code></td><td><code>meetingId</code></td><td>会議の作成＋保存期間</td></tr>
+<tr><th><code>CFG#notion.verificationToken</code></th><td><code>META</code></td><td><code>value</code></td><td>なし</td></tr>
+</tbody></table></div>
+<p>例（会議の行）：</p>
+<pre><code>{ "pk": "M#Zk3…", "sk": "META", "writeCount": 57, "ttl": 1805000000,
+  "data": { "id": "Zk3…", "title": "週次定例", "status": "live",
+            "source": { "type": "notion", "pageId": "…", "blockId": "…" },
+            "editKeyHash": "9b74…", "viewKeyHash": "1f3a…",
+            "summary": "…", "summaryLocked": false,
+            "revision": 12, "writeCount": 57, "summarizedSeq": 40, "lastSeq": 44, "itemCounter": 11,
+            "createdAt": "…", "updatedAt": "…", "lastTranscriptAt": "…", "lastSummarizedAt": "…", "endedAt": "",
+            "tickSeq": 93, "tickClaimedAt": "…", "endRequested": false,
+            "summarizeFailures": 0, "lastSummarizeAttemptAt": "", "sourceEndedAt": "" } }</code></pre>
+<p>書き込みの条件：会議の作成は「会議の行と SRC の行がどちらも存在しないこと」、通常の保存は「<code>writeCount</code> が期待値と等しいこと」を条件としたトランザクションです。読み取りはすべて強い整合性（直前の書き込みが必ず見える読み方）で行います。</p>
+</section>
+
+<section class="card">
+<h2 id="local-api">ローカルサーバーだけのエンドポイント</h2>
+<p><code>npm run dev</code> で起動するローカルサーバーは、上記の API に加えて、模擬 Notion を操作するための開発用エンドポイントを持ちます。AWS には存在しません。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>エンドポイント</th><th>本文</th><th>効果</th></tr></thead>
+<tbody>
+<tr><th><code>POST /dev/meetings</code></th><td><code>{"title"}</code></td><td>録音中のミーティングノートを持つページを作る。<code>pageId</code> と <code>blockId</code> を返す</td></tr>
+<tr><th><code>POST /dev/webhook</code></th><td><code>{"pageId"}</code></td><td>署名つきの Webhook を本物の経路（<code>/webhooks/notion</code>）へ送る</td></tr>
+<tr><th><code>POST /dev/transcript</code></th><td><code>{"blockId","speaker","text"}</code></td><td>発話を 1 行追加する</td></tr>
+<tr><th><code>POST /dev/transcript/edit</code></th><td><code>{"blockId","sourceId","text"}</code></td><td>過去の発話の文面を修正する</td></tr>
+<tr><th><code>POST /dev/end</code></th><td><code>{"blockId"}</code></td><td>録音を終了する</td></tr>
+<tr><th><code>POST /dev/disconnect</code></th><td>—</td><td>すべての WebSocket を切断する（再接続の確認用）</td></tr>
+<tr><th><code>GET /dev/state</code></th><td>—</td><td>模擬 Notion の状態（書き込まれたボードのリンクを含む）</td></tr>
+</tbody></table></div>
+</section>

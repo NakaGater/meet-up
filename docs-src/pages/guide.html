@@ -1,0 +1,239 @@
+<section class="card">
+<h2 id="local">1. 手元で 3 分で試す</h2>
+<p>AWS も Notion も LLM の契約も不要です。手元の PC の中だけで、Notion の模擬環境と台本どおりに動く要約器を使って、検知からボードの更新・編集までの全体を体験できます。必要なのは Node.js 22 以上だけです。</p>
+<ol class="steps">
+<li><strong>依存パッケージを入れる</strong><pre><code>npm ci</code></pre></li>
+<li><strong>デモつきでローカルサーバーを起動する</strong><pre><code>npm run dev -- --demo</code></pre>
+<p>初回は画面のビルドが自動で走ります。起動すると、模擬の会議「スプリント計画」が自動検知され、ターミナルにボードの URL（編集リンク）が表示されます。</p></li>
+<li><strong>表示された URL をブラウザで開く</strong>
+<p>約 2.5 秒に 1 行のペースで台本の発話が流れ、ボードが埋まっていきます。発話が終わると会議は「終了」になります。サーバーは動き続けるので、<kbd>Ctrl</kbd>+<kbd>C</kbd> で止めてください。</p></li>
+</ol>
+<div class="callout"><span class="label">注意</span><p>このデモの要約器は LLM ではなく、台本に合わせた単純な規則（「決定」という語があれば決定事項にする、など）で動く代用品です。<strong>本物の Claude の要約品質を示すものではありません。</strong>画面と仕組みの動きを確認するためのものです。</p></div>
+
+<h3 id="local-tour">画面の見かた</h3>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/board-live.png" alt="進行中のボード。上から全体サマリー、進捗、決定事項、未決事項、アクションアイテムが並ぶ" loading="lazy"></div><figcaption>図：進行中のボード（E2E テストが生成した実際の画面）。ヘッダーに会議名、「LIVE」、接続状態。新しく変わった項目には数秒間「更新」の印が付きます。</figcaption></figure>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/board-editing.png" alt="項目を編集中のボード" loading="lazy"></div><figcaption>図：項目の編集。保存すると、編集した欄に「手動編集済み」の印が付き、以後 AI はその欄を上書きしません。</figcaption></figure>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/board-conflict.png" alt="編集の競合を知らせる表示" loading="lazy"></div><figcaption>図：他の人と同時に同じ項目を編集した場合。後から保存した人に、相手の変更が示されます。</figcaption></figure>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/board-viewonly.png" alt="閲覧のみのボード" loading="lazy"></div><figcaption>図：閲覧リンクで開いた場合。「閲覧のみ」と表示され、編集用のボタンは出ません。</figcaption></figure>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/board-ended.png" alt="終了した会議のボード" loading="lazy"></div><figcaption>図：終了後のボード。同じリンクで引き続き閲覧・編集できます。</figcaption></figure>
+<figure class="shot narrow"><div class="frame"><img src="assets/screenshots/board-mobile.png" alt="スマートフォンで表示したボード" loading="lazy"></div><figcaption>図：スマートフォンでの表示。</figcaption></figure>
+
+<h3 id="local-manual">自分で操作してみる</h3>
+<p>デモなし（<code>npm run dev</code>）で起動し、別のターミナルから模擬 Notion を操作します。</p>
+<pre><code># 録音中のミーティングノートを作る（pageId と blockId が返る）
+curl -s -X POST http://localhost:8787/dev/meetings -d '{"title":"週次定例"}'
+# Notion の Webhook を送る → 会議が検知される
+curl -s -X POST http://localhost:8787/dev/webhook -d '{"pageId":"&lt;pageId&gt;"}'
+# Notion のページに書き込まれたボードのリンクを見る
+curl -s http://localhost:8787/dev/state
+# 発話を追加する
+curl -s -X POST http://localhost:8787/dev/transcript -d '{"blockId":"&lt;blockId&gt;","speaker":"田中","text":"リリースは金曜に決定です。"}'
+# 録音を終了する
+curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'</code></pre>
+<div class="table-wrap"><table>
+<thead><tr><th>環境変数</th><th>既定</th><th>効果</th></tr></thead>
+<tbody>
+<tr><th><code>PORT</code></th><td>8787</td><td>待ち受けポート</td></tr>
+<tr><th><code>ADMIN_KEY</code></th><td><code>dev-admin</code></td><td>管理 API の鍵</td></tr>
+<tr><th><code>DEMO_LINE_MS</code></th><td>2500</td><td>デモの発話の間隔（ミリ秒）</td></tr>
+<tr><th><code>ANTHROPIC_API_KEY</code></th><td>—</td><td>設定すると、代用の要約器ではなく本物の Claude（Anthropic API）を使う</td></tr>
+<tr><th><code>LLM_PROVIDER=bedrock</code></th><td>—</td><td>Bedrock 上の Claude を使う（AWS の認証情報が必要）</td></tr>
+<tr><th><code>NOTION_TOKEN</code></th><td>—</td><td>模擬ではなく本物の Notion API を使う（<code>/dev/*</code> は使えなくなる）</td></tr>
+</tbody></table></div>
+<p>本物の Claude や Notion を使う場合は、間隔が本番と同じ（15 秒ごとの取得、400 文字または 45 秒で要約）になります。<code>ANTHROPIC_API_KEY</code> を設定してデモを流すのが、<a href="quality.html#gap-llm-quality">要約品質を確かめる</a>最も手軽な方法です。</p>
+</section>
+
+<section class="card">
+<h2 id="deploy">2. AWS への初回デプロイ</h2>
+<div class="callout unverified"><span class="label">未検証</span><p>この手順は実際の AWS アカウントでは一度も実行されていません。構成の定義はテストで検証していますが、実環境で初めて分かる問題がありえます。つまずきやすい点は <a href="#faq">FAQ</a> と <a href="quality.html#gap-deploy">未検証事項</a> にまとめています。</p></div>
+<p>前提：AWS アカウント、AWS CLI の認証設定、Node.js 22 以上。リージョンは東京（<code>ap-northeast-1</code>）を想定しています。</p>
+<ol class="steps">
+<li><strong>認証と CDK の初期化</strong>（アカウント・リージョンごとに 1 回）
+<pre><code>export AWS_PROFILE=…  AWS_REGION=ap-northeast-1
+cd infra &amp;&amp; npm ci &amp;&amp; npx cdk bootstrap</code></pre></li>
+<li><strong>秘密情報を SSM に登録する</strong>
+<p>値がシェルの履歴に残らないよう、対話的に入力します。Notion のトークンは<a href="#notion">次の節</a>の手順 1 で取得します。</p>
+<pre><code>read -rs V &amp;&amp; aws ssm put-parameter --type SecureString --name /meet-up/notion-token --value "$V"
+aws ssm put-parameter --type SecureString --name /meet-up/admin-key --value "$(openssl rand -hex 32)"
+# LLM を Anthropic の直販 API にする場合だけ：
+read -rs V &amp;&amp; aws ssm put-parameter --type SecureString --name /meet-up/anthropic-api-key --value "$V"</code></pre></li>
+<li><strong>Bedrock のモデル利用を確認する</strong>（既定の Bedrock を使う場合）
+<p>Bedrock のコンソールで、Claude Haiku 5.5（<code>anthropic.claude-haiku-5-5</code>）がそのリージョンで利用可能になっていることを確認します。東京で使えない場合は <code>-c bedrockRegion=us-east-1</code> のように別リージョンを指定するか、<code>-c llmProvider=anthropic</code> に切り替えます。</p></li>
+<li><strong>ビルドしてデプロイする</strong>
+<pre><code>(cd .. &amp;&amp; npm ci &amp;&amp; node scripts/build-web.mjs)
+npx cdk deploy -c budgetEmail=you@example.com</code></pre>
+<p><code>budgetEmail</code> を付けると、月 10 米ドル（<code>-c budgetUsd=…</code> で変更可）の予算アラートが作られます。<strong>付けることを強く勧めます。</strong>完了時に表示される <code>SiteUrl</code> と <code>WebhookUrl</code> を控えます。その他の設定は <a href="api.html#cdk-context">デプロイ設定の一覧</a> を参照してください。</p></li>
+</ol>
+</section>
+
+<section class="card">
+<h2 id="notion">3. Notion の設定</h2>
+<ol class="steps">
+<li><strong>インテグレーションを作る</strong>
+<p>Notion の設定（notion.so/profile/integrations）で内部インテグレーションを作成し、「コンテンツを読み取る」と「コンテンツを挿入」の権限を付けます。発行されるシークレットが <code>/meet-up/notion-token</code> に登録する値です。</p></li>
+<li><strong>ページを共有する</strong>
+<p>ミーティングノートを置くページ（またはチームスペース）の「接続」に、このインテグレーションを追加します。<strong>共有されていないページの会議は検知できません。</strong></p></li>
+<li><strong>Webhook の購読を作る</strong>
+<p>インテグレーションの「Webhooks」タブで、URL に <code>WebhookUrl</code>（<code>https://&lt;CloudFront のドメイン&gt;/webhooks/notion</code>）、イベントに <code>page.created</code> と <code>page.content_updated</code> を指定します。</p></li>
+<li><strong>検証トークンを確認して貼り付ける</strong>
+<p>Notion は購読の作成時に確認リクエストを 1 回送り、本システムはそのトークンを保存します。次のコマンドで読み出し、Notion の「Verify」欄に貼り付けます。</p>
+<pre><code>ADMIN=$(aws ssm get-parameter --with-decryption --name /meet-up/admin-key --query Parameter.Value --output text)
+curl -s -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/setup"
+# → {"webhookUrl":"https://…/webhooks/notion","verificationToken":"secret_…"}</code></pre>
+<div class="callout warn"><span class="label">注意</span><p>デプロイからこの手順までのあいだは、第三者に偽のトークンを先に送られる余地があります（<a href="architecture.html#sec-tofu">初回の信頼</a>）。デプロイ後すぐにこの手順を済ませてください。Notion の「Verify」が失敗する場合は、保存されたトークンが Notion のものではありません。<code>curl -s -X POST -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/webhook-reset"</code> で消去し、Notion で確認リクエストを再送してやり直します。</p></div></li>
+</ol>
+<h3 id="smoke">動作確認（最初の 1 回）</h3>
+<ol>
+<li>共有済みのページで AI ミーティングノートの録音を始め、30 秒ほど話します。</li>
+<li>1 分以内に、ページのミーティングノートの直後に「ライブ議事ボード」のリンクが現れることを確認します。</li>
+<li>リンクを開き、<strong>録音を続けたまま</strong>ボードが埋まっていくかを見ます。これが <a href="quality.html#gap-transcript">最重要の未検証事項</a> の確認です。</li>
+<li>録音を止め、1〜2 分後にボードが「終了」になることを確認します。</li>
+</ol>
+<div class="table-wrap"><table>
+<thead><tr><th>結果</th><th>意味</th><th>次にすること</th></tr></thead>
+<tbody>
+<tr><th>録音中にボードが埋まる</th><td>前提が成り立っています</td><td>そのまま使えます</td></tr>
+<tr><th>リンクは現れるが、録音を止めるまでボードが空</th><td>Notion は録音中の文字起こしを API で返しません</td><td>「会議直後に構造化された議事録ができる道具」として使うか、<a href="#extension">Chrome 拡張</a>を試す</td></tr>
+<tr><th>リンクが現れない</th><td>検知に失敗しています</td><td><a href="#faq">FAQ</a> の「リンクが現れない」</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="card">
+<h2 id="daily">4. 日常の使い方（参加者向け）</h2>
+<ol>
+<li><strong>いつもどおり Notion で AI ミーティングノートの録音を始めます。</strong>特別な操作は不要です。</li>
+<li>1 分以内に、同じページに「ライブ議事ボード」のリンクが現れます。<strong>このリンクを開けば、誰でも閲覧・編集できます。</strong>他の参加者にはこのリンクを渡すか、Notion のページを見てもらいます。</li>
+<li>ボードは自動で更新されます。再読み込みは不要です。</li>
+<li>録音を止めると、1〜2 分後（遅れて届く文字起こしを待つため）にボードが「終了」になります。終了後も同じリンクで開けます。</li>
+</ol>
+<h3 id="daily-edit">ボードを直す</h3>
+<dl class="defs">
+<dt>項目を直す</dt><dd>項目の「編集」を押し、内容・詳細・状態・担当・期限・トピックを変えて保存します。変えた欄には「手動編集済み」の印が付き、AI は以後その欄を変更しません。</dd>
+<dt>AI に戻す</dt><dd>「AIに戻す」を押すと、その項目の欄を再び AI が更新できるようになります。</dd>
+<dt>項目を消す</dt><dd>「削除」を押します。AI は消された項目を言い換えても再追加しません。削除の直後に出る通知の「元に戻す」で取り消せます。</dd>
+<dt>項目を足す</dt><dd>各区画の「追加」から入力します。人が足した項目は AI には消せません。</dd>
+<dt>サマリーを直す</dt><dd>全体サマリーの「編集」から書き換えます。以後 AI はサマリーを上書きしません（「AIに戻す」で解除）。</dd>
+<dt>名前</dt><dd>最初の編集時に表示名を入力できます（ブラウザに保存されます。空なら「匿名」）。本人確認はありません。</dd>
+<dt>同時に編集した場合</dt><dd>後から保存した人に「他の人が先に更新しました」という表示と相手の内容が出ます。内容を確認してもう一度保存すると、自分の変更で上書きされます。</dd>
+</dl>
+<h3 id="daily-share">共有と持ち出し</h3>
+<ul>
+<li>「リンクをコピー」：いま開いている URL（開いているのが編集リンクなら編集リンク）をコピーします。</li>
+<li>「Markdownをコピー」：ボード全体を Markdown 形式でコピーします。Notion や Slack に貼り付けられます。</li>
+<li>「文字起こしを表示」：取り込んだ文字起こしを確認できます。</li>
+</ul>
+<div class="callout warn"><span class="label">注意</span><p>リンクは鍵そのものです。編集リンクを受け取った人は誰でも編集できます。社外に見せるだけの場合は閲覧リンクを使ってください。ただし現状、<strong>自動検知された会議の閲覧リンクを取得する手段がありません</strong>（閲覧リンクが得られるのは手動作成の API 応答と Chrome 拡張のパネルだけです）。これは <a href="index.html#next">オーナーの判断事項</a> に挙げています。</p></div>
+<h3 id="daily-manual">手動でボードを作る（管理者）</h3>
+<p>自動検知が働かないときや、Notion を使わない会議で使います。</p>
+<pre><code># Notion のページにひもづける
+curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" \
+  -d '{"notionPage":"https://www.notion.so/…/Weekly-0123456789abcdef0123456789abcdef"}'
+# Notion を使わない（文字起こしを API で送り込む）会議
+curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{"title":"臨時の打ち合わせ"}'</code></pre>
+<p>応答の <code>editUrl</code> と <code>viewUrl</code> は<strong>この 1 回しか表示されません</strong>。必ず控えてください。</p>
+</section>
+
+<section class="card">
+<h2 id="extension">5. Chrome 拡張（任意・実験的）</h2>
+<div class="callout unverified"><span class="label">未検証・実験的</span><p>この拡張は、Notion が録音中の文字起こしを API で返さなかった場合の備えです。Notion の画面の構造（DOM）は非公開で予告なく変わるため、拡張が使う CSS セレクターは<strong>推測</strong>であり、本物の Notion で動いたことはありません。使うには調整が必要になる可能性が高いです。本体はこの拡張なしで動きます。</p></div>
+<p>仕組み：参加者のブラウザ（Chrome）で Notion のページを開いていると、拡張が録音の開始を画面から検出し、管理キーで push ソースの会議を作り、画面に表示された文字起こしの行を読み取って API に送ります。録音の表示が 60 秒消えると会議を終了します。ページ右下の小さなパネルに状態とボードのリンク（編集・閲覧）が出ます。</p>
+<ol class="steps">
+<li><strong>ビルドする</strong><pre><code>npm ci
+node extension/build.mjs</code></pre></li>
+<li><strong>読み込む</strong>：<code>chrome://extensions</code> で「デベロッパーモード」を有効にし、「パッケージ化されていない拡張機能を読み込む」で <code>extension/dist</code> を選びます。</li>
+<li><strong>設定する</strong>：拡張のオプションで、API の基底 URL（<code>SiteUrl</code>。ローカルなら <code>http://localhost:8787</code>）と管理キーを入力して保存し、権限の確認を許可します。開いている Notion のタブを再読み込みします。</li>
+</ol>
+<ul>
+<li>1 つの会議につき、拡張を動かすのは 1 人だけにしてください（動かした人数分のボードができます）。</li>
+<li>Notion のデスクトップアプリ・モバイルアプリでは動きません。文字起こしが画面に表示されている必要があります。</li>
+<li>管理キーはそのブラウザに保存されます。拡張を入れる人は管理者に限ってください。</li>
+<li>セレクターの調整方法は <code>extension/README.md</code> の「Tuning the selectors」に手順があります。</li>
+<li>Webhook や定期巡回による自動検知と併用すると、同じ会議にボードが 2 つできます（Notion 由来と拡張由来）。拡張を使う場合は <code>-c sweepEnabled=false</code> とし Webhook の購読も止めるか、どちらを使うか運用で決めてください。</li>
+</ul>
+</section>
+
+<section class="card">
+<h2 id="ops">6. 運用</h2>
+<h3 id="ops-monitor">見るべきもの</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>対象</th><th>場所</th><th>正常な状態</th></tr></thead>
+<tbody>
+<tr><th>DLQ のメッセージ数</th><td>SQS コンソールの <code>…TickDlq…</code>（指標 <code>ApproximateNumberOfMessagesVisible</code>）</td><td>0。1 以上なら tick の鎖が止まった会議があります（下記）</td></tr>
+<tr><th>Lambda のエラー</th><td>CloudWatch の各関数の <code>Errors</code>、<code>Throttles</code></td><td>0 付近</td></tr>
+<tr><th>費用</th><td>予算アラートのメール、Cost Explorer</td><td><a href="cost.html">試算</a>の範囲内</td></tr>
+</tbody></table></div>
+<p>CloudWatch のアラームやダッシュボードはスタックに含まれていません。DLQ のメッセージ数が 1 以上でメール通知するアラームを 1 つ作っておくことを勧めます。</p>
+
+<h3 id="ops-logs">ログの読み方</h3>
+<p>各 Lambda のロググループ（<code>MeetUpStack-HttpLogs…</code>、<code>…TickLogs…</code> など。2 週間保持）に、1 行 1 件の JSON が出ます。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>メッセージ</th><th>レベル</th><th>意味と対応</th></tr></thead>
+<tbody>
+<tr><th><code>webhook verification token received</code></th><td>info</td><td>Notion の確認リクエストを受けた。<code>stored:false</code> なら既に保存済みで無視した</td></tr>
+<tr><th><code>posting the board link failed</code></th><td>warn</td><td>Notion へのリンク書き込みに失敗。インテグレーションに「コンテンツを挿入」の権限があるか確認</td></tr>
+<tr><th><code>fetching the transcript failed</code></th><td>warn</td><td>Notion の読み取りに失敗。一時的なら問題なし。続くならトークンと共有設定を確認</td></tr>
+<tr><th><code>summarizer failed</code></th><td>error</td><td>LLM の呼び出しに失敗。<code>AccessDenied</code> なら Bedrock の権限・モデル利用設定を確認</td></tr>
+<tr><th><code>transcript skipped after repeated summarizer failures</code></th><td>error</td><td>3 回続けて失敗した区間（<code>fromSeq</code>〜<code>toSeq</code>）の要約をあきらめた。その区間はボードに反映されていない</td></tr>
+<tr><th><code>AI op skipped</code></th><td>info</td><td>AI の操作を規則で却下した（ロックされた欄、重複など）。正常な動作</td></tr>
+<tr><th><code>tick failed</code></th><td>error</td><td>tick の中で予期しない失敗。次の tick は予約済みなので単発なら問題なし</td></tr>
+<tr><th><code>broadcast failed</code></th><td>warn</td><td>1 つの接続への配信に失敗。そのブラウザは次の取り直しで追いつく</td></tr>
+<tr><th><code>http request failed</code></th><td>error</td><td>API が 500 を返した。原因が併記される</td></tr>
+</tbody></table></div>
+
+<h3 id="ops-dlq">tick が止まった会議を復旧する（DLQ）</h3>
+<p>同じ tick のメッセージが 3 回続けて失敗すると、メッセージは DLQ に移り、その会議の定期処理は止まります。<strong>自動では再開しません</strong>（定期巡回は新しい会議を見つけるだけで、止まった会議を起こしません）。ボードは「LIVE」のまま更新されなくなります。</p>
+<ol>
+<li>tick のログで失敗の原因を確認し、取り除きます（権限、Notion の障害など）。</li>
+<li>SQS コンソールで DLQ を開き、「DLQ 再処理の開始（リドライブ）」で元の tick キューへ戻します。戻されたメッセージは、リース（150 秒）が切れていれば受け付けられ、鎖が再開します。</li>
+<li>または、その会議を終わらせてよいなら、編集キーで終了を依頼します。新しい tick が投入され、最終要約をして終了します。
+<pre><code>curl -s -X POST "$SITE_URL/api/meetings/&lt;会議ID&gt;/end" -H "Authorization: Bearer &lt;編集キー&gt;"</code></pre></li>
+</ol>
+<p>何もしなくても、DLQ のメッセージは 14 日で消え、会議のデータは保存期間（既定 90 日）で消えます。放置による課金はほぼありません。</p>
+
+<h3 id="ops-cost">費用の歯止め</h3>
+<ul>
+<li>予算アラート（<code>-c budgetEmail=…</code>）。実績が 80%、予測が 100% を超えるとメールが届きます。<strong>通知だけで、自動停止はしません。</strong></li>
+<li>会議は最長 4 時間で必ず終了し、LLM は発話があるときしか呼ばれません。</li>
+<li>緊急停止：定期巡回を止めるには <code>-c sweepEnabled=false</code> で再デプロイ。すべてを止めるには Notion の Webhook 購読を止め、tick キューを空にします（進行中の会議の更新が止まります）。</li>
+</ul>
+<p>詳細は <a href="cost.html#guardrail">コスト試算の「歯止め」</a>。</p>
+
+<h3 id="ops-keys">キーの更新</h3>
+<dl class="defs">
+<dt>管理キー・Notion トークン・Anthropic API キー</dt><dd>SSM の値を <code>aws ssm put-parameter --overwrite …</code> で更新します。Lambda は起動時に 1 回しか読まないため、反映には再デプロイ（<code>npx cdk deploy</code>）など Lambda の入れ替えが必要です。</dd>
+<dt>Webhook の検証トークン</dt><dd><code>POST /api/admin/webhook-reset</code> で消去し、Notion 側で購読を検証し直します（<a href="#notion">手順 4</a>）。</dd>
+<dt>会議の編集キー・閲覧キー</dt><dd>更新・失効はできません。漏れた場合は、内容を Markdown でコピーして退避し、DynamoDB からその会議の行（<code>pk = M#&lt;会議ID&gt;</code>）を削除してください。</dd>
+</dl>
+
+<h3 id="ops-data">データの保存と削除</h3>
+<p>会議のデータは作成から 90 日で自動的に削除されます（<code>-c retentionDays=…</code> で変更。<code>0</code> で無期限）。DynamoDB の自動削除は期限から最大で数日遅れることがあります。文字起こしには発言がそのまま含まれるため、保存期間は社内の規程に合わせてください。</p>
+
+<h3 id="faq">困ったとき（FAQ）</h3>
+<details class="more"><summary>録音を始めてもリンクが現れない</summary>
+<ol>
+<li>そのページがインテグレーションに共有されているか。</li>
+<li>http と sweep のログにエラーがないか。<code>Missing required SSM parameter</code> なら SSM の登録漏れ、Notion の 401 ならトークンの誤り。</li>
+<li><code>GET /api/admin/setup</code> の <code>verificationToken</code> が Notion の表示と一致するか（Webhook）。一致しなくても定期巡回が 1 分以内に検知するはずです。</li>
+<li>ミーティングノートが列やトグルの中にある場合、定期巡回では見つかりますが、Webhook 経由では Notion がそのブロックを「更新されたブロック」として通知した場合だけ見つかります。</li>
+<li>手動作成（<a href="#daily-manual">上記</a>）で回避できます。応答が 404 なら、Notion の API がそのページのミーティングノートを想定した形で返していません（<a href="quality.html#gap-notion-shape">未検証事項</a>）。</li>
+</ol></details>
+<details class="more"><summary>リンクは現れたが、ボードが空のまま</summary>
+<p>tick のログを見ます。<code>summarizer failed</code> が出ていれば LLM の問題（Bedrock の権限・モデル ID。<a href="architecture.html#sec-iam">IAM の注意</a>）。何も出ておらず「文字起こしを表示」も空なら、Notion が録音中の文字起こしを返していません（<a href="#smoke">動作確認</a>の表）。</p></details>
+<details class="more"><summary>ボードが「LIVE」のまま止まっている</summary>
+<p>DLQ を確認します（<a href="#ops-dlq">復旧手順</a>）。</p></details>
+<details class="more"><summary>ボードのリンクをなくした</summary>
+<p>復元できません（サーバーはキーのハッシュしか持ちません）。Notion のページに書き込まれたリンクが残っていればそれを使います。残っていなければ、その会議のボードには誰もアクセスできません。</p></details>
+<details class="more"><summary>「再接続中」と出る</summary>
+<p>WebSocket が切れています。画面は自動で再接続し、切れているあいだも 20 秒ごとに更新されます。社内ネットワークが WebSocket を遮断している場合も、この仕組みで（遅れますが）使えます。</p></details>
+<details class="more"><summary>同じ会議にボードが 2 つできた</summary>
+<p>1 つのページに録音中のミーティングノートが 2 つあったか、Chrome 拡張と自動検知を併用しています。</p></details>
+<details class="more"><summary>AI が間違った項目を作る・消してほしくないものを変える</summary>
+<p>直すか消してください。直した欄と消した項目は、以後 AI が触りません。傾向として気になる場合は <code>src/core/prompt.ts</code> のプロンプトを調整します。</p></details>
+
+<h3 id="uninstall">撤去</h3>
+<pre><code>cd infra &amp;&amp; npx cdk destroy
+# データのテーブルは意図的に残ります。不要なら：
+aws dynamodb delete-table --table-name &lt;出力 TableName の値&gt;
+aws ssm delete-parameters --names /meet-up/notion-token /meet-up/admin-key /meet-up/anthropic-api-key</code></pre>
+<p>あわせて Notion 側で Webhook の購読とインテグレーションを削除します。</p>
+</section>
