@@ -8,10 +8,12 @@
  *
  * Scenarios are independent (each records its own simulated meeting) and map to the acceptance goals:
  *   G1 auto-detection  G2 realtime structuring  G3 sharing  G4 collaborative editing  G5 lifecycle
+ *   G6 late transcript (Notion delivers the transcript only after the recording stopped)
+ * The result is also written to reports/e2e.json.
  * Screenshots for the user documentation are written to docs/assets/screenshots/.
  */
 import { createHmac } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultConfig } from '../src/app/config.js';
@@ -99,25 +101,9 @@ const liveItems = (board: BoardSnapshot): number => board.items.filter((item) =>
 const contexts: BrowserContext[] = [];
 const pageErrors: string[] = [];
 
-/**
- * WORKAROUND for a race in web/src/components/Board.tsx (`useStoreState`): the store is subscribed to in a
- * `useEffect`, i.e. a frame after the first render, without re-reading the state. When the first API answer
- * arrives before that (localhost answers in ~5 ms) and nothing else changes the state afterwards - exactly the
- * wrong-link case - the page shows "読み込み中…" forever. Real networks are slower than a frame, so the pages
- * that check the not-found screen get a realistic API latency. Set E2E_NO_LATENCY=1 to run without it
- * (G3 then fails until the race is fixed); remove this once it is.
- */
-const WRONG_LINK_LATENCY_MS = process.env.E2E_NO_LATENCY ? 0 : 150;
-
-async function openBoard(url: string, options: { name?: string; device?: object; apiLatencyMs?: number } = {}): Promise<Page> {
+async function openBoard(url: string, options: { name?: string; device?: object } = {}): Promise<Page> {
   const context = await browser.newContext({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo', colorScheme: 'light', ...(options.device ?? DESKTOP) });
   contexts.push(context);
-  if (options.apiLatencyMs) {
-    await context.route('**/api/**', async (route: { continue(): Promise<void> }) => {
-      await new Promise((resolve) => setTimeout(resolve, options.apiLatencyMs));
-      await route.continue();
-    });
-  }
   const page = await context.newPage();
   page.on('pageerror', (error: Error) => pageErrors.push(String(error)));
   await page.goto(url);
@@ -327,7 +313,7 @@ async function g3(): Promise<void> {
 
   // A wrong key (or an unknown meeting) reveals nothing.
   for (const url of [`${base}/#/m/${meeting.meetingId}/not-the-key`, `${base}/#/m/no-such-meeting/${meeting.key}`]) {
-    const stranger = await openBoard(url, { apiLatencyMs: WRONG_LINK_LATENCY_MS });
+    const stranger = await openBoard(url);
     await visible(stranger.getByRole('status').filter({ hasText: '会議が見つからないか、リンクが無効です' }), 'not-found screen');
     equal(await stranger.getByRole('region').count(), 0, 'no board content for a wrong link');
   }
@@ -475,10 +461,50 @@ async function g5(): Promise<void> {
   await settled(page);
   await shot(page, 'board-ended.png');
 
+  // An editor can also end a meeting by request (no Notion involved): the next poll closes the board.
+  const manual = await detectedMeeting('手動で終了する会議');
+  await seed(manual, lines(1, 8), (board) => liveItems(board) === 5);
+  const manualPage = await openBoard(manual.url, { name: '田中' });
+  await visible(manualPage.getByText('LIVE', { exact: true }), 'LIVE before the end request');
+  const viewKeyless = await http('POST', `${base}/api/meetings/${manual.meetingId}/end`, undefined, { authorization: 'Bearer not-the-key' });
+  equal(viewKeyless.status, 404, 'ending needs the key');
+  const ended = await http('POST', `${base}/api/meetings/${manual.meetingId}/end`, undefined, { authorization: `Bearer ${manual.key}` });
+  equal(ended.status, 200, 'end request accepted');
+  await visible(manualPage.getByText('終了', { exact: true }), 'ended badge after the end request');
+  await visible(item(manualPage, SECTION.decisions, 'デイリーでブロッカーを必ず共有'), 'board content kept after the end request');
+
   // A late joiner still gets the final board.
   const late = await openBoard(meeting.url, { name: '高橋' });
   await visible(late.getByText('終了', { exact: true }), 'ended badge for a late joiner');
   equal(await boardTexts(late), await boardTexts(page), 'final board for a late joiner');
+}
+
+/** Polls made for the meeting so far (each claimed tick advances `tickSeq`). */
+const ticksOf = async (meeting: Meeting): Promise<number> => (await server.world.meetings.getMeeting(meeting.meetingId))?.tickSeq ?? -1;
+
+async function g6(): Promise<void> {
+  const meeting = await detectedMeeting('経営会議（文字起こし遅延）');
+  const page = await openBoard(meeting.url, { name: '佐藤' });
+  await visible(page.getByText('LIVE', { exact: true }), 'LIVE badge');
+
+  // The recording stops before Notion has delivered a single transcript line.
+  await sim.stopRecording(meeting.blockId);
+  const ticksAtStop = await ticksOf(meeting);
+  await eventually('several polls after the recording stopped', () => ticksOf(meeting), (ticks) => ticks >= ticksAtStop + 4);
+  const waiting = await snapshot(meeting);
+  equal([waiting.meeting.status, waiting.items.length], ['live', 0], 'the meeting stays open while the transcript is still missing');
+  await visible(page.getByText('LIVE', { exact: true }), 'still LIVE without a transcript');
+
+  // The transcript shows up late: it is still structured, and only then the board closes.
+  await sim.say(meeting.blockId, ...lines(1, 9));
+  await visible(item(page, SECTION.decisions, 'デイリーでブロッカーを必ず共有することに決定で。'), 'decision from the late transcript');
+  await visible(item(page, SECTION.actions, 'インフラ予算は私が担当して').getByText('担当: 高橋'), 'action item from the late transcript');
+  await visible(section(page, SECTION.topics).getByText('1/2 完了'), 'progress from the late transcript');
+  await visible(page.getByText('終了', { exact: true }), 'ended badge once the late transcript was digested');
+  const final = await snapshot(meeting);
+  equal([final.meeting.status, liveItems(final)], ['ended', 6], 'populated final board');
+  check(final.items.every((i) => i.updatedAt <= final.meeting.endedAt), 'every item was on the board before the meeting ended');
+  check(final.meeting.summary.includes('決定事項 1 件'), `summary written from the late transcript: ${final.meeting.summary}`);
 }
 
 /* ---------- runner ---------- */
@@ -488,11 +514,13 @@ const SCENARIOS: Array<[id: string, title: string, run: () => Promise<void>]> = 
   ['G2', 'realtime: transcript -> topics / decisions / open questions / action items / summary, no reload', g2],
   ['G3', 'sharing: same board for every participant, view-only link, wrong key reveals nothing', g3],
   ['G4', 'editing: human edits win over the AI, delete, add, unlock, conflict + retry, summary', g4],
-  ['G5', 'lifecycle: reconnect catches up, meeting end closes the board', g5],
+  ['G5', 'lifecycle: reconnect catches up, recording end and end request close the board', g5],
+  ['G6', 'late transcript: lines arriving after the recording stopped still fill the board before it closes', g6],
 ];
 
 const wanted = process.argv.slice(2).map((arg) => arg.toUpperCase());
 const failures: string[] = [];
+const results: Array<{ id: string; name: string; status: 'passed' | 'failed'; durationMs: number }> = [];
 for (const [id, title, run] of SCENARIOS) {
   if (wanted.length > 0 && !wanted.includes(id)) continue;
   const started = Date.now();
@@ -502,8 +530,10 @@ for (const [id, title, run] of SCENARIOS) {
     const errors = [...pageErrors, ...log.entries.slice(logged).filter((entry) => entry.level === 'error').map((entry) => JSON.stringify(entry))];
     if (errors.length > 0) throw new Error(`errors during the scenario:\n  ${errors.join('\n  ')}`);
     console.log(`PASS  ${id}  ${title}  (${Date.now() - started} ms)`);
+    results.push({ id, name: title, status: 'passed', durationMs: Date.now() - started });
   } catch (error) {
     failures.push(id);
+    results.push({ id, name: title, status: 'failed', durationMs: Date.now() - started });
     console.log(`FAIL  ${id}  ${title}\n${String((error as Error).stack ?? error)}`);
     mkdirSync(FAILURES, { recursive: true });
     for (const [index, context] of contexts.entries()) {
@@ -520,5 +550,10 @@ for (const [id, title, run] of SCENARIOS) {
 
 await browser.close();
 await server.close();
+mkdirSync(path.join(root, 'reports'), { recursive: true });
+writeFileSync(
+  path.join(root, 'reports/e2e.json'),
+  `${JSON.stringify({ scenarios: results, passed: results.length - failures.length, failed: failures.length, finishedAt: new Date().toISOString() }, null, 2)}\n`,
+);
 console.log(failures.length === 0 ? '\nE2E: all scenarios passed' : `\nE2E: FAILED ${failures.join(', ')}`);
 process.exit(failures.length === 0 ? 0 : 1);

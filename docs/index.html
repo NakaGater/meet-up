@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>meet-up ドキュメント</title>
+<meta name="description" content="Notion の AI ミーティングノートを自動検知し、議論の進行をリアルタイムに構造化して、共有・編集できる Web ボードとして配信するシステムの、仕様・設計・利用手引きの一式です。まずこのページの「朝いちばんに読む」をお読みください。">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="site-header">
+<div class="inner">
+<a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>meet-up</span></a>
+<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html" aria-current="page">入口</a><a href="spec.html">仕様</a><a href="architecture.html">設計</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html">コスト</a><a href="worklog.html">作業記録</a></nav>
+</div>
+</header>
+<div class="layout">
+<details class="toc" open>
+<summary>このページの目次</summary>
+<nav aria-label="このページの目次"><ol><li><a href="#what">これは何か（5 文で）</a></li><li><a href="#morning">朝いちばんに読む</a><ol><li><a href="#built">できたもの</a></li><li><a href="#goals">4 つの目標の状態</a></li><li><a href="#not-done">できていないこと・分かっていないこと</a></li><li><a href="#next">オーナーが次にやること</a></li></ol></li><li><a href="#map">ドキュメントの地図</a></li><li><a href="#layout">リポジトリの構成</a></li><li><a href="#glossary">用語集</a></li></ol></nav>
+</details>
+<main id="main">
+<nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li aria-current="page">meet-up ドキュメント</li></ol></nav>
+<h1 class="page-title">meet-up ドキュメント</h1>
+<p class="lead">Notion の AI ミーティングノートを自動検知し、議論の進行をリアルタイムに構造化して、共有・編集できる Web ボードとして配信するシステムの、仕様・設計・利用手引きの一式です。まずこのページの「朝いちばんに読む」をお読みください。</p>
+<section class="card">
+<h2 id="what">これは何か（5 文で）<a class="anchor" href="#what" aria-label="この見出しへのリンク">#</a></h2>
+<ol>
+<li><strong>meet-up</strong> は、Notion の AI ミーティングノート（会議を録音して文字起こしする Notion の機能）が始まったことを自動で検知します。</li>
+<li>検知すると、その会議専用の Web ページ（<strong>ボード</strong>）を作り、リンクを Notion のページに書き込みます。</li>
+<li>会議中は文字起こしを定期的に読み取り、AI（Claude）が「進捗・決定事項・未決事項・アクションアイテム・全体サマリー」に整理して、ボードをリアルタイムに更新します。</li>
+<li>参加者はリンクを共有するだけでボードを見られ、AI の誤りやニュアンスをその場で直せます。人が直した箇所を AI は上書きしません。</li>
+<li>全体は AWS のサーバーレス構成で動き、会議がないあいだの費用はほぼゼロです。</li>
+</ol>
+</section>
+
+<section class="card">
+<h2 id="morning">朝いちばんに読む<a class="anchor" href="#morning" aria-label="この見出しへのリンク">#</a></h2>
+<p>一晩で何ができて、何ができていないかの要約です。数値はテスト結果から自動で表示しています（生成：<span data-field="generatedAt" data-format="datetime">未計測</span>、コミット <code data-field="git.short">未計測</code>）。</p>
+<div class="grid">
+<div class="tile stat"><div class="name">テスト</div><div class="value" data-headline="tests">未計測</div><div class="note">アプリ本体＋インフラ</div></div>
+<div class="tile stat"><div class="name">ミューテーションスコア</div><div class="value" data-headline="mutation">未計測</div><div class="note"><a href="quality.html#mutation">意味と内訳</a></div></div>
+<div class="tile stat"><div class="name">E2E</div><div class="value" data-headline="e2e">未計測</div><div class="note"><a href="quality.html#e2e">ブラウザ通しテスト</a></div></div>
+<div class="tile stat"><div class="name">月額（中規模の想定）</div><div class="value" data-headline="cost-medium">未計測</div><div class="note"><a href="cost.html">前提と内訳</a></div></div>
+</div>
+<noscript><p class="callout">数値の表示には JavaScript が必要です。元データは <code>docs/assets/data.js</code> にあります。</p></noscript>
+
+<h3 id="built">できたもの<a class="anchor" href="#built" aria-label="この見出しへのリンク">#</a></h3>
+<ul>
+<li>動くシステム一式：業務ルール、ユースケース、AWS 用の接続部品と Lambda、ボードの画面、AWS の構成定義（CDK）、コスト計算プログラム。</li>
+<li>手元の PC だけで全体を動かせるローカル環境とデモ（<code>npm run dev -- --demo</code>。<a href="guide.html#local">3 分で試す</a>）。</li>
+<li>振る舞いテスト、ミューテーションテスト、ブラウザ通しテスト（<a href="quality.html">品質と検証</a>）。</li>
+<li>独立レビューと、それを受けた堅牢化（<a href="quality.html#review">内容</a>）。</li>
+<li>このドキュメント一式。</li>
+</ul>
+
+<h3 id="goals">4 つの目標の状態<a class="anchor" href="#goals" aria-label="この見出しへのリンク">#</a></h3>
+<p>「検証済み」は、模擬の Notion・代用の要約器・メモリ上のデータを使ったテストで確認した、という意味です。<strong>本物の Notion・Claude・AWS では一度も動かしていません。</strong></p>
+<div class="table-wrap"><table>
+<thead><tr><th>目標</th><th>実装</th><th>模擬環境での検証</th><th>実環境で未確認の点</th><th>根拠</th></tr></thead>
+<tbody>
+<tr><th>G1 会議の開始を検知して自動で開始する</th><td><span class="badge ok">実装済み</span></td><td>Webhook と定期巡回の両経路、重複防止、署名検証</td><td>Notion が返すデータの形、Webhook が届くタイミング</td><td><a href="spec.html#ac-det">SPEC-DET</a>、<a href="quality.html#e2e">E2E G1</a></td></tr>
+<tr><th>G2 議論の進行をリアルタイムに反映する</th><td><span class="badge ok">実装済み</span></td><td>取得・差分・要約の判断・配信・再接続</td><td><strong>Notion が録音中に文字起こしを返すか</strong>（最重要）。本物の Claude の要約品質</td><td><a href="spec.html#ac-rt">SPEC-RT</a>、<a href="quality.html#e2e">E2E G2・G5</a></td></tr>
+<tr><th>G3 参加者がページを共有できる</th><td><span class="badge ok">実装済み</span></td><td>編集リンク・閲覧リンク、キーの秘匿</td><td>—（ただし自動検知の経路では閲覧リンクを取得できない。下記）</td><td><a href="spec.html#ac-shr">SPEC-SHR</a>、<a href="quality.html#e2e">E2E G3</a></td></tr>
+<tr><th>G4 参加者がページを編集できる</th><td><span class="badge ok">実装済み</span></td><td>編集・削除・追加・ロック・競合の検知</td><td>—</td><td><a href="spec.html#ac-edt">SPEC-EDT</a>、<a href="quality.html#e2e">E2E G4</a></td></tr>
+<tr><th>振る舞いテスト／ミューテーションテスト</th><td><span class="badge ok">実施</span></td><td colspan="2">結果は上のタイルと <a href="quality.html">品質と検証</a>。ミューテーションの数値が「増分キャッシュの合算」と表示されている場合は暫定値です</td><td><a href="quality.html#results-modules">結果</a></td></tr>
+<tr><th>AWS の最小コスト構成と試算</th><td><span class="badge ok">作成済み</span></td><td colspan="2">未使用時は月 1 米ドル未満の試算。一部の単価（特に Bedrock 上の Claude）は未検証</td><td><a href="cost.html">コスト試算</a></td></tr>
+</tbody></table></div>
+
+<h3 id="not-done">できていないこと・分かっていないこと<a class="anchor" href="#not-done" aria-label="この見出しへのリンク">#</a></h3>
+<div class="callout unverified"><span class="label">最重要の未検証事項</span>
+<p><strong>Notion が、録音の最中に文字起こしを API で返すかどうかが分かっていません。</strong>作業環境から Notion の公式ドキュメントにも本物の Notion にもアクセスできなかったためです。返すなら設計どおりリアルタイムに動きます。返さない（録音終了後にだけ返す）なら、ボードは<strong>会議の終了後にまとめて</strong>埋まります。その場合に備えて、文字起こしを外部から送り込む API と Chrome 拡張（実験的）を用意してあります。確認方法は 10 分で済みます（<a href="guide.html#smoke">動作確認</a>）。</p></div>
+<ul>
+<li><strong>AWS に一度もデプロイしていません。</strong>構成定義はテスト済みですが、実環境で初めて出る問題がありえます。特に Bedrock を呼ぶ権限の書式が未確認です（<a href="quality.html#gap-bedrock">詳細</a>）。</li>
+<li><strong>本物の Claude で要約していません。</strong>プロンプトと出力の検証は実装済みですが、要約の品質は未確認です。</li>
+<li><strong>tick の鎖が切れた会議は自動復旧しません。</strong>同じ処理が 3 回続けて失敗した場合に限られますが、復旧は手作業です（<a href="guide.html#ops-dlq">手順</a>）。</li>
+<li><strong>自動検知された会議の閲覧専用リンクを取得する手段がありません。</strong>Notion に書き込まれるのは編集リンクだけです。</li>
+<li>画面から会議を終了する・削除済みの項目を一覧から復元する・トピックを並べ替える、といった操作は画面にありません（<a href="spec.html#non-goals">対象外の一覧</a>）。</li>
+<li>Chrome 拡張は本物の Notion の画面で動かしたことがなく、調整が必要な見込みです。</li>
+<li>E2E で、最初の読み込みがまれに止まる現象が報告され、ドキュメント作成時点で修正が作業中でした（<a href="quality.html#e2e">詳細</a>）。</li>
+</ul>
+<p>すべての未検証事項と、それぞれの確認手順は <a href="quality.html#gaps">既知のギャップ</a> にあります。</p>
+
+<h3 id="next">オーナーが次にやること<a class="anchor" href="#next" aria-label="この見出しへのリンク">#</a></h3>
+<p><strong>まず試す（30 分）</strong></p>
+<ol class="steps">
+<li><strong>手元でデモを見る</strong>（3 分）：<code>npm ci &amp;&amp; npm run dev -- --demo</code>。画面と編集の感触を確かめます（<a href="guide.html#local">手順</a>）。</li>
+<li><strong>本物の Claude で要約を見る</strong>（5 分・任意）：<code>ANTHROPIC_API_KEY=… npm run dev -- --demo</code>。要約の品質を確かめます。</li>
+<li><strong>AWS にデプロイして Notion につなぎ、実際に録音する</strong>（20 分）：<a href="guide.html#deploy">デプロイ</a> → <a href="guide.html#notion">Notion の設定</a> → <a href="guide.html#smoke">動作確認</a>。ここで最重要の未検証事項の答えが出ます。</li>
+</ol>
+<p><strong>初回デプロイのチェックリスト</strong></p>
+<ul class="check">
+<li>予算アラートのメールアドレスを付けてデプロイした（<code>-c budgetEmail=…</code>）</li>
+<li>デプロイ直後に Notion の Webhook 購読を作り、検証トークンが一致することを確認した</li>
+<li>ミーティングノートを置くページをインテグレーションに共有した</li>
+<li>録音を始めて 1 分以内に Notion のページへリンクが書き込まれた</li>
+<li>録音中にボードが埋まるかどうかを確認した（埋まらなければ下の判断 1 へ）</li>
+<li>tick のログに権限エラー（AccessDenied）が出ていない</li>
+<li>録音を止めて 1〜2 分でボードが「終了」になった</li>
+<li>DLQ のメッセージ数を監視するアラームを作った（任意だが推奨）</li>
+</ul>
+<p><strong>判断が必要なこと</strong></p>
+<div class="table-wrap"><table>
+<thead><tr><th>#</th><th>判断</th><th>選択肢</th><th>現在の既定</th></tr></thead>
+<tbody>
+<tr><th>1</th><td>録音中の文字起こしが API で取れなかった場合の方針</td><td>(a) 会議直後に議事録ができる道具として使う／(b) Chrome 拡張を調整して使う／(c) 別の文字起こし手段を送り込み API につなぐ</td><td>(a) の動作になる</td></tr>
+<tr><th>2</th><td>Notion のページを見られる人全員に編集を許してよいか。閲覧専用リンクをどこに出すか</td><td>現状維持／Notion に閲覧リンクも書く／画面に「閲覧リンクをコピー」を足す（設計変更が必要）</td><td>編集リンクだけを Notion に書く</td></tr>
+<tr><th>3</th><td>会議データの保存期間</td><td>日数を指定／無期限</td><td>90 日</td></tr>
+<tr><th>4</th><td>LLM の経路</td><td>Bedrock／Anthropic 直販 API</td><td>Bedrock（価格・権限が未検証）</td></tr>
+<tr><th>5</th><td>反映の速さと費用の釣り合い</td><td>要約の最長間隔 45 秒のまま／延ばして費用を下げる（コードの変更が必要）</td><td>45 秒</td></tr>
+<tr><th>6</th><td>tick の鎖の自動復旧を作るか</td><td>手作業のまま／定期巡回に復旧処理を足す</td><td>手作業</td></tr>
+</tbody></table></div>
+<p>背景は <a href="worklog.html#open">作業記録の「確認事項」</a> と <a href="worklog.html#decisions">「自律的に下した判断」</a> にあります。</p>
+</section>
+
+<section class="card">
+<h2 id="map">ドキュメントの地図<a class="anchor" href="#map" aria-label="この見出しへのリンク">#</a></h2>
+<div class="table-wrap"><table>
+<thead><tr><th>ページ</th><th>答える問い</th><th>こんなときに読む</th></tr></thead>
+<tbody>
+<tr><th><a href="spec.html">仕様</a></th><td>何をするシステムか。正確な規則は何か</td><td>挙動が正しいか判断したい。AI と人の編集がどう折り合うか知りたい</td></tr>
+<tr><th><a href="architecture.html">設計</a></th><td>どう作られているか。なぜそうしたか</td><td>構成を理解したい。判断を見直したい。障害時の挙動を知りたい</td></tr>
+<tr><th><a href="api.html">API</a></th><td>エンドポイント・データ形式・設定値は何か</td><td>API を呼ぶ。設定を変える。データを直接見る</td></tr>
+<tr><th><a href="guide.html">手引き</a></th><td>どう動かし、どう使い、どう運用するか</td><td>試す。デプロイする。困った</td></tr>
+<tr><th><a href="quality.html">品質</a></th><td>何をどこまで確かめたか。何が未確認か</td><td>信頼してよい範囲を知りたい。数値を再現したい</td></tr>
+<tr><th><a href="cost.html">コスト</a></th><td>いくらかかるか。何で決まるか</td><td>費用を見積もる・下げる</td></tr>
+<tr><th><a href="worklog.html">作業記録</a></th><td>どういう経緯でこうなったか</td><td>エージェントが勝手に決めたことを確認したい</td></tr>
+</tbody></table></div>
+<div class="callout"><span class="label">このドキュメントの位置づけ</span><p>このドキュメント一式が、このシステムの唯一の正（SSOT：Single Source of Truth）です。仕様の受け入れ基準には固定の ID があり、それぞれがテストに対応づけられています。コードを変えるときは、先にここを直してください。数値（テスト数、スコア、費用）は本文に書き写さず、<code>node scripts/docs-data.mjs --collect --e2e</code> が生成する <code>docs/assets/data.js</code> から表示しています。</p></div>
+</section>
+
+<section class="card">
+<h2 id="layout">リポジトリの構成<a class="anchor" href="#layout" aria-label="この見出しへのリンク">#</a></h2>
+<pre><code>meet-up/
+├─ src/
+│  ├─ core/        業務ルール（純粋な関数と型。外部に依存しない）
+│  ├─ app/         ユースケース、HTTP の経路表、設定値
+│  ├─ adapters/    DynamoDB・SQS・SSM・API Gateway・Notion・Claude との接続
+│  ├─ handlers/    AWS Lambda の入口（http / ws / tick / sweep）
+│  └─ local/       ローカルサーバー、模擬 Notion、デモ用の要約器
+├─ web/            ボードの画面（Preact）
+├─ infra/          AWS の構成定義（CDK）とそのテスト、コスト計算
+├─ extension/      Chrome 拡張（任意・実験的）
+├─ e2e/            ブラウザ通しテスト
+├─ scripts/        画面のビルド、コスト計算、ドキュメント用データの生成
+├─ docs/           このドキュメント（HTML）、コストモデル（cost-model.json）
+└─ reports/        テスト・カバレッジ・ミューテーションの出力（Git 管理外）</code></pre>
+<p>テストは対象ファイルの隣（<code>*.test.ts</code>）にあります。主なコマンドは次のとおりです。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>コマンド</th><th>内容</th></tr></thead>
+<tbody>
+<tr><th><code>npm run dev -- --demo</code></th><td>ローカルサーバーとデモ</td></tr>
+<tr><th><code>npm test</code></th><td>テスト</td></tr>
+<tr><th><code>npm run verify</code></th><td>型検査＋テスト（カバレッジ）＋画面のビルド＋ E2E</td></tr>
+<tr><th><code>npm run mutation</code></th><td>ミューテーションテスト</td></tr>
+<tr><th><code>npm run e2e</code></th><td>ブラウザ通しテスト</td></tr>
+<tr><th><code>cd infra &amp;&amp; npm run cost</code></th><td>コスト試算</td></tr>
+<tr><th><code>cd infra &amp;&amp; npx cdk deploy</code></th><td>AWS へのデプロイ</td></tr>
+<tr><th><code>node scripts/docs-data.mjs --collect --e2e</code></th><td>ドキュメントの数値の再生成</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="card">
+<h2 id="glossary">用語集<a class="anchor" href="#glossary" aria-label="この見出しへのリンク">#</a></h2>
+<dl class="defs">
+<dt>AI ミーティングノート</dt><dd>Notion の機能。会議を録音し、文字起こしと要約を Notion のページ内のブロックとして作ります。API 上のブロック種別は <code>meeting_notes</code>。</dd>
+<dt>ボード</dt><dd>本システムが会議ごとに作る Web ページ。</dd>
+<dt>項目</dt><dd>ボード上の 1 行。種類はトピック・決定事項・未決事項・アクションアイテムの 4 つ。</dd>
+<dt>トピック</dt><dd>議題。状態（未着手・議論中・完了）で会議の進捗を表します。</dd>
+<dt>全体サマリー</dt><dd>「いま会議がどうなっているか」の短い説明。</dd>
+<dt>編集キー／閲覧キー</dt><dd>ボードの URL に含まれる推測不能な文字列。編集キーは閲覧と編集、閲覧キーは閲覧だけを許します。</dd>
+<dt>管理キー</dt><dd>管理用 API（会議の手動作成、Webhook の設定確認）を呼ぶための鍵。運用者だけが持ちます。</dd>
+<dt>ケイパビリティ URL</dt><dd>URL を知っていること自体が権限になる URL。</dd>
+<dt>ロック</dt><dd>人が編集した欄に付く印。AI はロックされた欄を変更できません。</dd>
+<dt>墓標（トゥームストーン）</dt><dd>削除された項目を、消さずに「削除済み」として残したもの。AI が同じ項目を復活させないために使います。</dd>
+<dt>文字起こしセグメント</dt><dd>文字起こしの 1 単位（1 行、または長い行の一部）。</dd>
+<dt>tick（ティック）</dt><dd>進行中の会議ごとに約 15 秒おきに繰り返される処理 1 回分。</dd>
+<dt>スイープ（定期巡回）</dt><dd>1 分ごとに Notion を見回り、検知し損ねた会議を拾う処理。</dd>
+<dt>Webhook</dt><dd>外部サービス（ここでは Notion）が、出来事を HTTP で通知してくる仕組み。</dd>
+<dt>検証トークン</dt><dd>Notion が Webhook の購読時に送ってくる秘密の値。以後の通知の署名の検証に使います。</dd>
+<dt>push ソース</dt><dd>文字起こしを Notion から読むのではなく、外部から API で送り込む会議の種類。</dd>
+<dt>スナップショット／パッチ</dt><dd>スナップショットはボード全体、パッチは変更された部分だけのデータ。</dd>
+<dt>改訂番号（revision）</dt><dd>画面に見える変更のたびに 1 増える番号。パッチの抜けの検知に使います。</dd>
+<dt>楽観ロック</dt><dd>「読んだときから誰も書いていなければ書く。書かれていたらやり直す」という同時書き込みの制御方法。</dd>
+<dt>LLM</dt><dd>大規模言語モデル。ここでは Anthropic 社の Claude Haiku 5.5。</dd>
+<dt>Bedrock</dt><dd>AWS が提供する、LLM を呼び出すためのサービス。</dd>
+<dt>Lambda</dt><dd>AWS の、リクエストがあったときだけプログラムを実行するサービス。</dd>
+<dt>DynamoDB</dt><dd>AWS のデータベース。</dd>
+<dt>SQS／DLQ</dt><dd>SQS は AWS のメッセージキュー。DLQ（デッドレターキュー）は、繰り返し失敗したメッセージの退避先。</dd>
+<dt>CDK</dt><dd>AWS の構成をプログラムで定義して作成する道具。</dd>
+<dt>振る舞いテスト</dt><dd>内部の作りではなく、外から見た入力と結果だけを確かめるテスト。</dd>
+<dt>ミューテーションテスト</dt><dd>コードをわざと少し壊し、テストがそれに気づくかを確かめる検査。</dd>
+<dt>E2E テスト</dt><dd>本物のブラウザを自動操作して、システム全体を通しで確かめるテスト。</dd>
+</dl>
+</section>
+<nav class="pager" aria-label="前後のページ"><a class="next" href="spec.html"><span>次のページ →</span>仕様（要求と振る舞い）</a></nav>
+</main>
+</div>
+<footer class="site-footer">meet-up ドキュメント ・ このドキュメント一式が仕様の正本（SSOT）です ・ 数値データ生成: <span data-field="generatedAt" data-format="datetime">未計測</span> ・ コミット <span data-headline="commit">未計測</span></footer>
+<script src="assets/data.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

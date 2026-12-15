@@ -34,7 +34,13 @@ const LOAD_MESSAGES = {
 function useStoreState(store: Store): ViewState {
   const [state, setState] = useState(store.getState());
   // No dependency list on purpose: re-subscribing after each render is cheap and always correct.
-  useEffect(() => store.subscribe(() => setState(store.getState())));
+  useEffect(() => {
+    const sync = (): void => setState(store.getState());
+    // Effects run a frame after the render: whatever the store did in between (a fast first
+    // answer of the API, the socket opening) was notified to nobody, so catch up before listening.
+    sync();
+    return store.subscribe(sync);
+  });
   return state;
 }
 

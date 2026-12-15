@@ -3,13 +3,15 @@
 //
 //   node scripts/docs-data.mjs            # read whatever reports exist
 //   node scripts/docs-data.mjs --collect  # first (re)run the fast test suites with the JSON reporter
+//   node scripts/docs-data.mjs --e2e      # first run the E2E suite (`node e2e/run.mjs`), keeping its output in reports/e2e.log
 //
 // Sources (every one is optional; a missing source becomes `null` and the pages show "未計測"):
 //   reports/vitest.json                     `npx vitest run --reporter=json --outputFile=reports/vitest.json`
 //   reports/vitest-infra.json               `cd infra && npx vitest run --reporter=json --outputFile=../reports/vitest-infra.json`
 //   reports/coverage/coverage-summary.json  `npm run test:coverage`
 //   reports/mutation/mutation.json          `npm run mutation` (fallback: reports/stryker-inc*.json incremental caches)
-//   reports/e2e.json                        `npm run e2e`
+//   reports/e2e.log                         output of `npm run e2e` (its `PASS  G1  title  (123 ms)` / `FAIL  G1  title` lines);
+//                                           written by `--e2e`, or by `npm run e2e | tee reports/e2e.log`. A reports/e2e.json wins if present.
 //   docs/cost-model.json + `tsx scripts/cost.mjs --json`
 //   `// Stryker disable` comments in src/, web/src/, extension/src/
 //   git (commit hash)
@@ -81,6 +83,13 @@ if (args.includes('--collect')) {
     console.error('[docs-data] running vitest (infra) ...');
     run('npx', ['vitest', 'run', '--reporter=json', '--outputFile=../reports/vitest-infra.json'], { cwd: at('infra') });
   }
+}
+
+if (args.includes('--e2e')) {
+  mkdirSync(at('reports'), { recursive: true });
+  console.error('[docs-data] running the E2E suite ...');
+  const output = run(process.execPath, [at('e2e', 'run.mjs')]);
+  if (typeof output === 'string') writeFileSync(at('reports', 'e2e.log'), output);
 }
 
 /* ------------------------------------------------------------------ git */
@@ -222,8 +231,24 @@ function mutationReport() {
 }
 
 /* ------------------------------------------------------------------ e2e (Playwright JSON reporter, or a simple {tests:[...]} list) */
-function e2eReport(path) {
-  const json = readJson(path);
+/** The E2E suite prints one `PASS  <id>  <title>  (<n> ms)` or `FAIL  <id>  <title>` line per scenario. */
+function e2eLog(path) {
+  if (!existsSync(path)) return undefined;
+  const tests = [];
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    const m = /^(PASS|FAIL)\s+(\S+)\s+(.*?)(?:\s+\((\d+) ms\))?\s*$/.exec(line);
+    if (m) tests.push({ name: `${m[2]} ${m[3]}`, status: m[1] === 'PASS' ? 'passed' : 'failed', durationMs: m[4] ? Number(m[4]) : null });
+  }
+  return tests.length ? { tests } : undefined;
+}
+
+function e2eReport(jsonPath) {
+  let path = jsonPath;
+  let json = readJson(path);
+  if (!json) {
+    path = jsonPath.replace(/\.json$/, '.log');
+    json = e2eLog(path);
+  }
   if (!json) return null;
   const tests = [];
   const walk = (suite, trail) => {

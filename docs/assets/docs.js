@@ -265,7 +265,7 @@
     table('q-e2e', [{ label: 'シナリオ' }, { label: '結果' }, { label: '所要時間', num: true }],
       D && D.e2e && D.e2e.list.map(function (t) {
         return [t.name, t.status === 'passed' ? badge('ok', '成功') : t.status === 'skipped' ? badge('muted', 'スキップ') : badge('danger', '失敗'), has(t.durationMs) ? (t.durationMs / 1000).toFixed(1) + ' 秒' : NA];
-      }), { empty: NA + '：reports/e2e.json がありません。npm run e2e の実行後に node scripts/docs-data.mjs を再実行してください。', noRowHead: true });
+      }), { empty: NA + '：E2E の結果がありません。node scripts/docs-data.mjs --e2e を実行してください。', noRowHead: true });
 
     var SCOPE = { file: 'ファイル全体', 'next-line': '次の 1 行', block: 'ブロック（restore まで）' };
     table('q-disables', [{ label: '場所' }, { label: '範囲' }, { label: '対象ミューテーター' }, { label: 'コードに書かれた理由（原文）' }],

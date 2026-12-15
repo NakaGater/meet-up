@@ -19,7 +19,7 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#summary">結果の要約</a></li><li><a href="#strategy">テスト戦略</a><ol><li><a href="#behavioural">振る舞いテストとは何か、なぜリファクタリングに強いのか</a></li><li><a href="#pyramid">テストの階層</a></li></ol></li><li><a href="#mutation">ミューテーションテスト</a><ol><li><a href="#mutation-what">やさしい説明</a></li><li><a href="#results-modules">モジュール別の結果</a></li><li><a href="#disables">除外コメントの全一覧</a></li></ol></li><li><a href="#coverage">テスト数とカバレッジの詳細</a></li><li><a href="#e2e">E2E（ブラウザ通しテスト）</a></li><li><a href="#reproduce">数値の再現方法</a></li><li><a href="#gaps">既知のギャップと未検証の前提</a><ol><li><a href="#gap-transcript">1. Notion は録音中の文字起こしを API で返すか</a></li><li><a href="#gap-notion-shape">2. Notion API の細部（ブロックの形、クエリ、Webhook）</a></li><li><a href="#gap-bedrock">3. Bedrock 上の Claude Haiku 5.5（モデル ID・価格・権限の ARN）</a></li><li><a href="#gap-llm-quality">4. 本物の Claude による要約の品質</a></li><li><a href="#gap-deploy">5. 実際の AWS へのデプロイ</a></li><li><a href="#gap-extension">6. Chrome 拡張の DOM セレクター</a></li><li><a href="#gap-other">7. その他の小さな未検証事項</a></li></ol></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#summary">結果の要約</a></li><li><a href="#strategy">テスト戦略</a><ol><li><a href="#behavioural">振る舞いテストとは何か、なぜリファクタリングに強いのか</a></li><li><a href="#pyramid">テストの階層</a></li></ol></li><li><a href="#mutation">ミューテーションテスト</a><ol><li><a href="#mutation-what">やさしい説明</a></li><li><a href="#results-modules">モジュール別の結果</a></li><li><a href="#disables">除外コメントの全一覧</a></li></ol></li><li><a href="#coverage">テスト数とカバレッジの詳細</a></li><li><a href="#e2e">E2E（ブラウザ通しテスト）</a></li><li><a href="#reproduce">数値の再現方法</a></li><li><a href="#review">独立レビューとその対応</a><ol><li><a href="#review-open">レビュー後も残っている点</a></li></ol></li><li><a href="#gaps">既知のギャップと未検証の前提</a><ol><li><a href="#gap-transcript">1. Notion は録音中の文字起こしを API で返すか</a></li><li><a href="#gap-notion-shape">2. Notion API の細部（ブロックの形、クエリ、Webhook）</a></li><li><a href="#gap-bedrock">3. Bedrock 上の Claude Haiku 5.5（モデル ID・価格・権限の ARN）</a></li><li><a href="#gap-llm-quality">4. 本物の Claude による要約の品質</a></li><li><a href="#gap-deploy">5. 実際の AWS へのデプロイ</a></li><li><a href="#gap-extension">6. Chrome 拡張の DOM セレクター</a></li><li><a href="#gap-other">7. その他の小さな未検証事項</a></li></ol></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">品質と検証</li></ol></nav>
@@ -138,7 +138,21 @@
 <h2 id="e2e">E2E（ブラウザ通しテスト）<a class="anchor" href="#e2e" aria-label="この見出しへのリンク">#</a></h2>
 <p>E2E（End-to-End）テストは、利用者と同じようにブラウザを操作してシステム全体を通しで確かめるテストです。<code>npm run e2e</code>（実体は <code>e2e/run.mjs</code>）が、ローカルサーバー（<code>src/local/server.ts</code>）を起動し、Playwright という自動操作ツールで Chromium ブラウザを動かします。</p>
 <p>ローカルサーバーは、本番と<strong>同じ</strong>アプリケーション層（<code>createApp</code>）、<strong>同じ</strong> HTTP ルーターと WebSocket 処理、<strong>同じ</strong>ビルド済みの画面を使います。本番と違うのは外側だけです。データはメモリ上、Notion は模擬（<code>/dev/*</code> の操作用エンドポイントで録音開始や発話を再現）、要約は LLM ではなく規則ベースの <code>DemoSummarizer</code> です。Webhook は模擬 Notion が本物と同じ形式で署名して、本番と同じ <code>/webhooks/notion</code> に送ります。</p>
+<p>シナリオは受け入れ目標ごとに独立しており（それぞれが自分用の模擬会議を録音します）、<code>node e2e/run.mjs G2 G4</code> のように一部だけ実行することもできます。下の表は <code>e2e/suite.ts</code> に定義されているシナリオの説明、その下の表が実行結果です（結果はこのページのデータ <code>MEETUP_DATA</code> から表示しており、本文に件数を書き写してはいません）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>確かめること</th></tr></thead>
+<tbody>
+<tr><th>G1</th><td>自動検知：署名つきの Webhook で会議がちょうど 1 つ作られる（同じ通知を何度・同時に送っても増えない）。ボードのリンクが Notion のページに書き込まれる。署名のない・偽の通知は拒否される。</td></tr>
+<tr><th>G2</th><td>リアルタイム：発話を流すと、再読み込みなしでトピック・決定事項・未決事項・アクションアイテム・サマリーが更新される。進捗の表示、トピックへのひもづけ、発言の訂正による決定事項の差し替え、スマートフォン幅での表示、文字起こしの表示。</td></tr>
+<tr><th>G3</th><td>共有：2 人の参加者に同じボードが見える。閲覧リンクでは「閲覧のみ」で編集ボタンが出ない。キーが違うと何も見えない。リンクなしで開くと案内だけが出る。</td></tr>
+<tr><th>G4</th><td>編集：人の修正が AI の更新に勝つ。削除した項目を AI が復活させない。手動で追加できる。「AIに戻す」で再び AI が更新する。2 人が同時に同じ項目を編集すると後の人に通知され、再保存できる。サマリーの書き換え。</td></tr>
+<tr><th>G5</th><td>ライフサイクル：通信が切れても自動で再接続して追いつく。Notion で録音が終わるとボードが「終了」になる。終了依頼（API）でも終了する。後から開いた人にも最終状態が見える。</td></tr>
+<tr><th>G6</th><td>遅れて届く文字起こし：録音を止めた後に届いた発話も、ボードが閉じる前に反映される。</td></tr>
+</tbody></table></div>
+<p class="small">上の表は本ページ作成時点（各ページ下部のコミット）の <code>e2e/suite.ts</code> に基づきます。シナリオが追加・変更された場合、実行結果の表には自動的に現れますが、上の説明には現れません。</p>
 <div id="q-e2e"><p class="unmeasured">未計測</p></div>
+<p class="small">シナリオ中にブラウザのコンソールエラーやページのエラーが 1 つでも出ると、そのシナリオは失敗になります。失敗時の画面は <code>reports/e2e/</code> に保存されます。</p>
+<div class="callout unverified"><span class="label">既知の不安定さ</span><p>E2E で、最初の読み込み時にボードがまれに「読み込み中…」のまま進まない現象が報告されました。本ページ作成時点で、原因の候補として「画面が状態の通知を受け取り始める前に、最初の応答が届いてしまう」ことへの修正（<code>web/src/components/Board.tsx</code> で、通知の購読を始める前に最新の状態を読み直す）が作業中でした。この修正が取り込まれたか、現象が解消したかは、最新のコミットと下の実行結果で確認してください。再現した場合は <code>reports/e2e/</code> の画面を確認してください。</p></div>
 <p class="small">E2E は画面のスクリーンショット（<code>docs/assets/screenshots/</code>）も生成し、<a href="guide.html#local">利用の手引き</a> で使用しています。</p>
 </section>
 
@@ -155,13 +169,14 @@
 <tr><th>ミューテーションテスト（全体）</th><td><code>npm run mutation</code></td><td><code>reports/mutation/mutation.json</code>、<code>reports/mutation/index.html</code>（ミュータントごとの詳細を閲覧できる）</td><td>数十分（増分キャッシュがあれば短縮）</td></tr>
 <tr><th>ミューテーションテスト（1 ファイルだけ）</th><td><code>npx stryker run -m 'src/core/board.ts'</code></td><td>同上</td><td>数分</td></tr>
 <tr><th>インフラのテスト</th><td><code>cd infra &amp;&amp; npm test</code></td><td>端末に結果</td><td>約 10 秒</td></tr>
-<tr><th>E2E だけ</th><td><code>npm run e2e</code></td><td><code>reports/e2e.json</code>、スクリーンショット</td><td>1 分前後</td></tr>
-<tr><th>このページのデータを作り直す</th><td><code>node scripts/docs-data.mjs --collect</code></td><td><code>docs/assets/data.js</code></td><td>約 15 秒</td></tr>
+<tr><th>E2E だけ</th><td><code>npm run e2e</code></td><td>端末に各シナリオの <code>PASS</code>／<code>FAIL</code>、スクリーンショット（<code>docs/assets/screenshots/</code>）、失敗時の画面（<code>reports/e2e/</code>）</td><td>1 分前後</td></tr>
+<tr><th>このページのデータを作り直す</th><td><code>node scripts/docs-data.mjs --collect --e2e</code></td><td><code>docs/assets/data.js</code></td><td>約 1 分</td></tr>
 </tbody></table></div>
 <p><code>scripts/docs-data.mjs</code> の動作は次のとおりです。</p>
 <ul>
 <li><code>--collect</code> を付けると、まずアプリ本体とインフラのテストを JSON 形式のレポートつきで実行し直します（<code>reports/vitest.json</code>、<code>reports/vitest-infra.json</code>、カバレッジ）。付けなければ、既存のレポートを読むだけです。</li>
-<li>ミューテーションテストと E2E は時間がかかるため、このスクリプトからは実行しません。先に <code>npm run mutation</code> と <code>npm run e2e</code> を実行しておくと、その結果が取り込まれます。</li>
+<li><code>--e2e</code> を付けると E2E を実行し、その出力を <code>reports/e2e.log</code> に保存して取り込みます。付けなければ既存の <code>reports/e2e.log</code>（<code>npm run e2e | tee reports/e2e.log</code> でも作れます）を読みます。</li>
+<li>ミューテーションテストは時間がかかるため、このスクリプトからは実行しません。先に <code>npm run mutation</code> を実行しておくと、その結果が取り込まれます。</li>
 <li>全体実行のレポート <code>reports/mutation/mutation.json</code> がない場合に限り、開発中の増分キャッシュ（<code>reports/stryker-inc*.json</code>）を合算して表示し、その旨を注意書きします。</li>
 <li>何度実行しても同じ入力からは同じ結果になります（生成日時を除く）。存在しない入力は「未計測」になります。</li>
 </ul>
@@ -169,6 +184,37 @@
 <span class="label">補足：TypeScript 7 と Stryker の相性</span>
 <p><code>stryker.config.json</code> の <code>tsconfigFile</code> は、わざと存在しないファイル名を指しています。Stryker は作業用の複製の中で tsconfig を書き換えるために TypeScript の JavaScript API を使いますが、このプロジェクトが使う TypeScript 7 にはその API がないためです。存在しないファイルを指定するとその処理が省かれます（テスト実行は Vitest と esbuild が行うので影響しません）。型の整合性は別途 <code>npm run typecheck</code> で確認しています。</p>
 </div>
+</section>
+
+<section class="card">
+<h2 id="review">独立レビューとその対応<a class="anchor" href="#review" aria-label="この見出しへのリンク">#</a></h2>
+<p>実装がひととおり終わった時点で、実装に関わっていないエージェントが、コード全体を「本番で何が壊れるか」という観点で読み直しました。このレビューは 14 件を指摘しました（コードから確認できたもの 11 件、疑いにとどまるもの 3 件）。指摘はテストが通っている状態で見つかったものです。つまり、<strong>テストとミューテーションテストは「書いた仕様どおりに動くこと」は保証しますが、「仕様そのものの抜け」は保証しません</strong>。それを補うのがこのレビューです。</p>
+<p>指摘は次の 12 項目の対策（A〜L）にまとめて実装され、それぞれに振る舞いテストが追加されています。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>対策</th><th>問題（レビューが指摘したこと）</th><th>対応</th><th>確かめているテスト（例）</th></tr></thead>
+<tbody>
+<tr><th>A</th><td>tick のメッセージが重複して届いたり、終了依頼と定期の tick が重なったりすると、1 つの会議に tick の鎖が複数できる。同じ文字起こしが 2 回要約されうる</td><td>tick に通し番号を付け、会議が待つ番号だけを処理する。処理の開始時刻を記録し（リース）、再配達は 150 秒後にだけ引き継ぐ。他の tick が要約済みの区間の結果は捨てる</td><td><code class="wrap">drops a duplicate of the tick that holds the lease</code></td></tr>
+<tr><th>B</th><td>tick の途中で例外が出ると次の tick が予約されず、会議が止まる</td><td>確保に成功した tick は、中の処理が失敗しても記録だけして必ず次を予約する</td><td><code class="wrap">reports only the failed messages for redelivery and keeps processing the rest</code></td></tr>
+<tr><th>C</th><td>会議の終了 API が、http Lambda（制限 15 秒）の中で Notion の読み取りと LLM の最終要約を行っており、時間切れになりうる</td><td>終了 API は依頼を記録して tick を起こすだけにし、最終要約は tick が行う</td><td><code class="wrap">only records the request and wakes the tick chain, leaving the work to the tick</code></td></tr>
+<tr><th>D</th><td>LLM が失敗し続けると、15 秒ごとに同じ呼び出しを繰り返して費用を浪費し、処理できない区間があるとボードが永久に止まる。長い未要約分を 1 回で渡すと出力上限を超える</td><td>失敗のたびに待ち時間を倍にし（最長 10 分）、3 回で区間を飛ばす。1 回に渡す量を 12,000 文字に制限。最終回は最大 5 回の呼び出し</td><td><code class="wrap">doubles the wait with every consecutive failure</code></td></tr>
+<tr><th>E</th><td>Notion が終了を報告した瞬間に会議を閉じると、その後に確定・追記される文字起こしを取りこぼす。逆に、録音中でも 30 分無発話だと閉じてしまう</td><td>終了報告の後も文字起こしが落ち着くまで待つ（60 秒〜15 分）。録音中は無発話でも閉じない</td><td><code class="wrap">keeps draining while new segments still arrive</code></td></tr>
+<tr><th>F</th><td>Webhook の検証トークンを一度保存すると置き換える手段がなく、誤ったトークンが保存されたら復旧できない</td><td>管理者用の消去 API（<code>POST /api/admin/webhook-reset</code>）を追加</td><td><code class="wrap">forgets the verification token so that the next handshake is accepted</code></td></tr>
+<tr><th>G</th><td>ページ直下のミーティングノートしか検知できない。ページ全体がミーティングノートの場合や、列・トグルの中にある場合を見落とす。リンクの書き込み先も誤る</td><td>ページ自身と、Webhook が名指ししたブロックも調べる。リンクはブロックの実際の親に書き込む</td><td><code class="wrap">retrieves hinted blocks directly, so that nested meeting blocks are found</code></td></tr>
+<tr><th>H</th><td>Notion が文字起こしを 1 つのブロックに書き足していく形式だった場合、ブロック全体が毎回「変更」になり、全文を繰り返し要約し直す</td><td>ブロックを行・文で区切り、書き足しても前の区切りが変わらないようにする</td><td><code class="wrap">leaves earlier chunks untouched when a block grows</code></td></tr>
+<tr><th>I</th><td>Notion・LLM の呼び出しに制限時間がなく、相手が応答しないと Lambda の制限時間まで待ち続ける</td><td>Notion は 1 リクエスト 10 秒（待ち指示は最長 5 秒）、LLM は 60 秒・再試行 1 回</td><td><code class="wrap">gives every request, retries included, its own 10 second deadline</code></td></tr>
+<tr><th>J</th><td>会議データ（発言の文字起こしを含む）が無期限に残る</td><td>保存期間（既定 90 日）を導入し、会議の行が一斉に消えるようにした</td><td><code class="wrap">keeps the same expiry on every later commit, for the meeting and its items alike</code></td></tr>
+<tr><th>K</th><td>WebSocket がつながったままパッチが 1 つ失われると、次の変更が来るまでボードが古いままになる</td><td>接続中も 60 秒ごとに全体を取り直す</td><td><code class="wrap">still polls the snapshot while connected, but only every 60 seconds</code></td></tr>
+<tr><th>L</th><td>インフラ側の数値が上記と整合しない（tick の制限時間が LLM の最悪ケースより短い、再配達がリースより先に来る）</td><td>tick Lambda を 180 秒、キューの可視性タイムアウトを 210 秒に。保存期間をデプロイ設定に追加</td><td><code>infra/test/meet-up-stack.test.ts</code></td></tr>
+</tbody></table></div>
+<h3 id="review-open">レビュー後も残っている点<a class="anchor" href="#review-open" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>残っている点</th><th>影響</th><th>現状の対処</th></tr></thead>
+<tbody>
+<tr><th>tick の鎖が DLQ 行きで切れた場合、自動で復旧しない</th><td>その会議のボードが「LIVE」のまま更新されなくなる。定期巡回は新しい会議を作るだけで、既存の会議の鎖は起こさない</td><td>運用者が DLQ を元のキューへ戻す（<a href="guide.html#ops-dlq">手順</a>）。恒久対策の候補：定期巡回で「live なのに tick の確保が古い会議」を見つけて tick を投入する</td></tr>
+<tr><th>Bedrock の Messages API 用の IAM アクション名とリソース ARN が未検証</th><td>初回デプロイで要約が権限エラーになる可能性</td><td><a href="#gap-bedrock">下記 3</a></td></tr>
+<tr><th>本物の AWS・Notion・Claude に対して一度も実行していない</th><td>下記のギャップすべて</td><td><a href="#gaps">下記</a>の実験手順</td></tr>
+</tbody></table></div>
+<div class="callout"><span class="label">この節の出典について</span><p>レビューの 14 件の個別の一覧は、ドキュメント作成時に参照できた資料（設計ブリーフの追補と差分）には含まれていませんでした。上の表は、対策 A〜L とコードの差分から「何が問題だったか」を整理したもので、14 件と 12 項目の 1 対 1 の対応は示していません。</p></div>
 </section>
 
 <section class="card">

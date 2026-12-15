@@ -135,7 +135,7 @@
 <tbody>
 <tr><th>AWS Budgets のアラート</th><td>月額が予算の 80% に達したとき（実績）と、月末の予測が 100% を超えたときにメールが届く。<strong>通知だけで、自動停止はしません。</strong></td><td>デプロイ時に <code>-c budgetEmail=you@example.com</code>（予算額は <code>-c budgetUsd=10</code>、既定 10 米ドル）。メールアドレスを指定しないと作られません。</td></tr>
 <tr><th>API の流量制限</th><td>HTTP・WebSocket とも毎秒 20 リクエスト（瞬間 50）まで。第三者が大量アクセスしても Lambda の実行回数に上限がかかる。</td><td>既定で有効（<code>-c httpRateLimit=</code> などで変更可）</td></tr>
-<tr><th>会議の自動終了</th><td>会議は最長 4 時間、または発話が 30 分ないと自動的に終了し、tick と LLM 呼び出しが止まる。録音の止め忘れで課金が続くことを防ぐ。</td><td>既定で有効</td></tr>
+<tr><th>会議の自動終了</th><td>会議は最長 4 時間で必ず終了し、tick と LLM 呼び出しが止まる。Notion が「録音中」と報告しているあいだは無発話でも会議は続くが、新しい発話がなければ LLM は呼ばれないので、録音の止め忘れで増えるのは tick の費用（1 時間あたり 1 セント未満の規模）だけである。Notion が読めない場合と push ソースの会議は、30 分無発話で終了する。LLM の失敗が続いた場合は待ち時間を延ばし、3 回で打ち切る。</td><td>既定で有効</td></tr>
 <tr><th>LLM の出力上限</th><td>1 回の呼び出しの出力は 8,000 トークンまで。</td><td>既定で有効</td></tr>
 </tbody></table></div>
 <div class="callout unverified">
