@@ -84,6 +84,25 @@ export interface Meeting {
   /** ISO time of the last summarization run ('' if never). */
   lastSummarizedAt: string;
   endedAt: string;
+  /**
+   * Sequence number the next poll tick must carry. Exactly one tick message per
+   * value is acted on (claiming it commits `tickSeq + 1`), which collapses
+   * duplicate deliveries and keeps a single tick chain per meeting. Starts at 0.
+   */
+  tickSeq: number;
+  /** ISO time the latest tick was claimed ('' before the first); start of that tick's lease. */
+  tickClaimedAt: string;
+  /** True once an editor asked to end the meeting; the next tick runs the final pass. */
+  endRequested: boolean;
+  /** Consecutive failed summarizer calls for the oldest pending batch (0 after a success or a skip). */
+  summarizeFailures: number;
+  /** ISO time of the last failed summarizer call ('' if none); start of the retry backoff. */
+  lastSummarizeAttemptAt: string;
+  /**
+   * ISO time since which the transcript source has been reporting 'ended' ('' while it
+   * records, and for push meetings). Start of the draining phase for late transcripts.
+   */
+  sourceEndedAt: string;
 }
 
 export type MeetingSource =
@@ -109,8 +128,11 @@ export interface SourceTranscript {
 
 /** A meeting-notes block found in a Notion page. */
 export interface DetectedMeetingBlock {
+  /** Page the block lives in ('' if unknown). Equals `blockId` for a full-page meeting note. */
   pageId: string;
   blockId: string;
+  /** Direct parent of the block: `parent.page_id` or `parent.block_id` ('' if unknown). */
+  parentId: string;
   title: string;
   /**
    * Mapped from Notion `meeting_notes.status`:

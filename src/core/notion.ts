@@ -37,17 +37,21 @@ const MEETING_STATES = new Map<string, DetectedMeetingBlock['state']>([
 /**
  * Parses a Notion block of type `meeting_notes` (or legacy `transcription`).
  * Returns undefined for any other value, and for blocks without a string id.
- * `pageId` falls back to `block.parent.page_id` when '' is passed (and stays ''
- * when the parent is not a page).
+ *  - `pageId` falls back to `block.parent.page_id` when '' is passed (and stays ''
+ *    when the parent is not a page).
+ *  - `parentId` is the direct parent: `parent.page_id`, else `parent.block_id`, else ''.
  */
 export function parseMeetingBlock(block: unknown, pageId: string): DetectedMeetingBlock | undefined {
   const b = record(block);
   const blockId = str(b.id);
   if ((b.type !== 'meeting_notes' && b.type !== 'transcription') || blockId === '') return undefined;
   const payload = record(b[b.type]);
+  const parent = record(b.parent);
+  const parentPageId = str(parent.page_id);
   return {
-    pageId: pageId || str(record(b.parent).page_id),
+    pageId: pageId || parentPageId,
     blockId,
+    parentId: parentPageId || str(parent.block_id),
     title: plainText(payload.title),
     state: MEETING_STATES.get(str(payload.status)) ?? 'not_started',
     transcriptBlockId: str(record(payload.children).transcript_block_id),
@@ -55,44 +59,72 @@ export function parseMeetingBlock(block: unknown, pageId: string): DetectedMeeti
   };
 }
 
-// The brief's pattern ends in `$`; with the `s` flag the greedy `.+` already
-// runs to the end of the text, so the anchor is redundant and omitted.
-const SPEAKER_PREFIX = /^([^:：]{1,40})[:：]\s*(.+)/s;
+const LINE_BREAK = /[\r\n\u2028\u2029]/;
+// The brief's pattern ends in `$`; it is applied to single lines and the greedy
+// `.+` already runs to the end of the line, so the anchor is redundant and omitted.
+const SPEAKER_PREFIX = /^([^:：]{1,40})[:：]\s*(.+)/;
+/** A whole line, or the shortest piece of at least 200 characters followed by a run of sentence terminators. */
+const CHUNKS = /.{200,}?[。．！？!?]+|.+/g;
 
 /**
- * Converts transcript child blocks to source segments.
- *  - sourceId = block.id; text = joined rich_text plain_text of block[block.type].
- *  - A leading "Name: " / "名前：" (at most 40 chars before the colon) is split off
- *    as the speaker; otherwise speaker is ''.
+ * Converts transcript child blocks to source segments. A block's text is cut
+ * into chunks, each its own segment with `sourceId = <block.id>:<index>`
+ * (index counts the block's chunks from 0), so that a block that keeps
+ * growing only yields new (or one changed) segments instead of being
+ * re-processed as a whole:
+ *  - text = joined rich_text plain_text of block[block.type];
+ *  - every line is a chunk of its own (blank lines are dropped);
+ *  - a leading "Name: " / "名前：" of a line (at most 40 chars before the colon) is
+ *    split off as the speaker of all chunks of that line; otherwise speaker is '';
+ *  - a long line is additionally cut after a run of sentence terminators
+ *    (。．！？!?) as soon as the chunk holds at least 200 characters before it.
+ *    Lines of up to 200 characters are never cut.
  *
- * Decisions: text and speaker are trimmed; blocks without a string id or
- * without any text (after trimming) are skipped.
+ * Decisions:
+ *  - Where a chunk ends depends only on the text before that point, so text
+ *    appended to a block never changes the ids or texts of earlier chunks
+ *    (only the last chunk can grow). That is why a long line is cut greedily
+ *    from its start rather than at every sentence end.
+ *  - Text and speaker are trimmed; blocks without a string id or without any
+ *    text are skipped.
  */
 export function parseTranscriptBlocks(blocks: unknown[]): SourceTranscript['segments'] {
   const segments: SourceTranscript['segments'] = [];
   for (const block of blocks) {
     const b = record(block);
-    const sourceId = str(b.id);
-    const text = plainText(record(b[str(b.type)]).rich_text).trim();
-    if (sourceId === '' || text === '') continue;
-    const match = SPEAKER_PREFIX.exec(text);
-    segments.push(
-      match ? { sourceId, speaker: str(match[1]).trim(), text: str(match[2]) } : { sourceId, speaker: '', text },
-    );
+    const blockId = str(b.id);
+    if (blockId === '') continue;
+    let index = 0;
+    for (const rawLine of plainText(record(b[str(b.type)]).rich_text).split(LINE_BREAK)) {
+      const line = rawLine.trim();
+      const match = SPEAKER_PREFIX.exec(line);
+      const speaker = match ? str(match[1]).trim() : '';
+      const said = match ? str(match[2]) : line;
+      for (const chunk of said.match(CHUNKS) ?? []) {
+        segments.push({ sourceId: `${blockId}:${index}`, speaker, text: chunk.trim() });
+        index += 1;
+      }
+    }
   }
   return segments;
 }
 
+/** Most block ids taken from one webhook event. */
+export const MAX_WEBHOOK_BLOCK_HINTS = 20;
+
 export type WebhookAction =
   | { kind: 'verification'; token: string }
-  | { kind: 'page_changed'; pageId: string }
+  | { kind: 'page_changed'; pageId: string; blockIds: string[] }
   | { kind: 'ignore' };
 
 /**
  * Classifies a parsed webhook body.
  *  - `{verification_token: "<non-empty string>"}` -> verification handshake
  *  - `page.created` / `page.content_updated` with `entity.type === 'page'` and a
- *    non-empty string `entity.id` -> page_changed (id passed through verbatim)
+ *    non-empty string `entity.id` -> page_changed (id passed through verbatim).
+ *    `blockIds` are the ids of the `data.updated_blocks` entries of type
+ *    'block' (at most MAX_WEBHOOK_BLOCK_HINTS, in order): hints where in the
+ *    page a meeting block may be, even when it is nested.
  *  - anything else -> ignore
  */
 export function parseWebhook(body: unknown): WebhookAction {
@@ -102,7 +134,12 @@ export function parseWebhook(body: unknown): WebhookAction {
   const entity = record(b.entity);
   const pageId = str(entity.id);
   if ((b.type === 'page.created' || b.type === 'page.content_updated') && entity.type === 'page' && pageId !== '') {
-    return { kind: 'page_changed', pageId };
+    const updated: unknown = record(b.data).updated_blocks;
+    const blockIds = (Array.isArray(updated) ? updated : [])
+      .map((entry: unknown) => (record(entry).type === 'block' ? str(record(entry).id) : ''))
+      .filter((id) => id !== '')
+      .slice(0, MAX_WEBHOOK_BLOCK_HINTS);
+    return { kind: 'page_changed', pageId, blockIds };
   }
   return { kind: 'ignore' };
 }

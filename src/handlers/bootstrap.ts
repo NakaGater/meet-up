@@ -8,7 +8,12 @@ import { SSMClient } from '@aws-sdk/client-ssm';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { ApiGatewayBroadcaster, managementEndpoint } from '../adapters/apigw.js';
 import { ClaudeSummarizer, createLlmClient } from '../adapters/claude.js';
-import { DynamoConfigStore, DynamoConnectionRepository, DynamoMeetingRepository } from '../adapters/dynamo.js';
+import {
+  DynamoConfigStore,
+  DynamoConnectionRepository,
+  DynamoMeetingRepository,
+  retentionSeconds,
+} from '../adapters/dynamo.js';
 import { HttpNotionGateway } from '../adapters/notion-http.js';
 import { SqsTickScheduler } from '../adapters/sqs.js';
 import { loadSecrets } from '../adapters/ssm.js';
@@ -25,7 +30,7 @@ async function buildApp(env: NodeJS.ProcessEnv): Promise<App> {
   const llm = createLlmClient({ ...env, ANTHROPIC_API_KEY: secrets.anthropicApiKey });
   return createApp(
     {
-      meetings: new DynamoMeetingRepository(doc, table),
+      meetings: new DynamoMeetingRepository(doc, table, systemClock, retentionSeconds(env.RETENTION_DAYS)),
       connections: new DynamoConnectionRepository(doc, table, systemClock),
       config: new DynamoConfigStore(doc, table),
       broadcaster: new ApiGatewayBroadcaster(

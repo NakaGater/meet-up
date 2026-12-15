@@ -71,7 +71,7 @@ body {
   line-height: 1.8;
   color: var(--text);
   background: var(--bg);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 a { color: var(--accent); text-underline-offset: 2px; }
 a:hover { text-decoration-thickness: 2px; }
@@ -166,7 +166,9 @@ table { border-collapse: collapse; width: 100%; font-size: 0.9rem; line-height: 
 th, td { padding: 8px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
 thead th { background: var(--surface-2); font-weight: 700; white-space: nowrap; position: sticky; top: 0; }
 tbody tr:last-child > * { border-bottom: 0; }
-tbody th { font-weight: 700; background: transparent; }
+tbody th { font-weight: 700; background: transparent; min-width: 7.5em; }
+td { min-width: 5em; }
+p code, li code, dd code, td code.wrap { overflow-wrap: anywhere; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td code, th code { white-space: nowrap; }
 td code.wrap, .wrap code { white-space: normal; }
@@ -313,3 +315,21 @@ svg.dg .frag-label { fill: var(--why); font-size: 11.5px; font-weight: 700; }
   a[href^='http']::after { content: ' (' attr(href) ')'; font-size: 0.8em; }
   .tabs [role='tabpanel'][hidden] { display: block !important; }
 }
+
+/* ---------- traceability ---------- */
+.tests { font-size: 0.84rem; line-height: 1.5; margin: 0 0 6px; }
+.tests > code { font-weight: 700; }
+.tests ul { margin: 2px 0 0; padding-left: 1.2em; }
+.tests li { margin: 0; max-width: none; }
+table.trace td:nth-child(2) { min-width: 260px; }
+table.trace td:nth-child(3) { min-width: 340px; }
+.example { border: 1px dashed var(--border); border-radius: 8px; padding: 10px 14px; background: var(--surface-2); margin: 0 0 14px; }
+.example > :last-child { margin-bottom: 0; }
+.example .label { font-weight: 700; font-size: 0.85rem; color: var(--muted); display: block; }
+ol.steps { counter-reset: step; list-style: none; padding-left: 0; }
+ol.steps > li { counter-increment: step; position: relative; padding: 0 0 6px 44px; margin: 0 0 10px; max-width: none; }
+ol.steps > li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--surface); font-weight: 700; display: grid; place-items: center; font-size: 0.9rem; }
+ol.steps > li > :last-child { margin-bottom: 0; }
+ul.check { list-style: none; padding-left: 0; }
+ul.check > li { padding-left: 28px; position: relative; margin: 4px 0; }
+ul.check > li::before { content: '☐'; position: absolute; left: 4px; color: var(--muted); }

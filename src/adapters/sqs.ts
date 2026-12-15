@@ -10,11 +10,11 @@ export class SqsTickScheduler implements TickScheduler {
     private readonly queueUrl: string,
   ) {}
 
-  async scheduleTick(meetingId: string, delaySeconds: number): Promise<void> {
+  async scheduleTick(meetingId: string, delaySeconds: number, seq: number): Promise<void> {
     await this.client.send(
       new SendMessageCommand({
         QueueUrl: this.queueUrl,
-        MessageBody: JSON.stringify({ meetingId }),
+        MessageBody: JSON.stringify({ meetingId, seq }),
         DelaySeconds: Math.min(MAX_DELAY_SECONDS, Math.max(0, delaySeconds)),
       }),
     );

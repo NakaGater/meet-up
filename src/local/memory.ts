@@ -125,19 +125,26 @@ export class RecordingBroadcaster implements Broadcaster {
   }
 }
 
+export interface ScheduledTick {
+  meetingId: string;
+  delaySeconds: number;
+  /** Hand it back to `app.tick(meetingId, seq)`. */
+  seq: number;
+}
+
 /** Records scheduled ticks; `drain()` hands them to whoever plays the queue. */
 export class RecordingScheduler implements TickScheduler {
-  ticks: Array<{ meetingId: string; delaySeconds: number }> = [];
+  ticks: ScheduledTick[] = [];
   /** When set, every `scheduleTick` rejects with this error. */
   failWith: Error | undefined;
 
-  async scheduleTick(meetingId: string, delaySeconds: number): Promise<void> {
+  async scheduleTick(meetingId: string, delaySeconds: number, seq: number): Promise<void> {
     if (this.failWith) throw this.failWith;
-    this.ticks.push({ meetingId, delaySeconds });
+    this.ticks.push({ meetingId, delaySeconds, seq });
   }
 
   /** Returns the pending ticks and empties the queue. */
-  drain(): Array<{ meetingId: string; delaySeconds: number }> {
+  drain(): ScheduledTick[] {
     const pending = this.ticks;
     this.ticks = [];
     return pending;
@@ -155,14 +162,21 @@ interface FakeBlock {
 /** Scriptable Notion workspace: pages holding meeting-notes blocks with live transcripts. */
 export class FakeNotion implements NotionGateway {
   private readonly blocks = new Map<string, FakeBlock>();
-  readonly boardLinks: Array<{ pageId: string; blockId: string; url: string }> = [];
+  /** Posted board links. `pageId` is the page of the meeting block, `parentId` where the link was appended. */
+  readonly boardLinks: Array<{ pageId: string; parentId: string; blockId: string; url: string }> = [];
   /** Set an error per method to make it reject until the entry is deleted. */
   readonly failures: Partial<Record<NotionMethod, Error>> = {};
 
-  /** Adds (or replaces) a meeting-notes block. Defaults: in progress, no title, no activity time. */
+  /**
+   * Adds (or replaces) a meeting-notes block. Defaults: in progress, no title, no activity
+   * time, placed at the top level of its page (`parentId = pageId`). Give another
+   * `parentId` for a block nested deeper in the page, and `blockId === pageId` for a
+   * full-page meeting note.
+   */
   addMeetingBlock(block: Pick<DetectedMeetingBlock, 'pageId' | 'blockId'> & Partial<DetectedMeetingBlock>): void {
     this.blocks.set(block.blockId, {
       block: {
+        parentId: block.pageId,
         title: '',
         state: 'in_progress',
         transcriptBlockId: `${block.blockId}-transcript`,
@@ -202,9 +216,16 @@ export class FakeNotion implements NotionGateway {
       .slice(0, limit);
   }
 
-  async findMeetingBlocks(pageId: string): Promise<DetectedMeetingBlock[]> {
+  /**
+   * Like Notion: the top-level blocks of the page, the page itself when it is a
+   * full-page meeting note, and nested blocks of the page only when hinted.
+   */
+  async findMeetingBlocks(pageId: string, blockIds: string[] = []): Promise<DetectedMeetingBlock[]> {
     this.failIfScripted('findMeetingBlocks');
-    return [...this.blocks.values()].filter((e) => e.block.pageId === pageId).map((e) => ({ ...e.block }));
+    return [...this.blocks.values()]
+      .map((entry) => entry.block)
+      .filter((b) => b.pageId === pageId && (b.parentId === pageId || b.blockId === pageId || blockIds.includes(b.blockId)))
+      .map((b) => ({ ...b }));
   }
 
   async fetchTranscript(blockId: string): Promise<SourceTranscript> {
@@ -217,9 +238,10 @@ export class FakeNotion implements NotionGateway {
     };
   }
 
-  async postBoardLink(pageId: string, blockId: string, url: string): Promise<void> {
+  async postBoardLink(parentId: string, blockId: string, url: string): Promise<void> {
     this.failIfScripted('postBoardLink');
-    this.boardLinks.push({ pageId, blockId, url });
+    if (parentId === '') throw new Error('cannot post a board link without a parent');
+    this.boardLinks.push({ pageId: this.blocks.get(blockId)?.block.pageId ?? '', parentId, blockId, url });
   }
 
   private mustGet(blockId: string): FakeBlock {
@@ -269,6 +291,10 @@ export class MemoryConfigStore implements ConfigStore {
     if (this.values.has(key)) return false;
     this.values.set(key, value);
     return true;
+  }
+
+  async delete(key: string): Promise<void> {
+    this.values.delete(key);
   }
 }
 

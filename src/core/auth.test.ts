@@ -21,6 +21,12 @@ const meeting = (editKeyHash: string, viewKeyHash: string): Meeting => ({
   lastTranscriptAt: '',
   lastSummarizedAt: '',
   endedAt: '',
+  tickSeq: 0,
+  tickClaimedAt: '',
+  endRequested: false,
+  summarizeFailures: 0,
+  lastSummarizeAttemptAt: '',
+  sourceEndedAt: '',
 });
 
 describe('hashKey', () => {

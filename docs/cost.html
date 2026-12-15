@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>コスト試算 | meet-up ドキュメント</title>
+<meta name="description" content="AWS と LLM の月額コストを、前提・単価・シナリオごとに試算します。数値は docs/cost-model.json とコスト計算プログラムの出力から表示しています。">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="site-header">
+<div class="inner">
+<a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>meet-up</span></a>
+<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="architecture.html">設計</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html" aria-current="page">コスト</a><a href="worklog.html">作業記録</a></nav>
+</div>
+</header>
+<div class="layout">
+<details class="toc" open>
+<summary>このページの目次</summary>
+<nav aria-label="このページの目次"><ol><li><a href="#headline">結論</a></li><li><a href="#scenarios">シナリオ別の月額</a></li><li><a href="#breakdown">内訳</a><ol><li><a href="#by-service">サービス別</a></li><li><a href="#drivers">費用の上位 3 要因</a></li><li><a href="#per-meeting">会議 1 回あたりの内訳</a></li></ol></li><li><a href="#model">計算の考え方</a><ol><li><a href="#assumptions">前提の全一覧</a></li><li><a href="#model-notes">モデル全体の注記（原文）</a></li></ol></li><li><a href="#prices">単価表（検証済み／未検証）</a><ol><li><a href="#unit-prices">単価</a></li><li><a href="#free-tier">常時無料枠</a></li></ol></li><li><a href="#levers">費用を左右する要因と下げ方</a></li><li><a href="#guardrail">予算の歯止め</a></li><li><a href="#recompute">再計算の方法</a></li></ol></nav>
+</details>
+<main id="main">
+<nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">コスト試算</li></ol></nav>
+<h1 class="page-title">コスト試算</h1>
+<p class="lead">AWS と LLM の月額コストを、前提・単価・シナリオごとに試算します。数値は docs/cost-model.json とコスト計算プログラムの出力から表示しています。</p>
+<noscript><div class="callout warn"><span class="label">JavaScript が無効です</span><p>このページの表とグラフは <code>docs/assets/data.js</code> から JavaScript で描画します。JavaScript を有効にするか、リポジトリで <code>cd infra &amp;&amp; npm run cost</code> を実行して同じ内容の表を端末に表示してください。</p></div></noscript>
+
+<section class="card">
+<h2 id="headline">結論<a class="anchor" href="#headline" aria-label="この見出しへのリンク">#</a></h2>
+<div class="grid">
+<div class="tile stat"><div class="name">会議がない月（アイドル）</div><div class="value" data-headline="cost-idle">未計測</div><div class="note">定価。常時無料枠の適用後は <span data-field="cost.results.idle.monthlyWithFreeTier" data-format="usd">未計測</span></div></div>
+<div class="tile stat"><div class="name">会議 1 回（60 分）の追加費用</div><div class="value" data-headline="cost-per-meeting">未計測</div><div class="note">中シナリオ・定価</div></div>
+<div class="tile stat"><div class="name">月 100 回（中シナリオ）</div><div class="value" data-headline="cost-medium">未計測</div><div class="note">定価・税別</div></div>
+</div>
+<p>要点は 3 つです。</p>
+<ol>
+<li><strong>固定費はほぼゼロです。</strong>常時動くサーバーがなく、会議がなければ定期巡回（1 分ごとの軽い処理）とキューの監視だけが動きます。</li>
+<li><strong>費用のほとんどは LLM（Claude）です。</strong>会議がある月は、費用の半分以上が要約のための LLM 呼び出しです。AWS のインフラ費用は相対的に小さく、少量の利用なら大部分が無料枠に収まります。</li>
+<li><strong>LLM の単価は「未検証」です。</strong>Bedrock 上の価格を確認できなかったため、Anthropic 直販の価格で代用しています。実際の請求は初月に必ず確認してください。</li>
+</ol>
+<p>金額はすべて米ドル、税別（AWS の請求には日本の消費税 10% が加算されます）、対象リージョンは <span data-field="cost.model.region">未計測</span>、単価の基準日は <span data-field="cost.model.asOf">未計測</span> です。</p>
+</section>
+
+<section class="card">
+<h2 id="scenarios">シナリオ別の月額<a class="anchor" href="#scenarios" aria-label="この見出しへのリンク">#</a></h2>
+<p>3 つの利用規模と、会議が 1 件もない「アイドル」の月額です。用語は次のとおりです。</p>
+<dl class="defs">
+<dt>定価</dt><dd>無料枠を一切使わない場合の金額（AWS の公開料金の第 1 階層）。</dd>
+<dt>無料枠適用後</dt><dd>AWS の「常時無料」（期限のない無料枠）だけを差し引いた金額。この AWS アカウントで他に何も動かしていないことが前提です。新規アカウント向けの 12 か月限定の無料枠は<strong>含めていません</strong>。LLM には無料枠はありません。</dd>
+<dt>1 会議の限界費用</dt><dd>会議を 1 回増やしたときに増える金額（定価）。</dd>
+<dt>1 会議あたり総額</dt><dd>月額（定価）を会議数で割った金額。固定的な費用を含むので、会議数が少ないほど高くなります。</dd>
+</dl>
+<div id="c-scenarios"><p class="unmeasured">未計測</p></div>
+<div class="chart" id="chart-monthly"><p class="unmeasured">未計測</p></div>
+<p class="small">グラフの各棒にカーソルを合わせる（またはキーボードでフォーカスする）と金額が表示されます。同じ数値は上の表にあります。</p>
+</section>
+
+<section class="card">
+<h2 id="breakdown">内訳<a class="anchor" href="#breakdown" aria-label="この見出しへのリンク">#</a></h2>
+<h3 id="by-service">サービス別<a class="anchor" href="#by-service" aria-label="この見出しへのリンク">#</a></h3>
+<div class="chart" id="chart-services"><p class="unmeasured">未計測</p></div>
+<div id="c-services"><p class="unmeasured">未計測</p></div>
+<p class="small">各セルは「定価 | 無料枠適用後」。グラフは色数を抑えるため API Gateway の 2 行（HTTP と WebSocket）を 1 つにまとめています。</p>
+<h3 id="drivers">費用の上位 3 要因<a class="anchor" href="#drivers" aria-label="この見出しへのリンク">#</a></h3>
+<div id="c-drivers"><p class="unmeasured">未計測</p></div>
+<h3 id="per-meeting">会議 1 回あたりの内訳<a class="anchor" href="#per-meeting" aria-label="この見出しへのリンク">#</a></h3>
+<p>60 分の会議 1 回で増える費用を、サービス別に分けたものです。</p>
+<div id="c-permeeting"><p class="unmeasured">未計測</p></div>
+<details class="more"><summary>その月の利用量（計算の途中結果）</summary>
+<div id="c-usage"><p class="unmeasured">未計測</p></div>
+</details>
+</section>
+
+<section class="card">
+<h2 id="model">計算の考え方<a class="anchor" href="#model" aria-label="この見出しへのリンク">#</a></h2>
+<p>試算は「1 回の会議で各サービスを何回・どれだけ使うか」を積み上げ、単価を掛けて求めています。60 分の会議 1 回は、次のような利用の合計としてモデル化しています。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>発生源</th><th>回数（60 分の会議）</th><th>使うもの</th></tr></thead>
+<tbody>
+<tr><th>tick（文字起こしのポーリング）</th><td>15 秒ごと＝ 240 回</td><td>SQS 3 リクエスト、tick Lambda 1 回（512 MB・約 1.5 秒）、DynamoDB 読み書き、ログ</td></tr>
+<tr><th>要約（LLM 呼び出し）</th><td>45 秒ごと＝ 80 回</td><td>LLM のトークン（下記）、tick Lambda の追加実行時間 約 4 秒、DynamoDB のトランザクション書き込み、全閲覧者への配信</td></tr>
+<tr><th>人の編集</th><td>約 30 回</td><td>HTTP リクエスト 1 件、DynamoDB のトランザクション書き込み、全閲覧者への配信</td></tr>
+<tr><th>閲覧者 1 人</th><td>閲覧者数ぶん</td><td>画面の読み込み（CloudFront）、API 呼び出し 3 回、WebSocket 接続 2 回と接続時間</td></tr>
+<tr><th>Notion の Webhook</th><td>約 60 回（1 分に 1 回）</td><td>HTTP リクエスト 1 件（http Lambda 約 0.5 秒）</td></tr>
+</tbody></table></div>
+<p>会議の有無にかかわらず毎月発生するもの（アイドル費用）は、定期巡回（1 分ごと＝月 43,200 回の sweep Lambda）、Lambda が空のキューを監視するための SQS リクエスト、わずかなストレージです。</p>
+<div class="callout">
+<span class="label">LLM のトークン数の見積もり</span>
+<p>1 回の呼び出しにつき、(1) 毎回同じ部分（システムプロンプトとツール定義、約 1,200 トークン）は<strong>プロンプトキャッシュ</strong>（同じ前置きを再利用して入力料金を 1/10 にする仕組み）の対象、(2) 毎回変わる部分（現在のボード＋直近の文脈＋新しい発話）を約 2,500 トークン、(3) 出力を約 500 トークン（モデルの思考分を含む）と見積もっています。これらは実測ではなく見積もりです。ボードが大きくなるほど (2) は増えます。</p>
+</div>
+<h3 id="assumptions">前提の全一覧<a class="anchor" href="#assumptions" aria-label="この見出しへのリンク">#</a></h3>
+<p><code>docs/cost-model.json</code> の <code>assumptions</code> の内容です。「根拠」は JSON 内のコメントの原文です。</p>
+<div id="c-assumptions"><p class="unmeasured">未計測</p></div>
+<h3 id="model-notes">モデル全体の注記（原文）<a class="anchor" href="#model-notes" aria-label="この見出しへのリンク">#</a></h3>
+<div id="c-notes"><p class="unmeasured">未計測</p></div>
+</section>
+
+<section class="card">
+<h2 id="prices">単価表（検証済み／未検証）<a class="anchor" href="#prices" aria-label="この見出しへのリンク">#</a></h2>
+<p>「検証済み」は、機械可読な AWS Price List Bulk API（AWS が公開している料金データ）から値を読み取って確認したものです。「未検証」は、公式データで確認できず、他の情報源や記憶に基づく値です。<strong id="c-verified-count">未計測</strong>。</p>
+<div class="callout unverified">
+<span class="label">未検証の単価について</span>
+<p>LLM の 4 つの単価は Anthropic の料金ページ（直販 API の価格）で確認した値で、Amazon Bedrock での価格の<strong>代用</strong>です。Bedrock の価格は AWS の料金データに含まれておらず、料金ページにも作業環境から到達できませんでした。Anthropic のドキュメントによれば、Bedrock のリージョン指定エンドポイントは 10% 割高です（その場合は前提の <code>llm.endpointPriceMultiplier</code> を 1.1 にします）。LLM は費用の最大要因なので、この不確かさは月額全体に直接効きます。</p>
+</div>
+<h3 id="unit-prices">単価<a class="anchor" href="#unit-prices" aria-label="この見出しへのリンク">#</a></h3>
+<div id="c-prices"><p class="unmeasured">未計測</p></div>
+<h3 id="free-tier">常時無料枠<a class="anchor" href="#free-tier" aria-label="この見出しへのリンク">#</a></h3>
+<div id="c-free"><p class="unmeasured">未計測</p></div>
+</section>
+
+<section class="card">
+<h2 id="levers">費用を左右する要因と下げ方<a class="anchor" href="#levers" aria-label="この見出しへのリンク">#</a></h2>
+<p>費用は主に「LLM を何回呼ぶか」と「1 回に何トークン使うか」で決まります。下の表は、中シナリオで各施策を単独で行った場合の月額の削減額です（計算プログラムの出力）。</p>
+<div id="c-levers"><p class="unmeasured">未計測</p></div>
+<div class="callout warn">
+<span class="label">注意：表の施策のうち、設定だけで実行できるものは一部です</span>
+<p>デプロイ時のフラグだけで実行できるのは、<code>-c sweepEnabled=false</code>（定期巡回の停止）と <code>-c sweepRateMinutes=5</code>（巡回間隔の変更）だけです。要約間隔（<code>summarize.maxWaitSeconds</code>）、ポーリング間隔（<code>pollIntervalSeconds</code>）は、アプリの設定値（<code>src/app/config.ts</code> の <code>defaultConfig</code>）としては存在しますが、<strong>現状はデプロイ時に外から変える手段がなく</strong>、変更には <code>src/handlers/bootstrap.ts</code> で <code>defaultConfig({...})</code> に値を渡すコード修正が必要です。tick Lambda のメモリは <code>infra/lib/meet-up-stack.ts</code> の <code>FUNCTION_SPECS</code> の修正、「出力トークンの半減」「ボード状態の送信量の上限」はプロンプトやアダプターの変更が必要で、未実装の改善案です。</p>
+</div>
+<p>逆に、費用が<strong>増える</strong>要因は次のとおりです。</p>
+<ul>
+<li><strong>長い会議・項目の多い会議</strong>：LLM に毎回渡すボードの内容が増え、入力トークンが増えます。</li>
+<li><strong>閲覧者が多い</strong>：配信メッセージ数と接続時間が閲覧者数に比例します（ただし単価が小さいので影響は限定的です）。</li>
+<li><strong>データの蓄積</strong>：会議データは削除されないため DynamoDB のストレージが増え続けます。試算は 12 か月分が蓄積した状態で計算しており、25 GB までは無料枠です。</li>
+<li><strong>Bedrock の地域エンドポイント</strong>：上記のとおり LLM 費用が 10% 増える可能性があります。</li>
+</ul>
+</section>
+
+<section class="card">
+<h2 id="guardrail">予算の歯止め<a class="anchor" href="#guardrail" aria-label="この見出しへのリンク">#</a></h2>
+<p>想定外の請求を防ぐ仕組みは次の 4 つです。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>仕組み</th><th>内容</th><th>有効にする方法</th></tr></thead>
+<tbody>
+<tr><th>AWS Budgets のアラート</th><td>月額が予算の 80% に達したとき（実績）と、月末の予測が 100% を超えたときにメールが届く。<strong>通知だけで、自動停止はしません。</strong></td><td>デプロイ時に <code>-c budgetEmail=you@example.com</code>（予算額は <code>-c budgetUsd=10</code>、既定 10 米ドル）。メールアドレスを指定しないと作られません。</td></tr>
+<tr><th>API の流量制限</th><td>HTTP・WebSocket とも毎秒 20 リクエスト（瞬間 50）まで。第三者が大量アクセスしても Lambda の実行回数に上限がかかる。</td><td>既定で有効（<code>-c httpRateLimit=</code> などで変更可）</td></tr>
+<tr><th>会議の自動終了</th><td>会議は最長 4 時間、または発話が 30 分ないと自動的に終了し、tick と LLM 呼び出しが止まる。録音の止め忘れで課金が続くことを防ぐ。</td><td>既定で有効</td></tr>
+<tr><th>LLM の出力上限</th><td>1 回の呼び出しの出力は 8,000 トークンまで。</td><td>既定で有効</td></tr>
+</tbody></table></div>
+<div class="callout unverified">
+<span class="label">未検証</span>
+<p>AWS Budgets は Bedrock を含む AWS の請求を監視しますが、<code>-c llmProvider=anthropic</code>（Anthropic の API を直接使う構成）にした場合、LLM の費用は Anthropic から請求されるため AWS Budgets の対象外です。その場合は Anthropic のコンソール側で利用上限を設定してください。</p>
+</div>
+</section>
+
+<section class="card">
+<h2 id="recompute">再計算の方法<a class="anchor" href="#recompute" aria-label="この見出しへのリンク">#</a></h2>
+<p>試算は 3 つのファイルで構成され、だれでも数値を変えて再計算できます。</p>
+<dl class="defs">
+<dt><code>docs/cost-model.json</code></dt><dd>単価（出典・確認日・検証済みかどうか）、無料枠、前提、シナリオ。<strong>数値を変えるのはここだけ</strong>です。</dd>
+<dt><code>infra/lib/cost.ts</code></dt><dd>計算式（純粋関数）。利用量の積み上げ、単価の掛け算、無料枠の差し引き、削減施策の比較。</dd>
+<dt><code>infra/test/cost.test.ts</code></dt><dd>計算式のテストと、公表している主要な数値の固定。モデルの数値を変えたら、このテストの期待値も更新します。</dd>
+</dl>
+<pre><code>cd infra
+npm ci                      # 初回のみ
+npm run cost                # 表形式で表示
+npm run cost -- --json      # 機械可読な JSON で表示
+npx tsx ../scripts/cost.mjs --model path/to/other-model.json   # 別のモデルファイルで試算
+
+# 数値を変えたあと、このページを更新する（リポジトリのルートで）
+node scripts/docs-data.mjs</code></pre>
+<p>例：自分たちの利用規模（月 40 回・90 分・閲覧者 5 人）で試算したい場合は、<code>docs/cost-model.json</code> を別名でコピーし、その <code>scenarios</code> に <code>{"name": "ours", "meetingsPerMonth": 40, "durationMinutes": 90, "viewers": 5}</code> を追加して、<code>--model</code> でそのファイルを指定します。正本の <code>docs/cost-model.json</code> 自体を変える場合は、3 つのシナリオと主要な数値を固定しているテスト（<code>infra/test/cost.test.ts</code>）も合わせて更新してください。</p>
+</section>
+<nav class="pager" aria-label="前後のページ"><a class="prev" href="quality.html"><span>← 前のページ</span>品質と検証</a><a class="next" href="worklog.html"><span>次のページ →</span>作業記録</a></nav>
+</main>
+</div>
+<footer class="site-footer">meet-up ドキュメント ・ このドキュメント一式が仕様の正本（SSOT）です ・ 数値データ生成: <span data-field="generatedAt" data-format="datetime">未計測</span> ・ コミット <span data-headline="commit">未計測</span></footer>
+<script src="assets/data.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

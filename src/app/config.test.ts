@@ -9,9 +9,12 @@ describe('defaultConfig', () => {
       adminKey: '',
       pollIntervalSeconds: 15,
       summarize: { minChars: 400, maxWaitSeconds: 45 },
-      lifecycle: { maxDurationSeconds: 14400, idleTimeoutSeconds: 1800 },
+      lifecycle: { maxDurationSeconds: 14400, idleTimeoutSeconds: 1800, settleSeconds: 60, endGraceSeconds: 900 },
       recentlyEndedWindowSeconds: 1800,
       contextSegments: 3,
+      tickLeaseSeconds: 150,
+      maxSummarizeFailures: 3,
+      maxCharsPerSummarize: 12000,
     });
   });
 

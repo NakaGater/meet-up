@@ -7,7 +7,8 @@
  *   WS   /ws           the production WebSocket lifecycle (`wsConnect` / `wsDisconnect`)
  *   *    /dev/*        dev-only controls driving the Notion simulator (see `devRoutes`)
  *
- * Ticks run on real timers (`msPerSecond` scales the delays), time and ids are the system's.
+ * Ticks run on real timers (`msPerSecond` scales the delays; a failed tick is redelivered like a
+ * queue message would be), time and ids are the system's.
  */
 import { createHmac, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -34,8 +35,8 @@ export interface LocalServerOptions {
   port?: number;
   /** Interface to bind (default 127.0.0.1). */
   host?: string;
-  /** Directory of the built web board (default dist/web). */
-  webRoot?: string;
+  /** Directory of the built web board (dist/web). */
+  webRoot: string;
   /** Real milliseconds per scheduled "second" (default 1000 = real time; smaller = faster ticks). */
   msPerSecond?: number;
   /** App configuration overrides; `publicBaseUrl` defaults to the server's own URL. */
@@ -124,8 +125,8 @@ async function readBody(request: IncomingMessage): Promise<string> {
 async function staticFile(webRoot: string, pathname: string): Promise<Reply> {
   try {
     const decoded = decodeURIComponent(pathname.endsWith('/') ? `${pathname}index.html` : pathname);
-    // Resolving against '/' first keeps any '..' inside the web root.
-    const file = path.join(webRoot, path.join('/', decoded));
+    // The path is absolute, so normalizing it first keeps any '..' inside the web root.
+    const file = path.join(webRoot, path.normalize(decoded));
     return {
       status: 200,
       headers: {
@@ -139,8 +140,8 @@ async function staticFile(webRoot: string, pathname: string): Promise<Reply> {
   }
 }
 
-export async function startLocalServer(options: LocalServerOptions = {}): Promise<LocalServer> {
-  const { host = '127.0.0.1', webRoot = 'dist/web', msPerSecond = 1000, log = silentLogger } = options;
+export async function startLocalServer(options: LocalServerOptions): Promise<LocalServer> {
+  const { host = '127.0.0.1', webRoot, msPerSecond = 1000, log = silentLogger } = options;
   const world: LocalWorld = {
     meetings: new MemoryMeetingRepository(),
     connections: new MemoryConnectionRepository(),
@@ -172,6 +173,22 @@ export async function startLocalServer(options: LocalServerOptions = {}): Promis
   const origin = `${host}:${(server.address() as AddressInfo).port}`;
   const url = `http://${origin}`;
 
+  const config = defaultConfig({ publicBaseUrl: url, ...options.config });
+
+  /** The tick queue: delivers a tick message after `delayMs`, and again whenever handling it failed. */
+  function deliverTick(meetingId: string, seq: number, delayMs: number): void {
+    setTimeout(() => {
+      if (closed) return;
+      app.tick(meetingId, seq).catch((error: unknown) => {
+        // Stryker disable next-line StringLiteral: log text
+        log.error('tick failed', { meetingId, seq, error: String(error) });
+        // Like the queue in production: the message comes back, and the app accepts it again once
+        // the lease of the failed attempt has run out (measured on the real clock, hence not scaled).
+        deliverTick(meetingId, seq, config.tickLeaseSeconds * 1000);
+      });
+    }, delayMs);
+  }
+
   const app = createApp(
     {
       meetings: world.meetings,
@@ -191,18 +208,12 @@ export async function startLocalServer(options: LocalServerOptions = {}): Promis
         },
       },
       scheduler: {
-        async scheduleTick(meetingId, delaySeconds) {
-          setTimeout(() => {
-            if (closed) return;
-            app.tick(meetingId).catch((error: unknown) => {
-              // Stryker disable next-line StringLiteral: log text
-              log.error('tick failed', { meetingId, error: String(error) });
-            });
-          }, delaySeconds * msPerSecond);
+        async scheduleTick(meetingId, delaySeconds, seq) {
+          deliverTick(meetingId, seq, delaySeconds * msPerSecond);
         },
       },
     },
-    defaultConfig({ publicBaseUrl: url, ...options.config }),
+    config,
   );
 
   const onRouteError = (error: unknown): void => {

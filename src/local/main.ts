@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { ClaudeSummarizer, createLlmClient } from '../adapters/claude.js';
 import { HttpNotionGateway } from '../adapters/notion-http.js';
 import { jsonLogger } from '../adapters/system.js';
+import { defaultConfig } from '../app/config.js';
 import type { AppConfig } from '../app/config.js';
 import type { NotionGateway, Summarizer } from '../core/ports.js';
 import { startLocalServer } from './server.js';
@@ -59,7 +60,13 @@ const adminKey = env.ADMIN_KEY || 'dev-admin';
 // Offline everything is instant and free, so the board follows the transcript closely;
 // with the real services keep the production pacing (Notion rate limits, LLM cost).
 const pacing: Partial<AppConfig> =
-  useClaude || notion ? {} : { pollIntervalSeconds: 2, summarize: { minChars: 1, maxWaitSeconds: 0 } };
+  useClaude || notion
+    ? {}
+    : {
+        pollIntervalSeconds: 2,
+        summarize: { minChars: 1, maxWaitSeconds: 0 },
+        lifecycle: { ...defaultConfig().lifecycle, settleSeconds: 4 },
+      };
 
 const server = await startLocalServer({
   port,

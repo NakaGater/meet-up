@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { currentSegments, diffTranscript, lifecycleDecision, shouldSummarize } from './transcript.js';
+import {
+  currentSegments,
+  diffTranscript,
+  lifecycleDecision,
+  MAX_SUMMARIZE_BACKOFF_SECONDS,
+  shouldSummarize,
+  summarizeRetryDue,
+  takeBatch,
+  tickClaim,
+} from './transcript.js';
+import type { LifecycleArgs } from './transcript.js';
+import type { TranscriptSegment } from './types.js';
 
 const seg = (seq: number, sourceId: string, text: string, speaker = '') => ({ seq, sourceId, speaker, text });
 const src = (sourceId: string, text: string, speaker = '') => ({ sourceId, speaker, text });
@@ -123,42 +134,182 @@ describe('shouldSummarize', () => {
   });
 });
 
+describe('tickClaim', () => {
+  const base = { seq: 7, tickSeq: 7, tickClaimedAt: '2026-01-01T00:00:00.000Z', now: '2026-01-01T00:00:10.000Z' };
+
+  it('claims the expected tick, whatever the lease says', () => {
+    expect(tickClaim(base, 150)).toBe('claim');
+    expect(tickClaim({ ...base, now: '2026-01-01T01:00:00.000Z' }, 150)).toBe('claim');
+    expect(tickClaim({ ...base, seq: 0, tickSeq: 0, tickClaimedAt: '' }, 150)).toBe('claim');
+  });
+
+  it('drops a duplicate of the tick that holds the lease', () => {
+    expect(tickClaim({ ...base, seq: 6 }, 150)).toBe('drop');
+    expect(tickClaim({ ...base, seq: 6, now: '2026-01-01T00:02:29.999Z' }, 150)).toBe('drop');
+  });
+
+  it('reclaims a redelivered tick exactly when its lease ran out', () => {
+    expect(tickClaim({ ...base, seq: 6, now: '2026-01-01T00:02:30.000Z' }, 150)).toBe('reclaim');
+    expect(tickClaim({ ...base, seq: 6 }, 10)).toBe('reclaim');
+  });
+
+  it('drops older and future ticks even after the lease ran out', () => {
+    const late = { ...base, now: '2026-01-01T01:00:00.000Z' };
+    expect(tickClaim({ ...late, seq: 5 }, 150)).toBe('drop');
+    expect(tickClaim({ ...late, seq: 8 }, 150)).toBe('drop');
+    expect(tickClaim({ ...late, seq: 0 }, 150)).toBe('drop');
+  });
+
+  it('never reclaims on unparseable timestamps', () => {
+    expect(tickClaim({ ...base, seq: 6, tickClaimedAt: '' }, 150)).toBe('drop');
+  });
+});
+
+describe('summarizeRetryDue', () => {
+  const policy = { maxWaitSeconds: 45 };
+  const at = (seconds: number): string => new Date(Date.parse('2026-01-01T00:00:00.000Z') + seconds * 1000).toISOString();
+  const due = (failures: number, elapsedSeconds: number): boolean =>
+    summarizeRetryDue({ failures, lastAttemptAt: at(0), now: at(elapsedSeconds) }, policy);
+
+  it('allows a call right away when nothing failed', () => {
+    expect(due(0, 0)).toBe(true);
+    expect(summarizeRetryDue({ failures: 0, lastAttemptAt: '', now: at(0) }, policy)).toBe(true);
+  });
+
+  it('doubles the wait with every consecutive failure', () => {
+    expect(due(1, 89.999)).toBe(false);
+    expect(due(1, 90)).toBe(true);
+    expect(due(2, 179.999)).toBe(false);
+    expect(due(2, 180)).toBe(true);
+  });
+
+  it('never waits longer than ten minutes', () => {
+    expect(MAX_SUMMARIZE_BACKOFF_SECONDS).toBe(600);
+    expect(due(4, 599.999)).toBe(false);
+    expect(due(4, 600)).toBe(true);
+    expect(due(30, 600)).toBe(true);
+  });
+
+  it('does not retry on unparseable timestamps', () => {
+    expect(summarizeRetryDue({ failures: 1, lastAttemptAt: 'garbage', now: at(9999) }, policy)).toBe(false);
+  });
+});
+
+describe('takeBatch', () => {
+  const segment = (seq: number, length: number): TranscriptSegment => ({
+    seq,
+    sourceId: `s${seq}`,
+    speaker: '',
+    text: 'x'.repeat(length),
+  });
+  const seqs = (batch: TranscriptSegment[]): number[] => batch.map((s) => s.seq);
+
+  it('takes everything that fits', () => {
+    const pending = [segment(1, 4), segment(2, 6)];
+    expect(takeBatch(pending, 10)).toEqual(pending);
+    expect(takeBatch([], 10)).toEqual([]);
+  });
+
+  it('takes the oldest segments up to the character limit', () => {
+    const pending = [segment(1, 4), segment(2, 6), segment(3, 1), segment(4, 1)];
+    expect(seqs(takeBatch(pending, 10))).toEqual([1, 2]);
+    expect(seqs(takeBatch(pending, 9))).toEqual([1]);
+    expect(seqs(takeBatch(pending, 11))).toEqual([1, 2, 3]);
+  });
+
+  it('always takes at least one segment', () => {
+    expect(seqs(takeBatch([segment(1, 50), segment(2, 1)], 10))).toEqual([1]);
+    expect(seqs(takeBatch([segment(1, 50), segment(2, 1)], 0))).toEqual([1]);
+  });
+});
+
 describe('lifecycleDecision', () => {
-  const policy = { maxDurationSeconds: 3600, idleTimeoutSeconds: 600 };
-  const base = {
-    sourceState: 'in_progress' as const,
+  const policy = { maxDurationSeconds: 3600, idleTimeoutSeconds: 600, settleSeconds: 60, endGraceSeconds: 900 };
+  const base: LifecycleArgs = {
+    sourceState: 'unknown',
     now: '2026-01-01T00:30:00.000Z',
     createdAt: '2026-01-01T00:00:00.000Z',
     lastTranscriptAt: '2026-01-01T00:29:00.000Z',
+    sourceEndedAt: '',
+    hasTranscript: true,
+    foundNewSegments: false,
   };
 
-  it('continues while recording, within duration and not idle', () => {
+  it('continues within duration and not idle', () => {
     expect(lifecycleDecision(base, policy)).toBe('continue');
+    expect(lifecycleDecision({ ...base, sourceState: 'in_progress' }, policy)).toBe('continue');
   });
 
-  it('ends when the source ended', () => {
-    expect(lifecycleDecision({ ...base, sourceState: 'ended' }, policy)).toBe('end');
-  });
-
-  it('ends exactly when the maximum duration is reached', () => {
-    const active = { ...base, lastTranscriptAt: '2026-01-01T00:59:59.000Z' };
+  it('ends exactly when the maximum duration is reached, even while the source records', () => {
+    const active: LifecycleArgs = { ...base, sourceState: 'in_progress', lastTranscriptAt: '2026-01-01T00:59:59.000Z' };
     expect(lifecycleDecision({ ...active, now: '2026-01-01T00:59:59.999Z' }, policy)).toBe('continue');
     expect(lifecycleDecision({ ...active, now: '2026-01-01T01:00:00.000Z' }, policy)).toBe('end');
   });
 
-  it('ends exactly when the idle timeout is reached', () => {
-    expect(lifecycleDecision({ ...base, lastTranscriptAt: '2026-01-01T00:20:00.001Z' }, policy)).toBe('continue');
-    expect(lifecycleDecision({ ...base, lastTranscriptAt: '2026-01-01T00:20:00.000Z' }, policy)).toBe('end');
+  it('ends at the maximum duration while draining', () => {
+    const draining = { ...base, sourceEndedAt: '2026-01-01T00:59:59.000Z', now: '2026-01-01T01:00:00.000Z' };
+    expect(lifecycleDecision(draining, policy)).toBe('end');
   });
 
-  it('measures idle time from createdAt when no transcript was ever seen', () => {
-    expect(lifecycleDecision({ ...base, lastTranscriptAt: '' }, policy)).toBe('end');
-    expect(lifecycleDecision({ ...base, lastTranscriptAt: '', now: '2026-01-01T00:09:59.000Z' }, policy)).toBe(
-      'continue',
-    );
+  describe('without a readable source state', () => {
+    it('ends exactly when the idle timeout is reached', () => {
+      expect(lifecycleDecision({ ...base, lastTranscriptAt: '2026-01-01T00:20:00.001Z' }, policy)).toBe('continue');
+      expect(lifecycleDecision({ ...base, lastTranscriptAt: '2026-01-01T00:20:00.000Z' }, policy)).toBe('end');
+    });
+
+    it('measures idle time from createdAt when no transcript was ever seen', () => {
+      expect(lifecycleDecision({ ...base, lastTranscriptAt: '' }, policy)).toBe('end');
+      expect(lifecycleDecision({ ...base, lastTranscriptAt: '', now: '2026-01-01T00:09:59.000Z' }, policy)).toBe(
+        'continue',
+      );
+    });
+
+    it('continues on unparseable timestamps', () => {
+      expect(lifecycleDecision({ ...base, now: 'garbage' }, policy)).toBe('continue');
+    });
   });
 
-  it('continues on unparseable timestamps while the source is recording', () => {
-    expect(lifecycleDecision({ ...base, now: 'garbage' }, policy)).toBe('continue');
+  it('never ends for idleness while the source says it is recording', () => {
+    const silent: LifecycleArgs = { ...base, sourceState: 'in_progress', lastTranscriptAt: '2026-01-01T00:00:00.000Z' };
+    expect(lifecycleDecision(silent, policy)).toBe('continue');
+    expect(lifecycleDecision({ ...silent, sourceState: 'ended' }, policy)).toBe('end');
+  });
+
+  describe('draining after the source ended', () => {
+    const draining: LifecycleArgs = {
+      ...base,
+      sourceState: 'ended',
+      sourceEndedAt: '2026-01-01T00:29:00.000Z',
+      // Long idle: the idle rule must not apply while draining.
+      lastTranscriptAt: '2026-01-01T00:10:00.000Z',
+    };
+
+    it('ends once the transcript has been quiet for the settle time', () => {
+      expect(lifecycleDecision({ ...draining, now: '2026-01-01T00:29:59.999Z' }, policy)).toBe('continue');
+      expect(lifecycleDecision({ ...draining, now: '2026-01-01T00:30:00.000Z' }, policy)).toBe('end');
+    });
+
+    it('keeps draining while new segments still arrive', () => {
+      expect(lifecycleDecision({ ...draining, foundNewSegments: true }, policy)).toBe('continue');
+    });
+
+    it('keeps draining while no transcript has shown up at all', () => {
+      expect(lifecycleDecision({ ...draining, hasTranscript: false }, policy)).toBe('continue');
+    });
+
+    it('keeps draining while the source cannot be read or records again', () => {
+      expect(lifecycleDecision({ ...draining, sourceState: 'unknown' }, policy)).toBe('continue');
+      expect(lifecycleDecision({ ...draining, sourceState: 'in_progress' }, policy)).toBe('continue');
+    });
+
+    it('gives up waiting exactly when the grace period is over', () => {
+      const waiting = { ...draining, hasTranscript: false, foundNewSegments: true };
+      expect(lifecycleDecision({ ...waiting, now: '2026-01-01T00:43:59.999Z' }, policy)).toBe('continue');
+      expect(lifecycleDecision({ ...waiting, now: '2026-01-01T00:44:00.000Z' }, policy)).toBe('end');
+    });
+
+    it('continues on unparseable timestamps', () => {
+      expect(lifecycleDecision({ ...draining, sourceEndedAt: 'garbage' }, policy)).toBe('continue');
+    });
   });
 });

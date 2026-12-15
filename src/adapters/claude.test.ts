@@ -138,6 +138,15 @@ describe('createLlmClient', () => {
     expect(createLlmClient({ ...env, LLM_MODEL: '' }).model).toBe('claude-haiku-5-5');
   });
 
+  it.each([
+    ['bedrock', { AWS_REGION: 'ap-northeast-1' }],
+    ['anthropic', { LLM_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'k' }],
+  ])('gives a %s call 60 seconds and one retry', (_provider, env) => {
+    const client = createLlmClient(env).client as Anthropic;
+    expect(client.timeout).toBe(60_000);
+    expect(client.maxRetries).toBe(1);
+  });
+
   it('requires an API key for the Anthropic provider', () => {
     expect(() => createLlmClient({ LLM_PROVIDER: 'anthropic' })).toThrow(
       'LLM_PROVIDER=anthropic requires an Anthropic API key',

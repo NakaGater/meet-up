@@ -14,6 +14,16 @@ export interface AppConfig {
   recentlyEndedWindowSeconds: number;
   /** How many already-summarized segments are handed to the summarizer as context. */
   contextSegments: number;
+  /**
+   * How long a claimed tick is assumed to be running. A redelivered tick message is
+   * only acted on after this long. Must be at least the tick worker's timeout and
+   * shorter than the queue's redelivery (visibility) timeout.
+   */
+  tickLeaseSeconds: number;
+  /** Consecutive summarizer failures after which the pending transcript batch is skipped. */
+  maxSummarizeFailures: number;
+  /** Most transcript characters handed to one summarizer call. */
+  maxCharsPerSummarize: number;
 }
 
 export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -23,9 +33,12 @@ export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     adminKey: '',
     pollIntervalSeconds: 15,
     summarize: { minChars: 400, maxWaitSeconds: 45 },
-    lifecycle: { maxDurationSeconds: 14400, idleTimeoutSeconds: 1800 },
+    lifecycle: { maxDurationSeconds: 14400, idleTimeoutSeconds: 1800, settleSeconds: 60, endGraceSeconds: 900 },
     recentlyEndedWindowSeconds: 1800,
     contextSegments: 3,
+    tickLeaseSeconds: 150,
+    maxSummarizeFailures: 3,
+    maxCharsPerSummarize: 12000,
     ...overrides,
   };
 }
@@ -41,6 +54,8 @@ export const MAX_SOURCE_ID = 200;
 export const MAX_TITLE = 200;
 /** Optimistic-lock attempts before a write gives up with `busy`. */
 export const MAX_COMMIT_ATTEMPTS = 5;
+/** Most summarizer calls of the final pass of a meeting (it ends with what is left unsummarized). */
+export const MAX_FINAL_SUMMARIZE_CALLS = 5;
 /** How many blocks one sweep asks Notion for. */
 export const SWEEP_LIMIT = 20;
 /** Config-store key of the Notion webhook verification token. */

@@ -5,6 +5,10 @@ import type { DetectedMeetingBlock, SourceTranscript } from '../core/types.js';
 export const NOTION_VERSION = '2026-12-01';
 const MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_MS = 1000;
+/** Longest honoured Retry-After: callers (webhook, tick) have their own deadlines. */
+const MAX_RETRY_MS = 5000;
+/** Deadline of a single HTTP request. */
+const REQUEST_TIMEOUT_MS = 10_000;
 const PAGE_SIZE = 100;
 
 export class NotionHttpError extends Error {
@@ -23,6 +27,13 @@ export interface HttpNotionGatewayOptions {
   /** Waits the given number of milliseconds (rate-limit backoff). */
   sleep: (ms: number) => Promise<void>;
   baseUrl?: string;
+  /** Makes the signal that aborts a request after `ms` milliseconds. Default: `AbortSignal.timeout`. */
+  abortAfter?: (ms: number) => AbortSignal;
+}
+
+/** Notion's answers for "no such block" / "this id is not a block". */
+function isNoSuchBlock(error: unknown): boolean {
+  return error instanceof NotionHttpError && (error.status === 404 || error.status === 400);
 }
 
 const isBlock = (block: DetectedMeetingBlock | undefined): block is DetectedMeetingBlock => block !== undefined;
@@ -42,9 +53,30 @@ export class HttpNotionGateway implements NotionGateway {
       .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
   }
 
-  async findMeetingBlocks(pageId: string): Promise<DetectedMeetingBlock[]> {
-    const children = await this.listChildren(pageId);
-    return children.map((block) => parseMeetingBlock(block, pageId)).filter(isBlock);
+  /**
+   * Looks in three places, reporting each block once:
+   *  1. the top-level children of the page;
+   *  2. the page itself, retrieved as a block: a full-page meeting note IS the page
+   *     (`blockId === pageId`). "Not found" / "not a block" answers are ignored;
+   *  3. every hinted block not found yet, retrieved directly (it may be nested in
+   *     columns, toggles, ...). A hint that cannot be read is ignored.
+   */
+  async findMeetingBlocks(pageId: string, blockIds: string[] = []): Promise<DetectedMeetingBlock[]> {
+    const found = new Map<string, DetectedMeetingBlock>();
+    const add = (raw: unknown): void => {
+      const block = parseMeetingBlock(raw, pageId);
+      if (block && !found.has(block.blockId)) found.set(block.blockId, block);
+    };
+    (await this.listChildren(pageId)).forEach(add);
+    for (const id of new Set([pageId, ...blockIds])) {
+      if (found.has(id)) continue;
+      try {
+        add(await this.request('GET', `/v1/blocks/${id}`));
+      } catch (error) {
+        if (id === pageId && !isNoSuchBlock(error)) throw error;
+      }
+    }
+    return [...found.values()];
   }
 
   async fetchTranscript(blockId: string): Promise<SourceTranscript> {
@@ -59,11 +91,12 @@ export class HttpNotionGateway implements NotionGateway {
     };
   }
 
-  async postBoardLink(pageId: string, blockId: string, url: string): Promise<void> {
-    await this.request('PATCH', `/v1/blocks/${pageId}/children`, {
-      children: boardLinkBlocks(url),
-      position: { type: 'after_block', after_block: { id: blockId } },
-    });
+  async postBoardLink(parentId: string, blockId: string, url: string): Promise<void> {
+    if (parentId === '') throw new Error(`Cannot post the board link: the parent of block ${blockId} is unknown`);
+    const children = boardLinkBlocks(url);
+    // A full-page meeting note is its own parent: there is no sibling to place the link after.
+    const position = { type: 'after_block', after_block: { id: blockId } };
+    await this.request('PATCH', `/v1/blocks/${parentId}/children`, parentId === blockId ? { children } : { children, position });
   }
 
   /** Every child block of `blockId`, following pagination from `cursor` on. */
@@ -89,11 +122,12 @@ export class HttpNotionGateway implements NotionGateway {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body), // undefined (no body) stays undefined
+        signal: (this.options.abortAfter ?? AbortSignal.timeout)(REQUEST_TIMEOUT_MS),
       });
       const overloaded = response.status === 429 || response.status === 529;
       if (overloaded && attempt < MAX_ATTEMPTS) {
         const seconds = Number(response.headers.get('retry-after'));
-        await this.options.sleep(seconds > 0 ? seconds * 1000 : DEFAULT_RETRY_MS);
+        await this.options.sleep(seconds > 0 ? Math.min(seconds * 1000, MAX_RETRY_MS) : DEFAULT_RETRY_MS);
         continue;
       }
       if (!response.ok) throw new NotionHttpError(response.status, `${method} ${path}`);

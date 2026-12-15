@@ -1,5 +1,6 @@
 import {
   BatchWriteCommand,
+  DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
   PutCommand,
@@ -9,7 +10,13 @@ import {
 import { mockClient } from 'aws-sdk-client-mock';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { BoardItem, Meeting, TranscriptSegment } from '../core/types.js';
-import { DynamoConfigStore, DynamoConnectionRepository, DynamoMeetingRepository } from './dynamo.js';
+import {
+  DEFAULT_RETENTION_DAYS,
+  DynamoConfigStore,
+  DynamoConnectionRepository,
+  DynamoMeetingRepository,
+  retentionSeconds,
+} from './dynamo.js';
 
 // aws-sdk-client-mock's typings lag behind the installed AWS SDK (its runtime API is compatible),
 // so the mock is used through this minimal structural view.
@@ -56,6 +63,12 @@ const meeting = (over: Partial<Meeting> = {}): Meeting => ({
   lastTranscriptAt: '',
   lastSummarizedAt: '',
   endedAt: '',
+  tickSeq: 0,
+  tickClaimedAt: '',
+  endRequested: false,
+  summarizeFailures: 0,
+  lastSummarizeAttemptAt: '',
+  sourceEndedAt: '',
   ...over,
 });
 
@@ -84,7 +97,9 @@ const inputs = <T = unknown>(command: unknown): T[] => ddb.commandCalls(command)
 beforeEach(() => ddb.reset());
 
 describe('DynamoMeetingRepository', () => {
-  const repo = new DynamoMeetingRepository(doc, TABLE);
+  const clock = { now: () => '2026-12-15T10:00:00.900Z' };
+  // Retention 0: rows never expire.
+  const repo = new DynamoMeetingRepository(doc, TABLE, clock, 0);
 
   it('reads back the meeting stored in the META row with a consistent read', async () => {
     const m = meeting();
@@ -283,6 +298,75 @@ describe('DynamoMeetingRepository', () => {
   });
 });
 
+describe('data retention', () => {
+  const DAY = 86_400;
+  const clock = { now: () => '2026-12-15T10:00:00.900Z' };
+  const repo = new DynamoMeetingRepository(doc, TABLE, clock, 90 * DAY);
+  const created = Math.floor(Date.UTC(2026, 10, 1, 8, 30, 0) / 1000);
+  const m = meeting({ createdAt: '2026-11-01T08:30:00.700Z', writeCount: 8 });
+
+  it('lets a new meeting and its source binding expire one retention period after its creation', async () => {
+    ddb.on(TransactWriteCommand).resolves({});
+    await repo.createMeeting(m, 'notion:b1');
+    const [{ TransactItems }] = inputs<{ TransactItems: Array<{ Put: { Item: unknown } }> }>(TransactWriteCommand) as [
+      { TransactItems: Array<{ Put: { Item: unknown } }> },
+    ];
+    expect(TransactItems.map((entry) => entry.Put.Item)).toEqual([
+      { pk: 'M#m1', sk: 'META', writeCount: 8, data: m, ttl: created + 90 * DAY },
+      { pk: 'SRC#notion:b1', sk: 'META', meetingId: 'm1', ttl: created + 90 * DAY },
+    ]);
+  });
+
+  it('keeps the same expiry on every later commit, for the meeting and its items alike', async () => {
+    ddb.on(TransactWriteCommand).resolves({});
+    const a = item('i1', 1);
+    await repo.commit(m, 7, [a]);
+    const [{ TransactItems }] = inputs<{ TransactItems: Array<{ Put: { Item: unknown } }> }>(TransactWriteCommand) as [
+      { TransactItems: Array<{ Put: { Item: unknown } }> },
+    ];
+    expect(TransactItems.map((entry) => entry.Put.Item)).toEqual([
+      { pk: 'M#m1', sk: 'META', writeCount: 8, data: m, ttl: created + 90 * DAY },
+      { pk: 'M#m1', sk: 'ITEM#i1', data: a, ttl: created + 90 * DAY },
+    ]);
+  });
+
+  it('lets transcript segments expire one retention period after they were stored', async () => {
+    ddb.on(BatchWriteCommand).resolves({});
+    await repo.putSegments('m1', [segment(1)]);
+    const now = Math.floor(Date.UTC(2026, 11, 15, 10, 0, 0) / 1000);
+    expect(inputs(BatchWriteCommand)).toEqual([
+      {
+        RequestItems: {
+          [TABLE]: [{ PutRequest: { Item: { pk: 'M#m1', sk: 'SEG#00000001', data: segment(1), ttl: now + 90 * DAY } } }],
+        },
+      },
+    ]);
+  });
+
+  it('stores whole seconds even for a fractional retention period', async () => {
+    ddb.on(BatchWriteCommand).resolves({});
+    await new DynamoMeetingRepository(doc, TABLE, clock, 0.5).putSegments('m1', [segment(1)]);
+    const [{ RequestItems }] = inputs<{ RequestItems: Record<string, Array<{ PutRequest: { Item: { ttl: number } } }>> }>(
+      BatchWriteCommand,
+    ) as [{ RequestItems: Record<string, Array<{ PutRequest: { Item: { ttl: number } } }>> }];
+    expect(RequestItems[TABLE]?.[0]?.PutRequest.Item.ttl).toBe(Math.floor(Date.UTC(2026, 11, 15, 10, 0, 1) / 1000));
+  });
+
+  it.each([
+    [undefined, 90],
+    ['', 90],
+    ['90', 90],
+    ['30', 30],
+    ['0.5', 0.5],
+    ['0', 0],
+    ['-1', 90],
+    ['forever', 90],
+  ])('reads RETENTION_DAYS=%j as %d days', (setting, days) => {
+    expect(retentionSeconds(setting)).toBe(days * DAY);
+    expect(DEFAULT_RETENTION_DAYS).toBe(90);
+  });
+});
+
 describe('DynamoConnectionRepository', () => {
   const clock = { now: () => '2026-12-15T10:00:00.900Z' };
   const repo = new DynamoConnectionRepository(doc, TABLE, clock);
@@ -366,5 +450,11 @@ describe('DynamoConfigStore', () => {
     const boom = named('AccessDeniedException');
     ddb.on(PutCommand).rejects(boom);
     await expect(store.setIfAbsent('k', 'v')).rejects.toBe(boom);
+  });
+
+  it('deletes a value', async () => {
+    ddb.on(DeleteCommand).resolves({});
+    await store.delete('k');
+    expect(inputs(DeleteCommand)).toEqual([{ TableName: TABLE, Key: { pk: 'CFG#k', sk: 'META' } }]);
   });
 });

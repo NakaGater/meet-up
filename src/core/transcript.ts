@@ -56,6 +56,30 @@ export function currentSegments(stored: TranscriptSegment[]): TranscriptSegment[
   return [...latestBySource(stored).values()].sort((a, b) => a.seq - b.seq);
 }
 
+/**
+ * What to do with a tick message carrying `seq` for a meeting whose next
+ * expected tick is `tickSeq` (see `Meeting.tickSeq`):
+ *
+ *  - 'claim':   `seq === tickSeq`. The expected tick; the caller commits
+ *               `tickSeq + 1` and `tickClaimedAt = now` before working.
+ *  - 'reclaim': `seq === tickSeq - 1` and the lease of that tick ran out
+ *               (`now - tickClaimedAt >= leaseSeconds`): the queue redelivered a
+ *               tick whose first attempt crashed or timed out. The caller
+ *               renews `tickClaimedAt` and keeps `tickSeq`.
+ *  - 'drop':    anything else is a duplicate or stale message; acting on it
+ *               would run two ticks at once or fork the tick chain.
+ *
+ * An unparseable `tickClaimedAt` never allows a reclaim.
+ */
+export function tickClaim(
+  args: { seq: number; tickSeq: number; tickClaimedAt: string; now: string },
+  leaseSeconds: number,
+): 'claim' | 'reclaim' | 'drop' {
+  if (args.seq === args.tickSeq) return 'claim';
+  const leaseOver = secondsBetween(args.tickClaimedAt, args.now) >= leaseSeconds;
+  return args.seq === args.tickSeq - 1 && leaseOver ? 'reclaim' : 'drop';
+}
+
 export interface SummarizePolicy {
   minChars: number;
   maxWaitSeconds: number;
@@ -82,27 +106,96 @@ export function shouldSummarize(
   return secondsBetween(args.lastSummarizedAt || args.createdAt, args.now) >= policy.maxWaitSeconds;
 }
 
-export interface LifecyclePolicy {
-  maxDurationSeconds: number;
-  idleTimeoutSeconds: number;
+/** Longest wait between two summarizer attempts, however often it failed. */
+export const MAX_SUMMARIZE_BACKOFF_SECONDS = 600;
+
+/**
+ * Whether the summarizer may be called again after `failures` consecutive
+ * failed calls, the last one at `lastAttemptAt`: not before
+ * `min(maxWaitSeconds * 2^failures, 600)` seconds have passed.
+ * Always true without failures. An unparseable time never allows a retry
+ * (the caller's final pass ignores the backoff, so nothing can hang on it).
+ */
+export function summarizeRetryDue(
+  args: { failures: number; lastAttemptAt: string; now: string },
+  policy: Pick<SummarizePolicy, 'maxWaitSeconds'>,
+): boolean {
+  if (args.failures <= 0) return true;
+  const backoff = Math.min(policy.maxWaitSeconds * 2 ** args.failures, MAX_SUMMARIZE_BACKOFF_SECONDS);
+  return secondsBetween(args.lastAttemptAt, args.now) >= backoff;
 }
 
 /**
- * 'end' if the source ended, or now-createdAt >= maxDuration, or
- * now-lastTranscriptAt >= idleTimeout; else 'continue'.
- *
- * Decision: when no transcript was ever seen (`lastTranscriptAt === ''`) idle
- * time is measured from `createdAt`, so a meeting that never produces a
- * transcript still ends after the idle timeout. Unparseable timestamps never
- * trigger a time-based end.
+ * The oldest pending segments to hand to one summarizer call: as many as fit in
+ * `maxChars` of text, but always at least one (an over-long segment goes alone).
+ * `pending` must be ordered by seq.
  */
-export function lifecycleDecision(
-  args: { sourceState: 'in_progress' | 'ended'; now: string; createdAt: string; lastTranscriptAt: string },
-  policy: LifecyclePolicy,
-): 'continue' | 'end' {
-  const ended =
-    args.sourceState === 'ended' ||
-    secondsBetween(args.createdAt, args.now) >= policy.maxDurationSeconds ||
-    secondsBetween(args.lastTranscriptAt || args.createdAt, args.now) >= policy.idleTimeoutSeconds;
-  return ended ? 'end' : 'continue';
+export function takeBatch(pending: TranscriptSegment[], maxChars: number): TranscriptSegment[] {
+  let size = 0;
+  let count = 0;
+  for (const segment of pending) {
+    size += segment.text.length;
+    if (count > 0 && size > maxChars) break;
+    count += 1;
+  }
+  return pending.slice(0, count);
+}
+
+export interface LifecyclePolicy {
+  /** Hard cap on a meeting's length, whatever the source says. */
+  maxDurationSeconds: number;
+  /** Ends a meeting without transcript changes for this long (not while the source reports recording). */
+  idleTimeoutSeconds: number;
+  /** After the source ended: how long the transcript must have been quiet before the meeting ends. */
+  settleSeconds: number;
+  /** After the source ended: latest end, even if no transcript ever showed up. */
+  endGraceSeconds: number;
+}
+
+export interface LifecycleArgs {
+  /**
+   * What the source reported on this tick. 'unknown' = it could not be read, or
+   * there is no source to ask (push meetings).
+   */
+  sourceState: 'in_progress' | 'ended' | 'unknown';
+  now: string;
+  createdAt: string;
+  lastTranscriptAt: string;
+  /** Since when the source has been 'ended' ('' = not ended). */
+  sourceEndedAt: string;
+  /** Whether any transcript segment is stored. */
+  hasTranscript: boolean;
+  /** Whether this tick stored new or changed segments. */
+  foundNewSegments: boolean;
+}
+
+/**
+ * Whether a live meeting goes on or gets its final pass now. In order:
+ *
+ *  1. `now - createdAt >= maxDurationSeconds` -> 'end'.
+ *  2. Draining (`sourceEndedAt !== ''`): the source ended, but its transcript may
+ *     only show up (or keep growing) afterwards. 'end' once
+ *     `now - sourceEndedAt >= endGraceSeconds`, or once the transcript has
+ *     settled: the source was read as 'ended' on this tick, a transcript is
+ *     stored, this tick found nothing new and
+ *     `now - sourceEndedAt >= settleSeconds`. Otherwise 'continue'.
+ *  3. Source reports 'in_progress' -> 'continue' (no idle timeout while the
+ *     source says it is recording: silence is not the end of a meeting).
+ *  4. Otherwise (push meetings, unreadable source): 'end' once
+ *     `now - lastTranscriptAt >= idleTimeoutSeconds`, measured from `createdAt`
+ *     when no transcript was ever seen (`lastTranscriptAt === ''`).
+ *
+ * Unparseable timestamps never trigger a time-based end.
+ */
+export function lifecycleDecision(args: LifecycleArgs, policy: LifecyclePolicy): 'continue' | 'end' {
+  if (secondsBetween(args.createdAt, args.now) >= policy.maxDurationSeconds) return 'end';
+  if (args.sourceEndedAt !== '') {
+    const endedFor = secondsBetween(args.sourceEndedAt, args.now);
+    const settled =
+      args.sourceState === 'ended' && args.hasTranscript && !args.foundNewSegments && endedFor >= policy.settleSeconds;
+    return settled || endedFor >= policy.endGraceSeconds ? 'end' : 'continue';
+  }
+  if (args.sourceState === 'in_progress') return 'continue';
+  const idleFor = secondsBetween(args.lastTranscriptAt || args.createdAt, args.now);
+  return idleFor >= policy.idleTimeoutSeconds ? 'end' : 'continue';
 }

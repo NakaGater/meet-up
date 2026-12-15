@@ -31,9 +31,9 @@ const sent = () => sqs.commandCalls(SendMessageCommand).map((call) => call.args[
 
 describe('SqsTickScheduler', () => {
   it('enqueues a delayed tick message for the meeting', async () => {
-    await scheduler.scheduleTick('m1', 15);
+    await scheduler.scheduleTick('m1', 15, 7);
     expect(sent()).toEqual([
-      { QueueUrl: 'https://sqs.example/q', MessageBody: JSON.stringify({ meetingId: 'm1' }), DelaySeconds: 15 },
+      { QueueUrl: 'https://sqs.example/q', MessageBody: JSON.stringify({ meetingId: 'm1', seq: 7 }), DelaySeconds: 15 },
     ]);
   });
 
@@ -44,7 +44,7 @@ describe('SqsTickScheduler', () => {
     [901, 900],
     [86_400, 900],
   ])('clamps a delay of %d seconds to %d (SQS limits)', async (requested, expected) => {
-    await scheduler.scheduleTick('m1', requested);
+    await scheduler.scheduleTick('m1', requested, 0);
     expect(sent()[0]?.DelaySeconds).toBe(expected);
   });
 });

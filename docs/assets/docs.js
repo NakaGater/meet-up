@@ -305,7 +305,7 @@
   function niceMax(value) {
     if (!(value > 0)) return 1;
     var pow = Math.pow(10, Math.floor(Math.log10(value)));
-    var steps = [1, 2, 2.5, 5, 10];
+    var steps = [1, 1.5, 2, 3, 4, 5, 6, 8, 10];
     for (var i = 0; i < steps.length; i += 1) if (steps[i] * pow >= value) return steps[i] * pow;
     return 10 * pow;
   }
@@ -459,7 +459,7 @@
       table('c-permeeting', [{ label: 'サービス' }, { label: '1 会議あたり（定価）', num: true }, { label: '割合', num: true }],
         perMeetingRows.map(function (row) { return [row.service, usd(row.value), total > 0 ? Math.round((row.value / total) * 100) + '%' : '—']; })
           .concat([['合計', usd(total), '100%']]),
-        { caption: '「' + name(medium) + '」シナリオ（' + medium.scenario.durationMinutes + ' 分・閲覧者 ' + medium.scenario.viewers + ' 人）の月額からアイドル分を引き、会議数 ' + n + ' で割った値' });
+        { caption: '「' + name(medium) + '」シナリオ（' + medium.scenario.durationMinutes + ' 分・閲覧者 ' + medium.scenario.viewers + ' 人）の月額からアイドル分を引き、会議数 ' + n + ' で割った値。蓄積するデータの保管費用を含むため、上の「1 会議の限界費用」よりわずかに大きくなります' });
       var u = medium.usage;
       table('c-usage', [{ label: '利用量（' + name(medium) + '・月間）' }, { label: '値', num: true }], [
         ['LLM 呼び出し回数', int(u.llmCalls)], ['LLM 入力トークン（非キャッシュ）', int(u.llmInputTokens)], ['LLM キャッシュ読み取りトークン', int(u.llmCacheReadTokens)],

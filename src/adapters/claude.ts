@@ -57,19 +57,25 @@ export interface LlmEnv {
   ANTHROPIC_API_KEY?: string;
 }
 
+/**
+ * Client limits: one call may take 60 s and is retried once, so a hanging model costs a
+ * tick at most ~2 minutes (the tick worker's timeout must allow for that).
+ */
+const CLIENT_OPTIONS = { timeout: 60_000, maxRetries: 1 };
+
 /** Chooses the Claude provider (Amazon Bedrock by default, or the Anthropic API) and model id. */
 export function createLlmClient(env: LlmEnv): { client: LlmClient; model: string } {
   const provider = env.LLM_PROVIDER || 'bedrock';
   if (provider === 'bedrock') {
     return {
-      client: new AnthropicBedrockMantle({ awsRegion: env.BEDROCK_REGION || env.AWS_REGION }),
+      client: new AnthropicBedrockMantle({ ...CLIENT_OPTIONS, awsRegion: env.BEDROCK_REGION || env.AWS_REGION }),
       model: env.LLM_MODEL || 'anthropic.claude-haiku-5-5',
     };
   }
   if (provider === 'anthropic') {
     if (!env.ANTHROPIC_API_KEY) throw new Error('LLM_PROVIDER=anthropic requires an Anthropic API key');
     return {
-      client: new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }),
+      client: new Anthropic({ ...CLIENT_OPTIONS, apiKey: env.ANTHROPIC_API_KEY }),
       model: env.LLM_MODEL || 'claude-haiku-5-5',
     };
   }

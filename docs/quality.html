@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>品質と検証 | meet-up ドキュメント</title>
+<meta name="description" content="このシステムが仕様どおりに動くことを、何によって・どこまで確認したかを示します。数値はテスト実行結果から自動生成したデータを表示しています。未検証の前提も隠さず列挙します。">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="site-header">
+<div class="inner">
+<a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>meet-up</span></a>
+<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="architecture.html">設計</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html" aria-current="page">品質</a><a href="cost.html">コスト</a><a href="worklog.html">作業記録</a></nav>
+</div>
+</header>
+<div class="layout">
+<details class="toc" open>
+<summary>このページの目次</summary>
+<nav aria-label="このページの目次"><ol><li><a href="#summary">結果の要約</a></li><li><a href="#strategy">テスト戦略</a><ol><li><a href="#behavioural">振る舞いテストとは何か、なぜリファクタリングに強いのか</a></li><li><a href="#pyramid">テストの階層</a></li></ol></li><li><a href="#mutation">ミューテーションテスト</a><ol><li><a href="#mutation-what">やさしい説明</a></li><li><a href="#results-modules">モジュール別の結果</a></li><li><a href="#disables">除外コメントの全一覧</a></li></ol></li><li><a href="#coverage">テスト数とカバレッジの詳細</a></li><li><a href="#e2e">E2E（ブラウザ通しテスト）</a></li><li><a href="#reproduce">数値の再現方法</a></li><li><a href="#gaps">既知のギャップと未検証の前提</a><ol><li><a href="#gap-transcript">1. Notion は録音中の文字起こしを API で返すか</a></li><li><a href="#gap-notion-shape">2. Notion API の細部（ブロックの形、クエリ、Webhook）</a></li><li><a href="#gap-bedrock">3. Bedrock 上の Claude Haiku 5.5（モデル ID・価格・権限の ARN）</a></li><li><a href="#gap-llm-quality">4. 本物の Claude による要約の品質</a></li><li><a href="#gap-deploy">5. 実際の AWS へのデプロイ</a></li><li><a href="#gap-extension">6. Chrome 拡張の DOM セレクター</a></li><li><a href="#gap-other">7. その他の小さな未検証事項</a></li></ol></li></ol></nav>
+</details>
+<main id="main">
+<nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">品質と検証</li></ol></nav>
+<h1 class="page-title">品質と検証</h1>
+<p class="lead">このシステムが仕様どおりに動くことを、何によって・どこまで確認したかを示します。数値はテスト実行結果から自動生成したデータを表示しています。未検証の前提も隠さず列挙します。</p>
+<noscript><div class="callout warn"><span class="label">JavaScript が無効です</span><p>このページの表の数値は <code>docs/assets/data.js</code> から JavaScript で描画します。JavaScript を有効にするか、<code>docs/assets/data.js</code> を直接開いてください。数値の出し方は「数値の再現方法」に書いてあります。</p></div></noscript>
+
+<section class="card">
+<h2 id="summary">結果の要約<a class="anchor" href="#summary" aria-label="この見出しへのリンク">#</a></h2>
+<p>下の数値は、テストを実行して得られたレポートファイルから <code>scripts/docs-data.mjs</code> が集計したものです。レポートが存在しない項目は「未計測」と表示されます。集計日時：<strong data-field="generatedAt" data-format="datetime">未計測</strong>、対象コミット：<strong data-headline="commit">未計測</strong>。</p>
+<div class="grid">
+<div class="tile stat"><div class="name">自動テスト（単体・結合）</div><div class="value" data-headline="tests">未計測</div><div class="note">アプリ本体 <span data-field="tests.root.tests" data-format="int">未計測</span> 件 ＋ インフラ <span data-field="tests.infra.tests" data-format="int">未計測</span> 件</div></div>
+<div class="tile stat"><div class="name">行カバレッジ（全体）</div><div class="value" data-headline="coverage">未計測</div><div class="note">分岐 <span data-field="coverage.total.branches.pct" data-format="pct">未計測</span></div></div>
+<div class="tile stat"><div class="name">ミューテーションスコア</div><div class="value" data-headline="mutation">未計測</div><div class="note">生存 <span data-field="mutation.total.survived" data-format="int">未計測</span>・カバーなし <span data-field="mutation.total.noCoverage" data-format="int">未計測</span>／有効 <span data-field="mutation.total.valid" data-format="int">未計測</span> 個</div></div>
+<div class="tile stat"><div class="name">E2E（ブラウザ通しテスト）</div><div class="value" data-headline="e2e">未計測</div><div class="note">Playwright・オフライン環境</div></div>
+</div>
+<div class="callout warn">
+<span class="label">注意：この数値が意味すること・しないこと</span>
+<p>これらの数値は「コードが、テストに書かれた振る舞いどおりに動く」ことを示します。<strong>本物の Notion・本物の Claude・本物の AWS に対しては一度も実行していません。</strong>外部サービスとの境界は、調査で分かった仕様に基づく模擬（モック）で置き換えてテストしています。したがって「外部サービスが想定どおりに振る舞うか」はこの数値の範囲外で、<a href="#gaps">既知のギャップ</a> に実験手順つきで列挙しています。</p>
+</div>
+</section>
+
+<section class="card">
+<h2 id="strategy">テスト戦略<a class="anchor" href="#strategy" aria-label="この見出しへのリンク">#</a></h2>
+<h3 id="behavioural">振る舞いテストとは何か、なぜリファクタリングに強いのか<a class="anchor" href="#behavioural" aria-label="この見出しへのリンク">#</a></h3>
+<p>オーナーの要求は「リファクタリング耐性の高い振る舞いテストで結果を証明する」ことでした。<strong>リファクタリング</strong>とは、外から見た動作を変えずに内部の作りを整理することです。テストが内部の作り（どの関数がどの順で呼ばれたか、内部の変数の値など）を調べていると、動作が正しいままでも内部を整理しただけでテストが壊れます。そうなるとテストは「動作が壊れたこと」を知らせる道具として信用できなくなります。</p>
+<p>そこでこのプロジェクトでは、すべてのテストに次の規則を課しています（作業開始時に全担当に配った設計ブリーフの「交渉不可」の規則です）。</p>
+<ul>
+<li><strong>公開された入口だけを使う。</strong>純粋関数なら引数と戻り値、ユースケースなら <code>createApp()</code> が返す関数、HTTP なら <code>route()</code>、画面なら利用者に見える文言とボタン操作。非公開の補助関数を直接呼んだり、スパイ（呼び出しの盗み見）を仕掛けたりしない。</li>
+<li><strong>観測できる結果だけを確かめる。</strong>戻り値、保存されたデータ（偽のリポジトリを通して読み直す）、送信された配信メッセージ、予約された tick、画面に表示された文字。</li>
+<li><strong>内部の呼び出し順は確かめない。</strong>ただし順序そのものが振る舞いである場合（例：「存在確認 → 版の確認 → 状態の確認」の順でエラーが決まる）は確かめる。</li>
+<li><strong>テスト名は振る舞いを文章で述べる。</strong>例：<code>never overwrites locked fields but still applies the others</code>。<a href="spec.html#ac">仕様の受け入れ基準</a> はこの名前に対応づけています。</li>
+</ul>
+<div class="callout why">
+<span class="label">判断理由：モックではなく「偽物の実装」を使う</span>
+<p>アプリケーション層のテストでは、DynamoDB や Notion を「呼び出しを記録するモック」ではなく、インメモリで実際に動く実装（<code>src/local/memory.ts</code> の <code>MemoryMeetingRepository</code>、<code>FakeNotion</code> など）に差し替えています。たとえば「人の編集が保存された」ことは「<code>commit</code> が呼ばれた」ではなく「スナップショットを取り直したら編集後の内容が返る」ことで確かめます。保存の方式を変えてもテストは通り続けます。この偽物自体にも専用のテスト（<code>src/local/memory.test.ts</code>）があり、本物（DynamoDB 実装）と同じ約束事（楽観ロック、ソースキーの一意性）を守ることを確認しています。</p>
+</div>
+
+<h3 id="pyramid">テストの階層<a class="anchor" href="#pyramid" aria-label="この見出しへのリンク">#</a></h3>
+<p>テストは下の 5 層に分かれます。下の層ほど数が多く高速で、上の層ほど本物に近い代わりに遅く少数です。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>層</th><th>対象</th><th>外部との境界の扱い</th><th>何を証明するか</th></tr></thead>
+<tbody>
+<tr><th>1. ドメイン（単体）</th><td><code>src/core/*.test.ts</code></td><td>境界なし（純粋関数）</td><td>編集ルール、文字起こしの差分、要約・終了の判定、Notion ペイロードの解析、署名検証、プロンプトとツールスキーマ</td></tr>
+<tr><th>2. アプリケーション</th><td><code>src/app/*.test.ts</code></td><td>全ポートをインメモリの偽物に差し替え、時計も手動で進める</td><td>検知から終了までのユースケース全体、同時書き込みの再試行、HTTP ルーターのステータスコード</td></tr>
+<tr><th>3. アダプター／ハンドラー</th><td><code>src/adapters/*.test.ts</code>、<code>src/handlers/*.test.ts</code></td><td>AWS SDK のクライアントを <code>aws-sdk-client-mock</code> で、<code>fetch</code> と LLM クライアントを手書きの偽物で差し替え</td><td>AWS・Notion・Claude に送るリクエストの形、応答やエラーの解釈、ページング、リトライ</td></tr>
+<tr><th>4. 画面</th><td><code>web/src/**/*.test.ts(x)</code></td><td>jsdom（Node.js 上の仮想ブラウザ）＋偽の fetch／WebSocket／タイマー</td><td>表示、編集フォーム、競合表示、再接続、Markdown 出力</td></tr>
+<tr><th>5. インフラ</th><td><code>infra/test/*.test.ts</code></td><td>CDK が生成する CloudFormation テンプレートを検査（AWS アカウント不要）</td><td>リソース構成、IAM 最小権限、ルーティング、コスト計算</td></tr>
+<tr><th>6. E2E</th><td><code>e2e/</code></td><td>ローカルサーバー（本番と同じアプリ層・ルーター・画面）＋模擬 Notion ＋規則ベースの要約器を、本物のブラウザ（Chromium）で操作</td><td>G1〜G4 が利用者の操作として通しで成立すること</td></tr>
+</tbody></table></div>
+<p>加えて、任意機能の Chrome 拡張（<code>extension/src/*.test.ts</code>）も層 1・4 と同じ方針でテストしています。</p>
+</section>
+
+<section class="card">
+<h2 id="mutation">ミューテーションテスト<a class="anchor" href="#mutation" aria-label="この見出しへのリンク">#</a></h2>
+<h3 id="mutation-what">やさしい説明<a class="anchor" href="#mutation-what" aria-label="この見出しへのリンク">#</a></h3>
+<p>カバレッジ（テスト中に実行された行の割合）が 100% でも、「実行はしたが結果を確かめていない」コードは見逃されます。<strong>ミューテーションテスト</strong>はその見逃しを見つける方法です。</p>
+<ol>
+<li>ツール（このプロジェクトでは Stryker）が、製品コードに小さな「わざとの間違い」を 1 つだけ入れた複製を作ります。この複製を<strong>ミュータント</strong>と呼びます。例：<code>&gt;=</code> を <code>&gt;</code> に変える、<code>true</code> を <code>false</code> に変える、<code>if</code> の条件を常に真にする、文字列を空にする。</li>
+<li>各ミュータントに対してテストを実行します。</li>
+<li>どれかのテストが失敗すれば、そのミュータントは<strong>検出された（killed）</strong>といいます。テストがその振る舞いを見張っている証拠です。</li>
+<li>すべてのテストが通ってしまえば、ミュータントは<strong>生存した（survived）</strong>といいます。コードを壊しても誰も気づかない＝その振る舞いはテストされていない、ということです。</li>
+</ol>
+<p><strong>ミューテーションスコア</strong>は「検出されたミュータント ÷ 有効なミュータント」です。オーナーの要求「テストされていない振る舞いがないこと」は、「スコア 100%（生存 0）」として検証できます。設定ファイル <code>stryker.config.json</code> では、スコアが 100% を下回ると実行自体が失敗する（<code>thresholds.break: 100</code>）ようにしています。</p>
+<dl class="defs">
+<dt>タイムアウト</dt><dd>ミュータントのせいでテストが終わらなくなった場合。無限ループなどで、これも「検出」に数えます。</dd>
+<dt>カバーなし（no coverage）</dt><dd>そのコードを実行するテストが 1 つもない場合。「生存」と同じく未検出に数えます。</dd>
+<dt>等価ミュータント</dt><dd>コードの文字は違うのに、外から見た動作がまったく変わらないミュータント。例：ある変数の初期値を別の値に変えても、その値を読む前に必ず上書きされるなら、動作は変わりません。動作が同じなので、どんなテストを書いても検出できません。これは「テスト不足」ではないため、理由を明記したうえで対象から除外します。</dd>
+<dt>除外（ignored）</dt><dd>下の「除外コメントの全一覧」にある <code>// Stryker disable</code> によって、ミュータントを作らない・数えないとした箇所。</dd>
+</dl>
+<div class="callout why">
+<span class="label">判断理由：除外を認めたのは 3 種類だけ</span>
+<p>除外は「100% を取り繕う抜け道」になりうるので、認める条件を次の 3 つに限りました。(1) <strong>証明できる等価ミュータント</strong>（理由をコードに書く）。(2) <strong>ログの文言</strong>（人が読むためのメッセージで、文言を変えても動作は変わらない。ログが「出ること」と付随データはテストしている）と <strong>LLM 向けの文章</strong>（プロンプトとスキーマの説明文。言い回しをテストで固定すると改善のたびにテストを書き換えることになり、振る舞いテストの趣旨に反する）。(3) <strong>ロジックを持たない起動用コード</strong>（本物の AWS クライアントやブラウザのグローバルを組み立てるだけのファイル。分岐がなく、単体では実行できない）。</p>
+</div>
+
+<h3 id="results-modules">モジュール別の結果<a class="anchor" href="#results-modules" aria-label="この見出しへのリンク">#</a></h3>
+<div id="q-mutation-kind"></div>
+<div id="q-modules"><p class="unmeasured">未計測</p></div>
+<p class="small">「ミュータント」は有効なもの（検出＋生存＋カバーなし）の数。インフラ（<code>infra</code>）は Stryker とカバレッジ計測の対象外で、テンプレート検査のテスト数のみ表示します。<code>src/core/types.ts</code> と <code>src/core/ports.ts</code> は型定義だけで実行されるコードがないため、計測対象から外しています（<code>stryker.config.json</code>・<code>vitest.config.ts</code>）。</p>
+
+<details class="more"><summary>ファイル別のミューテーション結果</summary>
+<div id="q-mutation-files"><p class="unmeasured">未計測</p></div>
+</details>
+<h4>検出されなかったミュータント</h4>
+<div id="q-undetected"><p class="unmeasured">未計測</p></div>
+
+<h3 id="disables">除外コメントの全一覧<a class="anchor" href="#disables" aria-label="この見出しへのリンク">#</a></h3>
+<p>コードベース中のすべての <code>// Stryker disable</code> コメントです。この表は <code>scripts/docs-data.mjs</code> が <code>src/</code>・<code>web/src/</code>・<code>extension/src/</code> を走査して生成しているので、コードに除外が増減すれば次回の生成で自動的に反映されます。「理由」はコードに書かれた原文です。</p>
+<div id="q-disables"><p class="unmeasured">未計測</p></div>
+<details class="more"><summary>理由の読み方（日本語での補足）</summary>
+<dl class="defs">
+<dt><code>log text</code></dt><dd>ログメッセージの文言。文言を空文字に変えるミュータントは動作を変えないため除外。</dd>
+<dt><code>equivalent …</code></dt><dd>等価ミュータント。なぜ動作が変わらないかがその後に書かれています。</dd>
+<dt><code>composition root</code> / <code>logic-free … bootstrap</code> / <code>CLI entry point</code></dt><dd>部品を組み立てて起動するだけのファイル。ファイル全体を除外。組み立てられる部品はそれぞれテスト済みで、起動経路は E2E か煙テスト（最低限動くことだけを確かめるテスト）で通しています。</dd>
+<dt><code>prose for the model</code></dt><dd>LLM に読ませる文章（システムプロンプトとツールスキーマの説明文）。文字列の変異だけを除外しており、スキーマの構造（必須項目、列挙値、型）は除外せずテストしています。</dd>
+</dl>
+</details>
+</section>
+
+<section class="card">
+<h2 id="coverage">テスト数とカバレッジの詳細<a class="anchor" href="#coverage" aria-label="この見出しへのリンク">#</a></h2>
+<p>カバレッジは「テスト実行中に 1 回以上実行されたコードの割合」です。ミューテーションテストの方が厳しい指標ですが、起動用コードなどミューテーションの対象外にしたファイルがどの程度実行されているかを見るのに役立ちます。</p>
+<details class="more"><summary>ファイル別のカバレッジ</summary>
+<div id="q-coverage-files"><p class="unmeasured">未計測</p></div>
+</details>
+<details class="more"><summary>テストファイル別の件数</summary>
+<div id="q-test-files"><p class="unmeasured">未計測</p></div>
+</details>
+<div class="callout">
+<span class="label">カバレッジが 100% でないモジュールについて</span>
+<p>起動用コード（<code>src/handlers/bootstrap.ts</code>、<code>src/local/main.ts</code>、<code>web/src/main.tsx</code>、<code>extension/src/{content,background,options}.ts</code>）は、本物の AWS・ブラウザ・拡張機能 API がないと実行できないため、単体テストでは実行されず、カバレッジを下げます。これらは上の「除外コメントの全一覧」でファイル全体を除外しているものと同じファイルです。</p>
+</div>
+</section>
+
+<section class="card">
+<h2 id="e2e">E2E（ブラウザ通しテスト）<a class="anchor" href="#e2e" aria-label="この見出しへのリンク">#</a></h2>
+<p>E2E（End-to-End）テストは、利用者と同じようにブラウザを操作してシステム全体を通しで確かめるテストです。<code>npm run e2e</code>（実体は <code>e2e/run.mjs</code>）が、ローカルサーバー（<code>src/local/server.ts</code>）を起動し、Playwright という自動操作ツールで Chromium ブラウザを動かします。</p>
+<p>ローカルサーバーは、本番と<strong>同じ</strong>アプリケーション層（<code>createApp</code>）、<strong>同じ</strong> HTTP ルーターと WebSocket 処理、<strong>同じ</strong>ビルド済みの画面を使います。本番と違うのは外側だけです。データはメモリ上、Notion は模擬（<code>/dev/*</code> の操作用エンドポイントで録音開始や発話を再現）、要約は LLM ではなく規則ベースの <code>DemoSummarizer</code> です。Webhook は模擬 Notion が本物と同じ形式で署名して、本番と同じ <code>/webhooks/notion</code> に送ります。</p>
+<div id="q-e2e"><p class="unmeasured">未計測</p></div>
+<p class="small">E2E は画面のスクリーンショット（<code>docs/assets/screenshots/</code>）も生成し、<a href="guide.html#local">利用の手引き</a> で使用しています。</p>
+</section>
+
+<section class="card">
+<h2 id="reproduce">数値の再現方法<a class="anchor" href="#reproduce" aria-label="この見出しへのリンク">#</a></h2>
+<p>このページのすべての数値は、リポジトリを取得した状態から次のコマンドで再現できます。Node.js 22 以上が必要です。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>目的</th><th>コマンド（リポジトリのルートで実行）</th><th>出力</th><th>所要時間の目安</th></tr></thead>
+<tbody>
+<tr><th>依存関係の導入</th><td><code>npm ci</code>、<code>cd infra &amp;&amp; npm ci</code></td><td>—</td><td>—</td></tr>
+<tr><th>型検査＋テスト＋カバレッジ＋画面ビルド＋ E2E を一括</th><td><code>npm run verify</code></td><td><code>reports/coverage/</code>、<code>dist/web/</code>、E2E 結果</td><td>1〜数分</td></tr>
+<tr><th>テストだけ</th><td><code>npm test</code></td><td>端末に結果</td><td>約 10 秒</td></tr>
+<tr><th>カバレッジつきテスト</th><td><code>npm run test:coverage</code></td><td><code>reports/coverage/coverage-summary.json</code>、<code>reports/coverage/index.html</code></td><td>約 15 秒</td></tr>
+<tr><th>ミューテーションテスト（全体）</th><td><code>npm run mutation</code></td><td><code>reports/mutation/mutation.json</code>、<code>reports/mutation/index.html</code>（ミュータントごとの詳細を閲覧できる）</td><td>数十分（増分キャッシュがあれば短縮）</td></tr>
+<tr><th>ミューテーションテスト（1 ファイルだけ）</th><td><code>npx stryker run -m 'src/core/board.ts'</code></td><td>同上</td><td>数分</td></tr>
+<tr><th>インフラのテスト</th><td><code>cd infra &amp;&amp; npm test</code></td><td>端末に結果</td><td>約 10 秒</td></tr>
+<tr><th>E2E だけ</th><td><code>npm run e2e</code></td><td><code>reports/e2e.json</code>、スクリーンショット</td><td>1 分前後</td></tr>
+<tr><th>このページのデータを作り直す</th><td><code>node scripts/docs-data.mjs --collect</code></td><td><code>docs/assets/data.js</code></td><td>約 15 秒</td></tr>
+</tbody></table></div>
+<p><code>scripts/docs-data.mjs</code> の動作は次のとおりです。</p>
+<ul>
+<li><code>--collect</code> を付けると、まずアプリ本体とインフラのテストを JSON 形式のレポートつきで実行し直します（<code>reports/vitest.json</code>、<code>reports/vitest-infra.json</code>、カバレッジ）。付けなければ、既存のレポートを読むだけです。</li>
+<li>ミューテーションテストと E2E は時間がかかるため、このスクリプトからは実行しません。先に <code>npm run mutation</code> と <code>npm run e2e</code> を実行しておくと、その結果が取り込まれます。</li>
+<li>全体実行のレポート <code>reports/mutation/mutation.json</code> がない場合に限り、開発中の増分キャッシュ（<code>reports/stryker-inc*.json</code>）を合算して表示し、その旨を注意書きします。</li>
+<li>何度実行しても同じ入力からは同じ結果になります（生成日時を除く）。存在しない入力は「未計測」になります。</li>
+</ul>
+<div class="callout">
+<span class="label">補足：TypeScript 7 と Stryker の相性</span>
+<p><code>stryker.config.json</code> の <code>tsconfigFile</code> は、わざと存在しないファイル名を指しています。Stryker は作業用の複製の中で tsconfig を書き換えるために TypeScript の JavaScript API を使いますが、このプロジェクトが使う TypeScript 7 にはその API がないためです。存在しないファイルを指定するとその処理が省かれます（テスト実行は Vitest と esbuild が行うので影響しません）。型の整合性は別途 <code>npm run typecheck</code> で確認しています。</p>
+</div>
+</section>
+
+<section class="card">
+<h2 id="gaps">既知のギャップと未検証の前提<a class="anchor" href="#gaps" aria-label="この見出しへのリンク">#</a></h2>
+<p>ここが、このドキュメント一式の中で最も重要な節の一つです。作業環境（ネットワークを制限したサンドボックス）からは本物の Notion・AWS に接続できず、Notion の開発者向けドキュメント（developers.notion.com）も閲覧できませんでした。そのため、以下の前提は<strong>確かめられていません</strong>。それぞれについて、外れた場合の影響、あらかじめ組み込んだ対策、そしてオーナーが実際に確かめるための実験手順を示します。</p>
+
+<h3 id="gap-transcript">1. Notion は録音中の文字起こしを API で返すか<a class="anchor" href="#gap-transcript" aria-label="この見出しへのリンク">#</a></h3>
+<div class="callout unverified"><span class="label">未検証・影響：大（G2 の成否を左右する）</span>
+<p>本システムは、録音中に <code>GET /v1/blocks/{transcript_block_id}/children</code> を 15 秒ごとに呼ぶと、その時点までの文字起こしが返ってくることを前提にしています。Notion が「録音終了後にまとめて」しか返さない場合、会議中のボードは空のままで、終了後に一度に埋まります。</p></div>
+<dl class="defs">
+<dt>組み込んだ対策</dt><dd>(1) どちらの場合でも壊れないように作ってあります。録音中に何も返らなくても tick は続き、Notion が終了を報告した後に届いた文字起こしで最終要約を行います。(2) 代替経路として、文字起こしを外部から送り込める「push ソース」の会議（<code>POST /api/meetings</code> ＋ <code>POST /api/meetings/{id}/segments</code>）を用意しました。(3) その push を行う Chrome 拡張（実験的）を用意しました。Notion のページに表示されている文字起こしを読み取って送ります。</dd>
+<dt>確かめる実験</dt><dd>
+<ol>
+<li>Notion のインテグレーションを作成し、テスト用ページを共有する（<a href="guide.html#notion">手引きの Notion 設定</a>）。</li>
+<li>そのページで AI ミーティングノートの録音を開始し、1〜2 分話す。<strong>録音は止めない。</strong></li>
+<li>ページの子ブロックを取得してミーティングノートのブロックを探す：<br><code>curl -s -H "Authorization: Bearer $NOTION_TOKEN" -H "Notion-Version: 2026-12-01" "https://api.notion.com/v1/blocks/$PAGE_ID/children"</code></li>
+<li>応答の中の <code>type</code> が <code>meeting_notes</code> のブロックを見て、<code>status</code> が <code>transcription_in_progress</code> であること、<code>children.transcript_block_id</code> に値があることを確認する。</li>
+<li>その ID で同じ API を呼ぶ：<code>…/v1/blocks/$TRANSCRIPT_BLOCK_ID/children</code>。<strong><code>results</code> に発話のテキストが入っていれば前提は成立</strong>です。空なら不成立です。</li>
+<li>30 秒後にもう一度呼び、<code>results</code> が増えているか（＝逐次更新されるか）を確認する。あわせて、各要素の <code>type</code> と、テキストが <code>&lt;type&gt;.rich_text[].plain_text</code> にあるかを確認する（これも未検証の想定です）。</li>
+</ol>
+不成立だった場合は、Chrome 拡張を使う運用に切り替えるか、会議後の要約ツールとして使うかの判断が必要です。</dd>
+</dl>
+
+<h3 id="gap-notion-shape">2. Notion API の細部（ブロックの形、クエリ、Webhook）<a class="anchor" href="#gap-notion-shape" aria-label="この見出しへのリンク">#</a></h3>
+<div class="callout unverified"><span class="label">未検証・影響：中</span>
+<p>ブロック種別 <code>meeting_notes</code> の形（<code>status</code> の値、<code>children.transcript_block_id</code>、<code>recording.end_time</code>）、<code>POST /v1/blocks/meeting_notes/query</code> の存在と応答、Webhook の本文と署名方式、API バージョン <code>2026-12-01</code> は、調査担当が入手できた情報に基づいていますが、実際の API 応答とは照合していません。</p></div>
+<dl class="defs">
+<dt>組み込んだ対策</dt><dd>解析はすべて「形が違っても例外を出さず、読めない部分は空として扱う」作りです（<code>src/core/notion.ts</code>）。<code>status</code> が未知の値なら「未開始」とみなして何もしません。旧種別 <code>transcription</code> も受け付けます。定期巡回のクエリが使えなくても Webhook 経路は独立して動き、逆も同様です。どちらも使えなければ手動作成（<code>POST /api/meetings</code> に Notion ページの URL を渡す）が使えます。</dd>
+<dt>確かめる実験</dt><dd>上の実験 3〜4 の応答を、<a href="api.html#notion-block">API リファレンスの「想定している Notion ブロックの形」</a> と見比べてください。クエリは <code>curl -s -X POST -H "Authorization: Bearer $NOTION_TOKEN" -H "Notion-Version: 2026-12-01" -H "Content-Type: application/json" -d '{"limit":5}' https://api.notion.com/v1/blocks/meeting_notes/query</code> が 200 と <code>results</code> を返すかを確認します。Webhook は、デプロイ後に Notion の購読設定で URL を登録し、<code>GET /api/admin/setup</code> に検証トークンが現れること、録音開始後に http Lambda のログに 401 が出ていないことを確認します。</dd>
+</dl>
+
+<h3 id="gap-bedrock">3. Bedrock 上の Claude Haiku 5.5（モデル ID・価格・権限の ARN）<a class="anchor" href="#gap-bedrock" aria-label="この見出しへのリンク">#</a></h3>
+<div class="callout unverified"><span class="label">未検証・影響：中（動かない場合は設定変更で回避可能）</span>
+<p>(a) Bedrock でのモデル ID <code>anthropic.claude-haiku-5-5</code>、(b) Bedrock での価格（コスト試算は Anthropic 直販の価格 $0.10／$0.50 per 100 万トークンを代用）、(c) Bedrock の Messages API エンドポイント（SDK の <code>AnthropicBedrockMantle</code> が使う、通称 mantle エンドポイント）を呼ぶための IAM アクション名 <code>bedrock-mantle:CreateInference</code> とリソース ARN の書式。この 3 点は確認できていません。</p></div>
+<dl class="defs">
+<dt>組み込んだ対策</dt><dd>モデル ID・リージョン・プロバイダーはすべてデプロイ時のフラグで差し替えられます（<code>-c llmModel=…</code>、<code>-c bedrockRegion=…</code>）。IAM は従来の <code>bedrock:InvokeModel</code> と mantle の両方を許可しています。Bedrock がどうしても通らない場合は、<code>-c llmProvider=anthropic</code> で Anthropic の API を直接使えます（API キーを SSM に登録）。要約が失敗しても会議は止まらず、エラーは tick Lambda のログに出ます。</dd>
+<dt>確かめる実験</dt><dd>デプロイ後、手動で push ソースの会議を作り、文字起こしを 1 件送ります（<a href="guide.html#smoke">手引きの動作確認</a>）。約 1 分以内にボードに項目が現れれば成立です。現れない場合は tick Lambda のロググループで <code>summarizer failed</code> を検索します。<code>AccessDenied</code> ならエラーメッセージ中の ARN を <code>infra/lib/meet-up-stack.ts</code> の <code>InvokeClaudeOnBedrockMantle</code> ステートメントと見比べて修正、モデルが見つからない旨のエラーなら Bedrock コンソールで正しいモデル ID を確認して <code>-c llmModel=</code> で指定します。価格は Bedrock の料金ページで確認し、<code>docs/cost-model.json</code> の <code>llm*</code> と <code>endpointPriceMultiplier</code> を更新して <code>cd infra &amp;&amp; npm run cost</code> を再実行します。</dd>
+</dl>
+
+<h3 id="gap-llm-quality">4. 本物の Claude による要約の品質<a class="anchor" href="#gap-llm-quality" aria-label="この見出しへのリンク">#</a></h3>
+<div class="callout unverified"><span class="label">未検証・影響：中（体験の質）</span>
+<p>プロンプトとツールスキーマは作成しましたが、本物の Claude に実際の日本語会議の文字起こしを与えて、要約の質（決定と提案の区別、重複の抑制、項目の粒度、トークン消費量）を評価していません。テストとデモで使っている要約器は規則ベースの模擬です。</p></div>
+<dl class="defs">
+<dt>組み込んだ対策</dt><dd>品質に依存しない安全策をサーバー側に置いています：重複の追加は拒否、人の編集は保護、壊れた出力は無視、操作数は上限あり（<a href="spec.html#rules-ai">AI の書き込みルール</a>）。</dd>
+<dt>確かめる実験</dt><dd>ローカルで本物の Claude を使えます：<code>ANTHROPIC_API_KEY=… npm run dev -- --demo</code>。台本の会議が流れ、Claude が実際にボードを作ります。結果を見て <code>src/core/prompt.ts</code> の <code>SYSTEM_PROMPT</code> を調整してください（文言はテストで固定していないので自由に変えられます）。トークン消費は Anthropic のコンソールで確認し、<code>docs/cost-model.json</code> の <code>summarize.inputTokens</code>／<code>outputTokens</code> と比べます。</dd>
+</dl>
+
+<h3 id="gap-deploy">5. 実際の AWS へのデプロイ<a class="anchor" href="#gap-deploy" aria-label="この見出しへのリンク">#</a></h3>
+<div class="callout unverified"><span class="label">未検証・影響：中</span>
+<p>CDK スタックは、テンプレートの生成と検査（テスト）までを行いました。<code>cdk deploy</code> は一度も実行していません。初回デプロイで、テンプレート検査では見つからない種類の問題（リソース間の依存順、サービスクォータ、リージョンでの提供状況など）が出る可能性があります。</p></div>
+<dl class="defs">
+<dt>組み込んだ対策</dt><dd>構成は広く使われている標準的な部品だけで組み、IAM・ルーティング・環境変数はテストで固定しています。Docker を使わずローカルの esbuild でバンドルするので、デプロイ環境の差が出にくくしています。</dd>
+<dt>確かめる実験</dt><dd><a href="guide.html#deploy">手引きの「AWS への初回デプロイ」</a> を上から実行し、最後の動作確認まで通るかを見ます。予算アラートのために <code>-c budgetEmail=…</code> を必ず付けてください。</dd>
+</dl>
+
+<h3 id="gap-extension">6. Chrome 拡張の DOM セレクター<a class="anchor" href="#gap-extension" aria-label="この見出しへのリンク">#</a></h3>
+<div class="callout unverified"><span class="label">未検証・影響：小（任意機能）</span>
+<p>拡張が Notion の画面から「録音中であること」と「文字起こしの行」を見つけるための CSS セレクターの既定値は、推測です。Notion の画面構造は公開されておらず、予告なく変わります。既定値のままで動く可能性は低いと考えてください。</p></div>
+<dl class="defs">
+<dt>組み込んだ対策</dt><dd>4 つのセレクターすべてを拡張の設定画面で変更できます。セレクターが不正な場合はパネルにエラーが表示されます。</dd>
+<dt>確かめる実験</dt><dd><a href="guide.html#extension">手引きの「Chrome 拡張」</a> の「セレクターの合わせ方」に従い、開発者ツールで実際の要素を調べて設定します。</dd>
+</dl>
+
+<h3 id="gap-other">7. その他の小さな未検証事項<a class="anchor" href="#gap-other" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>事項</th><th>内容</th><th>確かめ方</th></tr></thead>
+<tbody>
+<tr><th>性能・遅延</th><td>tick 1 回の所要時間、LLM の応答時間、Webhook の到達遅延は実測していません。コスト試算の所要時間（tick 1.5 秒、要約 +4 秒）は見積もりです。</td><td>デプロイ後、CloudWatch で tick Lambda の Duration を確認</td></tr>
+<tr><th>コストの無料枠 2 項目と EventBridge</th><td>CloudWatch Logs の無料取り込み量、データ転送の無料枠、EventBridge スケジュール起動が無料であることは「記憶に基づく・未検証」と明記しています（<a href="cost.html#prices">コスト試算の単価表</a>）。</td><td>AWS の料金ページ、または初月の請求書</td></tr>
+<tr><th>負荷</th><td>多数の同時会議・多数の閲覧者での動作は試していません。設計上の上限は <a href="architecture.html#scalability">スケーラビリティの限界</a> を参照。</td><td>必要になった時点で負荷試験</td></tr>
+<tr><th>ブラウザ互換性</th><td>E2E は Chromium のみ。Safari・Firefox は未確認です（標準的な API のみ使用）。</td><td>手で開いて確認</td></tr>
+</tbody></table></div>
+</section>
+<nav class="pager" aria-label="前後のページ"><a class="prev" href="guide.html"><span>← 前のページ</span>利用の手引き</a><a class="next" href="cost.html"><span>次のページ →</span>コスト試算</a></nav>
+</main>
+</div>
+<footer class="site-footer">meet-up ドキュメント ・ このドキュメント一式が仕様の正本（SSOT）です ・ 数値データ生成: <span data-field="generatedAt" data-format="datetime">未計測</span> ・ コミット <span data-headline="commit">未計測</span></footer>
+<script src="assets/data.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

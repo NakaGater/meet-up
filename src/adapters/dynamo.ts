@@ -1,16 +1,20 @@
 /**
  * DynamoDB single-table adapters (layout: docs/DESIGN-BRIEF.md "DynamoDB single table").
  *
- *  M#<id>      / META            { writeCount, data: Meeting }
- *  M#<id>      / ITEM#<itemId>   { data: BoardItem }
- *  M#<id>      / SEG#<seq, 8 digits> { data: TranscriptSegment }
+ *  M#<id>      / META            { writeCount, data: Meeting, ttl? }
+ *  M#<id>      / ITEM#<itemId>   { data: BoardItem, ttl? }
+ *  M#<id>      / SEG#<seq, 8 digits> { data: TranscriptSegment, ttl? }
  *  M#<id>      / CONN#<connId>   { connectionId, ttl }
  *  CONN#<id>   / META            { meetingId, ttl }
- *  SRC#<key>   / META            { meetingId }
+ *  SRC#<key>   / META            { meetingId, ttl? }
  *  CFG#<key>   / META            { value }
+ *
+ * `ttl` (epoch seconds) is the table's time-to-live attribute: DynamoDB deletes the row
+ * some time after it. Connections live 24 h; meeting data lives for the retention period.
  */
 import {
   BatchWriteCommand,
+  DeleteCommand,
   GetCommand,
   PutCommand,
   QueryCommand,
@@ -24,6 +28,17 @@ const META = 'META';
 const BATCH_SIZE = 25;
 const CONNECTION_TTL_SECONDS = 24 * 60 * 60;
 const NOT_EXISTS = 'attribute_not_exists(pk)';
+const SECONDS_PER_DAY = 24 * 60 * 60;
+export const DEFAULT_RETENTION_DAYS = 90;
+
+/**
+ * Retention period in seconds from the `RETENTION_DAYS` setting: a number of days,
+ * `0` = keep forever. Unset, empty or not a non-negative number -> 90 days.
+ */
+export function retentionSeconds(retentionDays: string | undefined): number {
+  const days = Number(retentionDays || DEFAULT_RETENTION_DAYS);
+  return (days >= 0 ? days : DEFAULT_RETENTION_DAYS) * SECONDS_PER_DAY;
+}
 
 type Row = Record<string, unknown>;
 
@@ -71,10 +86,22 @@ async function queryAll(doc: DynamoDBDocumentClient, table: string, meetingId: s
   return rows;
 }
 
+/**
+ * Data retention: every row of a meeting carries `ttl`, unless `retentionSeconds` is 0
+ * (keep forever).
+ *
+ * Decision: the meeting record, its board items and its source binding expire
+ * `retentionSeconds` after the meeting was CREATED (not after the write), so they all
+ * disappear together however late the board was last edited; a board can never lose
+ * only its older items. Transcript segments are written without the meeting at hand
+ * and expire `retentionSeconds` after the write, i.e. at most one meeting length later.
+ */
 export class DynamoMeetingRepository implements MeetingRepository {
   constructor(
     private readonly doc: DynamoDBDocumentClient,
     private readonly table: string,
+    private readonly clock: Clock,
+    private readonly retentionSeconds: number,
   ) {}
 
   async getMeeting(id: string): Promise<Meeting | undefined> {
@@ -88,7 +115,7 @@ export class DynamoMeetingRepository implements MeetingRepository {
       puts.push({
         Put: {
           TableName: this.table,
-          Item: { pk: `SRC#${sourceKey}`, sk: META, meetingId: meeting.id },
+          Item: { pk: `SRC#${sourceKey}`, sk: META, meetingId: meeting.id, ...this.expiry(meeting.createdAt) },
           ConditionExpression: NOT_EXISTS,
         },
       });
@@ -103,6 +130,7 @@ export class DynamoMeetingRepository implements MeetingRepository {
 
   commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[]): Promise<boolean> {
     const pk = meetingPk(meeting.id);
+    const expiry = this.expiry(meeting.createdAt);
     return conditional(() =>
       this.doc.send(
         new TransactWriteCommand({
@@ -116,7 +144,7 @@ export class DynamoMeetingRepository implements MeetingRepository {
               },
             },
             ...items.map((item) => ({
-              Put: { TableName: this.table, Item: { pk, sk: `ITEM#${item.id}`, data: item } },
+              Put: { TableName: this.table, Item: { pk, sk: `ITEM#${item.id}`, data: item, ...expiry } },
             })),
           ],
         }),
@@ -136,8 +164,9 @@ export class DynamoMeetingRepository implements MeetingRepository {
 
   async putSegments(meetingId: string, segments: TranscriptSegment[]): Promise<void> {
     const pk = meetingPk(meetingId);
+    const expiry = this.expiry(this.clock.now());
     const requests = segments.map((segment) => ({
-      PutRequest: { Item: { pk, sk: `SEG#${String(segment.seq).padStart(8, '0')}`, data: segment } },
+      PutRequest: { Item: { pk, sk: `SEG#${String(segment.seq).padStart(8, '0')}`, data: segment, ...expiry } },
     }));
     let queue: Row[] = requests;
     while (queue.length) {
@@ -149,7 +178,14 @@ export class DynamoMeetingRepository implements MeetingRepository {
   }
 
   private metaRow(meeting: Meeting): Row {
-    return { pk: meetingPk(meeting.id), sk: META, writeCount: meeting.writeCount, data: meeting };
+    const row = { pk: meetingPk(meeting.id), sk: META, writeCount: meeting.writeCount, data: meeting };
+    return { ...row, ...this.expiry(meeting.createdAt) };
+  }
+
+  /** The `ttl` attribute for a row whose retention period starts at ISO time `from`. */
+  private expiry(from: string): { ttl?: number } {
+    if (this.retentionSeconds <= 0) return {};
+    return { ttl: Math.floor(Date.parse(from) / 1000 + this.retentionSeconds) };
   }
 }
 
@@ -213,5 +249,9 @@ export class DynamoConfigStore implements ConfigStore {
         }),
       ),
     );
+  }
+
+  async delete(key: string): Promise<void> {
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: `CFG#${key}`, sk: META } }));
   }
 }

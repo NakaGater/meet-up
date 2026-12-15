@@ -116,6 +116,14 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
     },
   ],
   ['GET', '/api/admin/setup', async (app, _id, key) => ok(await app.setupInfo(key))],
+  [
+    'POST',
+    '/api/admin/webhook-reset',
+    async (app, _id, key) => {
+      await app.resetWebhook(key);
+      return ok({ ok: true });
+    },
+  ],
 ];
 
 /** Values of the `:name` segments when `path` matches `pattern`. */

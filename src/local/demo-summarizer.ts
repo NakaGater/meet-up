@@ -14,7 +14,7 @@
  * nothing a human deleted is added again.
  */
 import type { Summarizer, SummarizerInput } from '../core/ports.js';
-import type { AiOp, AiResult, BoardItem, ItemKind, ItemStatus, TranscriptSegment } from '../core/types.js';
+import type { AiOp, AiResult, BoardItem, EditableField, ItemKind, ItemStatus, TranscriptSegment } from '../core/types.js';
 
 const QUESTION_CUES = ['?', '未定', '未決', '要確認', 'tbd'];
 const DECISION_CUES = ['決定', '決まり', 'にしましょう', 'decided', "let's go with"];
@@ -23,8 +23,8 @@ const CORRECTION_CUES = ['訂正'];
 
 const TOPIC_PATTERNS = [/次の議題は(.+)/, /(.+)について話/, /next topic is (.+)/i, /let's talk about (.+)/i];
 const CLAUSE_BREAK = /[、。,]/;
-const TITLE_TAIL = /(?:です)?[。.!！]*$/;
-const UNRESOLVED = /未解決|unresolved/g;
+const TITLE_TAIL = /(?:です)?[.!！]*$/;
+const RESOLVED = /(?<!未)解決|(?<!un)resolved/;
 const DUE = /([0-9/月火水木金土日曜今来週明後末]+)までに/;
 
 /** Comparison forms: full/half width and case never matter; `norm` also ignores whitespace (like the board's duplicate rule). */
@@ -46,8 +46,10 @@ interface Entry {
   due: string;
   topicId: string;
   deleted: boolean;
-  locked: readonly string[];
 }
+
+/** Whether a human edited the field (the AI then keeps its hands off it). */
+const isLocked = (entry: Entry, field: EditableField): boolean => Boolean(entry.was?.lockedFields.includes(field));
 
 const DEFAULT_STATUS: Record<ItemKind, ItemStatus> = {
   topic: 'active',
@@ -59,7 +61,7 @@ const DEFAULT_STATUS: Record<ItemKind, ItemStatus> = {
 function topicTitle(text: string): string {
   for (const pattern of TOPIC_PATTERNS) {
     const found = pattern.exec(text);
-    if (found) return String(found[1]).split(CLAUSE_BREAK).filter(Boolean).at(-1)?.trim().replace(TITLE_TAIL, '') ?? '';
+    if (found) return String(found[1]).split(CLAUSE_BREAK).filter(Boolean).at(-1)?.replace(TITLE_TAIL, '').trim() ?? '';
   }
   return '';
 }
@@ -81,7 +83,7 @@ class Draft {
   private added = 0;
 
   constructor(items: BoardItem[]) {
-    this.entries = items.map((item) => ({ ...item, key: item.id, was: item, locked: item.lockedFields }));
+    this.entries = items.map((item) => ({ ...item, key: item.id, was: item }));
   }
 
   private live(kind: ItemKind, status?: ItemStatus): Entry[] {
@@ -93,7 +95,7 @@ class Draft {
   }
 
   private setStatus(entry: Entry, status: ItemStatus): void {
-    if (!entry.locked.includes('status')) entry.status = status;
+    if (!isLocked(entry, 'status')) entry.status = status;
   }
 
   /** Adds an item unless the board (tombstones included) already has that text for the kind. */
@@ -102,7 +104,7 @@ class Draft {
     const topicId = kind === 'topic' ? '' : (this.activeTopic()?.key ?? '');
     this.added += 1;
     const key = `new-${this.added}`;
-    this.entries.push({ key, was: undefined, kind, text, status: DEFAULT_STATUS[kind], owner, due, topicId, deleted: false, locked: [] });
+    this.entries.push({ key, was: undefined, kind, text, status: DEFAULT_STATUS[kind], owner, due, topicId, deleted: false });
   }
 
   closeTopics(): void {
@@ -120,7 +122,7 @@ class Draft {
     const text = segment.text.trim();
     const title = topicTitle(text);
     if (title !== '') return this.startTopic(title);
-    if (hasCue(text.replace(UNRESOLVED, ''), ['解決', 'resolved'])) {
+    if (RESOLVED.test(fold(text))) {
       const question = bestMatch(this.live('open_question', 'open'), text);
       if (question) this.setStatus(question, 'resolved');
       if (hasCue(text, DECISION_CUES)) this.add('decision', text);
@@ -129,7 +131,7 @@ class Draft {
     if (hasCue(text, QUESTION_CUES)) return this.add('open_question', text);
     const corrected = hasCue(text, CORRECTION_CUES) ? bestMatch(this.live('decision'), text) : undefined;
     if (corrected) {
-      if (!corrected.locked.includes('text')) corrected.text = text;
+      if (!isLocked(corrected, 'text')) corrected.text = text;
       return;
     }
     if (hasCue(text, DECISION_CUES)) return this.add('decision', text);
@@ -156,7 +158,8 @@ class Draft {
     const decisions = this.live('decision');
     const latest = decisions.at(-1);
     return [
-      final ? '会議は終了しました。' : topic ? `現在「${topic.text}」を議論中です。` : '会議が進行中です。',
+      // Worded so that it stays true when the meeting ends without a final pass (nothing left to digest).
+      final ? '会議は終了しました。' : topic ? `直近の議題は「${topic.text}」です。` : '',
       `決定事項 ${decisions.length} 件、未決事項 ${this.live('open_question', 'open').length} 件、`,
       `未完了のアクションアイテム ${this.live('action_item', 'todo').length} 件。`,
       latest ? `最新の決定: ${latest.text}` : '',

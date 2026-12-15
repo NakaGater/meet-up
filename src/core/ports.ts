@@ -58,19 +58,33 @@ export interface Broadcaster {
 
 /** Schedules the next poll tick for a meeting (SQS delay queue in AWS). */
 export interface TickScheduler {
-  scheduleTick(meetingId: string, delaySeconds: number): Promise<void>;
+  /**
+   * `seq` is the `Meeting.tickSeq` the tick is meant for; it is handed back to
+   * `app.tick(meetingId, seq)`. Delivery is at-least-once: duplicates are fine.
+   */
+  scheduleTick(meetingId: string, delaySeconds: number, seq: number): Promise<void>;
 }
 
 /** Notion (or any other) workspace access. */
 export interface NotionGateway {
   /** Most recently edited meeting-notes blocks visible to the integration (for the periodic sweep). */
   listRecentMeetingBlocks(limit: number): Promise<DetectedMeetingBlock[]>;
-  /** Finds meeting-notes blocks directly inside a page. */
-  findMeetingBlocks(pageId: string): Promise<DetectedMeetingBlock[]>;
+  /**
+   * Finds the meeting-notes blocks of a page: its top-level children, the page
+   * itself (a full-page meeting note IS the page) and the hinted blocks
+   * (`blockIds`, e.g. from a webhook; may be nested anywhere in the page).
+   * Each block is reported once.
+   */
+  findMeetingBlocks(pageId: string, blockIds?: string[]): Promise<DetectedMeetingBlock[]>;
   /** Reads the current transcript of a meeting-notes block. */
   fetchTranscript(blockId: string): Promise<SourceTranscript>;
-  /** Posts the live board link into the Notion page so participants can open it. */
-  postBoardLink(pageId: string, blockId: string, url: string): Promise<void>;
+  /**
+   * Posts the live board link next to the meeting block so participants can open it:
+   * appended to the children of `parentId`, right after block `blockId`. When
+   * `parentId === blockId` (full-page meeting note) it is appended to the page itself.
+   * Rejects when `parentId` is ''.
+   */
+  postBoardLink(parentId: string, blockId: string, url: string): Promise<void>;
 }
 
 export interface SummarizerInput {
@@ -95,6 +109,8 @@ export interface ConfigStore {
   get(key: string): Promise<string | undefined>;
   /** Sets the value only if absent. Returns true if written. */
   setIfAbsent(key: string, value: string): Promise<boolean>;
+  /** Removes the value (no-op when absent). */
+  delete(key: string): Promise<void>;
 }
 
 export interface Logger {

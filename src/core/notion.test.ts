@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   boardLinkBlocks,
+  MAX_WEBHOOK_BLOCK_HINTS,
   parseMeetingBlock,
   parseNotionPageId,
   parseTranscriptBlocks,
@@ -31,6 +32,7 @@ describe('parseMeetingBlock', () => {
     expect(parseMeetingBlock(full, 'page-1')).toEqual({
       pageId: 'page-1',
       blockId: 'block-1',
+      parentId: 'parent-page',
       title: '週次定例',
       state: 'in_progress',
       transcriptBlockId: 'transcript-1',
@@ -52,6 +54,17 @@ describe('parseMeetingBlock', () => {
     expect(parseMeetingBlock(full, '')?.pageId).toBe('parent-page');
     expect(parseMeetingBlock({ ...full, parent: { type: 'block_id', block_id: 'x' } }, '')?.pageId).toBe('');
     expect(parseMeetingBlock({ ...full, parent: 'nope' }, '')?.pageId).toBe('');
+  });
+
+  it('reports the direct parent, page or block', () => {
+    expect(parseMeetingBlock(full, 'page-1')?.parentId).toBe('parent-page');
+    expect(parseMeetingBlock({ ...full, parent: { type: 'block_id', block_id: 'column-1' } }, 'page-1')).toMatchObject({
+      pageId: 'page-1',
+      parentId: 'column-1',
+    });
+    expect(parseMeetingBlock({ ...full, parent: { type: 'database_id', database_id: 'db' } }, 'page-1')?.parentId).toBe('');
+    expect(parseMeetingBlock({ ...full, parent: { page_id: 7, block_id: 8 } }, 'page-1')?.parentId).toBe('');
+    expect(parseMeetingBlock({ ...full, parent: 'nope' }, 'page-1')?.parentId).toBe('');
   });
 
   it.each([
@@ -79,6 +92,7 @@ describe('parseMeetingBlock', () => {
     const expected = {
       pageId: 'p',
       blockId: 'b',
+      parentId: '',
       title: '',
       state: 'not_started',
       transcriptBlockId: '',
@@ -107,12 +121,13 @@ describe('parseMeetingBlock', () => {
 
 describe('parseTranscriptBlocks', () => {
   const para = (id: unknown, ...parts: string[]) => ({ id, type: 'paragraph', paragraph: { rich_text: rt(...parts) } });
+  const texts = (raw: string): string[] => parseTranscriptBlocks([para('a', raw)]).map((s) => s.text);
 
   it('joins the rich text of each block using the block type as the payload key', () => {
     const blocks = [para('a', 'こんにちは', '、皆さん'), { id: 'b', type: 'quote', quote: { rich_text: rt('引用') } }];
     expect(parseTranscriptBlocks(blocks)).toEqual([
-      { sourceId: 'a', speaker: '', text: 'こんにちは、皆さん' },
-      { sourceId: 'b', speaker: '', text: '引用' },
+      { sourceId: 'a:0', speaker: '', text: 'こんにちは、皆さん' },
+      { sourceId: 'b:0', speaker: '', text: '引用' },
     ]);
   });
 
@@ -121,11 +136,10 @@ describe('parseTranscriptBlocks', () => {
     ['田中：始めましょう', '田中', '始めましょう'],
     ['Speaker 1 :   hello there', 'Speaker 1', 'hello there'],
     ['A:b', 'A', 'b'],
-    ['A: 1行目\n2行目', 'A', '1行目\n2行目'],
     ['A: 時刻は 10:30 です', 'A', '時刻は 10:30 です'],
     [`${'x'.repeat(40)}: hi`, 'x'.repeat(40), 'hi'],
   ])('splits the speaker off %j', (raw, speaker, text) => {
-    expect(parseTranscriptBlocks([para('a', raw)])).toEqual([{ sourceId: 'a', speaker, text }]);
+    expect(parseTranscriptBlocks([para('a', raw)])).toEqual([{ sourceId: 'a:0', speaker, text }]);
   });
 
   it.each([
@@ -134,14 +148,89 @@ describe('parseTranscriptBlocks', () => {
     ['話者のみ:'],
     [`${'x'.repeat(41)}: 長すぎる名前`],
     [`${'x'.repeat(50)}: 長すぎる名前`],
-    ['1行目\n田中: 2行目だけコロン'.replace('田中: ', `${'y'.repeat(41)}: `)],
   ])('keeps %j whole with no speaker', (raw) => {
-    expect(parseTranscriptBlocks([para('a', raw)])).toEqual([{ sourceId: 'a', speaker: '', text: raw }]);
+    expect(parseTranscriptBlocks([para('a', raw)])).toEqual([{ sourceId: 'a:0', speaker: '', text: raw }]);
   });
 
   it('trims surrounding whitespace from the text', () => {
-    expect(parseTranscriptBlocks([para('a', '  hello  ')])).toEqual([{ sourceId: 'a', speaker: '', text: 'hello' }]);
-    expect(parseTranscriptBlocks([para('a', '  B: hello  ')])).toEqual([{ sourceId: 'a', speaker: 'B', text: 'hello' }]);
+    expect(parseTranscriptBlocks([para('a', '  hello  ')])).toEqual([{ sourceId: 'a:0', speaker: '', text: 'hello' }]);
+    expect(parseTranscriptBlocks([para('a', '  B: hello  ')])).toEqual([{ sourceId: 'a:0', speaker: 'B', text: 'hello' }]);
+  });
+
+  it('makes every line a segment of its own, numbered within the block, each with its own speaker', () => {
+    const raw = '田中: 始めます\n\n  続きです  \r\n佐藤：はい 次 最後';
+    expect(parseTranscriptBlocks([para('a', raw), para('b', '別のブロック')])).toEqual([
+      { sourceId: 'a:0', speaker: '田中', text: '始めます' },
+      { sourceId: 'a:1', speaker: '', text: '続きです' },
+      { sourceId: 'a:2', speaker: '佐藤', text: 'はい' },
+      { sourceId: 'a:3', speaker: '', text: '次' },
+      { sourceId: 'a:4', speaker: '', text: '最後' },
+      { sourceId: 'b:0', speaker: '', text: '別のブロック' },
+    ]);
+  });
+
+  it('does not look for a speaker across lines', () => {
+    expect(parseTranscriptBlocks([para('a', '前置き\n: 続き')])).toEqual([
+      { sourceId: 'a:0', speaker: '', text: '前置き' },
+      { sourceId: 'a:1', speaker: '', text: ': 続き' },
+    ]);
+  });
+
+  it('never cuts a line of up to 200 characters, however many sentences it has', () => {
+    const line = `${'あ。'.repeat(99)}いい`;
+    expect(line).toHaveLength(200);
+    expect(texts(line)).toEqual([line]);
+    expect(texts(`${'あ'.repeat(199)}。`)).toEqual([`${'あ'.repeat(199)}。`]);
+  });
+
+  it.each(['。', '．', '！', '？', '!', '?'])('cuts a long line after the sentence end %j', (end) => {
+    const first = `${'あ'.repeat(200)}${end}`;
+    expect(texts(`${first}つづき`)).toEqual([first, 'つづき']);
+  });
+
+  it('cuts only after a sentence end that is at least 200 characters into the chunk', () => {
+    const early = `${'あ'.repeat(198)}。`;
+    const first = `${early}${'い'.repeat(50)}。`;
+    expect(texts(`${early}${'い'.repeat(300)}`)).toEqual([`${early}${'い'.repeat(300)}`]);
+    expect(texts(`${first}う。え。`)).toEqual([first, 'う。え。']);
+  });
+
+  it('keeps cutting the rest of a long line the same way', () => {
+    const sentence = (char: string): string => `${char.repeat(200)}。`;
+    expect(texts(`${sentence('あ')} ${sentence('い')}短い。${sentence('う')}おわり`)).toEqual([
+      sentence('あ'),
+      sentence('い'),
+      `短い。${sentence('う')}`,
+      'おわり',
+    ]);
+  });
+
+  it('keeps a run of sentence terminators together', () => {
+    const first = `${'あ'.repeat(200)}！？!`;
+    expect(texts(`${first}つぎ`)).toEqual([first, 'つぎ']);
+  });
+
+  it('gives every chunk of a long line that line\'s speaker and consecutive ids', () => {
+    const first = `${'あ'.repeat(200)}。`;
+    expect(parseTranscriptBlocks([para('a', `前の行\n田中: ${first}つづき\n次の行`)])).toEqual([
+      { sourceId: 'a:0', speaker: '', text: '前の行' },
+      { sourceId: 'a:1', speaker: '田中', text: first },
+      { sourceId: 'a:2', speaker: '田中', text: 'つづき' },
+      { sourceId: 'a:3', speaker: '', text: '次の行' },
+    ]);
+  });
+
+  it('leaves earlier chunks untouched when a block grows', () => {
+    const sentence = (char: string): string => `${char.repeat(120)}。`;
+    const full = `田中: ${sentence('あ')}${sentence('い')}${sentence('う')}${sentence('え')}\n佐藤: ${sentence('お')}${sentence('か')}おわり`;
+    let previous: ReturnType<typeof parseTranscriptBlocks> = [];
+    for (let length = 1; length <= full.length; length += 1) {
+      const current = parseTranscriptBlocks([para('a', full.slice(0, length))]);
+      // Everything but the last chunk of the shorter text is final.
+      expect(current.slice(0, Math.max(previous.length - 1, 0))).toEqual(previous.slice(0, -1));
+      previous = current;
+    }
+    expect(previous.map((s) => s.sourceId)).toEqual(['a:0', 'a:1', 'a:2', 'a:3']);
   });
 
   it('skips blocks without text, without a string id, and malformed entries', () => {
@@ -159,24 +248,59 @@ describe('parseTranscriptBlocks', () => {
       ...MALFORMED,
       para('ok', 'kept'),
     ];
-    expect(parseTranscriptBlocks(blocks)).toEqual([{ sourceId: 'ok', speaker: '', text: 'kept' }]);
+    expect(parseTranscriptBlocks(blocks)).toEqual([{ sourceId: 'ok:0', speaker: '', text: 'kept' }]);
   });
 
   it('ignores malformed rich-text parts but keeps the valid ones', () => {
     const block = { id: 'a', type: 'paragraph', paragraph: { rich_text: [null, { plain_text: 'x' }, 'y', ...rt('z')] } };
-    expect(parseTranscriptBlocks([block])).toEqual([{ sourceId: 'a', speaker: '', text: 'xz' }]);
+    expect(parseTranscriptBlocks([block])).toEqual([{ sourceId: 'a:0', speaker: '', text: 'xz' }]);
   });
 });
 
 describe('parseWebhook', () => {
-  const event = (type: unknown, entity: unknown) => ({ id: 'evt', timestamp: 't', type, entity, data: {} });
+  const event = (type: unknown, entity: unknown, data: unknown = {}) => ({ id: 'evt', timestamp: 't', type, entity, data });
+  const page = { id: 'page-1', type: 'page' };
 
   it('recognises the verification handshake', () => {
     expect(parseWebhook({ verification_token: 'secret_abc' })).toEqual({ kind: 'verification', token: 'secret_abc' });
   });
 
   it.each(['page.created', 'page.content_updated'])('maps %s on a page to page_changed', (type) => {
-    expect(parseWebhook(event(type, { id: 'page-1', type: 'page' }))).toEqual({ kind: 'page_changed', pageId: 'page-1' });
+    expect(parseWebhook(event(type, page))).toEqual({ kind: 'page_changed', pageId: 'page-1', blockIds: [] });
+  });
+
+  it('passes on the ids of the updated blocks, in order', () => {
+    const updated_blocks = [
+      { id: 'blk-2', type: 'block' },
+      { id: 'page-9', type: 'page' },
+      { id: 'blk-1', type: 'block' },
+      { id: '', type: 'block' },
+      { id: 7, type: 'block' },
+      { type: 'block' },
+      { id: 'untyped' },
+      ...MALFORMED,
+    ];
+    expect(parseWebhook(event('page.content_updated', page, { updated_blocks }))).toEqual({
+      kind: 'page_changed',
+      pageId: 'page-1',
+      blockIds: ['blk-2', 'blk-1'],
+    });
+  });
+
+  it('passes on at most 20 block ids', () => {
+    const updated_blocks = Array.from({ length: 25 }, (_, i) => ({ id: `blk-${i}`, type: 'block' }));
+    const action = parseWebhook(event('page.content_updated', page, { updated_blocks }));
+    expect(action).toMatchObject({ blockIds: updated_blocks.slice(0, 20).map((b) => b.id) });
+    expect(MAX_WEBHOOK_BLOCK_HINTS).toBe(20);
+  });
+
+  it('reports no block ids for malformed event data', () => {
+    const none = { kind: 'page_changed', pageId: 'page-1', blockIds: [] };
+    for (const bad of [...MALFORMED, 'block']) {
+      expect(parseWebhook(event('page.created', page, bad))).toEqual(none);
+      expect(parseWebhook(event('page.created', page, { updated_blocks: bad }))).toEqual(none);
+    }
+    expect(parseWebhook({ type: 'page.created', entity: page })).toEqual(none);
   });
 
   it('ignores other events, non-page entities and malformed bodies', () => {
