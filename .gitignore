@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+.stryker-tmp/
+reports/
+cdk.out/
+*.log
+.env
+.DS_Store

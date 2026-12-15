@@ -1,0 +1,18 @@
+{
+  "name": "meet-up",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Notion AI Meeting Notes -> realtime structured, editable, shareable meeting board on AWS",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "mutation": "stryker run",
+    "build:web": "node scripts/build-web.mjs",
+    "dev": "tsx src/local/main.ts",
+    "e2e": "node e2e/run.mjs",
+    "verify": "npm run typecheck && npm run test:coverage && npm run build:web && npm run e2e"
+  }
+}
