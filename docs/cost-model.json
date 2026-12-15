@@ -1,0 +1,349 @@
+{
+  "$comment": "Machine-readable cost model for meet-up. Consumed by infra/lib/cost.ts (pure functions) and scripts/cost.mjs (CLI). Edit numbers here; `cd infra && npm run cost` reprints the tables. infra/test/cost.test.ts pins the headline results, so update it when changing this file.",
+  "schemaVersion": 1,
+  "currency": "USD",
+  "region": "ap-northeast-1",
+  "asOf": "2026-12-15",
+  "notes": [
+    "All AWS unit prices are first-tier public list prices for Asia Pacific (Tokyo), excluding tax (Japanese consumption tax 10% is added on the AWS invoice).",
+    "verified=true means the number was read on 2026-12-15 from the machine-readable AWS Price List Bulk API (pricing.us-east-1.amazonaws.com). The aws.amazon.com pricing pages themselves were not reachable from the build environment.",
+    "\"With free tier\" applies only the always-free monthly allowances listed under freeTier, and assumes this is the only workload in the AWS account. 12-month-only allowances (API Gateway, S3) are NOT applied.",
+    "Notion API calls are free. AWS Budgets (a plain cost budget with e-mail alerts) and SSM standard parameters are free.",
+    "LLM cost uses the Anthropic first-party Claude Haiku 5.5 price as a proxy for Bedrock (see prices.llm*). Bedrock regional / JP-geo endpoints carry a 10% premium over the global endpoint according to Anthropic's Bedrock documentation: set assumptions.llm.endpointPriceMultiplier to 1.1 to model that."
+  ],
+  "prices": {
+    "lambdaArmGbSecond": {
+      "value": 1.33334e-05,
+      "unit": "USD per GB-second",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSLambda/current/ap-northeast-1/index.json (usagetype APN1-Lambda-GB-Second-ARM)",
+      "asOf": "2026-12-10",
+      "note": "Tier 1 (first 7.5 billion GB-seconds/month). x86 is 0.0000166667."
+    },
+    "lambdaRequest": {
+      "value": 2e-07,
+      "unit": "USD per request",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSLambda/current/ap-northeast-1/index.json (usagetype APN1-Request-ARM)",
+      "asOf": "2026-12-10"
+    },
+    "httpApiRequest": {
+      "value": 1.29e-06,
+      "unit": "USD per request",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonApiGateway/current/ap-northeast-1/index.json (usagetype APN1-ApiGatewayHttpRequest)",
+      "asOf": "2026-12-10",
+      "note": "First 300 million requests/month; metered in 512 KB increments."
+    },
+    "wsMessage": {
+      "value": 1.26e-06,
+      "unit": "USD per message",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonApiGateway/current/ap-northeast-1/index.json (usagetype APN1-ApiGatewayMessage)",
+      "asOf": "2026-12-10",
+      "note": "First 1 billion messages/month; metered in 32 KB increments."
+    },
+    "wsConnectionMinute": {
+      "value": 3.15e-07,
+      "unit": "USD per connection-minute",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonApiGateway/current/ap-northeast-1/index.json (usagetype APN1-ApiGatewayMinute)",
+      "asOf": "2026-12-10"
+    },
+    "ddbWriteRequestUnit": {
+      "value": 7.15e-07,
+      "unit": "USD per write request unit",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonDynamoDB/current/ap-northeast-1/index.json (usagetype APN1-WriteRequestUnits)",
+      "asOf": "2026-12-10",
+      "note": "On-demand, Standard table class. 1 WRU per KB written; transactional writes cost 2 WRU per KB."
+    },
+    "ddbReadRequestUnit": {
+      "value": 1.425e-07,
+      "unit": "USD per read request unit",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonDynamoDB/current/ap-northeast-1/index.json (usagetype APN1-ReadRequestUnits)",
+      "asOf": "2026-12-10",
+      "note": "On-demand. 1 RRU per 4 KB strongly consistent read, 0.5 eventually consistent."
+    },
+    "ddbStorageGbMonth": {
+      "value": 0.285,
+      "unit": "USD per GB-month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonDynamoDB/current/ap-northeast-1/index.json (usagetype APN1-TimedStorage-ByteHrs)",
+      "asOf": "2026-12-10",
+      "note": "Beyond the first 25 GB-month (free)."
+    },
+    "sqsRequest": {
+      "value": 4e-07,
+      "unit": "USD per request",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSQueueService/current/ap-northeast-1/index.json (usagetype APN1-Requests-Tier1)",
+      "asOf": "2026-12-10",
+      "note": "Standard queue; each 64 KB chunk is one request."
+    },
+    "cloudFrontGbOut": {
+      "value": 0.114,
+      "unit": "USD per GB",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudFront/current/index.json (usagetype JP-DataTransfer-Out-Bytes)",
+      "asOf": "2026-10-19",
+      "note": "Japan edge locations, first 10 TB/month."
+    },
+    "cloudFrontRequest": {
+      "value": 1.2e-06,
+      "unit": "USD per HTTPS request",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudFront/current/index.json (usagetype JP-Requests-Tier2-HTTPS / JP-Requests-HTTPS-Proxy)",
+      "asOf": "2026-10-19",
+      "note": "Same price for cached (S3) and proxied (API) HTTPS requests in Japan."
+    },
+    "s3StorageGbMonth": {
+      "value": 0.025,
+      "unit": "USD per GB-month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/ap-northeast-1/index.json (usagetype APN1-TimedStorage-ByteHrs)",
+      "asOf": "2026-12-14",
+      "note": "S3 Standard, first 50 TB. S3 request charges (0.0047 USD/1,000 PUT, 0.00037 USD/1,000 GET) are ignored: CloudFront caches the SPA."
+    },
+    "logsIngestGb": {
+      "value": 0.76,
+      "unit": "USD per GB ingested",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/ap-northeast-1/index.json (usagetype APN1-DataProcessing-Bytes)",
+      "asOf": "2026-12-11",
+      "note": "CloudWatch Logs Standard class."
+    },
+    "logsStorageGbMonth": {
+      "value": 0.033,
+      "unit": "USD per GB-month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/ap-northeast-1/index.json (usagetype APN1-TimedStorage-ByteHrs)",
+      "asOf": "2026-12-11",
+      "note": "Billed on compressed size; the model conservatively uses the uncompressed size and the 14-day retention configured in the stack."
+    },
+    "dataTransferOutGb": {
+      "value": 0.114,
+      "unit": "USD per GB",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSDataTransfer/current/ap-northeast-1/index.json (usagetype APN1-DataTransfer-Out-Bytes)",
+      "asOf": "2026-12-10",
+      "note": "Internet egress from API Gateway (WebSocket pushes). HTTP API responses leave through CloudFront instead."
+    },
+    "kmsRequest": {
+      "value": 3e-06,
+      "unit": "USD per request",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/awskms/current/ap-northeast-1/index.json (usagetype ap-northeast-1-KMS-Requests)",
+      "asOf": "2026-12-10",
+      "note": "Decrypt calls made by SSM for SecureString parameters (aws/ssm key; the key itself is free)."
+    },
+    "eventBridgeScheduledInvocation": {
+      "value": 0,
+      "unit": "USD per invocation",
+      "verified": false,
+      "source": "unverified, from memory",
+      "asOf": "2026-12-15",
+      "note": "EventBridge scheduled rules / AWS-managed events on the default bus are free. Consistent with the Price List (the only per-event SKUs are custom/partner events at 1.00 USD per million), but there is no explicit SKU to verify against."
+    },
+    "llmInputPerMTok": {
+      "value": 0.1,
+      "unit": "USD per million tokens",
+      "verified": false,
+      "source": "Anthropic pricing page https://platform.claude.com/docs/en/about-claude/pricing (Claude Haiku 5.5, prompts up to 100,000 tokens), fetched 2026-12-15",
+      "asOf": "2026-12-15",
+      "note": "Base input tokens. Anthropic first-party price, verified on the page above, used as a PROXY for Amazon Bedrock: the Bedrock price for anthropic.claude-haiku-5-5 could not be verified (it is not in the AWS Price List Bulk API and aws.amazon.com was unreachable from the build environment)."
+    },
+    "llmOutputPerMTok": {
+      "value": 0.5,
+      "unit": "USD per million tokens",
+      "verified": false,
+      "source": "Anthropic pricing page https://platform.claude.com/docs/en/about-claude/pricing (Claude Haiku 5.5, prompts up to 100,000 tokens), fetched 2026-12-15",
+      "asOf": "2026-12-15",
+      "note": "Output tokens (thinking tokens are billed as output). Anthropic first-party price, verified on the page above, used as a PROXY for Amazon Bedrock: the Bedrock price for anthropic.claude-haiku-5-5 could not be verified (it is not in the AWS Price List Bulk API and aws.amazon.com was unreachable from the build environment)."
+    },
+    "llmCacheReadPerMTok": {
+      "value": 0.01,
+      "unit": "USD per million tokens",
+      "verified": false,
+      "source": "Anthropic pricing page https://platform.claude.com/docs/en/about-claude/pricing (Claude Haiku 5.5, prompts up to 100,000 tokens), fetched 2026-12-15",
+      "asOf": "2026-12-15",
+      "note": "Cache hits (0.1x base input). Anthropic first-party price, verified on the page above, used as a PROXY for Amazon Bedrock: the Bedrock price for anthropic.claude-haiku-5-5 could not be verified (it is not in the AWS Price List Bulk API and aws.amazon.com was unreachable from the build environment)."
+    },
+    "llmCacheWrite5mPerMTok": {
+      "value": 0.125,
+      "unit": "USD per million tokens",
+      "verified": false,
+      "source": "Anthropic pricing page https://platform.claude.com/docs/en/about-claude/pricing (Claude Haiku 5.5, prompts up to 100,000 tokens), fetched 2026-12-15",
+      "asOf": "2026-12-15",
+      "note": "5-minute cache writes (1.25x base input). Anthropic first-party price, verified on the page above, used as a PROXY for Amazon Bedrock: the Bedrock price for anthropic.claude-haiku-5-5 could not be verified (it is not in the AWS Price List Bulk API and aws.amazon.com was unreachable from the build environment)."
+    }
+  },
+  "freeTier": {
+    "lambdaRequests": {
+      "value": 1000000,
+      "unit": "requests per month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSLambda/current/ap-northeast-1/index.json (usagetype Global-Request)",
+      "asOf": "2026-12-10"
+    },
+    "lambdaGbSeconds": {
+      "value": 400000,
+      "unit": "GB-seconds per month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSLambda/current/ap-northeast-1/index.json (usagetype Global-Lambda-GB-Second)",
+      "asOf": "2026-12-10"
+    },
+    "sqsRequests": {
+      "value": 1000000,
+      "unit": "requests per month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSQueueService/current/ap-northeast-1/index.json (usagetype Global-Requests)",
+      "asOf": "2026-12-10"
+    },
+    "ddbStorageGb": {
+      "value": 25,
+      "unit": "GB-month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonDynamoDB/current/ap-northeast-1/index.json (usagetype APN1-TimedStorage-ByteHrs (0-25 GB tier))",
+      "asOf": "2026-12-10"
+    },
+    "cloudFrontGbOut": {
+      "value": 1024,
+      "unit": "GB per month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudFront/current/index.json (usagetype Global-DataTransfer-Out-Bytes)",
+      "asOf": "2026-10-19"
+    },
+    "cloudFrontRequests": {
+      "value": 10000000,
+      "unit": "requests per month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudFront/current/index.json (usagetype Global-Requests-Tier1)",
+      "asOf": "2026-10-19"
+    },
+    "kmsRequests": {
+      "value": 20000,
+      "unit": "requests per month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/awskms/current/ap-northeast-1/index.json (usagetype Global-KMS-Requests)",
+      "asOf": "2026-12-10"
+    },
+    "logsIngestGb": {
+      "value": 5,
+      "unit": "GB per month",
+      "verified": false,
+      "source": "unverified, from memory",
+      "asOf": "2026-12-15",
+      "note": "CloudWatch Logs always-free allowance (5 GB ingestion)."
+    },
+    "dataTransferOutGb": {
+      "value": 100,
+      "unit": "GB per month",
+      "verified": false,
+      "source": "unverified, from memory",
+      "asOf": "2026-12-15",
+      "note": "Account-wide internet egress allowance (100 GB/month across all regions, excluding CloudFront)."
+    }
+  },
+  "assumptions": {
+    "daysPerMonth": 30,
+    "tick": {
+      "pollIntervalSeconds": 15,
+      "lambdaSeconds": 1.5,
+      "memoryMb": 512,
+      "sqsRequestsPerMessage": 3,
+      "ddbReadUnits": 3,
+      "ddbWriteUnits": 3,
+      "logKb": 1,
+      "$comment": "One tick = one SQS message (SendMessage + ReceiveMessage + DeleteMessage = 3 requests) = one 512 MB Lambda invocation of ~1.5 s (Notion transcript fetch dominates). ~3 RRU (meeting row, segments, connections) and ~3 WRU (new segment rows + bookkeeping) per tick. 60 min at 15 s = 240 ticks."
+    },
+    "summarize": {
+      "intervalSeconds": 45,
+      "cachedPrefixTokens": 1200,
+      "inputTokens": 2500,
+      "outputTokens": 500,
+      "cacheWritesPerMeeting": 1,
+      "extraLambdaSeconds": 4,
+      "ddbReadUnits": 3,
+      "ddbWriteUnits": 8,
+      "patchKb": 2,
+      "$comment": "One LLM call every ~45 s of live meeting (maxWaitSeconds=45): 80 calls per hour. Per call: 1,200 cached tokens (system prompt + tool schema; first call of a meeting writes the cache, later calls read it - the 45 s cadence keeps the 5-minute cache warm), 2,500 uncached input tokens (board state as JSON lines, up to ~2,000 tokens for a mature board, + context + ~225 new transcript tokens: Japanese speech ~300 chars/min, ~1 token per char, 45 s of speech), 500 output tokens INCLUDING any adaptive-thinking tokens (Haiku 5.5 thinks by default and bills thinking as output). The call adds ~4 s to that tick's Lambda duration. Applying the result is a transaction touching the meeting row and ~3 items (2 WRU each = 8 WRU). Each call produces one board patch of ~2 KB pushed to every viewer."
+    },
+    "llm": {
+      "endpointPriceMultiplier": 1.0,
+      "$comment": "1.0 = Bedrock global endpoint / Anthropic API. Use 1.1 for a Bedrock regional or JP-geo endpoint."
+    },
+    "humanEdit": {
+      "perMeetingHour": 30,
+      "ddbReadUnits": 3,
+      "ddbWriteUnits": 4,
+      "patchKb": 1,
+      "$comment": "~30 human edits per hour of meeting. Each is one HTTP request (see httpRequest) plus a 2-item transaction (4 WRU) and a patch broadcast to every viewer."
+    },
+    "httpRequest": {
+      "lambdaSeconds": 0.15,
+      "memoryMb": 256,
+      "responseKb": 5,
+      "logKb": 1,
+      "$comment": "Any request through CloudFront -> HTTP API -> http Lambda: 1 CloudFront HTTPS request, 1 HTTP API request, 1 Lambda invocation of 150 ms at 256 MB, ~5 KB out through CloudFront."
+    },
+    "viewer": {
+      "apiRequests": 3,
+      "ddbReadUnitsPerApiRequest": 4,
+      "wsConnects": 2,
+      "wsLambdaSeconds": 0.1,
+      "wsMemoryMb": 256,
+      "wsDdbWriteUnitsPerConnect": 4,
+      "wsDdbReadUnitsPerConnect": 1,
+      "spaRequests": 6,
+      "spaMb": 0.5,
+      "$comment": "Per viewer per meeting: one SPA load (6 CloudFront requests, 0.5 MB), 3 API reads (snapshot twice incl. one reconnect, transcript once), 2 WebSocket connects (each = $connect + $disconnect Lambda invocations, 2 connection rows written and later deleted), connected for the whole meeting."
+    },
+    "webhook": {
+      "perMeetingHour": 60,
+      "lambdaSeconds": 0.5,
+      "ddbReadUnits": 2,
+      "$comment": "Notion page.content_updated webhooks while the page is being edited: ~1 per minute (Notion aggregates). Each is an httpRequest whose Lambda runs ~0.5 s (signature check + Notion lookup) instead of 0.15 s."
+    },
+    "sweep": {
+      "rateMinutes": 1,
+      "lambdaSeconds": 1.0,
+      "memoryMb": 256,
+      "ddbReadUnits": 10,
+      "logKb": 1,
+      "$comment": "EventBridge rate(1 minute) = 43,200 invocations per 30-day month, each ~1 s at 256 MB (one Notion query) and ~10 RRU (source-key lookups for up to 20 recent blocks, eventually consistent). Runs whether or not there are meetings: this is the idle cost."
+    },
+    "idle": {
+      "sqsEmptyReceivesPerMonth": 648000,
+      "kmsRequestsPerMonth": 1000,
+      "s3StorageGb": 0.005,
+      "$comment": "Always-on usage: the Lambda SQS event source long-polls the (mostly empty) tick queue - modelled as 5 pollers x 3 receives/min = 648,000 requests/month; SSM SecureString decrypts on cold starts (~1,000/month); 5 MB of SPA assets in S3."
+    },
+    "storage": {
+      "ddbKbPerMeetingHour": 200,
+      "retentionMonths": 12,
+      "$comment": "Meetings are never deleted. ~200 KB per meeting-hour (18,000 chars of transcript in UTF-8 plus items and overhead). Monthly storage is costed at the steady state after 12 months of retention."
+    }
+  },
+  "scenarios": [
+    {
+      "name": "small",
+      "meetingsPerMonth": 20,
+      "durationMinutes": 60,
+      "viewers": 6
+    },
+    {
+      "name": "medium",
+      "meetingsPerMonth": 100,
+      "durationMinutes": 60,
+      "viewers": 8
+    },
+    {
+      "name": "large",
+      "meetingsPerMonth": 500,
+      "durationMinutes": 60,
+      "viewers": 10
+    }
+  ]
+}

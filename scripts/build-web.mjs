@@ -1,0 +1,35 @@
+// Builds the web frontend into dist/web:
+//   web/src/main.tsx -> dist/web/assets/app.js (esbuild bundle), index.html, styles.css,
+//   config.json {apiBaseUrl, wsUrl} from optional env API_BASE_URL / WS_URL
+//   (empty values make the app fall back to same-origin endpoints).
+import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const out = path.join(root, 'dist/web');
+
+await rm(out, { recursive: true, force: true });
+await mkdir(path.join(out, 'assets'), { recursive: true });
+
+await build({
+  entryPoints: [path.join(root, 'web/src/main.tsx')],
+  outfile: path.join(out, 'assets/app.js'),
+  bundle: true,
+  format: 'esm',
+  platform: 'browser',
+  target: 'es2022',
+  minify: true,
+  sourcemap: true,
+  jsx: 'automatic',
+  jsxImportSource: 'preact',
+  logLevel: 'info',
+});
+
+await cp(path.join(root, 'web/index.html'), path.join(out, 'index.html'));
+await cp(path.join(root, 'web/styles.css'), path.join(out, 'styles.css'));
+
+const config = { apiBaseUrl: process.env.API_BASE_URL ?? '', wsUrl: process.env.WS_URL ?? '' };
+await writeFile(path.join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
+console.log(`dist/web ready (config: ${JSON.stringify(config)})`);

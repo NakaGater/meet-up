@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   MAX_AI_OPS,
   MAX_DETAIL,
@@ -251,11 +251,14 @@ describe('applyAiResult: add', () => {
 });
 
 describe('applyAiResult: update', () => {
-  const base = seeded(
-    { op: 'add', kind: 'topic', text: 'T' },
-    { op: 'add', kind: 'action_item', text: 'task', detail: 'd', owner: 'o', due: 'x' },
-    { op: 'add', kind: 'topic', text: 'T2' },
-  );
+  let base: BoardState;
+  beforeEach(() => {
+    base = seeded(
+      { op: 'add', kind: 'topic', text: 'T' },
+      { op: 'add', kind: 'action_item', text: 'task', detail: 'd', owner: 'o', due: 'x' },
+      { op: 'add', kind: 'topic', text: 'T2' },
+    );
+  });
 
   it('applies changed fields and bumps the version', () => {
     const r = ai(base, [{ op: 'update', id: 'i2', fields: { text: ' new ', detail: 'd2', status: 'done', owner: 'o2', due: 'x2', topicId: 'i1' } }]);
@@ -361,7 +364,10 @@ describe('applyAiResult: update', () => {
 });
 
 describe('applyAiResult: remove', () => {
-  const base = seeded({ op: 'add', kind: 'decision', text: 'a' }, { op: 'add', kind: 'decision', text: 'b' });
+  let base: BoardState;
+  beforeEach(() => {
+    base = seeded({ op: 'add', kind: 'decision', text: 'a' }, { op: 'add', kind: 'decision', text: 'b' });
+  });
 
   it('tombstones an untouched AI item', () => {
     const r = ai(base, [{ op: 'remove', id: 'i1' }]);
@@ -568,11 +574,14 @@ describe('applyHumanOp: add', () => {
 });
 
 describe('applyHumanOp: update', () => {
-  const base = seeded(
-    { op: 'add', kind: 'topic', text: 'T' },
-    { op: 'add', kind: 'action_item', text: 'task', detail: 'd' },
-    { op: 'add', kind: 'decision', text: 'dec' },
-  );
+  let base: BoardState;
+  beforeEach(() => {
+    base = seeded(
+      { op: 'add', kind: 'topic', text: 'T' },
+      { op: 'add', kind: 'action_item', text: 'task', detail: 'd' },
+      { op: 'add', kind: 'decision', text: 'dec' },
+    );
+  });
 
   it('applies changes, bumps the version and locks the changed fields', () => {
     const r = human(base, { op: 'update', id: 'i2', baseVersion: 1, fields: { topicId: 'i1', text: ' new ', detail: 'd' } });
@@ -634,7 +643,10 @@ describe('applyHumanOp: update', () => {
 });
 
 describe('applyHumanOp: delete / restore', () => {
-  const base = seeded({ op: 'add', kind: 'decision', text: 'a' }, { op: 'add', kind: 'decision', text: 'b' });
+  let base: BoardState;
+  beforeEach(() => {
+    base = seeded({ op: 'add', kind: 'decision', text: 'a' }, { op: 'add', kind: 'decision', text: 'b' });
+  });
 
   it('tombstones and restores an item', () => {
     const deleted = human(base, { op: 'delete', id: 'i1', baseVersion: 1 });
@@ -662,12 +674,15 @@ describe('applyHumanOp: delete / restore', () => {
 });
 
 describe('applyHumanOp: unlock', () => {
-  const base = human(seeded({ op: 'add', kind: 'action_item', text: 'task' }), {
-    op: 'update',
-    id: 'i1',
-    baseVersion: 1,
-    fields: { text: 'mine', owner: 'me', due: 'fri' },
-  }).state;
+  let base: BoardState;
+  beforeEach(() => {
+    base = human(seeded({ op: 'add', kind: 'action_item', text: 'task' }), {
+      op: 'update',
+      id: 'i1',
+      baseVersion: 1,
+      fields: { text: 'mine', owner: 'me', due: 'fri' },
+    }).state;
+  });
 
   it('gives the named fields back to the AI', () => {
     const r = human(base, { op: 'unlock', id: 'i1', baseVersion: 2, fields: ['owner', 'detail', 'text'] }, 'Bo');
@@ -692,7 +707,10 @@ describe('applyHumanOp: unlock', () => {
 });
 
 describe('applyHumanOp: summary', () => {
-  const base = seeded({ op: 'add', kind: 'decision', text: 'a' });
+  let base: BoardState;
+  beforeEach(() => {
+    base = seeded({ op: 'add', kind: 'decision', text: 'a' });
+  });
 
   it('sets and locks the summary', () => {
     const r = human({ ...base, summary: 'ai' }, { op: 'set_summary', summary: '  mine  ' });

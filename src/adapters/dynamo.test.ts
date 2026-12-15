@@ -1,0 +1,355 @@
+import {
+  BatchWriteCommand,
+  DynamoDBDocumentClient,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  TransactWriteCommand,
+} from '@aws-sdk/lib-dynamodb';
+import { mockClient } from 'aws-sdk-client-mock';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { BoardItem, Meeting, TranscriptSegment } from '../core/types.js';
+import { DynamoConfigStore, DynamoConnectionRepository, DynamoMeetingRepository } from './dynamo.js';
+
+const TABLE = 'meet-up-table';
+const ddb = mockClient(DynamoDBDocumentClient);
+const doc = ddb as unknown as DynamoDBDocumentClient;
+
+function named(name: string): Error {
+  const error = new Error(name);
+  error.name = name;
+  return error;
+}
+
+const meeting = (over: Partial<Meeting> = {}): Meeting => ({
+  id: 'm1',
+  title: 'Weekly',
+  status: 'live',
+  source: { type: 'notion', pageId: 'p1', blockId: 'b1' },
+  editKeyHash: 'eh',
+  viewKeyHash: 'vh',
+  summary: '',
+  summaryLocked: false,
+  revision: 3,
+  writeCount: 7,
+  summarizedSeq: 0,
+  lastSeq: 0,
+  itemCounter: 0,
+  createdAt: '2026-12-15T00:00:00.000Z',
+  updatedAt: '2026-12-15T00:00:00.000Z',
+  lastTranscriptAt: '',
+  lastSummarizedAt: '',
+  endedAt: '',
+  ...over,
+});
+
+const item = (id: string, order: number): BoardItem => ({
+  id,
+  kind: 'topic',
+  text: `text ${id}`,
+  detail: '',
+  status: 'active',
+  owner: '',
+  due: '',
+  topicId: '',
+  origin: 'ai',
+  lockedFields: [],
+  deleted: false,
+  version: 1,
+  updatedAt: '2026-12-15T00:00:00.000Z',
+  updatedBy: 'AI',
+  order,
+});
+
+const segment = (seq: number): TranscriptSegment => ({ seq, sourceId: `s${seq}`, speaker: '', text: `t${seq}` });
+
+const inputs = <T>(command: new (input: never) => { input: T }): T[] =>
+  ddb.commandCalls(command as never).map((call) => (call.args[0] as { input: T }).input);
+
+beforeEach(() => ddb.reset());
+
+describe('DynamoMeetingRepository', () => {
+  const repo = new DynamoMeetingRepository(doc, TABLE);
+
+  it('reads back the meeting stored in the META row with a consistent read', async () => {
+    const m = meeting();
+    ddb.on(GetCommand).resolves({ Item: { pk: 'M#m1', sk: 'META', writeCount: 7, data: m } });
+    expect(await repo.getMeeting('m1')).toEqual(m);
+    expect(inputs(GetCommand)).toEqual([{ TableName: TABLE, Key: { pk: 'M#m1', sk: 'META' }, ConsistentRead: true }]);
+  });
+
+  it('returns undefined for an unknown meeting', async () => {
+    ddb.on(GetCommand).resolves({});
+    expect(await repo.getMeeting('nope')).toBeUndefined();
+  });
+
+  it('creates a meeting bound to its source only if neither row exists yet', async () => {
+    ddb.on(TransactWriteCommand).resolves({});
+    const m = meeting();
+    expect(await repo.createMeeting(m, 'notion:b1')).toBe(true);
+    expect(inputs(TransactWriteCommand)).toEqual([
+      {
+        TransactItems: [
+          {
+            Put: {
+              TableName: TABLE,
+              Item: { pk: 'M#m1', sk: 'META', writeCount: 7, data: m },
+              ConditionExpression: 'attribute_not_exists(pk)',
+            },
+          },
+          {
+            Put: {
+              TableName: TABLE,
+              Item: { pk: 'SRC#notion:b1', sk: 'META', meetingId: 'm1' },
+              ConditionExpression: 'attribute_not_exists(pk)',
+            },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('creates a push meeting without a source row', async () => {
+    ddb.on(TransactWriteCommand).resolves({});
+    const m = meeting({ source: { type: 'push' } });
+    expect(await repo.createMeeting(m, undefined)).toBe(true);
+    expect(inputs(TransactWriteCommand)).toEqual([
+      {
+        TransactItems: [
+          {
+            Put: {
+              TableName: TABLE,
+              Item: { pk: 'M#m1', sk: 'META', writeCount: 7, data: m },
+              ConditionExpression: 'attribute_not_exists(pk)',
+            },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it.each(['TransactionCanceledException', 'ConditionalCheckFailedException'])(
+    'reports false when creation loses the race (%s)',
+    async (name) => {
+      ddb.on(TransactWriteCommand).rejects(named(name));
+      expect(await repo.createMeeting(meeting(), 'notion:b1')).toBe(false);
+    },
+  );
+
+  it('rethrows unexpected creation failures', async () => {
+    const boom = named('ProvisionedThroughputExceededException');
+    ddb.on(TransactWriteCommand).rejects(boom);
+    await expect(repo.createMeeting(meeting(), 'notion:b1')).rejects.toBe(boom);
+  });
+
+  it('finds the meeting bound to a source key', async () => {
+    ddb.on(GetCommand).resolves({ Item: { pk: 'SRC#notion:b1', sk: 'META', meetingId: 'm1' } });
+    expect(await repo.findMeetingIdBySource('notion:b1')).toBe('m1');
+    expect(inputs(GetCommand)).toEqual([
+      { TableName: TABLE, Key: { pk: 'SRC#notion:b1', sk: 'META' }, ConsistentRead: true },
+    ]);
+  });
+
+  it('finds nothing for an unbound source key', async () => {
+    ddb.on(GetCommand).resolves({});
+    expect(await repo.findMeetingIdBySource('notion:zz')).toBeUndefined();
+  });
+
+  it('commits the meeting and changed items atomically, guarded by the expected write count', async () => {
+    ddb.on(TransactWriteCommand).resolves({});
+    const m = meeting({ writeCount: 8 });
+    const a = item('i1', 1);
+    const b = item('i2', 2);
+    expect(await repo.commit(m, 7, [a, b])).toBe(true);
+    expect(inputs(TransactWriteCommand)).toEqual([
+      {
+        TransactItems: [
+          {
+            Put: {
+              TableName: TABLE,
+              Item: { pk: 'M#m1', sk: 'META', writeCount: 8, data: m },
+              ConditionExpression: 'writeCount = :expected',
+              ExpressionAttributeValues: { ':expected': 7 },
+            },
+          },
+          { Put: { TableName: TABLE, Item: { pk: 'M#m1', sk: 'ITEM#i1', data: a } } },
+          { Put: { TableName: TABLE, Item: { pk: 'M#m1', sk: 'ITEM#i2', data: b } } },
+        ],
+      },
+    ]);
+  });
+
+  it('reports false when the write count moved underneath the commit', async () => {
+    ddb.on(TransactWriteCommand).rejects(named('TransactionCanceledException'));
+    expect(await repo.commit(meeting({ writeCount: 8 }), 7, [])).toBe(false);
+  });
+
+  it('rethrows unexpected commit failures', async () => {
+    const boom = named('InternalServerError');
+    ddb.on(TransactWriteCommand).rejects(boom);
+    await expect(repo.commit(meeting(), 6, [])).rejects.toBe(boom);
+  });
+
+  it('lists every item across result pages in board order', async () => {
+    const [i1, i2, i10] = [item('i1', 1), item('i2', 2), item('i10', 10)];
+    ddb
+      .on(QueryCommand)
+      .resolvesOnce({ Items: [{ data: i1 }, { data: i10 }], LastEvaluatedKey: { pk: 'M#m1', sk: 'ITEM#i10' } })
+      .resolvesOnce({ LastEvaluatedKey: { pk: 'M#m1', sk: 'ITEM#i11' } })
+      .resolvesOnce({ Items: [{ data: i2 }] });
+    expect(await repo.listItems('m1')).toEqual([i1, i2, i10]);
+    const query = {
+      TableName: TABLE,
+      KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+      ExpressionAttributeValues: { ':pk': 'M#m1', ':prefix': 'ITEM#' },
+      ConsistentRead: true,
+    };
+    expect(inputs(QueryCommand)).toEqual([
+      { ...query, ExclusiveStartKey: undefined },
+      { ...query, ExclusiveStartKey: { pk: 'M#m1', sk: 'ITEM#i10' } },
+      { ...query, ExclusiveStartKey: { pk: 'M#m1', sk: 'ITEM#i11' } },
+    ]);
+  });
+
+  it('lists segments across result pages in stored order', async () => {
+    ddb
+      .on(QueryCommand)
+      .resolvesOnce({ Items: [{ data: segment(1) }], LastEvaluatedKey: { pk: 'M#m1', sk: 'SEG#00000001' } })
+      .resolvesOnce({ Items: [{ data: segment(2) }, { data: segment(3) }] });
+    expect(await repo.listSegments('m1')).toEqual([segment(1), segment(2), segment(3)]);
+    expect(inputs<{ ExpressionAttributeValues: unknown }>(QueryCommand).map((i) => i.ExpressionAttributeValues)).toEqual([
+      { ':pk': 'M#m1', ':prefix': 'SEG#' },
+      { ':pk': 'M#m1', ':prefix': 'SEG#' },
+    ]);
+  });
+
+  it('stores segments under zero-padded sequence keys in batches of 25', async () => {
+    ddb.on(BatchWriteCommand).resolves({});
+    const segments = Array.from({ length: 60 }, (_, i) => segment(i + 1));
+    await repo.putSegments('m1', segments);
+    const batches = inputs<{ RequestItems: Record<string, Array<{ PutRequest: { Item: { sk: string } } }>> }>(
+      BatchWriteCommand,
+    ).map((input) => input.RequestItems[TABLE] ?? []);
+    expect(batches.map((batch) => batch.length)).toEqual([25, 25, 10]);
+    expect(batches.flat().map((request) => request.PutRequest.Item.sk)).toEqual(
+      segments.map((s) => `SEG#${String(s.seq).padStart(8, '0')}`),
+    );
+    expect(batches[0]?.[0]).toEqual({
+      PutRequest: { Item: { pk: 'M#m1', sk: 'SEG#00000001', data: segment(1) } },
+    });
+    expect(batches[2]?.[9]).toEqual({
+      PutRequest: { Item: { pk: 'M#m1', sk: 'SEG#00000060', data: segment(60) } },
+    });
+  });
+
+  it('writes exactly one batch for 25 segments', async () => {
+    ddb.on(BatchWriteCommand).resolves({});
+    await repo.putSegments('m1', Array.from({ length: 25 }, (_, i) => segment(i + 1)));
+    expect(ddb.commandCalls(BatchWriteCommand)).toHaveLength(1);
+  });
+
+  it('retries segments DynamoDB left unprocessed until all are stored', async () => {
+    const unprocessed = [{ PutRequest: { Item: { pk: 'M#m1', sk: 'SEG#00000002', data: segment(2) } } }];
+    ddb
+      .on(BatchWriteCommand)
+      .resolvesOnce({ UnprocessedItems: { [TABLE]: unprocessed } })
+      .resolvesOnce({ UnprocessedItems: {} });
+    await repo.putSegments('m1', [segment(1), segment(2)]);
+    const batches = inputs<{ RequestItems: Record<string, unknown[]> }>(BatchWriteCommand).map(
+      (input) => input.RequestItems[TABLE],
+    );
+    expect(batches).toHaveLength(2);
+    expect(batches[1]).toEqual(unprocessed);
+  });
+
+  it('writes nothing when there are no segments', async () => {
+    await repo.putSegments('m1', []);
+    expect(ddb.calls()).toHaveLength(0);
+  });
+});
+
+describe('DynamoConnectionRepository', () => {
+  const clock = { now: () => '2026-12-15T10:00:00.900Z' };
+  const repo = new DynamoConnectionRepository(doc, TABLE, clock);
+  const ttl = Math.floor(Date.UTC(2026, 11, 15, 10, 0, 0) / 1000) + 86_400;
+
+  it('registers a connection under the meeting and by id, expiring after 24h', async () => {
+    ddb.on(TransactWriteCommand).resolves({});
+    await repo.addConnection('m1', 'c1');
+    expect(inputs(TransactWriteCommand)).toEqual([
+      {
+        TransactItems: [
+          { Put: { TableName: TABLE, Item: { pk: 'M#m1', sk: 'CONN#c1', connectionId: 'c1', ttl } } },
+          { Put: { TableName: TABLE, Item: { pk: 'CONN#c1', sk: 'META', meetingId: 'm1', ttl } } },
+        ],
+      },
+    ]);
+  });
+
+  it('removes both rows of a known connection', async () => {
+    ddb.on(GetCommand).resolves({ Item: { pk: 'CONN#c1', sk: 'META', meetingId: 'm1', ttl } });
+    ddb.on(TransactWriteCommand).resolves({});
+    await repo.removeConnection('c1');
+    expect(inputs(GetCommand)).toEqual([{ TableName: TABLE, Key: { pk: 'CONN#c1', sk: 'META' }, ConsistentRead: true }]);
+    expect(inputs(TransactWriteCommand)).toEqual([
+      {
+        TransactItems: [
+          { Delete: { TableName: TABLE, Key: { pk: 'M#m1', sk: 'CONN#c1' } } },
+          { Delete: { TableName: TABLE, Key: { pk: 'CONN#c1', sk: 'META' } } },
+        ],
+      },
+    ]);
+  });
+
+  it('does nothing when removing an unknown connection', async () => {
+    ddb.on(GetCommand).resolves({});
+    await repo.removeConnection('gone');
+    expect(ddb.commandCalls(TransactWriteCommand)).toHaveLength(0);
+  });
+
+  it('lists the connection ids of a meeting across result pages', async () => {
+    ddb
+      .on(QueryCommand)
+      .resolvesOnce({ Items: [{ connectionId: 'c1' }], LastEvaluatedKey: { pk: 'M#m1', sk: 'CONN#c1' } })
+      .resolvesOnce({ Items: [{ connectionId: 'c2' }] });
+    expect(await repo.listConnections('m1')).toEqual(['c1', 'c2']);
+    expect(inputs<{ ExpressionAttributeValues: unknown }>(QueryCommand)[0]?.ExpressionAttributeValues).toEqual({
+      ':pk': 'M#m1',
+      ':prefix': 'CONN#',
+    });
+  });
+});
+
+describe('DynamoConfigStore', () => {
+  const store = new DynamoConfigStore(doc, TABLE);
+
+  it('reads a stored value', async () => {
+    ddb.on(GetCommand).resolves({ Item: { pk: 'CFG#k', sk: 'META', value: 'v' } });
+    expect(await store.get('k')).toBe('v');
+    expect(inputs(GetCommand)).toEqual([{ TableName: TABLE, Key: { pk: 'CFG#k', sk: 'META' }, ConsistentRead: true }]);
+  });
+
+  it('returns undefined for a missing key', async () => {
+    ddb.on(GetCommand).resolves({});
+    expect(await store.get('k')).toBeUndefined();
+  });
+
+  it('writes a value only when the key is absent', async () => {
+    ddb.on(PutCommand).resolves({});
+    expect(await store.setIfAbsent('k', 'v')).toBe(true);
+    expect(inputs(PutCommand)).toEqual([
+      { TableName: TABLE, Item: { pk: 'CFG#k', sk: 'META', value: 'v' }, ConditionExpression: 'attribute_not_exists(pk)' },
+    ]);
+  });
+
+  it('reports false when the key already has a value', async () => {
+    ddb.on(PutCommand).rejects(named('ConditionalCheckFailedException'));
+    expect(await store.setIfAbsent('k', 'v2')).toBe(false);
+  });
+
+  it('rethrows unexpected write failures', async () => {
+    const boom = named('AccessDeniedException');
+    ddb.on(PutCommand).rejects(boom);
+    await expect(store.setIfAbsent('k', 'v')).rejects.toBe(boom);
+  });
+});

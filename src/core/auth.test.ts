@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { accessFor, hashKey } from './auth.js';
 import type { Meeting } from './types.js';
 
@@ -31,7 +31,10 @@ describe('hashKey', () => {
 });
 
 describe('accessFor', () => {
-  const m = meeting(hashKey('edit-key'), hashKey('view-key'));
+  let m: Meeting;
+  beforeEach(() => {
+    m = meeting(hashKey('edit-key'), hashKey('view-key'));
+  });
 
   it('grants edit for the edit key and view for the view key', () => {
     expect(accessFor(m, 'edit-key')).toBe('edit');

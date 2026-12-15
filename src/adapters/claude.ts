@@ -1,0 +1,77 @@
+import { AnthropicBedrockMantle } from '@anthropic-ai/bedrock-sdk';
+import Anthropic from '@anthropic-ai/sdk';
+import type { Summarizer, SummarizerInput } from '../core/ports.js';
+import { BOARD_TOOL, SYSTEM_PROMPT, buildUserMessage, parseAiResult } from '../core/prompt.js';
+import type { AiResult } from '../core/types.js';
+
+/** The part of the Anthropic clients (`@anthropic-ai/sdk`, `@anthropic-ai/bedrock-sdk`) this adapter uses. */
+export interface LlmClient {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  messages: { create(params: any): Promise<any> };
+}
+
+const MAX_TOKENS = 8000;
+
+interface ResponseBlock {
+  type?: unknown;
+  name?: unknown;
+  input?: unknown;
+}
+
+/**
+ * Summarizes via one forced, strict tool call. Throws when the model produced no usable
+ * tool call; the app layer then retries on the next tick.
+ */
+export class ClaudeSummarizer implements Summarizer {
+  constructor(
+    private readonly client: LlmClient,
+    private readonly model: string,
+  ) {}
+
+  async summarize(input: SummarizerInput): Promise<AiResult> {
+    // No sampling parameters and no thinking budget: current models reject them.
+    const response = await this.client.messages.create({
+      model: this.model,
+      max_tokens: MAX_TOKENS,
+      system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
+      tools: [BOARD_TOOL],
+      tool_choice: { type: 'tool', name: BOARD_TOOL.name },
+      messages: [{ role: 'user', content: buildUserMessage(input) }],
+    });
+    const stopReason: unknown = response?.stop_reason;
+    if (stopReason === 'refusal' || stopReason === 'max_tokens') {
+      throw new Error(`Claude returned no usable board update (stop_reason: ${stopReason})`);
+    }
+    const blocks: ResponseBlock[] = response?.content ?? [];
+    const toolUse = blocks.find((block) => block.type === 'tool_use' && block.name === BOARD_TOOL.name);
+    if (!toolUse) throw new Error(`Claude response has no ${BOARD_TOOL.name} tool call`);
+    return parseAiResult(toolUse.input);
+  }
+}
+
+export interface LlmEnv {
+  LLM_PROVIDER?: string;
+  LLM_MODEL?: string;
+  BEDROCK_REGION?: string;
+  AWS_REGION?: string;
+  ANTHROPIC_API_KEY?: string;
+}
+
+/** Chooses the Claude provider (Amazon Bedrock by default, or the Anthropic API) and model id. */
+export function createLlmClient(env: LlmEnv): { client: LlmClient; model: string } {
+  const provider = env.LLM_PROVIDER || 'bedrock';
+  if (provider === 'bedrock') {
+    return {
+      client: new AnthropicBedrockMantle({ awsRegion: env.BEDROCK_REGION || env.AWS_REGION }),
+      model: env.LLM_MODEL || 'anthropic.claude-haiku-5-5',
+    };
+  }
+  if (provider === 'anthropic') {
+    if (!env.ANTHROPIC_API_KEY) throw new Error('LLM_PROVIDER=anthropic requires an Anthropic API key');
+    return {
+      client: new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }),
+      model: env.LLM_MODEL || 'claude-haiku-5-5',
+    };
+  }
+  throw new Error(`Unknown LLM_PROVIDER "${provider}" (expected "bedrock" or "anthropic")`);
+}
