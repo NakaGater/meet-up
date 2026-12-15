@@ -285,13 +285,14 @@ describe('FakeNotion', () => {
     const first = notion.appendTranscript('b1', 'hello');
     const second = notion.appendTranscript('b1', 'world', 'Ann');
     notion.editTranscript('b1', first, 'hello!');
+    notion.editTranscript('b1', second, 'world!');
     expect([first, second]).toEqual(['b1-s1', 'b1-s2']);
     expect(await notion.fetchTranscript('b1')).toEqual({
       state: 'in_progress',
       title: 'Weekly',
       segments: [
         { sourceId: 'b1-s1', speaker: '', text: 'hello!' },
-        { sourceId: 'b1-s2', speaker: 'Ann', text: 'world' },
+        { sourceId: 'b1-s2', speaker: 'Ann', text: 'world!' },
       ],
     });
   });

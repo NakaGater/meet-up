@@ -115,8 +115,7 @@ function isShortString(value: unknown, max: number): value is string {
 }
 
 function isIngestSegment(value: unknown): value is IngestSegment {
-  if (typeof value !== 'object' || value === null) return false;
-  const { sourceId, speaker, text } = value as Record<string, unknown>;
+  const { sourceId, speaker, text } = (value ?? {}) as Record<string, unknown>;
   return (
     isShortString(sourceId, MAX_SOURCE_ID) &&
     sourceId !== '' &&
@@ -175,12 +174,18 @@ export function createApp(deps: Deps, config: AppConfig): App {
   }
 
   /** Unknown meeting and wrong key are indistinguishable on purpose. */
-  async function authorize(meetingId: string, key: string | undefined, need: 'view' | 'edit'): Promise<{ meeting: Meeting; access: 'edit' | 'view' }> {
+  async function authorize(meetingId: string, key: string | undefined): Promise<{ meeting: Meeting; access: 'edit' | 'view' }> {
     const meeting = await meetings.getMeeting(meetingId);
-    const access = meeting ? accessFor(meeting, key) : 'none';
-    if (!meeting || access === 'none') throw new AppError('not_found');
-    if (need === 'edit' && access !== 'edit') throw new AppError('forbidden');
+    if (!meeting) throw new AppError('not_found');
+    const access = accessFor(meeting, key);
+    if (access === 'none') throw new AppError('not_found');
     return { meeting, access };
+  }
+
+  async function authorizeEdit(meetingId: string, key: string | undefined): Promise<Meeting> {
+    const { meeting, access } = await authorize(meetingId, key);
+    if (access !== 'edit') throw new AppError('forbidden');
+    return meeting;
   }
 
   function requireAdmin(adminKey: string | undefined): void {
@@ -323,18 +328,16 @@ export function createApp(deps: Deps, config: AppConfig): App {
     let meeting = await meetings.getMeeting(meetingId);
     if (!meeting || meeting.status === 'ended') return;
 
+    // Stryker disable next-line StringLiteral: equivalent, lifecycleDecision only tests sourceState for 'ended'
     let sourceState: SourceTranscript['state'] = 'in_progress';
     if (meeting.source.type === 'notion') {
       let source: SourceTranscript | undefined;
       try {
         source = await notion.fetchTranscript(meeting.source.blockId);
       } catch (error) {
+        // Carry on with what is stored, so that a permanently unreadable source still times out.
         // Stryker disable next-line StringLiteral: log text
         log.warn('fetching the transcript failed', { meetingId, error: String(error) });
-        if (!forceEnd) {
-          await scheduler.scheduleTick(meetingId, config.pollIntervalSeconds);
-          return;
-        }
       }
       if (source) {
         sourceState = source.state;
@@ -356,10 +359,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
       await scheduler.scheduleTick(meetingId, config.pollIntervalSeconds);
       return;
     }
-    await transact(meetingId, async (current) => {
-      if (current.status === 'ended') return { value: undefined };
-      return { value: undefined, change: { set: { status: 'ended', endedAt: now }, items: [], meetingChanged: true } };
-    });
+    await transact(meetingId, async (current) => ({
+      value: undefined,
+      change: current.status === 'ended' ? undefined : { set: { status: 'ended', endedAt: now }, items: [], meetingChanged: true },
+    }));
   }
 
   return {
@@ -419,17 +422,17 @@ export function createApp(deps: Deps, config: AppConfig): App {
     },
 
     async getSnapshot(meetingId, key) {
-      const { meeting, access } = await authorize(meetingId, key, 'view');
+      const { meeting, access } = await authorize(meetingId, key);
       return toSnapshot(meeting, await meetings.listItems(meetingId), access);
     },
 
     async getTranscript(meetingId, key) {
-      await authorize(meetingId, key, 'view');
+      await authorize(meetingId, key);
       return { segments: currentSegments(await meetings.listSegments(meetingId)) };
     },
 
     async applyOp(meetingId, key, editor, op) {
-      await authorize(meetingId, key, 'edit');
+      await authorizeEdit(meetingId, key);
       const { value: outcome } = await transact<OpOutcome>(meetingId, async (current) => {
         const board = boardOf(current, await meetings.listItems(meetingId));
         const applied = applyHumanOp(board, op, { now: clock.now(), editor });
@@ -445,7 +448,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     },
 
     async ingestSegments(meetingId, key, segments) {
-      const { meeting } = await authorize(meetingId, key, 'edit');
+      const meeting = await authorizeEdit(meetingId, key);
       if (!Array.isArray(segments)) throw new AppError('invalid');
       if (segments.length > MAX_SEGMENTS_PER_INGEST) throw new AppError('too_large');
       if (!segments.every(isIngestSegment)) throw new AppError('invalid');
@@ -456,12 +459,12 @@ export function createApp(deps: Deps, config: AppConfig): App {
     },
 
     async endMeeting(meetingId, key) {
-      await authorize(meetingId, key, 'edit');
+      await authorizeEdit(meetingId, key);
       await runTick(meetingId, true);
     },
 
     async connect(meetingId, key, connectionId) {
-      const { access } = await authorize(meetingId, key, 'view');
+      const { access } = await authorize(meetingId, key);
       await connections.addConnection(meetingId, connectionId);
       return { access };
     },

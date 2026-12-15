@@ -375,17 +375,17 @@ describe('POST /api/meetings/{id}/ops', () => {
   });
 
   it.each([
-    ['broken JSON', '{'],
-    ['a body that is not an object', '[1]'],
-    ['a missing op', { editor: 'Ann' }],
-    ['a malformed op', { editor: 'Ann', op: { op: 'add', kind: 'nonsense', text: 'x' } }],
-    ['a non-string editor', { editor: 7, op: addTopic.op }],
-  ])('answers 400 for %s', async (_name, body) => {
+    ['broken JSON', '{', 'body is not JSON'],
+    ['a body that is not an object', '[1]', 'body is not a JSON object'],
+    ['a missing op', { editor: 'Ann' }, 'invalid op'],
+    ['a malformed op', { editor: 'Ann', op: { op: 'add', kind: 'nonsense', text: 'x' } }, 'invalid op'],
+    ['a non-string editor', { editor: 7, op: addTopic.op }, 'invalid'],
+  ])('answers 400 for %s', async (_name, body, message) => {
     const w = setup();
     const m = await pushMeeting(w);
     const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body });
     expect(response.status).toBe(400);
-    expect(json(response)).toMatchObject({ error: 'invalid' });
+    expect(json(response)).toEqual({ error: 'invalid', message });
     expect(await w.meetings.listItems(m.id)).toEqual([]);
   });
 

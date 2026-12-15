@@ -112,6 +112,7 @@ describe('Notion webhook', () => {
     const w = setup();
     expect(await w.app.handleWebhook(JSON.stringify({ verification_token: TOKEN }), undefined)).toBe('verification');
     expect(await w.config.get('notion.verificationToken')).toBe(TOKEN);
+    expect(w.log.entries).toMatchObject([{ level: 'info', data: { stored: true } }]);
   });
 
   it('never replaces the token on a later handshake', async () => {
@@ -119,6 +120,7 @@ describe('Notion webhook', () => {
     await handshake(w);
     expect(await w.app.handleWebhook(JSON.stringify({ verification_token: 'secret_attacker' }), undefined)).toBe('verification');
     expect(await w.config.get('notion.verificationToken')).toBe(TOKEN);
+    expect(w.log.entries.at(-1)).toMatchObject({ level: 'info', data: { stored: false } });
   });
 
   it('creates a meeting for a signed page change', async () => {
@@ -155,6 +157,7 @@ describe('Notion webhook', () => {
     const w = setup();
     await handshake(w);
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    w.notion.failures.findMeetingBlocks = new Error('must not be called');
     const body = JSON.stringify({ type: 'comment.created', entity: { id: PAGE, type: 'page' } });
     expect(await w.app.handleWebhook(body, sign(body))).toBe('ignore');
     expect(w.scheduler.ticks).toEqual([]);
@@ -217,6 +220,9 @@ describe('meeting detection', () => {
     expect(await w.app.sweep()).toEqual([]);
     expect(w.notion.boardLinks).toHaveLength(1);
     expect(w.scheduler.ticks).toHaveLength(1);
+    // No creation was even attempted: the next meeting gets the very next ids.
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'later' });
+    expect(await w.app.detectPage(PAGE)).toMatchObject([{ meetingId: 'id-4' }]);
   });
 
   it('does nothing when a concurrent detection wins the creation race', async () => {
@@ -532,7 +538,7 @@ describe('tick: transcript', () => {
     expect(w.broadcaster.sent).toEqual([]);
   });
 
-  it('reschedules and changes nothing when Notion cannot be read', async () => {
+  it('keeps ticking and changes nothing when Notion cannot be read', async () => {
     const w = setup();
     const m = await notionMeeting(w);
     w.notion.appendTranscript('blk', chars(500));
@@ -545,6 +551,16 @@ describe('tick: transcript', () => {
     expect(w.summarizer.inputs).toEqual([]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 15 }]);
     expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: m.id, error: 'Error: rate limited' } }]);
+  });
+
+  it('still ends a meeting whose Notion block stays unreadable', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    w.notion.failures.fetchTranscript = new Error('block deleted');
+    w.clock.advance(1800);
+    await w.app.tick(m.id);
+    expect((await stored(w, m.id)).status).toBe('ended');
+    expect(w.scheduler.ticks).toEqual([]);
   });
 
   it('still stores the transcript when a human edit lands during the bookkeeping commit', async () => {
@@ -1234,6 +1250,7 @@ describe('ingestSegments', () => {
     const w = setup();
     const m = await notionMeeting(w);
     await expectAppError(w.app.ingestSegments(m.id, m.editKey, [segment('a', 'x')]), 'invalid');
+    expect(await failure(w.app.ingestSegments(m.id, m.editKey, []))).toMatchObject({ message: 'not a push-source meeting' });
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
   });
 
@@ -1242,6 +1259,7 @@ describe('ingestSegments', () => {
     const m = await pushMeeting(w);
     await w.app.endMeeting(m.id, m.editKey);
     await expectAppError(w.app.ingestSegments(m.id, m.editKey, [segment('a', 'x')]), 'conflict');
+    expect(await failure(w.app.ingestSegments(m.id, m.editKey, []))).toMatchObject({ message: 'meeting ended' });
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
   });
 
