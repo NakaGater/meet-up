@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "mutate": [
+    "src/**/*.ts",
+    "web/src/**/*.{ts,tsx}",
+    "extension/src/**/*.ts",
+    "!**/*.test.*",
+    "!**/*.d.ts",
+    "!src/core/types.ts",
+    "!src/core/ports.ts"
+  ],
+  "reporters": ["clear-text", "progress", "html", "json"],
+  "htmlReporter": { "fileName": "reports/mutation/index.html" },
+  "jsonReporter": { "fileName": "reports/mutation/mutation.json" },
+  "clearTextReporter": { "logTests": false, "reportScoreTable": true, "skipFull": true },
+  "coverageAnalysis": "perTest",
+  "incremental": true,
+  "incrementalFile": "reports/stryker-incremental.json",
+  "thresholds": { "high": 100, "low": 99, "break": 100 },
+  "concurrency": 4,
+  "tempDirName": ".stryker-tmp"
+}

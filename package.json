@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Notion AI Meeting Notes -> realtime structured, editable, shareable meeting board on AWS",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
@@ -14,5 +16,32 @@
     "dev": "tsx src/local/main.ts",
     "e2e": "node e2e/run.mjs",
     "verify": "npm run typecheck && npm run test:coverage && npm run build:web && npm run e2e"
+  },
+  "devDependencies": {
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
+    "@testing-library/preact": "^3.2.6",
+    "@testing-library/user-event": "^14.6.15",
+    "@types/aws-lambda": "^8.10.165",
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "@vitest/coverage-v8": "^5.1.2",
+    "aws-sdk-client-mock": "^4.1.0",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@anthropic-ai/bedrock-sdk": "^1.3.1",
+    "@anthropic-ai/sdk": "^1.21.0",
+    "@aws-sdk/client-apigatewaymanagementapi": "^3.1190.0",
+    "@aws-sdk/client-dynamodb": "^3.1190.0",
+    "@aws-sdk/client-sqs": "^3.1190.0",
+    "@aws-sdk/client-ssm": "^3.1190.0",
+    "@aws-sdk/lib-dynamodb": "^3.1190.0",
+    "preact": "^11.3.0",
+    "ws": "^8.23.2"
   }
 }
