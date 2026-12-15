@@ -379,6 +379,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     summarized.slice(summarized.length - Math.min(summarized.length, config.contextSegments));
 
   /** An AI result that changes nothing. */
+  // Stryker disable next-line ObjectLiteral: equivalent, applyAiResult reads a missing `ops` as no ops
   const NO_OPS: AiResult = { ops: [] };
 
   function logSkipped(meetingId: string, skipped: Array<{ index: number; reason: string }>): void {
