@@ -114,6 +114,8 @@ describe('MeetUpStack (default configuration)', () => {
         maxReceiveCount: 3,
       });
       expect(main.Properties.VisibilityTimeout).toBeGreaterThan(fns.tick.fn.Properties.Timeout);
+      // Redeliveries must arrive after the app's tick lease (150 s), with a margin.
+      expect(main.Properties.VisibilityTimeout).toBe(210);
       expect(main.Properties.SqsManagedSseEnabled).toBe(true);
       expect(dlq.Properties.SqsManagedSseEnabled).toBe(true);
     });
@@ -133,7 +135,7 @@ describe('MeetUpStack (default configuration)', () => {
     it.each([
       ['http', 256, 15],
       ['ws', 256, 10],
-      ['tick', 512, 120],
+      ['tick', 512, 180],
       ['sweep', 256, 30],
     ] as const)('%s runs on Node.js 22 / arm64 with %d MB and a %d s timeout', (name, memory, timeout) => {
       expect(fns[name].fn.Properties).toMatchObject({
@@ -156,6 +158,7 @@ describe('MeetUpStack (default configuration)', () => {
         expect(env.TICK_QUEUE_URL).toEqual({ Ref: expect.stringMatching(/^TickQueue/) });
         expect(env.SSM_PREFIX).toBe('/meet-up/');
         expect(env.LLM_PROVIDER).toBe('bedrock');
+        expect(env.RETENTION_DAYS).toBe('90');
         expect(env).not.toHaveProperty('LLM_MODEL');
         expect(env).not.toHaveProperty('BEDROCK_REGION');
         // https management endpoint of the WebSocket API's `prod` stage
@@ -482,6 +485,14 @@ describe('MeetUpStack configuration flags', () => {
     });
   });
 
+  it('the retention period is passed to the functions, 0 included', () => {
+    for (const [retentionDays, expected] of [[30, '30'], [0, '0']] as const) {
+      for (const { fn } of Object.values(appFunctions(synth({ retentionDays })))) {
+        expect(fn.Properties.Environment.Variables.RETENTION_DAYS).toBe(expected);
+      }
+    }
+  });
+
   it('LLM settings are passed to the functions when given', () => {
     const template = synth({ llmProvider: 'anthropic', llmModel: 'claude-haiku-5-5', bedrockRegion: 'us-west-2' });
     for (const { fn } of Object.values(appFunctions(template))) {
@@ -551,7 +562,15 @@ describe('configFromContext', () => {
       httpBurstLimit: 50,
       wsRateLimit: 20,
       wsBurstLimit: 50,
+      retentionDays: 90,
     });
+  });
+
+  it('accepts a retention of 0 days (keep forever) and fractions of a day', () => {
+    expect(from({ retentionDays: '0' }).retentionDays).toBe(0);
+    expect(from({ retentionDays: 0 }).retentionDays).toBe(0);
+    expect(from({ retentionDays: '30' }).retentionDays).toBe(30);
+    expect(from({ retentionDays: '' }).retentionDays).toBe(90);
   });
 
   it('parses command-line strings (`-c key=value`)', () => {
@@ -599,6 +618,8 @@ describe('configFromContext', () => {
     ['budgetUsd', '-1'],
     ['budgetUsd', 'abc'],
     ['httpBurstLimit', '2.5'],
+    ['retentionDays', '-1'],
+    ['retentionDays', 'forever'],
   ])('rejects invalid %s=%j with a message naming the key', (key, value) => {
     expect(() => from({ [key]: value })).toThrow(new RegExp(`context "${key}"`));
   });

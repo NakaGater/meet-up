@@ -297,6 +297,27 @@ describe('GET /api/admin/setup', () => {
   });
 });
 
+describe('POST /api/admin/webhook-reset', () => {
+  it('lets the admin, and only the admin, forget the verification token', async () => {
+    const w = setup();
+    await w.call('POST', '/webhooks/notion', { body: { verification_token: TOKEN } });
+    expect((await w.call('POST', '/api/admin/webhook-reset', { key: 'guess' })).status).toBe(401);
+    expect((await w.call('POST', '/api/admin/webhook-reset')).status).toBe(401);
+    expect((await w.call('GET', '/api/admin/webhook-reset', { key: ADMIN })).status).toBe(404);
+    expect(json(await w.call('GET', '/api/admin/setup', { key: ADMIN }))).toHaveProperty('verificationToken', TOKEN);
+
+    const response = await w.call('POST', '/api/admin/webhook-reset', { key: ADMIN });
+
+    expect(response.status).toBe(200);
+    expect(json(response)).toEqual({ ok: true });
+    expect(json(await w.call('GET', '/api/admin/setup', { key: ADMIN }))).toEqual({
+      webhookUrl: 'https://board.example/webhooks/notion',
+    });
+    await w.call('POST', '/webhooks/notion', { body: { verification_token: 'secret_token_2' } });
+    expect(json(await w.call('GET', '/api/admin/setup', { key: ADMIN }))).toHaveProperty('verificationToken', 'secret_token_2');
+  });
+});
+
 describe('GET /api/meetings/{id}', () => {
   it('returns the snapshot for either key', async () => {
     const w = setup();
@@ -438,17 +459,22 @@ describe('POST /api/meetings/{id}/segments', () => {
     const w = setup();
     const m = await pushMeeting(w);
     await w.call('POST', `/api/meetings/${m.id}/end`, { key: m.editKey });
+    for (const wake of w.scheduler.drain()) await w.app.tick(wake.meetingId, wake.seq);
     expect((await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.editKey, body: { segments: segments(1) } })).status).toBe(409);
   });
 });
 
 describe('POST /api/meetings/{id}/end', () => {
-  it('ends the meeting without needing a body', async () => {
+  it('accepts the request to end the meeting without needing a body; the woken tick ends it', async () => {
     const w = setup();
     const m = await pushMeeting(w);
     const response = await w.call('POST', `/api/meetings/${m.id}/end`, { key: m.editKey });
     expect(response.status).toBe(200);
     expect(json(response)).toEqual({ ok: true });
+    expect(await w.meetings.getMeeting(m.id)).toMatchObject({ status: 'live', endRequested: true });
+    const wakes = w.scheduler.drain();
+    expect(wakes).toEqual([{ meetingId: m.id, delaySeconds: 0, seq: 0 }]);
+    for (const wake of wakes) await w.app.tick(wake.meetingId, wake.seq);
     expect((await w.meetings.getMeeting(m.id))?.status).toBe('ended');
   });
 

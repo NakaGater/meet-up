@@ -221,6 +221,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
     return done;
   }
 
+  /** A step that stores nothing and has nothing to say (reads as "no" where a boolean is expected). */
+  // Stryker disable next-line ObjectLiteral: equivalent, an absent `value` is undefined just the same
+  const UNCHANGED: Step<undefined> = { value: undefined };
+
   /** A bookkeeping-only change (nothing a client sees). */
   const quietly = (set: Partial<Meeting>): Change => ({ set, items: [], meetingChanged: false });
 
@@ -327,7 +331,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     return created;
   }
 
-  async function detectPage(pageId: string, blockIds: string[] = []): Promise<CreatedMeeting[]> {
+  async function detectPage(pageId: string, blockIds?: string[]): Promise<CreatedMeeting[]> {
     return ensureAll(await notion.findMeetingBlocks(pageId, blockIds));
   }
 
@@ -339,13 +343,14 @@ export function createApp(deps: Deps, config: AppConfig): App {
     meetingId: string,
     source: IngestSegment[],
     title: string,
-    sourceState: SourceTranscript['state'],
+    sourceState?: SourceTranscript['state'],
   ): Promise<{ meeting: Meeting; stored: number }> {
     const { value: fresh, meeting } = await transact<TranscriptSegment[]>(meetingId, async (current) => {
       const now = clock.now();
       const segments = diffTranscript(await meetings.listSegments(meetingId), source, current.lastSeq);
       const titleChanged = title !== '' && title !== current.title;
       // Decision: a source that records again after it ended leaves the draining phase.
+      // (Pushed segments come without a source state; push meetings never drain.)
       const sourceEndedAt = sourceState === 'ended' ? current.sourceEndedAt || now : '';
       const set: Partial<Meeting> = {};
       for (const segment of segments) {
@@ -364,7 +369,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
   /**
    * One summarizer call for `batch` (the oldest pending segments), folded into the board.
-   * Returns the meeting afterwards and whether the batch was digested.
+   * Returns the meeting afterwards, or undefined when the batch was not digested.
    *
    * A failed call is counted (`summarizeFailures`, `lastSummarizeAttemptAt`) so that the
    * caller backs off; after `maxSummarizeFailures` consecutive failures the batch is
@@ -379,7 +384,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     segments: TranscriptSegment[],
     batch: TranscriptSegment[],
     final: boolean,
-  ): Promise<{ meeting: Meeting; digested: boolean }> {
+  ): Promise<Meeting | undefined> {
     const meetingId = meeting.id;
     const summarized = segments.filter((s) => s.seq <= meeting.summarizedSeq);
     const fromSeq = Math.min(...batch.map((s) => s.seq));
@@ -397,8 +402,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
     } catch (error) {
       // Stryker disable next-line StringLiteral: log text
       log.error('summarizer failed', { meetingId, error: String(error) });
-      const { value: skipped, meeting: after } = await transact<boolean>(meetingId, async (current) => {
-        if (current.summarizedSeq >= toSeq) return { value: false };
+      const { value: skipped } = await transact<boolean | undefined>(meetingId, async (current) => {
+        if (current.summarizedSeq >= toSeq) return UNCHANGED;
         const failures = current.summarizeFailures + 1;
         const skip = failures >= config.maxSummarizeFailures;
         const set: Partial<Meeting> = { summarizeFailures: skip ? 0 : failures, lastSummarizeAttemptAt: clock.now() };
@@ -407,10 +412,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
       });
       // Stryker disable next-line StringLiteral: log text
       if (skipped) log.error('transcript skipped after repeated summarizer failures', { meetingId, fromSeq, toSeq });
-      return { meeting: after, digested: false };
+      return undefined;
     }
     const { meeting: after } = await transact(meetingId, async (current) => {
-      if (current.summarizedSeq >= toSeq) return { value: undefined };
+      if (current.summarizedSeq >= toSeq) return UNCHANGED;
       const now = clock.now();
       const applied = applyAiResult(boardOf(current, await meetings.listItems(meetingId)), result, { now });
       for (const skip of applied.skipped) {
@@ -432,7 +437,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
         },
       };
     });
-    return { meeting: after, digested: true };
+    return after;
   }
 
   /**
@@ -440,11 +445,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * the message must be dropped (duplicate/stale, unknown or ended meeting).
    */
   async function claimTick(meetingId: string, seq: number): Promise<Meeting | undefined> {
-    const claimed = await tryTransact<boolean>(meetingId, async (current) => {
+    const claimed = await tryTransact<boolean | undefined>(meetingId, async (current) => {
       const now = clock.now();
       const { tickSeq, tickClaimedAt } = current;
       const claim = tickClaim({ seq, tickSeq, tickClaimedAt, now }, config.tickLeaseSeconds);
-      if (current.status === 'ended' || claim === 'drop') return { value: false };
+      if (current.status === 'ended' || claim === 'drop') return UNCHANGED;
       return { value: true, change: quietly({ tickSeq: seq + 1, tickClaimedAt: now }) };
     });
     return claimed?.value ? claimed.meeting : undefined;
@@ -455,6 +460,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     let meeting = claimed;
     const meetingId = meeting.id;
 
+    // Stryker disable next-line StringLiteral: equivalent, lifecycleDecision only tests sourceState for 'ended' and 'in_progress'
     let sourceState: LifecycleArgs['sourceState'] = 'unknown';
     let stored = 0;
     if (meeting.source.type === 'notion') {
@@ -495,10 +501,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
         (final || summarizeRetryDue({ failures, lastAttemptAt, now }, config.summarize));
       if (!due) break;
       const batch = takeBatch(pending, config.maxCharsPerSummarize);
-      const outcome = await summarizeBatch(meeting, segments, batch, final && batch.length === pending.length);
-      meeting = outcome.meeting;
+      const after = await summarizeBatch(meeting, segments, batch, final && batch.length === pending.length);
       // A failure never blocks the end of the meeting; what is left stays unsummarized.
-      if (!outcome.digested) break;
+      if (!after) break;
+      meeting = after;
     }
 
     if (!final) return true;
@@ -608,7 +614,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       if (!segments.every(isIngestSegment)) throw new AppError('invalid');
       if (meeting.source.type !== 'push') throw new AppError('invalid', 'not a push-source meeting');
       if (meeting.status === 'ended') throw new AppError('conflict', 'meeting ended');
-      const { stored } = await recordTranscript(meetingId, segments, '', 'in_progress');
+      const { stored } = await recordTranscript(meetingId, segments, '');
       return { accepted: stored };
     },
 

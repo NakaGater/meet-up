@@ -112,6 +112,14 @@ export function parseTranscriptBlocks(blocks: unknown[]): SourceTranscript['segm
 /** Most block ids taken from one webhook event. */
 export const MAX_WEBHOOK_BLOCK_HINTS = 20;
 
+/** Ids of the `updated_blocks` entries of type 'block'. */
+function blockHints(updatedBlocks: unknown[]): string[] {
+  return updatedBlocks
+    .map((entry) => (record(entry).type === 'block' ? str(record(entry).id) : ''))
+    .filter((id) => id !== '')
+    .slice(0, MAX_WEBHOOK_BLOCK_HINTS);
+}
+
 export type WebhookAction =
   | { kind: 'verification'; token: string }
   | { kind: 'page_changed'; pageId: string; blockIds: string[] }
@@ -135,11 +143,7 @@ export function parseWebhook(body: unknown): WebhookAction {
   const pageId = str(entity.id);
   if ((b.type === 'page.created' || b.type === 'page.content_updated') && entity.type === 'page' && pageId !== '') {
     const updated: unknown = record(b.data).updated_blocks;
-    const blockIds = (Array.isArray(updated) ? updated : [])
-      .map((entry: unknown) => (record(entry).type === 'block' ? str(record(entry).id) : ''))
-      .filter((id) => id !== '')
-      .slice(0, MAX_WEBHOOK_BLOCK_HINTS);
-    return { kind: 'page_changed', pageId, blockIds };
+    return { kind: 'page_changed', pageId, blockIds: Array.isArray(updated) ? blockHints(updated) : [] };
   }
   return { kind: 'ignore' };
 }

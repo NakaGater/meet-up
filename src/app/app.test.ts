@@ -532,7 +532,7 @@ describe('webhook reset', () => {
     await handshake(w);
     await w.app.resetWebhook(ADMIN);
     expect(await w.app.setupInfo(ADMIN)).toStrictEqual({ webhookUrl: 'https://board.example/webhooks/notion' });
-    expect(w.log.entries.at(-1)).toMatchObject({ level: 'info' });
+    expect(w.log.entries.map((entry) => entry.level)).toEqual(['info', 'info']);
 
     await handshake(w, 'secret_token_2');
     expect(await w.config.get('notion.verificationToken')).toBe('secret_token_2');
@@ -2045,6 +2045,18 @@ describe('endMeeting', () => {
     await endNow(w, m);
     const ended = await stored(w, m.id);
     w.clock.advance(60);
+    await w.app.endMeeting(m.id, m.editKey);
+    expect(await stored(w, m.id)).toEqual(ended);
+    expect(w.scheduler.ticks).toEqual([]);
+  });
+
+  it('leaves a meeting that ended on its own untouched', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    w.clock.advance(1800);
+    await tick(w, m.id);
+    const ended = await stored(w, m.id);
+    expect(ended).toMatchObject({ status: 'ended', endRequested: false });
     await w.app.endMeeting(m.id, m.editKey);
     expect(await stored(w, m.id)).toEqual(ended);
     expect(w.scheduler.ticks).toEqual([]);

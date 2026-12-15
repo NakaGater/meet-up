@@ -126,7 +126,7 @@ describe('store: loading', () => {
     expect(connections).toHaveLength(1);
     timers.advance(20000);
     await flush();
-    expect(timers.pending).toBe(1);
+    expect(timers.pending).toBe(2);
   });
 
   it('ignores a snapshot older than the board', async () => {
@@ -176,7 +176,7 @@ describe('store: realtime', () => {
     live.onPatch(makePatch(5, [makeItem({ id: 'i1', version: 2, text: '古い' })]));
     expect(store.getState()).toBe(before);
     expect(notifications()).toBe(count);
-    expect(timers.pending).toBe(1);
+    expect(timers.pending).toBe(2);
   });
 
   it('refetches the snapshot when a patch reveals a revision gap', async () => {
@@ -202,30 +202,47 @@ describe('store: realtime', () => {
     expect(store.getState().fresh).toEqual([]);
   });
 
-  it('polls the snapshot every 20 seconds while disconnected, not while connected', async () => {
-    const { live, timers, backend } = await started();
+  it('polls the snapshot every 20 seconds while disconnected', async () => {
+    const { timers, backend } = await started();
     timers.advance(19999);
     await flush();
     expect(backend.fetches).toBe(1);
     timers.advance(1);
     await flush();
     expect(backend.fetches).toBe(2);
-    timers.advance(20000);
-    await flush();
-    expect(backend.fetches).toBe(3);
+    for (const expected of [3, 4, 5, 6]) {
+      timers.advance(20000);
+      await flush();
+      expect(backend.fetches).toBe(expected);
+    }
+  });
 
+  it('still polls the snapshot while connected, but only every 60 seconds', async () => {
+    const { live, timers, backend } = await started();
     live.onStatus(true);
     await flush();
-    expect(backend.fetches).toBe(4);
-    timers.advance(60000);
-    await flush();
-    expect(backend.fetches).toBe(4);
+    expect(backend.fetches).toBe(2);
+    const fetchedAfter = async (ms: number): Promise<number> => {
+      timers.advance(ms);
+      await flush();
+      return backend.fetches;
+    };
+    expect(await fetchedAfter(20000)).toBe(2);
+    expect(await fetchedAfter(39999)).toBe(2);
+    expect(await fetchedAfter(1)).toBe(3);
+    expect(await fetchedAfter(59999)).toBe(3);
+    expect(await fetchedAfter(1)).toBe(4);
+
+    // Back to the fast poll as soon as the socket drops.
+    live.onStatus(false);
+    expect(await fetchedAfter(20000)).toBe(5);
+    expect(await fetchedAfter(20000)).toBe(6);
   });
 
   it('closes the connection and cancels all timers when stopped', async () => {
     const { store, live, timers } = await started();
     live.onPatch(makePatch(6, [makeItem({ id: 'i1', version: 2 })]));
-    expect(timers.pending).toBe(2);
+    expect(timers.pending).toBe(3);
     store.stop();
     expect(live.closed).toBe(true);
     expect(timers.pending).toBe(0);

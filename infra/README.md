@@ -6,8 +6,8 @@ One stack, `MeetUpStack`, fully serverless and pay-per-use. Default region `ap-n
 | Resource | Notes |
 |---|---|
 | DynamoDB table | `pk`/`sk`, on-demand, TTL attribute `ttl`, **retained** on stack deletion, PITR off (`-c pointInTimeRecovery=true`) |
-| SQS tick queue + DLQ | SSE, visibility 150 s (> tick timeout 120 s), `maxReceiveCount` 3 |
-| 4 Lambdas (Node.js 22, arm64) | `http` 256 MB/15 s, `ws` 256 MB/10 s, `tick` 512 MB/120 s, `sweep` 256 MB/30 s; esbuild bundles of `../src/handlers/*.ts`; logs kept 2 weeks |
+| SQS tick queue + DLQ | SSE, visibility 210 s (> tick timeout 180 s and > the app tick lease of 150 s), `maxReceiveCount` 3 |
+| 4 Lambdas (Node.js 22, arm64) | `http` 256 MB/15 s, `ws` 256 MB/10 s, `tick` 512 MB/180 s, `sweep` 256 MB/30 s; esbuild bundles of `../src/handlers/*.ts`; logs kept 2 weeks |
 | HTTP API | `ANY /api/{proxy+}`, `POST /webhooks/notion` -> `http`; throttled (20 rps, burst 50) |
 | WebSocket API | `$connect`, `$disconnect`, `$default` -> `ws`; stage `prod`; throttled |
 | EventBridge rule | `rate(1 minute)` -> `sweep` (`-c sweepEnabled=false`, `-c sweepRateMinutes=5`) |

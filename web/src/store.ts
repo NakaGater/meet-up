@@ -37,7 +37,10 @@ export interface StoreDeps {
 export interface Store {
   getState(): ViewState;
   subscribe(listener: () => void): () => void;
-  /** Loads the snapshot; realtime + safety poll start once a snapshot has been received. */
+  /**
+   * Loads the snapshot; realtime + safety poll start once a snapshot has been received.
+   * The poll re-fetches the snapshot every 20 s while disconnected and every 60 s while connected.
+   */
   start(): void;
   stop(): void;
   refresh(): Promise<void>;
@@ -45,7 +48,13 @@ export interface Store {
   sendOp(editor: string, op: HumanOp): Promise<SendResult>;
 }
 
+/** Safety poll while the socket is down. */
 export const POLL_MS = 20000;
+/**
+ * Slow poll while the socket is up: a patch that got lost on the way (pushes are best
+ * effort) must not leave the board stale for good.
+ */
+export const CONNECTED_POLL_MS = 60000;
 export const FRESH_MS = 4000;
 
 export function createStore({ api, connect, timers }: StoreDeps): Store {
@@ -54,6 +63,7 @@ export function createStore({ api, connect, timers }: StoreDeps): Store {
   let stopped = false;
   let live: { close(): void } | undefined;
   let poll: unknown;
+  let slowPoll: unknown;
   let freshTimer: unknown;
 
   const set = (change: Partial<ViewState>): void => {
@@ -82,6 +92,9 @@ export function createStore({ api, connect, timers }: StoreDeps): Store {
     poll = timers.setInterval(() => {
       if (!state.connected) void refresh();
     }, POLL_MS);
+    slowPoll = timers.setInterval(() => {
+      if (state.connected) void refresh();
+    }, CONNECTED_POLL_MS);
   };
 
   const refresh = async (): Promise<void> => {
@@ -107,6 +120,7 @@ export function createStore({ api, connect, timers }: StoreDeps): Store {
       stopped = true;
       live?.close();
       timers.clearInterval(poll);
+      timers.clearInterval(slowPoll);
       timers.clearTimeout(freshTimer);
     },
     refresh,

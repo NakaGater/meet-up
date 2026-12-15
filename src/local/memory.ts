@@ -220,11 +220,11 @@ export class FakeNotion implements NotionGateway {
    * Like Notion: the top-level blocks of the page, the page itself when it is a
    * full-page meeting note, and nested blocks of the page only when hinted.
    */
-  async findMeetingBlocks(pageId: string, blockIds: string[] = []): Promise<DetectedMeetingBlock[]> {
+  async findMeetingBlocks(pageId: string, blockIds?: string[]): Promise<DetectedMeetingBlock[]> {
     this.failIfScripted('findMeetingBlocks');
     return [...this.blocks.values()]
       .map((entry) => entry.block)
-      .filter((b) => b.pageId === pageId && (b.parentId === pageId || b.blockId === pageId || blockIds.includes(b.blockId)))
+      .filter((b) => b.pageId === pageId && (b.parentId === pageId || b.blockId === pageId || blockIds?.includes(b.blockId)))
       .map((b) => ({ ...b }));
   }
 

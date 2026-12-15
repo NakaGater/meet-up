@@ -21,6 +21,8 @@ export interface StackConfig {
   /** WebSocket stage throttling. */
   wsRateLimit: number;
   wsBurstLimit: number;
+  /** Days after which meeting data expires from DynamoDB (TTL). 0 = keep forever. */
+  retentionDays: number;
 }
 
 export const DEFAULT_CONFIG: StackConfig = {
@@ -33,6 +35,7 @@ export const DEFAULT_CONFIG: StackConfig = {
   httpBurstLimit: 50,
   wsRateLimit: 20,
   wsBurstLimit: 50,
+  retentionDays: 90,
 };
 
 type Lookup = (key: string) => unknown;
@@ -49,6 +52,15 @@ function positive(value: unknown, fallback: number, key: string): number {
   const n = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(n) || n <= 0) {
     throw new Error(`context "${key}" must be a positive number, got ${JSON.stringify(value)}`);
+  }
+  return n;
+}
+
+function nonNegative(value: unknown, fallback: number, key: string): number {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n) || n < 0) {
+    throw new Error(`context "${key}" must be a number >= 0, got ${JSON.stringify(value)}`);
   }
   return n;
 }
@@ -81,5 +93,6 @@ export function configFromContext(get: Lookup): StackConfig {
     httpBurstLimit: positiveInt(get('httpBurstLimit'), d.httpBurstLimit, 'httpBurstLimit'),
     wsRateLimit: positive(get('wsRateLimit'), d.wsRateLimit, 'wsRateLimit'),
     wsBurstLimit: positiveInt(get('wsBurstLimit'), d.wsBurstLimit, 'wsBurstLimit'),
+    retentionDays: nonNegative(get('retentionDays'), d.retentionDays, 'retentionDays'),
   };
 }

@@ -37,6 +37,12 @@ function meeting(id: string, overrides: Partial<Meeting> = {}): Meeting {
     lastTranscriptAt: 't0',
     lastSummarizedAt: '',
     endedAt: '',
+    tickSeq: 0,
+    tickClaimedAt: '',
+    endRequested: false,
+    summarizeFailures: 0,
+    lastSummarizeAttemptAt: '',
+    sourceEndedAt: '',
     ...overrides,
   };
 }
@@ -234,15 +240,15 @@ describe('RecordingBroadcaster', () => {
 describe('RecordingScheduler', () => {
   it('records ticks and hands them over once when drained', async () => {
     const scheduler = new RecordingScheduler();
-    await scheduler.scheduleTick('m1', 0);
-    await scheduler.scheduleTick('m2', 15);
+    await scheduler.scheduleTick('m1', 0, 0);
+    await scheduler.scheduleTick('m2', 15, 4);
     expect(scheduler.ticks).toEqual([
-      { meetingId: 'm1', delaySeconds: 0 },
-      { meetingId: 'm2', delaySeconds: 15 },
+      { meetingId: 'm1', delaySeconds: 0, seq: 0 },
+      { meetingId: 'm2', delaySeconds: 15, seq: 4 },
     ]);
     expect(scheduler.drain()).toEqual([
-      { meetingId: 'm1', delaySeconds: 0 },
-      { meetingId: 'm2', delaySeconds: 15 },
+      { meetingId: 'm1', delaySeconds: 0, seq: 0 },
+      { meetingId: 'm2', delaySeconds: 15, seq: 4 },
     ]);
     expect(scheduler.ticks).toEqual([]);
     expect(scheduler.drain()).toEqual([]);
@@ -251,7 +257,7 @@ describe('RecordingScheduler', () => {
   it('rejects with the injected failure', async () => {
     const scheduler = new RecordingScheduler();
     scheduler.failWith = new Error('queue down');
-    await expect(scheduler.scheduleTick('m1', 0)).rejects.toThrow('queue down');
+    await expect(scheduler.scheduleTick('m1', 0, 0)).rejects.toThrow('queue down');
     expect(scheduler.ticks).toEqual([]);
   });
 });
@@ -263,10 +269,25 @@ describe('FakeNotion', () => {
     notion.addMeetingBlock({ pageId: 'p1', blockId: 'b2', title: 'Kickoff', state: 'ended', lastActivityAt: 't5', transcriptBlockId: 'tr' });
     notion.addMeetingBlock({ pageId: 'p2', blockId: 'b3' });
     expect(await notion.findMeetingBlocks('p1')).toEqual([
-      { pageId: 'p1', blockId: 'b1', title: '', state: 'in_progress', transcriptBlockId: 'b1-transcript', lastActivityAt: '' },
-      { pageId: 'p1', blockId: 'b2', title: 'Kickoff', state: 'ended', transcriptBlockId: 'tr', lastActivityAt: 't5' },
+      { pageId: 'p1', blockId: 'b1', parentId: 'p1', title: '', state: 'in_progress', transcriptBlockId: 'b1-transcript', lastActivityAt: '' },
+      { pageId: 'p1', blockId: 'b2', parentId: 'p1', title: 'Kickoff', state: 'ended', transcriptBlockId: 'tr', lastActivityAt: 't5' },
     ]);
     expect(await notion.findMeetingBlocks('nothing-here')).toEqual([]);
+  });
+
+  it('finds a nested block only when hinted, and a full-page note as the page itself', async () => {
+    const notion = new FakeNotion();
+    notion.addMeetingBlock({ pageId: 'p1', blockId: 'top' });
+    notion.addMeetingBlock({ pageId: 'p1', blockId: 'nested', parentId: 'column-1' });
+    notion.addMeetingBlock({ pageId: 'p2', blockId: 'elsewhere', parentId: 'column-2' });
+    notion.addMeetingBlock({ pageId: 'p3', blockId: 'p3', parentId: 'folder' });
+    const ids = async (pageId: string, hints?: string[]): Promise<string[]> =>
+      (await notion.findMeetingBlocks(pageId, hints)).map((block) => block.blockId);
+    expect(await ids('p1')).toEqual(['top']);
+    expect(await ids('p1', ['unknown'])).toEqual(['top']);
+    expect(await ids('p1', ['nested', 'elsewhere', 'top'])).toEqual(['top', 'nested']);
+    expect(await ids('p3')).toEqual(['p3']);
+    expect((await notion.findMeetingBlocks('p3'))[0]).toMatchObject({ pageId: 'p3', parentId: 'folder' });
   });
 
   it('lists the most recently active blocks first, up to the limit', async () => {
@@ -328,8 +349,15 @@ describe('FakeNotion', () => {
 
   it('records posted board links', async () => {
     const notion = new FakeNotion();
-    await notion.postBoardLink('p1', 'b1', 'https://board/#/m/1/k');
-    expect(notion.boardLinks).toEqual([{ pageId: 'p1', blockId: 'b1', url: 'https://board/#/m/1/k' }]);
+    notion.addMeetingBlock({ pageId: 'p1', blockId: 'b1', parentId: 'column-1' });
+    await notion.postBoardLink('column-1', 'b1', 'https://board/#/m/1/k');
+    await notion.postBoardLink('p9', 'unknown-block', 'u');
+    expect(notion.boardLinks).toEqual([
+      { pageId: 'p1', parentId: 'column-1', blockId: 'b1', url: 'https://board/#/m/1/k' },
+      { pageId: '', parentId: 'p9', blockId: 'unknown-block', url: 'u' },
+    ]);
+    await expect(notion.postBoardLink('', 'b1', 'u')).rejects.toThrow('cannot post a board link without a parent');
+    expect(notion.boardLinks).toHaveLength(2);
   });
 
   it('fails the scripted method until the failure is cleared', async () => {
@@ -400,6 +428,18 @@ describe('MemoryConfigStore', () => {
     expect(await store.setIfAbsent('k', 'two')).toBe(false);
     expect(await store.get('k')).toBe('one');
     expect(await store.get('other')).toBeUndefined();
+  });
+
+  it('forgets a deleted value, so that the key can be set again', async () => {
+    const store = new MemoryConfigStore();
+    await store.setIfAbsent('k', 'one');
+    await store.setIfAbsent('keep', 'kept');
+    await store.delete('k');
+    await store.delete('never-set');
+    expect(await store.get('k')).toBeUndefined();
+    expect(await store.get('keep')).toBe('kept');
+    expect(await store.setIfAbsent('k', 'two')).toBe(true);
+    expect(await store.get('k')).toBe('two');
   });
 });
 

@@ -47,7 +47,8 @@ type FunctionName = 'http' | 'ws' | 'tick' | 'sweep';
 const FUNCTION_SPECS: Record<FunctionName, { memoryMb: number; timeoutSeconds: number; description: string }> = {
   http: { memoryMb: 256, timeoutSeconds: 15, description: 'meet-up REST API + Notion webhook' },
   ws: { memoryMb: 256, timeoutSeconds: 10, description: 'meet-up WebSocket connect/disconnect' },
-  tick: { memoryMb: 512, timeoutSeconds: 120, description: 'meet-up per-meeting poll + summarize tick' },
+  // Must cover the slowest tick: one Claude call may take 2 x 60 s (client timeout, one retry), plus Notion.
+  tick: { memoryMb: 512, timeoutSeconds: 180, description: 'meet-up per-meeting poll + summarize tick' },
   sweep: { memoryMb: 256, timeoutSeconds: 30, description: 'meet-up periodic Notion sweep' },
 };
 
@@ -88,8 +89,10 @@ export class MeetUpStack extends Stack {
     const tickQueue = new sqs.Queue(this, 'TickQueue', {
       encryption: sqs.QueueEncryption.SQS_MANAGED,
       enforceSSL: true,
-      // Must exceed the tick Lambda timeout so a running tick is never redelivered. Kept close to it
-      // (rather than the usual 6x) so a crashed tick resumes the meeting's poll loop after ~2.5 min.
+      // Must exceed the tick Lambda timeout so a running tick is never redelivered, and must exceed the
+      // app's tick lease (tickLeaseSeconds, 150 s) with a margin: a redelivery that arrives while the
+      // lease of the crashed attempt still runs is dropped as a duplicate, which would end the chain.
+      // Kept close to the timeout (rather than the usual 6x) so a crashed tick resumes after ~3.5 min.
       visibilityTimeout: tickTimeout.plus(Duration.seconds(30)),
       retentionPeriod: Duration.days(1),
       deadLetterQueue: { queue: tickDlq, maxReceiveCount: 3 },
@@ -171,6 +174,7 @@ export class MeetUpStack extends Stack {
       PUBLIC_BASE_URL: siteUrl,
       SSM_PREFIX,
       LLM_PROVIDER: config.llmProvider,
+      RETENTION_DAYS: String(config.retentionDays),
       ...(config.llmModel ? { LLM_MODEL: config.llmModel } : {}),
       ...(config.bedrockRegion ? { BEDROCK_REGION: config.bedrockRegion } : {}),
     };
@@ -252,7 +256,8 @@ export class MeetUpStack extends Stack {
         }),
       );
     }
-    // Claude via Bedrock: tick only. Both Bedrock endpoints are covered (bedrock-runtime InvokeModel
+    // Claude via Bedrock: tick only (the http Lambda never calls the model: ending a meeting only
+    // wakes the tick chain). Both Bedrock endpoints are covered (bedrock-runtime InvokeModel
     // and the Messages-API "bedrock-mantle" endpoint), scoped to Anthropic models/inference profiles.
     tickFn.addToRolePolicy(
       new iam.PolicyStatement({
