@@ -26,11 +26,8 @@ describe('opening the page', () => {
   });
 
   it('shows a loading message until the board arrives', async () => {
-    const app = await renderApp({ snapshotStatus: 0 });
-    app.server.snapshotStatus = 200;
-    // a fresh page: nothing loaded yet
-    const pending = renderApp({});
-    expect(screen.getAllByRole('status').some((el) => el.textContent === '読み込み中…')).toBe(true);
+    const pending = renderApp();
+    expect(screen.getByRole('status').textContent).toBe('読み込み中…');
     await pending;
     expect(screen.queryByText('読み込み中…')).toBeNull();
   });
@@ -150,7 +147,6 @@ describe('realtime', () => {
 
   it('escapes the meeting id and key in the websocket url', async () => {
     const app = await renderApp({ hash: '#/m/m1/a&b=c' });
-    app.server.snapshotStatus = 200;
     expect(app.server.authHeaders).toEqual(['Bearer a&b=c']);
     expect(app.socket().url).toBe('wss://ws.example/live?meetingId=m1&key=a%26b%3Dc');
   });

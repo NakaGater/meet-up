@@ -122,8 +122,8 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
    - Start an AI Meeting Notes recording on a shared page: within about a minute a "ライブ議事ボード" callout
      with the board link appears on the page. Manual start: `POST $SITE_URL/api/meetings` with the admin key.
 
-6. **Operate**: tick failures land in the `TickDlq` queue after 3 attempts; logs are in the four
-   `/aws/lambda`-style log groups created by the stack (2-week retention).
+6. **Operate**: tick failures land in the `TickDlq` queue after 3 attempts; each function logs to its own
+   log group created by the stack (`MeetUpStack-HttpLogs...` etc., 2-week retention).
 
 7. **Destroy**
 
