@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, within } from '@testing-library/preact';
+import { cleanup, screen, within } from '@testing-library/preact';
 import { describe, expect, it } from 'vitest';
 import { HREF, makeItem, makePatch, makeSnapshot, renderApp } from '../harness.test.kit.js';
 
@@ -85,6 +85,62 @@ describe('header', () => {
     await app.user.click(screen.getByRole('button', { name: 'リンクをコピー' }));
     expect(await screen.findByText('コピーできませんでした')).toBeTruthy();
     expect(screen.queryByText('リンクをコピーしました')).toBeNull();
+  });
+
+  describe('ending the meeting', () => {
+    const endRequests = (app: Awaited<ReturnType<typeof renderApp>>): number =>
+      app.server.requests.filter((request) => request === 'POST /api/meetings/m1/end').length;
+
+    it('asks for confirmation in place, then requests the end and says what happens next', async () => {
+      const app = await renderApp();
+      expect(screen.queryByRole('group', { name: '会議の終了の確認' })).toBeNull();
+
+      await app.user.click(screen.getByRole('button', { name: '会議を終了' }));
+      const confirm = within(screen.getByRole('group', { name: '会議の終了の確認' }));
+      expect(confirm.getByText(/会議を終了しますか？/)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: '会議を終了' })).toBeNull();
+      expect(endRequests(app)).toBe(0);
+
+      await app.user.click(confirm.getByRole('button', { name: '終了する' }));
+      expect(endRequests(app)).toBe(1);
+      expect(app.server.authHeaders.at(-1)).toBe('Bearer k1');
+      expect(await screen.findByText('終了をリクエストしました。まもなく最終まとめが反映されます')).toBeTruthy();
+      expect(screen.queryByRole('group', { name: '会議の終了の確認' })).toBeNull();
+      // Still live until the server says otherwise.
+      expect(screen.getByText('LIVE')).toBeTruthy();
+    });
+
+    it('does nothing when the confirmation is cancelled', async () => {
+      const app = await renderApp();
+      await app.user.click(screen.getByRole('button', { name: '会議を終了' }));
+      await app.user.click(screen.getByRole('button', { name: 'キャンセル' }));
+      await app.settle();
+      expect(endRequests(app)).toBe(0);
+      expect(screen.queryByRole('group', { name: '会議の終了の確認' })).toBeNull();
+      expect(screen.getByRole('button', { name: '会議を終了' })).toBeTruthy();
+      expect(screen.getByRole('status').textContent).toBe('');
+    });
+
+    it.each([403, 0])('says so when the request fails (status %i), and lets the user try again', async (status) => {
+      const app = await renderApp();
+      app.server.endStatus = status;
+      await app.user.click(screen.getByRole('button', { name: '会議を終了' }));
+      await app.user.click(screen.getByRole('button', { name: '終了する' }));
+      expect(await screen.findByText('終了をリクエストできませんでした。もう一度お試しください。')).toBeTruthy();
+      expect(screen.queryByText('終了をリクエストしました。まもなく最終まとめが反映されます')).toBeNull();
+      expect(screen.getByRole('button', { name: '会議を終了' })).toBeTruthy();
+    });
+
+    it('is not offered once the meeting has ended', async () => {
+      const app = await renderApp();
+      await app.push(makePatch(2, [], { status: 'ended' }));
+      expect(screen.queryByRole('button', { name: '会議を終了' })).toBeNull();
+
+      cleanup();
+      await renderApp({ snapshot: makeSnapshot([], { status: 'ended' }) });
+      expect(screen.getByText('終了')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: '会議を終了' })).toBeNull();
+    });
   });
 
   it('lets the user dismiss a notice', async () => {
@@ -234,7 +290,7 @@ describe('view-only access', () => {
     expect(screen.getByText('決定A')).toBeTruthy();
     expect(screen.getByText('まとめ')).toBeTruthy();
     expect(screen.getAllByText('手動編集済み')).toHaveLength(2);
-    for (const name of ['編集', '削除', '追加', 'AIに戻す', '名前を保存']) {
+    for (const name of ['編集', '削除', '追加', 'AIに戻す', '名前を保存', '会議を終了']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
     expect(screen.queryByRole('form')).toBeNull();

@@ -435,6 +435,39 @@ export function withAssumptions(model: CostModel, patch: AssumptionPatch): CostM
   return { ...model, assumptions: assumptions as unknown as Assumptions };
 }
 
+/** The app's deploy-time pacing settings (CDK context flags of the same names; see README "Context flags"). */
+export interface Tuning {
+  pollIntervalSeconds?: number;
+  summarizeMinChars?: number;
+  summarizeMaxWaitSeconds?: number;
+}
+
+/** The app's defaults for `Tuning` (src/app/config.ts). */
+export const DEFAULT_TUNING: Required<Tuning> = { pollIntervalSeconds: 15, summarizeMinChars: 400, summarizeMaxWaitSeconds: 45 };
+
+/** Japanese speech as transcribed: ~300 characters per minute (the same figure the model's token estimates use). */
+export const SPEECH_CHARS_PER_MINUTE = 300;
+
+/**
+ * Seconds between two summarizer calls of a meeting with continuous speech: a call is due once
+ * `summarizeMinChars` of new transcript have accumulated or `summarizeMaxWaitSeconds` have passed,
+ * whichever comes first, and it happens on the next poll (so it is a whole number of poll intervals).
+ */
+export function summarizeIntervalSeconds(tuning: Tuning, speechCharsPerMinute = SPEECH_CHARS_PER_MINUTE): number {
+  const t = { ...DEFAULT_TUNING, ...tuning };
+  const due = Math.min(t.summarizeMaxWaitSeconds, t.summarizeMinChars / (speechCharsPerMinute / 60));
+  return Math.ceil(due / t.pollIntervalSeconds) * t.pollIntervalSeconds;
+}
+
+/** The model as it would be with the given pacing settings deployed (unset ones = the app defaults). */
+export function withTuning(model: CostModel, tuning: Tuning, speechCharsPerMinute = SPEECH_CHARS_PER_MINUTE): CostModel {
+  const t = { ...DEFAULT_TUNING, ...tuning };
+  return withAssumptions(model, {
+    tick: { pollIntervalSeconds: t.pollIntervalSeconds },
+    summarize: { intervalSeconds: summarizeIntervalSeconds(t, speechCharsPerMinute) },
+  });
+}
+
 /** What-if savings of the main cost-reduction levers for one scenario, largest first. */
 export function costLevers(model: CostModel, scenario: Scenario): Lever[] {
   const base = computeScenario(model, scenario).monthlyWithoutFreeTier;
@@ -475,7 +508,7 @@ export function costLevers(model: CostModel, scenario: Scenario): Lever[] {
     {
       name: 'Disable the sweep (webhook-only detection)',
       monthlySaving: saving({ sweep: { rateMinutes: 0 } }),
-      note: '-c sweepEnabled=false: removes most of the idle cost; a missed webhook means a missed meeting.',
+      note: '-c sweepEnabled=false: removes most of the idle cost; a missed webhook means a missed meeting, and dead tick chains are no longer repaired.',
     },
   ];
   return levers.sort((x, y) => y.monthlySaving - x.monthlySaving);

@@ -10,6 +10,8 @@
  *   4. correction    「訂正」 -> rewrites the best matching decision
  *   5. decision      「決定」「決まり」「にしましょう」 / "decided", "let's go with"
  *   6. action item   「担当」「TODO」「やります」「までに」 / "I'll", "action item" (owner = speaker)
+ * On the final pass (`final`, with or without new lines) every topic still under discussion is closed
+ * and the summary becomes the outcome of the meeting.
  * Human corrections are authoritative: locked fields and deleted items are never touched, and
  * nothing a human deleted is added again.
  */
@@ -158,7 +160,7 @@ class Draft {
     const decisions = this.live('decision');
     const latest = decisions.at(-1);
     return [
-      // Worded so that it stays true when the meeting ends without a final pass (nothing left to digest).
+      // The live wording stays true even if the meeting should end without its final pass (a failed call).
       final ? '会議は終了しました。' : topic ? `直近の議題は「${topic.text}」です。` : '',
       `決定事項 ${decisions.length} 件、未決事項 ${this.live('open_question', 'open').length} 件、`,
       `未完了のアクションアイテム ${this.live('action_item', 'todo').length} 件。`,

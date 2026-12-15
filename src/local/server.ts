@@ -5,7 +5,7 @@
  *   *    /api/*        the production HTTP router (`route`)
  *   POST /webhooks/*   the production HTTP router (`route`)
  *   WS   /ws           the production WebSocket lifecycle (`wsConnect` / `wsDisconnect`)
- *   *    /dev/*        dev-only controls driving the Notion simulator (see `devRoutes`)
+ *   *    /dev/*        dev-only controls driving the Notion simulator, the tick queue and the sweep (see `devRoutes`)
  *
  * Ticks run on real timers (`msPerSecond` scales the delays; a failed tick is redelivered like a
  * queue message would be), time and ids are the system's.
@@ -175,9 +175,13 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
 
   const config = defaultConfig({ publicBaseUrl: url, ...options.config });
 
+  /** The tick messages waiting in the queue. */
+  const queued = new Set<{ meetingId: string; timer: ReturnType<typeof setTimeout> }>();
+
   /** The tick queue: delivers a tick message after `delayMs`, and again whenever handling it failed. */
   function deliverTick(meetingId: string, seq: number, delayMs: number): void {
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      queued.delete(message);
       if (closed) return;
       app.tick(meetingId, seq).catch((error: unknown) => {
         // Stryker disable next-line StringLiteral: log text
@@ -187,6 +191,8 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
         deliverTick(meetingId, seq, config.tickLeaseSeconds * 1000);
       });
     }, delayMs);
+    const message = { meetingId, timer };
+    queued.add(message);
   }
 
   const app = createApp(
@@ -278,6 +284,18 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
       for (const socket of closing) socket.terminate();
       return { closed: closing.length };
     },
+    /** Loses the queued tick message(s) of a meeting, as if they had died in a dead-letter queue: its tick chain stops. */
+    'POST /dev/chain/kill': (body) => {
+      const meetingId = required(body, 'meetingId');
+      const lost = [...queued].filter((message) => message.meetingId === meetingId);
+      for (const message of lost) {
+        clearTimeout(message.timer);
+        queued.delete(message);
+      }
+      return { dropped: lost.length };
+    },
+    /** Runs the periodic sweep once (production: every minute): repairs tick chains, detects missed meetings. */
+    'POST /dev/sweep': async () => ({ created: (await app.sweep()).length }),
     /** What the simulated Notion pages received. */
     'GET /dev/state': () => ({ boardLinks: simulator.boardLinks }),
   };

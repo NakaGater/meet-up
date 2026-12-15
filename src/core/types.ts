@@ -1,5 +1,5 @@
 /**
- * Domain model (SSOT: docs/design.html "データモデル").
+ * Domain model (documented in docs/spec.html).
  * Pure data types only. No I/O, no AWS, no Notion SDK types here.
  */
 

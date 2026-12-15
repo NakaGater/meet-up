@@ -49,7 +49,7 @@ const FUNCTION_SPECS: Record<FunctionName, { memoryMb: number; timeoutSeconds: n
   ws: { memoryMb: 256, timeoutSeconds: 10, description: 'meet-up WebSocket connect/disconnect' },
   // Must cover the slowest tick: one Claude call may take 2 x 60 s (client timeout, one retry), plus Notion.
   tick: { memoryMb: 512, timeoutSeconds: 180, description: 'meet-up per-meeting poll + summarize tick' },
-  sweep: { memoryMb: 256, timeoutSeconds: 30, description: 'meet-up periodic Notion sweep' },
+  sweep: { memoryMb: 256, timeoutSeconds: 30, description: 'meet-up periodic sweep: Notion detection + tick chain repair' },
 };
 
 /** Item-level DynamoDB actions the adapters use. No Scan, no table administration. */
@@ -177,6 +177,12 @@ export class MeetUpStack extends Stack {
       RETENTION_DAYS: String(config.retentionDays),
       ...(config.llmModel ? { LLM_MODEL: config.llmModel } : {}),
       ...(config.bedrockRegion ? { BEDROCK_REGION: config.bedrockRegion } : {}),
+      // App pacing: only set when given, so the app's own defaults stay the single source of truth.
+      ...(config.pollIntervalSeconds !== undefined ? { POLL_INTERVAL_SECONDS: String(config.pollIntervalSeconds) } : {}),
+      ...(config.summarizeMinChars !== undefined ? { SUMMARIZE_MIN_CHARS: String(config.summarizeMinChars) } : {}),
+      ...(config.summarizeMaxWaitSeconds !== undefined
+        ? { SUMMARIZE_MAX_WAIT_SECONDS: String(config.summarizeMaxWaitSeconds) }
+        : {}),
     };
 
     const makeFunction = (name: FunctionName): nodejs.NodejsFunction => {
@@ -305,7 +311,7 @@ export class MeetUpStack extends Stack {
     );
     if (config.sweepEnabled) {
       new events.Rule(this, 'SweepSchedule', {
-        description: 'Periodic Notion sweep (safety net for missed webhooks)',
+        description: 'Periodic sweep (safety net: missed webhooks, dead tick chains)',
         schedule: events.Schedule.rate(Duration.minutes(config.sweepRateMinutes)),
         targets: [new targets.LambdaFunction(sweepFn, { retryAttempts: 0 })],
       });

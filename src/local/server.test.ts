@@ -101,7 +101,7 @@ async function detectedMeeting(server: LocalServer): Promise<Live> {
   const { pageId, blockId } = (await call(server, 'POST', '/dev/meetings', {})).json as Record<string, string>;
   await call(server, 'POST', '/dev/webhook', { pageId });
   const link = server.world.notion.boardLinks.find((l) => l.blockId === blockId);
-  const [, meetingId, key] = /#\/m\/([^/]+)\/([^/]+)$/.exec(String(link?.url)) as RegExpExecArray;
+  const [, meetingId, key] = /#\/m\/([^/]+)\/([^/]+)$/.exec(String(link?.editUrl)) as RegExpExecArray;
   return { pageId: pageId as string, blockId: blockId as string, meetingId: meetingId as string, key: key as string };
 }
 
@@ -314,7 +314,7 @@ describe('local server: Notion simulator controls (/dev)', () => {
     // Detection went through: the meeting exists and its board link was posted to the page.
     const state = await call(server, 'GET', '/dev/state');
     expect(state).toMatchObject({ status: 200, json: { boardLinks: [{ pageId: created.pageId, blockId: created.blockId }] } });
-    const [, meetingId, key] = /#\/m\/([^/]+)\/([^/]+)$/.exec(state.json.boardLinks[0].url) as RegExpExecArray;
+    const [, meetingId, key] = /#\/m\/([^/]+)\/([^/]+)$/.exec(state.json.boardLinks[0].editUrl) as RegExpExecArray;
     expect(await snapshot(server, { meetingId: String(meetingId), key: String(key) })).toMatchObject({ access: 'edit', meeting: { title: '計画' } });
   });
 
@@ -412,6 +412,62 @@ describe('local server: Notion simulator controls (/dev)', () => {
     const server = await start();
     await call(server, 'POST', '/dev/meetings', { pageId: 'p', blockId: 'b' });
     expect(await call(server, method, pathname, body)).toMatchObject({ status: 404, json: { error } });
+  });
+});
+
+describe('local server: tick queue and sweep controls (/dev)', () => {
+  const lastSeq = async (server: LocalServer, live: Live): Promise<number | undefined> =>
+    (await server.world.meetings.getMeeting(live.meetingId))?.lastSeq;
+
+  it('loses the queued tick of one meeting on POST /dev/chain/kill: that meeting is no longer polled, others are', async () => {
+    const server = await start();
+    const dead = await detectedMeeting(server);
+    const alive = await detectedMeeting(server);
+    await pause(50); // several polls of both meetings
+
+    expect((await call(server, 'POST', '/dev/chain/kill', { meetingId: dead.meetingId })).json).toEqual({ dropped: 1 });
+    expect((await call(server, 'POST', '/dev/chain/kill', { meetingId: dead.meetingId })).json).toEqual({ dropped: 0 });
+
+    server.world.notion.appendTranscript(dead.blockId, 'unheard');
+    server.world.notion.appendTranscript(alive.blockId, 'heard');
+    await vi.waitFor(async () => expect(await lastSeq(server, alive)).toBe(1));
+    await pause(100);
+    expect(await lastSeq(server, dead)).toBe(0);
+    expect((await server.world.meetings.getMeeting(dead.meetingId))?.status).toBe('live');
+  });
+
+  it('needs the meeting id to lose a tick', async () => {
+    const server = await start();
+    expect(await call(server, 'POST', '/dev/chain/kill', {})).toMatchObject({ status: 400, json: { error: 'meetingId is required' } });
+  });
+
+  it('repairs a dead tick chain on POST /dev/sweep once the chain has been silent for long enough', async () => {
+    // Real seconds here (the clock is not scaled): silent for 0.05 + 0.05 s, lease 0.1 s.
+    const server = await start({ msPerSecond: 1000, config: { pollIntervalSeconds: 0.05, chainStaleSeconds: 0.05, tickLeaseSeconds: 0.1 } });
+    const live = await detectedMeeting(server);
+    await pause(120);
+    await call(server, 'POST', '/dev/chain/kill', { meetingId: live.meetingId });
+    server.world.notion.appendTranscript(live.blockId, '金曜に決定');
+    await pause(150);
+    expect(await lastSeq(server, live)).toBe(0);
+
+    expect(await call(server, 'POST', '/dev/sweep')).toMatchObject({ status: 200, json: { created: 0 } });
+
+    await vi.waitFor(async () => expect((await snapshot(server, live)).items).toMatchObject([{ text: '金曜に決定' }]));
+    // The chain runs by itself again.
+    server.world.notion.appendTranscript(live.blockId, '場所は未定');
+    await vi.waitFor(async () => expect(await lastSeq(server, live)).toBe(2));
+  });
+
+  it('detects meetings the webhook missed on POST /dev/sweep and reports how many', async () => {
+    const server = await start();
+    const { blockId } = (await call(server, 'POST', '/dev/meetings', {})).json as Record<string, string>;
+    await call(server, 'POST', '/dev/meetings', {});
+
+    expect((await call(server, 'POST', '/dev/sweep')).json).toEqual({ created: 2 });
+
+    expect(server.world.notion.boardLinks.map((link) => link.blockId)).toContain(blockId);
+    expect((await call(server, 'POST', '/dev/sweep')).json).toEqual({ created: 0 });
   });
 });
 
@@ -563,7 +619,7 @@ describe('local server: the whole loop', () => {
     const notion: NotionGateway = {
       listRecentMeetingBlocks: (limit) => simulator.listRecentMeetingBlocks(limit),
       findMeetingBlocks: (pageId) => simulator.findMeetingBlocks(pageId),
-      postBoardLink: (pageId, blockId, url) => simulator.postBoardLink(pageId, blockId, url),
+      postBoardLink: (pageId, blockId, links) => simulator.postBoardLink(pageId, blockId, links),
       fetchTranscript: (blockId) => {
         polls += 1;
         return simulator.fetchTranscript(blockId);

@@ -23,7 +23,21 @@ export interface StackConfig {
   wsBurstLimit: number;
   /** Days after which meeting data expires from DynamoDB (TTL). 0 = keep forever. */
   retentionDays: number;
+  /**
+   * App pacing, passed to the Lambdas as POLL_INTERVAL_SECONDS / SUMMARIZE_MIN_CHARS /
+   * SUMMARIZE_MAX_WAIT_SECONDS. Unset = the app's own default (15 s / 400 chars / 45 s).
+   */
+  pollIntervalSeconds?: number;
+  summarizeMinChars?: number;
+  summarizeMaxWaitSeconds?: number;
 }
+
+/** Accepted ranges of the pacing settings (the same ones the app enforces; 900 s is the longest SQS delay). */
+export const TUNING_RANGES = {
+  pollIntervalSeconds: { min: 5, max: 900 },
+  summarizeMinChars: { min: 1, max: 3600 },
+  summarizeMaxWaitSeconds: { min: 1, max: 3600 },
+} as const;
 
 export const DEFAULT_CONFIG: StackConfig = {
   pointInTimeRecovery: false,
@@ -71,6 +85,17 @@ function positiveInt(value: unknown, fallback: number, key: string): number {
   return n;
 }
 
+/** A whole number within the range of a pacing setting, or undefined when the context value is unset. */
+function optionalTuning(value: unknown, key: keyof typeof TUNING_RANGES): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const { min, max } = TUNING_RANGES[key];
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new Error(`context "${key}" must be a whole number from ${min} to ${max}, got ${JSON.stringify(value)}`);
+  }
+  return n;
+}
+
 function optionalString(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   const s = String(value).trim();
@@ -94,5 +119,8 @@ export function configFromContext(get: Lookup): StackConfig {
     wsRateLimit: positive(get('wsRateLimit'), d.wsRateLimit, 'wsRateLimit'),
     wsBurstLimit: positiveInt(get('wsBurstLimit'), d.wsBurstLimit, 'wsBurstLimit'),
     retentionDays: nonNegative(get('retentionDays'), d.retentionDays, 'retentionDays'),
+    pollIntervalSeconds: optionalTuning(get('pollIntervalSeconds'), 'pollIntervalSeconds'),
+    summarizeMinChars: optionalTuning(get('summarizeMinChars'), 'summarizeMinChars'),
+    summarizeMaxWaitSeconds: optionalTuning(get('summarizeMaxWaitSeconds'), 'summarizeMaxWaitSeconds'),
   };
 }

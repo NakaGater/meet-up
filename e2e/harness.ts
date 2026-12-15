@@ -79,11 +79,15 @@ export async function http(method: string, url: string, body?: unknown, headers:
   return { status: response.status, body: await response.json().catch(() => undefined) };
 }
 
+/** What the app posted into a Notion page: the edit link (for participants) and the view-only link. */
 export interface BoardLink {
   pageId: string;
   blockId: string;
-  url: string;
+  editUrl: string;
+  viewUrl: string;
 }
+
+export const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Drives the simulated Notion workspace of a local server. */
 export class NotionSimulator {
@@ -115,6 +119,16 @@ export class NotionSimulator {
 
   dropSockets(): Promise<{ closed: number }> {
     return this.dev('/dev/disconnect');
+  }
+
+  /** Loses the queued tick message of a meeting (as if it had died in the dead-letter queue): its polling stops. */
+  killTickChain(meetingId: string): Promise<{ dropped: number }> {
+    return this.dev('/dev/chain/kill', { meetingId });
+  }
+
+  /** One run of the periodic sweep (production: EventBridge, every minute). */
+  sweep(): Promise<{ created: number }> {
+    return this.dev('/dev/sweep');
   }
 
   /** Board links the app posted into Notion pages. */

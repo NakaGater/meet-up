@@ -10,7 +10,7 @@ One stack, `MeetUpStack`, fully serverless and pay-per-use. Default region `ap-n
 | 4 Lambdas (Node.js 22, arm64) | `http` 256 MB/15 s, `ws` 256 MB/10 s, `tick` 512 MB/180 s, `sweep` 256 MB/30 s; esbuild bundles of `../src/handlers/*.ts`; logs kept 2 weeks |
 | HTTP API | `ANY /api/{proxy+}`, `POST /webhooks/notion` -> `http`; throttled (20 rps, burst 50) |
 | WebSocket API | `$connect`, `$disconnect`, `$default` -> `ws`; stage `prod`; throttled |
-| EventBridge rule | `rate(1 minute)` -> `sweep` (`-c sweepEnabled=false`, `-c sweepRateMinutes=5`) |
+| EventBridge rule | `rate(1 minute)` -> `sweep`: detects meetings a webhook missed and repairs dead tick chains (`-c sweepEnabled=false`, `-c sweepRateMinutes=5`) |
 | S3 + CloudFront | private bucket (OAC); `/api/*` and `/webhooks/*` proxied uncached to the HTTP API, so the SPA is same-origin; `PriceClass_200` |
 | AWS Budgets | monthly cost budget, only with `-c budgetEmail=you@example.com` (`-c budgetUsd=10`) |
 
@@ -27,6 +27,8 @@ Design notes
 - **IAM**: every function gets item-level DynamoDB actions on the one table and read-only access to SSM
   parameters under `/meet-up/` (decrypt only through the `aws/ssm` key). `sqs:SendMessage`: http, tick, sweep.
   `execute-api:ManageConnections`: http, tick. Bedrock (Anthropic models only): tick.
+  The sweep needs exactly these two (table read: the `LIVE` index + the meeting rows; `sqs:SendMessage`:
+  re-sending a lost tick) and has them.
   If you encrypt the parameters with your own KMS key, grant `kms:Decrypt` on it yourself.
 
 ## Context flags
@@ -36,12 +38,41 @@ Design notes
 | `llmProvider` | `bedrock` | `LLM_PROVIDER` (`bedrock` or `anthropic`) |
 | `llmModel` | unset | `LLM_MODEL` (app default: `anthropic.claude-haiku-5-5` / `claude-haiku-5-5`) |
 | `bedrockRegion` | unset | `BEDROCK_REGION` (app default: the Lambda's region) |
-| `sweepEnabled` / `sweepRateMinutes` | `true` / `1` | periodic Notion sweep |
+| `sweepEnabled` / `sweepRateMinutes` | `true` / `1` | periodic sweep: Notion detection **and tick-chain recovery** (see below) |
+| `pollIntervalSeconds` | unset (app default `15`) | `POLL_INTERVAL_SECONDS`: seconds between two polls of a live meeting. Whole number, 5–900 (900 s is the longest SQS delay) |
+| `summarizeMinChars` | unset (app default `400`) | `SUMMARIZE_MIN_CHARS`: new transcript characters that trigger a summarizer call at once. Whole number, 1–3600 |
+| `summarizeMaxWaitSeconds` | unset (app default `45`) | `SUMMARIZE_MAX_WAIT_SECONDS`: longest wait before a smaller backlog is summarized. Whole number, 1–3600 |
 | `pointInTimeRecovery` | `false` | DynamoDB PITR |
 | `budgetUsd` / `budgetEmail` | `10` / unset | AWS Budgets alert at 80% actual and 100% forecast |
 | `httpRateLimit` / `httpBurstLimit` | `20` / `50` | HTTP API throttling |
 | `wsRateLimit` / `wsBurstLimit` | `20` / `50` | WebSocket throttling |
 | `allowMissingWeb` | `false` | synthesize with a placeholder page when `dist/web` is not built |
+
+### Pacing (`pollIntervalSeconds`, `summarizeMinChars`, `summarizeMaxWaitSeconds`)
+
+These three tune latency against cost without a code change, e.g.
+
+```sh
+npx cdk deploy -c pollIntervalSeconds=30 -c summarizeMinChars=800 -c summarizeMaxWaitSeconds=90
+```
+
+- A flag that is not given sets no environment variable: the app's default applies.
+- `cdk synth`/`deploy` rejects a value outside the range. The Lambdas validate again at start-up
+  (`tuningFromEnv` in `src/app/config.ts`): a variable edited by hand to something invalid is ignored with a
+  logged warning (`invalid setting ignored, using the default`) and the default is used.
+- What a setting costs or saves: `npm run cost -- --poll-interval 30 --summarize-min-chars 800 --summarize-max-wait 90`.
+
+### Tick-chain recovery (needs the sweep)
+
+Each live meeting is driven by one chain of delayed SQS messages. If a chain's message is lost (it failed three
+times and went to `TickDlq`), nothing would poll that meeting any more. The sweep repairs this: on every run it
+reads the index of live meetings (`pk = LIVE`) and, for each one whose last tick was claimed more than
+`pollIntervalSeconds` + 300 s ago (`chainStaleSeconds`), sends the tick message again. A healthy chain is never
+affected: the repeated message is only accepted once the previous tick's lease has run out, and duplicates collapse.
+
+**With `-c sweepEnabled=false` this recovery is not available** (and neither is the detection of meetings whose
+webhook was missed): a meeting whose chain died stays `live` and frozen until its data expires. Keep the sweep on
+unless you accept that; `-c sweepRateMinutes=5` is the cheaper compromise (recovery then takes up to ~10 min).
 
 ## Tests (offline, no AWS account)
 
@@ -120,9 +151,10 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
      ```
 
    - Start an AI Meeting Notes recording on a shared page: within about a minute a "ライブ議事ボード" callout
-     with the board link appears on the page. Manual start: `POST $SITE_URL/api/meetings` with the admin key.
+     with the board links (edit link for the participants + view-only link) appears on the page. Manual start: `POST $SITE_URL/api/meetings` with the admin key.
 
-6. **Operate**: tick failures land in the `TickDlq` queue after 3 attempts; each function logs to its own
+6. **Operate**: tick failures land in the `TickDlq` queue after 3 attempts (the sweep then restarts that
+   meeting's tick chain by itself; look for `tick chain silent` in the sweep log); each function logs to its own
    log group created by the stack (`MeetUpStack-HttpLogs...` etc., 2-week retention).
 
 7. **Destroy**

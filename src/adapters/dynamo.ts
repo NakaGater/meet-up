@@ -1,5 +1,5 @@
 /**
- * DynamoDB single-table adapters (layout: docs/DESIGN-BRIEF.md "DynamoDB single table").
+ * DynamoDB single-table adapters (layout also documented in docs/architecture.html).
  *
  *  M#<id>      / META            { writeCount, data: Meeting, ttl? }
  *  M#<id>      / ITEM#<itemId>   { data: BoardItem, ttl? }
@@ -7,6 +7,7 @@
  *  M#<id>      / CONN#<connId>   { connectionId, ttl }
  *  CONN#<id>   / META            { meetingId, ttl }
  *  SRC#<key>   / META            { meetingId, ttl? }
+ *  LIVE        / <meetingId>     { ttl? }   index of the live meetings (present while status is 'live')
  *  CFG#<key>   / META            { value }
  *
  * `ttl` (epoch seconds) is the table's time-to-live attribute: DynamoDB deletes the row
@@ -27,6 +28,7 @@ import type { BoardItem, Meeting, TranscriptSegment } from '../core/types.js';
 const META = 'META';
 const BATCH_SIZE = 25;
 const CONNECTION_TTL_SECONDS = 24 * 60 * 60;
+const LIVE = 'LIVE';
 const NOT_EXISTS = 'attribute_not_exists(pk)';
 const SECONDS_PER_DAY = 24 * 60 * 60;
 export const DEFAULT_RETENTION_DAYS = 90;
@@ -66,16 +68,22 @@ async function getRow(doc: DynamoDBDocumentClient, table: string, pk: string): P
   return out.Item;
 }
 
-/** All rows of a meeting whose sort key starts with `prefix`, in sort-key order. */
-async function queryAll(doc: DynamoDBDocumentClient, table: string, meetingId: string, prefix: string): Promise<Row[]> {
+/** All rows of partition `pk` (whose sort key starts with `prefix`, when given), in sort-key order. */
+async function queryAll(doc: DynamoDBDocumentClient, table: string, pk: string, prefix?: string): Promise<Row[]> {
+  const condition =
+    prefix === undefined
+      ? { KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': pk } }
+      : {
+          KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+          ExpressionAttributeValues: { ':pk': pk, ':prefix': prefix },
+        };
   const rows: Row[] = [];
   let startKey: Row | undefined;
   do {
     const out = await doc.send(
       new QueryCommand({
         TableName: table,
-        KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
-        ExpressionAttributeValues: { ':pk': meetingPk(meetingId), ':prefix': prefix },
+        ...condition,
         ConsistentRead: true,
         ExclusiveStartKey: startKey,
       }),
@@ -90,7 +98,8 @@ async function queryAll(doc: DynamoDBDocumentClient, table: string, meetingId: s
  * Data retention: every row of a meeting carries `ttl`, unless `retentionSeconds` is 0
  * (keep forever).
  *
- * Decision: the meeting record, its board items and its source binding expire
+ * Decision: the meeting record, its board items, its source binding and its entry in the
+ * index of live meetings expire
  * `retentionSeconds` after the meeting was CREATED (not after the write), so they all
  * disappear together however late the board was last edited; a board can never lose
  * only its older items. Transcript segments are written without the meeting at hand
@@ -110,12 +119,16 @@ export class DynamoMeetingRepository implements MeetingRepository {
   }
 
   createMeeting(meeting: Meeting, sourceKey: string | undefined): Promise<boolean> {
-    const puts = [{ Put: { TableName: this.table, Item: this.metaRow(meeting), ConditionExpression: NOT_EXISTS } }];
+    const expiry = this.expiry(meeting.createdAt);
+    const puts: Array<{ Put: { TableName: string; Item: Row; ConditionExpression?: string } }> = [
+      { Put: { TableName: this.table, Item: this.metaRow(meeting), ConditionExpression: NOT_EXISTS } },
+      { Put: { TableName: this.table, Item: { pk: LIVE, sk: meeting.id, ...expiry } } },
+    ];
     if (sourceKey !== undefined) {
       puts.push({
         Put: {
           TableName: this.table,
-          Item: { pk: `SRC#${sourceKey}`, sk: META, meetingId: meeting.id, ...this.expiry(meeting.createdAt) },
+          Item: { pk: `SRC#${sourceKey}`, sk: META, meetingId: meeting.id, ...expiry },
           ConditionExpression: NOT_EXISTS,
         },
       });
@@ -146,19 +159,27 @@ export class DynamoMeetingRepository implements MeetingRepository {
             ...items.map((item) => ({
               Put: { TableName: this.table, Item: { pk, sk: `ITEM#${item.id}`, data: item, ...expiry } },
             })),
+            // An ended meeting leaves the index of live meetings with the very write that ends it
+            // (repeated, harmlessly, by later writes to the ended meeting).
+            ...(meeting.status === 'ended' ? [{ Delete: { TableName: this.table, Key: { pk: LIVE, sk: meeting.id } } }] : []),
           ],
         }),
       ),
     );
   }
 
+  async listLiveMeetingIds(): Promise<string[]> {
+    const rows = await queryAll(this.doc, this.table, LIVE);
+    return rows.map((row) => row.sk as string);
+  }
+
   async listItems(meetingId: string): Promise<BoardItem[]> {
-    const rows = await queryAll(this.doc, this.table, meetingId, 'ITEM#');
+    const rows = await queryAll(this.doc, this.table, meetingPk(meetingId), 'ITEM#');
     return rows.map((row) => row.data as BoardItem).sort((a, b) => a.order - b.order);
   }
 
   async listSegments(meetingId: string): Promise<TranscriptSegment[]> {
-    const rows = await queryAll(this.doc, this.table, meetingId, 'SEG#');
+    const rows = await queryAll(this.doc, this.table, meetingPk(meetingId), 'SEG#');
     return rows.map((row) => row.data as TranscriptSegment);
   }
 
@@ -223,7 +244,7 @@ export class DynamoConnectionRepository implements ConnectionRepository {
   }
 
   async listConnections(meetingId: string): Promise<string[]> {
-    const rows = await queryAll(this.doc, this.table, meetingId, 'CONN#');
+    const rows = await queryAll(this.doc, this.table, meetingPk(meetingId), 'CONN#');
     return rows.map((row) => row.connectionId as string);
   }
 }

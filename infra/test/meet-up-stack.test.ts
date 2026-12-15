@@ -161,6 +161,10 @@ describe('MeetUpStack (default configuration)', () => {
         expect(env.RETENTION_DAYS).toBe('90');
         expect(env).not.toHaveProperty('LLM_MODEL');
         expect(env).not.toHaveProperty('BEDROCK_REGION');
+        // Pacing is the app's own default unless a context flag says otherwise.
+        expect(env).not.toHaveProperty('POLL_INTERVAL_SECONDS');
+        expect(env).not.toHaveProperty('SUMMARIZE_MIN_CHARS');
+        expect(env).not.toHaveProperty('SUMMARIZE_MAX_WAIT_SECONDS');
         // https management endpoint of the WebSocket API's `prod` stage
         expect(render(env.WS_ENDPOINT)).toBe(`https://\${WsApi}.${EXECUTE_API}/prod`);
         // https://<cloudfront domain>
@@ -227,6 +231,15 @@ describe('MeetUpStack (default configuration)', () => {
           expect(JSON.stringify(s.Resource)).toMatch(/"Fn::GetAtt":\["Table[A-Z0-9]+","Arn"\]/);
         }
       }
+    });
+
+    it('lets the sweep read the table and enqueue ticks (it repairs dead tick chains)', () => {
+      const statements = statementsFor(template, fns.sweep.fn);
+      expect(serviceActions(statements, 'dynamodb')).toEqual(expect.arrayContaining(['dynamodb:GetItem', 'dynamodb:Query']));
+      expect(serviceActions(statements, 'sqs')).toContain('sqs:SendMessage');
+      const env = fns.sweep.fn.Properties.Environment.Variables;
+      expect(env.TICK_QUEUE_URL).toEqual({ Ref: expect.stringMatching(/^TickQueue/) });
+      expect(env.TABLE_NAME).toEqual({ Ref: expect.stringMatching(/^Table/) });
     });
 
     it('lets http, tick and sweep enqueue ticks; ws cannot; only tick consumes', () => {
@@ -493,6 +506,21 @@ describe('MeetUpStack configuration flags', () => {
     }
   });
 
+  it('pacing settings are passed to the functions when given, each on its own', () => {
+    const all = synth({ pollIntervalSeconds: 30, summarizeMinChars: 800, summarizeMaxWaitSeconds: 90 });
+    for (const { fn } of Object.values(appFunctions(all))) {
+      expect(fn.Properties.Environment.Variables).toMatchObject({
+        POLL_INTERVAL_SECONDS: '30',
+        SUMMARIZE_MIN_CHARS: '800',
+        SUMMARIZE_MAX_WAIT_SECONDS: '90',
+      });
+    }
+    const one = appFunctions(synth({ summarizeMaxWaitSeconds: 120 })).tick.fn.Properties.Environment.Variables;
+    expect(one.SUMMARIZE_MAX_WAIT_SECONDS).toBe('120');
+    expect(one).not.toHaveProperty('POLL_INTERVAL_SECONDS');
+    expect(one).not.toHaveProperty('SUMMARIZE_MIN_CHARS');
+  });
+
   it('LLM settings are passed to the functions when given', () => {
     const template = synth({ llmProvider: 'anthropic', llmModel: 'claude-haiku-5-5', bedrockRegion: 'us-west-2' });
     for (const { fn } of Object.values(appFunctions(template))) {
@@ -563,7 +591,29 @@ describe('configFromContext', () => {
       wsRateLimit: 20,
       wsBurstLimit: 50,
       retentionDays: 90,
+      pollIntervalSeconds: undefined,
+      summarizeMinChars: undefined,
+      summarizeMaxWaitSeconds: undefined,
     });
+  });
+
+  it('reads the pacing settings as whole numbers within their ranges, ends included', () => {
+    expect(from({ pollIntervalSeconds: '30', summarizeMinChars: '800', summarizeMaxWaitSeconds: 90 })).toMatchObject({
+      pollIntervalSeconds: 30,
+      summarizeMinChars: 800,
+      summarizeMaxWaitSeconds: 90,
+    });
+    expect(from({ pollIntervalSeconds: '5', summarizeMinChars: '1', summarizeMaxWaitSeconds: '1' })).toMatchObject({
+      pollIntervalSeconds: 5,
+      summarizeMinChars: 1,
+      summarizeMaxWaitSeconds: 1,
+    });
+    expect(from({ pollIntervalSeconds: '900', summarizeMinChars: '3600', summarizeMaxWaitSeconds: '3600' })).toMatchObject({
+      pollIntervalSeconds: 900,
+      summarizeMinChars: 3600,
+      summarizeMaxWaitSeconds: 3600,
+    });
+    expect(from({ pollIntervalSeconds: '', summarizeMinChars: null }).pollIntervalSeconds).toBeUndefined();
   });
 
   it('accepts a retention of 0 days (keep forever) and fractions of a day', () => {
@@ -620,6 +670,14 @@ describe('configFromContext', () => {
     ['httpBurstLimit', '2.5'],
     ['retentionDays', '-1'],
     ['retentionDays', 'forever'],
+    ['pollIntervalSeconds', '4'],
+    ['pollIntervalSeconds', '901'],
+    ['pollIntervalSeconds', '30.5'],
+    ['pollIntervalSeconds', 'fast'],
+    ['summarizeMinChars', '0'],
+    ['summarizeMinChars', '3601'],
+    ['summarizeMaxWaitSeconds', '0'],
+    ['summarizeMaxWaitSeconds', '3601'],
   ])('rejects invalid %s=%j with a message naming the key', (key, value) => {
     expect(() => from({ [key]: value })).toThrow(new RegExp(`context "${key}"`));
   });

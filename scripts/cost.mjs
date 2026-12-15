@@ -5,19 +5,38 @@
 //   cd infra && npm run cost            # table
 //   cd infra && npm run cost -- --json  # machine-readable results
 //   npx tsx scripts/cost.mjs [--json] [--model path/to/cost-model.json]
+//   cd infra && npm run cost -- --poll-interval 30 --summarize-min-chars 800 --summarize-max-wait 90
+//     what-if for the deploy-time pacing settings (CDK context pollIntervalSeconds / summarizeMinChars /
+//     summarizeMaxWaitSeconds); without these flags the model's own assumptions are used unchanged.
 //
 // Needs a TypeScript-aware runner (tsx) because it imports the .ts source directly.
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { computeIdle, computeScenario, costLevers, formatReport, validateModel } from '../infra/lib/cost.ts';
+import { computeIdle, computeScenario, costLevers, formatReport, validateModel, withTuning } from '../infra/lib/cost.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const modelFlag = args.indexOf('--model');
 const modelPath = modelFlag >= 0 && args[modelFlag + 1] ? resolve(args[modelFlag + 1]) : resolve(here, '../docs/cost-model.json');
 
-const model = validateModel(JSON.parse(readFileSync(modelPath, 'utf8')));
+/** Value of a numeric `--flag value`, or undefined when the flag is absent. */
+function numberFlag(flag) {
+  const at = args.indexOf(flag);
+  if (at < 0) return undefined;
+  const value = Number(args[at + 1]);
+  if (!Number.isFinite(value) || value <= 0) throw new Error(`${flag} needs a positive number`);
+  return value;
+}
+const tuning = {
+  pollIntervalSeconds: numberFlag('--poll-interval'),
+  summarizeMinChars: numberFlag('--summarize-min-chars'),
+  summarizeMaxWaitSeconds: numberFlag('--summarize-max-wait'),
+};
+for (const key of Object.keys(tuning)) if (tuning[key] === undefined) delete tuning[key];
+
+const baseModel = validateModel(JSON.parse(readFileSync(modelPath, 'utf8')));
+const model = Object.keys(tuning).length > 0 ? withTuning(baseModel, tuning) : baseModel;
 
 if (args.includes('--json')) {
   const summarize = (r) => ({

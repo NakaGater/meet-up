@@ -379,6 +379,24 @@ describe('DemoSummarizer: running summary', () => {
     });
     expect((await run(['以上です'], board, false)).ops).toEqual([]);
   });
+
+  it('closes the board on a final pass without any new line', async () => {
+    const board = [
+      item('i1', 'topic', '予算', 'done'),
+      item('i2', 'topic', '採用', 'active'),
+      item('i3', 'decision', 'A案に決定', 'decided'),
+      item('i4', 'action_item', '見積もりは私がやります', 'todo'),
+    ];
+    expect(await run([], board, true)).toEqual({
+      summary: '会議は終了しました。決定事項 1 件、未決事項 0 件、未完了のアクションアイテム 1 件。最新の決定: A案に決定',
+      ops: [{ op: 'update', id: 'i2', fields: { status: 'done' } }],
+    });
+  });
+
+  it('leaves a topic status alone on the final pass when a human set it', async () => {
+    const board = [item('i1', 'topic', '予算', 'active', { lockedFields: ['status'] })];
+    expect((await run([], board, true)).ops).toEqual([]);
+  });
 });
 
 interface DemoScript {

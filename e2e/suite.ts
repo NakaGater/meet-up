@@ -9,6 +9,7 @@
  * Scenarios are independent (each records its own simulated meeting) and map to the acceptance goals:
  *   G1 auto-detection  G2 realtime structuring  G3 sharing  G4 collaborative editing  G5 lifecycle
  *   G6 late transcript (Notion delivers the transcript only after the recording stopped)
+ *   G7 chain recovery (a meeting whose poll chain died is brought back by the periodic sweep)
  * The result is also written to reports/e2e.json.
  * Screenshots for the user documentation are written to docs/assets/screenshots/.
  */
@@ -20,7 +21,7 @@ import { defaultConfig } from '../src/app/config.js';
 import type { BoardSnapshot } from '../src/core/types.js';
 import { RecordingLogger } from '../src/local/memory.js';
 import { startLocalServer } from '../src/local/server.js';
-import { NotionSimulator, absent, check, equal, eventually, http, launchChromium, visible } from './harness.js';
+import { NotionSimulator, absent, check, equal, eventually, http, launchChromium, pause, visible } from './harness.js';
 import type { Browser, BrowserContext, Line, Locator, Page } from './harness.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -51,6 +52,10 @@ const server = await startLocalServer({
     summarize: { minChars: 1, maxWaitSeconds: 0 },
     // Once the recording stopped, the meeting ends with the first poll that finds no new transcript.
     lifecycle: { ...defaultConfig().lifecycle, settleSeconds: 0 },
+    // Real seconds (the clock is not scaled): a poll chain silent for 1 + 1 s counts as dead, and the
+    // tick it stopped at may be run again 1 s after it was claimed (G7).
+    chainStaleSeconds: 1,
+    tickLeaseSeconds: 1,
   },
 });
 const base = server.url;
@@ -63,6 +68,7 @@ interface Meeting {
   blockId: string;
   meetingId: string;
   key: string;
+  /** The edit link. */
   url: string;
 }
 
@@ -78,8 +84,8 @@ async function detectedMeeting(title: string): Promise<Meeting> {
   const { pageId, blockId } = await sim.startRecording(title);
   equal((await sim.notify(pageId)).status, 200, 'signed webhook accepted');
   const links = await sim.boardLinks(pageId);
-  equal(links.length, 1, 'one board link posted to the Notion page');
-  const url = (links[0] as { url: string }).url;
+  equal(links.length, 1, 'one board link callout posted to the Notion page');
+  const url = (links[0] as { editUrl: string }).editUrl;
   return { pageId, blockId, url, ...parseBoardUrl(url) };
 }
 
@@ -164,9 +170,15 @@ async function g1(): Promise<void> {
   equal([delivery.status, delivery.response], [200, { ok: true, result: 'page_changed' }], 'signed webhook accepted');
   const links = await sim.boardLinks(first.pageId);
   equal(links.map((link) => link.blockId), [first.blockId], 'exactly one board link posted, for the meeting block');
-  const meeting = parseBoardUrl((links[0] as { url: string }).url);
+  const posted = links[0] as { editUrl: string; viewUrl: string };
+  const meeting = parseBoardUrl(posted.editUrl);
   const board = await snapshot(meeting);
-  equal([board.meeting.title, board.meeting.status, board.access], ['週次定例（自動検知）', 'live', 'edit'], 'the posted link opens the live board with edit access');
+  equal([board.meeting.title, board.meeting.status, board.access], ['週次定例（自動検知）', 'live', 'edit'], 'the posted edit link opens the live board with edit access');
+  // The view-only link of the same board is posted along with it.
+  const viewing = parseBoardUrl(posted.viewUrl);
+  equal(viewing.meetingId, meeting.meetingId, 'the posted view-only link points at the same meeting');
+  check(viewing.key !== meeting.key, 'the view-only link carries its own key');
+  equal((await snapshot(viewing)).access, 'view', 'the posted view-only link opens the board with view access');
 
   // Notion repeats webhooks freely (every content change): still one meeting.
   await sim.notify(first.pageId);
@@ -191,7 +203,7 @@ async function g1(): Promise<void> {
   equal((await sim.boardLinks(second.pageId)).length, 1, 'the genuine webhook for the same page is accepted');
 
   // The link posted to Notion opens the board in a browser.
-  const page = await openBoard((links[0] as { url: string }).url);
+  const page = await openBoard(posted.editUrl);
   await visible(page.getByRole('heading', { level: 1, name: '週次定例（自動検知）' }), 'board title');
   await visible(page.getByText('LIVE', { exact: true }), 'LIVE badge');
 }
@@ -269,10 +281,13 @@ async function g3(): Promise<void> {
   const { pageId, blockId } = await sim.startRecording('プロダクト定例');
   const created = await http('POST', `${base}/api/meetings`, { notionPage: pageId }, { authorization: `Bearer ${ADMIN_KEY}` });
   equal(created.status, 201, 'manual creation accepted');
-  const { editUrl, viewUrl } = created.body as { editUrl: string; viewUrl: string };
+  const { editUrl } = created.body as { editUrl: string; viewUrl: string };
   const meeting: Meeting = { pageId, blockId, url: editUrl, ...parseBoardUrl(editUrl) };
+  // Both links are also posted to the Notion page; the viewer below takes the view-only link from there.
+  const posted = await sim.boardLinks(pageId);
+  equal(posted.map((link) => [link.editUrl, link.viewUrl]), [[editUrl, (created.body as { viewUrl: string }).viewUrl]], 'the edit link and the view-only link are posted to the Notion page');
+  const viewUrl = (posted[0] as { viewUrl: string }).viewUrl;
   const viewKey = parseBoardUrl(viewUrl).key;
-  equal((await sim.boardLinks(pageId)).map((link) => link.url), [editUrl], 'the edit link is also posted to the Notion page');
   await seed(meeting, lines(1, 17), (board) => liveItems(board) === 10 && board.items.some((i) => i.status === 'resolved'));
 
   // Two participants open the same link in independent browsers and see the same board.
@@ -285,14 +300,15 @@ async function g3(): Promise<void> {
   equal(await boardTexts(bob), expected, 'both participants see the same items');
   equal(await section(bob, SECTION.summary).getByRole('paragraph').textContent(), await section(alice, SECTION.summary).getByRole('paragraph').textContent(), 'same summary');
 
-  // The view-only link shows the same board without any editing control.
+  // The view-only link from the Notion page shows the same board without any editing control.
   const viewer = await openBoard(viewUrl);
   await visible(viewer.getByText('閲覧のみ', { exact: true }), 'view-only badge');
   await visible(viewer.getByRole('heading', { level: 1, name: 'プロダクト定例' }), 'title for the viewer');
   await eventually('viewer sees the same items', () => boardTexts(viewer), (texts) => JSON.stringify(texts) === JSON.stringify(expected));
-  for (const name of ['編集', '削除', '追加', 'AIに戻す', '名前を保存']) {
+  for (const name of ['編集', '削除', '追加', 'AIに戻す', '名前を保存', '会議を終了', '復元']) {
     equal(await viewer.getByRole('button', { name, exact: true }).count(), 0, `no "${name}" button for a viewer`);
   }
+  equal(await button(alice, '会議を終了').count(), 1, 'an editor is offered to end the meeting');
   equal(await viewer.getByRole('form').count(), 0, 'no form for a viewer');
   equal(await viewer.getByRole('button', { name: 'リンクをコピー' }).count(), 1, 'a viewer can still copy the link');
   const refused = await http(
@@ -425,6 +441,23 @@ async function g4(): Promise<void> {
     await visible(section(page, SECTION.summary).getByText(SUMMARY, { exact: true }), `manual summary kept for ${who}`);
   }
   equal(await boardTexts(alice), await boardTexts(bob), 'both participants end with the same board');
+
+  // --- The deleted question is still listed under "削除済み"; B restores it from there, for everyone.
+  const DELETED = '削除済み';
+  for (const [who, page] of both) await visible(button(section(page, DELETED), '削除済み (1)'), `deleted items counter for ${who}`);
+  equal(await section(bob, DELETED).getByRole('listitem').count(), 0, 'the deleted list is collapsed at first');
+  await button(section(bob, DELETED), '削除済み (1)').click();
+  const tombstone = section(bob, DELETED).getByRole('listitem').filter({ hasText: QUESTION });
+  await visible(tombstone.getByText(SECTION.questions, { exact: true }), 'deleted question listed with its kind');
+  await settled(bob);
+  await shot(bob, 'board-deleted.png');
+  await button(tombstone, '復元').click();
+  await visible(bob.getByRole('status').filter({ hasText: `「${QUESTION}」を復元しました` }), 'restore notice');
+  for (const [who, page] of both) {
+    await visible(item(page, SECTION.questions, QUESTION).getByText('未決', { exact: true }), `restored question back in its section for ${who}`);
+    await absent(section(page, DELETED), `deleted panel once nothing is deleted for ${who}`);
+  }
+  equal(await boardTexts(alice), await boardTexts(bob), 'both participants see the same board after the restore');
 }
 
 async function g5(): Promise<void> {
@@ -457,21 +490,46 @@ async function g5(): Promise<void> {
   await visible(page.getByText('終了', { exact: true }), 'ended badge');
   equal(await page.getByText('LIVE', { exact: true }).count(), 0, 'LIVE badge gone');
   await visible(item(page, SECTION.actions, 'QAチームへの日程連絡は私のTODOにします').getByText('担当: 鈴木'), 'last action item on the final board');
-  equal((await snapshot(meeting)).meeting.status, 'ended', 'meeting ended on the server');
+  const closed = await snapshot(meeting);
+  equal(closed.meeting.status, 'ended', 'meeting ended on the server');
+  // The final pass closes the board: no topic is left under discussion and the summary is the outcome.
+  await visible(section(page, SECTION.topics).getByText('3/3 完了'), 'every topic done on the ended board');
+  equal(await section(page, SECTION.topics).getByText('議論中', { exact: true }).count(), 0, 'no topic under discussion on the ended board');
+  await visible(section(page, SECTION.summary).getByText('会議は終了しました。決定事項 4 件', { exact: false }), 'final summary');
+  equal(closed.items.filter((i) => i.kind === 'topic' && !i.deleted).map((i) => i.status), ['done', 'done', 'done'], 'topics closed on the server');
+  equal(await button(page, '会議を終了').count(), 0, 'an ended meeting cannot be ended again');
   await settled(page);
   await shot(page, 'board-ended.png');
 
-  // An editor can also end a meeting by request (no Notion involved): the next poll closes the board.
+  // An editor can also end a meeting from the board (no Notion involved): the next poll closes the board.
   const manual = await detectedMeeting('手動で終了する会議');
   await seed(manual, lines(1, 8), (board) => liveItems(board) === 5);
   const manualPage = await openBoard(manual.url, { name: '田中' });
   await visible(manualPage.getByText('LIVE', { exact: true }), 'LIVE before the end request');
-  const viewKeyless = await http('POST', `${base}/api/meetings/${manual.meetingId}/end`, undefined, { authorization: 'Bearer not-the-key' });
-  equal(viewKeyless.status, 404, 'ending needs the key');
-  const ended = await http('POST', `${base}/api/meetings/${manual.meetingId}/end`, undefined, { authorization: `Bearer ${manual.key}` });
-  equal(ended.status, 200, 'end request accepted');
+  await visible(section(manualPage, SECTION.topics).getByText('0/1 完了'), 'topic still open before the end request');
+  const strangers = await http('POST', `${base}/api/meetings/${manual.meetingId}/end`, undefined, { authorization: 'Bearer not-the-key' });
+  equal(strangers.status, 404, 'ending needs the key');
+  const viewKey = parseBoardUrl(((await sim.boardLinks(manual.pageId))[0] as { viewUrl: string }).viewUrl).key;
+  const viewers = await http('POST', `${base}/api/meetings/${manual.meetingId}/end`, undefined, { authorization: `Bearer ${viewKey}` });
+  equal(viewers.status, 403, 'the view key cannot end the meeting');
+  // The button asks for confirmation in place; cancelling changes nothing.
+  await button(manualPage, '会議を終了').click();
+  const confirmation = manualPage.getByRole('group', { name: '会議の終了の確認' });
+  await visible(confirmation, 'inline confirmation');
+  await settled(manualPage);
+  await shot(manualPage, 'board-end-confirm.png', false);
+  await button(confirmation, 'キャンセル').click();
+  await absent(confirmation, 'confirmation after cancelling');
+  equal((await snapshot(manual)).meeting.status, 'live', 'still live after cancelling');
+  // Confirming requests the end; the board closes with the next poll, final summary included.
+  await button(manualPage, '会議を終了').click();
+  await button(manualPage.getByRole('group', { name: '会議の終了の確認' }), '終了する').click();
+  await visible(manualPage.getByRole('status').filter({ hasText: '終了をリクエストしました。まもなく最終まとめが反映されます' }), 'end request notice');
   await visible(manualPage.getByText('終了', { exact: true }), 'ended badge after the end request');
   await visible(item(manualPage, SECTION.decisions, 'デイリーでブロッカーを必ず共有'), 'board content kept after the end request');
+  await visible(section(manualPage, SECTION.topics).getByText('1/1 完了'), 'topic closed by the final pass after the end request');
+  await visible(section(manualPage, SECTION.summary).getByText('会議は終了しました。', { exact: false }), 'final summary after the end request');
+  await absent(button(manualPage, '会議を終了'), 'end button on the ended board');
 
   // A late joiner still gets the final board.
   const late = await openBoard(meeting.url, { name: '高橋' });
@@ -499,23 +557,65 @@ async function g6(): Promise<void> {
   await sim.say(meeting.blockId, ...lines(1, 9));
   await visible(item(page, SECTION.decisions, 'デイリーでブロッカーを必ず共有することに決定で。'), 'decision from the late transcript');
   await visible(item(page, SECTION.actions, 'インフラ予算は私が担当して').getByText('担当: 高橋'), 'action item from the late transcript');
-  await visible(section(page, SECTION.topics).getByText('1/2 完了'), 'progress from the late transcript');
   await visible(page.getByText('終了', { exact: true }), 'ended badge once the late transcript was digested');
+  await visible(section(page, SECTION.topics).getByText('2/2 完了'), 'topics from the late transcript, closed by the final pass');
   const final = await snapshot(meeting);
   equal([final.meeting.status, liveItems(final)], ['ended', 6], 'populated final board');
   check(final.items.every((i) => i.updatedAt <= final.meeting.endedAt), 'every item was on the board before the meeting ended');
   check(final.meeting.summary.includes('決定事項 1 件'), `summary written from the late transcript: ${final.meeting.summary}`);
 }
 
+async function g7(): Promise<void> {
+  const meeting = await detectedMeeting('チェーン復旧の確認');
+  const page = await openBoard(meeting.url, { name: '佐藤' });
+  await sim.say(meeting.blockId, ...lines(1, 2));
+  await visible(item(page, SECTION.topics, '前スプリントの振り返り'), 'board follows the meeting');
+  const repairs = (): number =>
+    log.entries.filter((entry) => entry.level === 'warn' && entry.data?.meetingId === meeting.meetingId && 'seq' in entry.data).length;
+
+  // A sweep while the chain is healthy repairs nothing.
+  await sim.sweep();
+  equal(repairs(), 0, 'no repair for a healthy chain');
+
+  // The meeting's queued tick message is lost (in production: dead-letter queue). Nothing polls it any more.
+  equal(await sim.killTickChain(meeting.meetingId), { dropped: 1 }, 'the one queued tick of the meeting was dropped');
+  const ticksAtDeath = await ticksOf(meeting);
+  await sim.say(meeting.blockId, ...lines(3, 8));
+  await pause(1500);
+  const frozen = await snapshot(meeting);
+  equal([await ticksOf(meeting), frozen.meeting.status, liveItems(frozen)], [ticksAtDeath, 'live', 1], 'the meeting is live but frozen: no poll, no new items');
+  equal(await item(page, SECTION.decisions, 'デイリーでブロッカーを必ず共有').count(), 0, 'the board does not move');
+
+  // The periodic sweep notices the silent chain and sends its tick again: the board catches up...
+  await pause(1000);
+  equal((await sim.sweep()).created, 0, 'the sweep created no meeting');
+  equal(repairs(), 1, 'the sweep repaired the chain');
+  await visible(item(page, SECTION.decisions, 'デイリーでブロッカーを必ず共有'), 'decision said while the chain was dead');
+  await visible(item(page, SECTION.actions, 'インフラ予算は私が担当して').getByText('担当: 高橋'), 'action item said while the chain was dead');
+  // ...and keeps following the meeting by itself again.
+  await sim.say(meeting.blockId, ...lines(9, 9));
+  await visible(item(page, SECTION.topics, '今スプリントのゴール').getByText('議論中', { exact: true }), 'live again after the repair');
+  await eventually('polling goes on', () => ticksOf(meeting), (ticks) => ticks >= ticksAtDeath + 5);
+
+  // Further sweeps leave the revived chain alone, and it still ends normally.
+  await sim.sweep();
+  await sim.sweep();
+  equal(repairs(), 1, 'no further repair once the chain is alive');
+  await sim.stopRecording(meeting.blockId);
+  await visible(page.getByText('終了', { exact: true }), 'the revived meeting ends normally');
+  await visible(section(page, SECTION.topics).getByText('2/2 完了'), 'and its board is closed');
+}
+
 /* ---------- runner ---------- */
 
 const SCENARIOS: Array<[id: string, title: string, run: () => Promise<void>]> = [
-  ['G1', 'auto-detection: signed Notion webhook -> one meeting, board link posted, forgeries rejected', g1],
+  ['G1', 'auto-detection: signed Notion webhook -> one meeting, edit + view-only links posted, forgeries rejected', g1],
   ['G2', 'realtime: transcript -> topics / decisions / open questions / action items / summary, no reload', g2],
-  ['G3', 'sharing: same board for every participant, view-only link, wrong key reveals nothing', g3],
-  ['G4', 'editing: human edits win over the AI, delete, add, unlock, conflict + retry, summary', g4],
-  ['G5', 'lifecycle: reconnect catches up, recording end and end request close the board', g5],
+  ['G3', 'sharing: same board for every participant, view-only link posted to Notion, wrong key reveals nothing', g3],
+  ['G4', 'editing: human edits win over the AI, delete, add, unlock, conflict + retry, summary, restore from the deleted list', g4],
+  ['G5', 'lifecycle: reconnect catches up, recording end and the end button close the board (all topics done, final summary)', g5],
   ['G6', 'late transcript: lines arriving after the recording stopped still fill the board before it closes', g6],
+  ['G7', 'chain recovery: a meeting whose poll chain died is frozen until the sweep revives it', g7],
 ];
 
 const wanted = process.argv.slice(2).map((arg) => arg.toUpperCase());

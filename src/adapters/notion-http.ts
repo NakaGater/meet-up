@@ -1,5 +1,5 @@
 import { boardLinkBlocks, parseMeetingBlock, parseTranscriptBlocks } from '../core/notion.js';
-import type { NotionGateway } from '../core/ports.js';
+import type { BoardLinks, NotionGateway } from '../core/ports.js';
 import type { DetectedMeetingBlock, SourceTranscript } from '../core/types.js';
 
 export const NOTION_VERSION = '2026-12-01';
@@ -91,9 +91,9 @@ export class HttpNotionGateway implements NotionGateway {
     };
   }
 
-  async postBoardLink(parentId: string, blockId: string, url: string): Promise<void> {
+  async postBoardLink(parentId: string, blockId: string, links: BoardLinks): Promise<void> {
     if (parentId === '') throw new Error(`Cannot post the board link: the parent of block ${blockId} is unknown`);
-    const children = boardLinkBlocks(url);
+    const children = boardLinkBlocks(links);
     // A full-page meeting note is its own parent: there is no sibling to place the link after.
     const position = { type: 'after_block', after_block: { id: blockId } };
     await this.request('PATCH', `/v1/blocks/${parentId}/children`, parentId === blockId ? { children } : { children, position });

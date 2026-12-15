@@ -38,6 +38,12 @@ export interface MeetingRepository {
    */
   commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[]): Promise<boolean>;
 
+  /**
+   * Ids of the meetings whose stored status is 'live' (in no particular order): a meeting
+   * is listed from `createMeeting` until the `commit` that stores it as 'ended'.
+   */
+  listLiveMeetingIds(): Promise<string[]>;
+
   listItems(meetingId: string): Promise<BoardItem[]>;
 
   listSegments(meetingId: string): Promise<TranscriptSegment[]>;
@@ -65,6 +71,14 @@ export interface TickScheduler {
   scheduleTick(meetingId: string, delaySeconds: number, seq: number): Promise<void>;
 }
 
+/** The two capability links of a board. */
+export interface BoardLinks {
+  /** Read + write (for the participants). */
+  editUrl: string;
+  /** Read only. */
+  viewUrl: string;
+}
+
 /** Notion (or any other) workspace access. */
 export interface NotionGateway {
   /** Most recently edited meeting-notes blocks visible to the integration (for the periodic sweep). */
@@ -79,12 +93,12 @@ export interface NotionGateway {
   /** Reads the current transcript of a meeting-notes block. */
   fetchTranscript(blockId: string): Promise<SourceTranscript>;
   /**
-   * Posts the live board link next to the meeting block so participants can open it:
-   * appended to the children of `parentId`, right after block `blockId`. When
+   * Posts the live board links (the edit link for participants and the view-only link)
+   * next to the meeting block so participants can open the board: appended to the children of `parentId`, right after block `blockId`. When
    * `parentId === blockId` (full-page meeting note) it is appended to the page itself.
    * Rejects when `parentId` is ''.
    */
-  postBoardLink(parentId: string, blockId: string, url: string): Promise<void>;
+  postBoardLink(parentId: string, blockId: string, links: BoardLinks): Promise<void>;
 }
 
 export interface SummarizerInput {

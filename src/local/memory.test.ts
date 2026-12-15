@@ -144,6 +144,18 @@ describe('MemoryMeetingRepository', () => {
     expect(await repo.listItems('m1')).toHaveLength(90);
   });
 
+  it('lists a meeting as live from its creation until the commit that ends it', async () => {
+    const repo = new MemoryMeetingRepository();
+    expect(await repo.listLiveMeetingIds()).toEqual([]);
+    await repo.createMeeting(meeting('m1'), undefined);
+    await repo.createMeeting(meeting('m2'), 'notion:b2');
+    expect(await repo.listLiveMeetingIds()).toEqual(['m1', 'm2']);
+    await repo.commit(meeting('m1', { writeCount: 1, title: 'still live' }), 0, []);
+    expect(await repo.listLiveMeetingIds()).toEqual(['m1', 'm2']);
+    await repo.commit(meeting('m1', { writeCount: 2, status: 'ended' }), 1, []);
+    expect(await repo.listLiveMeetingIds()).toEqual(['m2']);
+  });
+
   it('keeps items and segments of different meetings apart', async () => {
     const repo = new MemoryMeetingRepository();
     await repo.createMeeting(meeting('m1'), undefined);
@@ -350,13 +362,14 @@ describe('FakeNotion', () => {
   it('records posted board links', async () => {
     const notion = new FakeNotion();
     notion.addMeetingBlock({ pageId: 'p1', blockId: 'b1', parentId: 'column-1' });
-    await notion.postBoardLink('column-1', 'b1', 'https://board/#/m/1/k');
-    await notion.postBoardLink('p9', 'unknown-block', 'u');
+    const links = { editUrl: 'https://board/#/m/1/k', viewUrl: 'https://board/#/m/1/v' };
+    await notion.postBoardLink('column-1', 'b1', links);
+    await notion.postBoardLink('p9', 'unknown-block', { editUrl: 'e', viewUrl: 'v' });
     expect(notion.boardLinks).toEqual([
-      { pageId: 'p1', parentId: 'column-1', blockId: 'b1', url: 'https://board/#/m/1/k' },
-      { pageId: '', parentId: 'p9', blockId: 'unknown-block', url: 'u' },
+      { pageId: 'p1', parentId: 'column-1', blockId: 'b1', editUrl: 'https://board/#/m/1/k', viewUrl: 'https://board/#/m/1/v' },
+      { pageId: '', parentId: 'p9', blockId: 'unknown-block', editUrl: 'e', viewUrl: 'v' },
     ]);
-    await expect(notion.postBoardLink('', 'b1', 'u')).rejects.toThrow('cannot post a board link without a parent');
+    await expect(notion.postBoardLink('', 'b1', links)).rejects.toThrow('cannot post a board link without a parent');
     expect(notion.boardLinks).toHaveLength(2);
   });
 
@@ -370,7 +383,7 @@ describe('FakeNotion', () => {
     await expect(notion.listRecentMeetingBlocks(5)).rejects.toThrow('list down');
     await expect(notion.findMeetingBlocks('p1')).rejects.toThrow('find down');
     await expect(notion.fetchTranscript('b1')).rejects.toThrow('fetch down');
-    await expect(notion.postBoardLink('p1', 'b1', 'u')).rejects.toThrow('post down');
+    await expect(notion.postBoardLink('p1', 'b1', { editUrl: 'e', viewUrl: 'v' })).rejects.toThrow('post down');
     expect(notion.boardLinks).toEqual([]);
     delete notion.failures.fetchTranscript;
     expect((await notion.fetchTranscript('b1')).state).toBe('in_progress');

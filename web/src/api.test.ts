@@ -67,6 +67,21 @@ describe('api', () => {
     expect(await api.sendOp('田中', { op: 'delete', id: 'i1', baseVersion: 1 })).toEqual(outcome);
   });
 
+  it('asks the server to end the meeting, with the key as bearer token', async () => {
+    const { calls, fetch } = fakeFetch(200, { ok: true });
+    expect(await createApi(fetch, 'https://api.example', 'm1', 'k1').endMeeting()).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('https://api.example/api/meetings/m1/end');
+    expect(calls[0]?.init.method).toBe('POST');
+    expect(calls[0]?.init.headers.authorization).toBe('Bearer k1');
+  });
+
+  it.each([403, 404, 409, 500])('rejects when the server refuses to end the meeting (%i)', async (status) => {
+    const error = await createApi(fakeFetch(status, {}).fetch, '', 'm1', 'view-key').endMeeting().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(status);
+  });
+
   it('rejects an op the server refuses', async () => {
     const api = createApi(fakeFetch(403, { error: 'forbidden' }).fetch, '', 'm1', 'k1');
     const error = await api.sendOp('田中', { op: 'unlock_summary' }).catch((e: unknown) => e);

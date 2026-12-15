@@ -6,6 +6,7 @@ import {
   STATUS_LABELS,
   applyPatch,
   applySnapshot,
+  deletedItems,
   itemsOfKind,
   labeled,
   mergeItem,
@@ -146,6 +147,17 @@ describe('selectors', () => {
     expect(itemsOfKind(board, 'topic').map((i) => i.text)).toEqual(['採用', '予算', 'その他']);
     expect(itemsOfKind(board, 'decision').map((i) => i.text)).toEqual(['決めた']);
     expect(itemsOfKind(board, 'open_question')).toEqual([]);
+  });
+
+  it('lists the deleted items of every kind in board order', () => {
+    const withDeleted = makeSnapshot([
+      ...board.items,
+      makeItem({ id: 'i7', kind: 'decision', text: '取り消し', order: 7, deleted: true }),
+      makeItem({ id: 'i0', kind: 'action_item', text: '不要な作業', order: 0, deleted: true }),
+    ]);
+    expect(deletedItems(withDeleted).map((i) => i.text)).toEqual(['不要な作業', '消えた議題', '取り消し']);
+    expect(withDeleted.items.at(-1)?.id).toBe('i0');
+    expect(deletedItems(makeSnapshot([makeItem({ id: 'i1' })]))).toEqual([]);
   });
 
   it('does not reorder the board itself', () => {

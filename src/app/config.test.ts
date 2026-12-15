@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { defaultConfig } from './config.js';
+import { RecordingLogger } from '../local/memory.js';
+import { defaultConfig, tuningFromEnv, TUNING_LIMITS } from './config.js';
 
 describe('defaultConfig', () => {
   it('provides the documented defaults', () => {
@@ -15,6 +16,7 @@ describe('defaultConfig', () => {
       tickLeaseSeconds: 150,
       maxSummarizeFailures: 3,
       maxCharsPerSummarize: 12000,
+      chainStaleSeconds: 300,
     });
   });
 
@@ -24,5 +26,71 @@ describe('defaultConfig', () => {
       pollIntervalSeconds: 5,
       contextSegments: 3,
     });
+  });
+});
+
+describe('tuningFromEnv', () => {
+  const DEFAULTS = { pollIntervalSeconds: 15, summarize: { minChars: 400, maxWaitSeconds: 45 } };
+
+  function tune(env: Parameters<typeof tuningFromEnv>[0]) {
+    const log = new RecordingLogger();
+    return { tuning: tuningFromEnv(env, log), warnings: log.entries };
+  }
+
+  it('keeps the defaults, silently, when nothing is set', () => {
+    expect(tune({})).toEqual({ tuning: DEFAULTS, warnings: [] });
+    expect(tune({ POLL_INTERVAL_SECONDS: '', SUMMARIZE_MIN_CHARS: '', SUMMARIZE_MAX_WAIT_SECONDS: '' })).toEqual({
+      tuning: DEFAULTS,
+      warnings: [],
+    });
+  });
+
+  it('reads each setting from its own variable', () => {
+    expect(tune({ POLL_INTERVAL_SECONDS: '30', SUMMARIZE_MIN_CHARS: '800', SUMMARIZE_MAX_WAIT_SECONDS: '120' })).toEqual({
+      tuning: { pollIntervalSeconds: 30, summarize: { minChars: 800, maxWaitSeconds: 120 } },
+      warnings: [],
+    });
+    expect(tune({ POLL_INTERVAL_SECONDS: '60' }).tuning).toEqual({ ...DEFAULTS, pollIntervalSeconds: 60 });
+    expect(tune({ SUMMARIZE_MIN_CHARS: '1000' }).tuning.summarize).toEqual({ minChars: 1000, maxWaitSeconds: 45 });
+    expect(tune({ SUMMARIZE_MAX_WAIT_SECONDS: '90' }).tuning.summarize).toEqual({ minChars: 400, maxWaitSeconds: 90 });
+  });
+
+  it('accepts the documented ranges, ends included', () => {
+    expect(TUNING_LIMITS).toEqual({
+      POLL_INTERVAL_SECONDS: { min: 5, max: 900 },
+      SUMMARIZE_MIN_CHARS: { min: 1, max: 3600 },
+      SUMMARIZE_MAX_WAIT_SECONDS: { min: 1, max: 3600 },
+    });
+    expect(tune({ POLL_INTERVAL_SECONDS: '5', SUMMARIZE_MIN_CHARS: '1', SUMMARIZE_MAX_WAIT_SECONDS: '1' })).toEqual({
+      tuning: { pollIntervalSeconds: 5, summarize: { minChars: 1, maxWaitSeconds: 1 } },
+      warnings: [],
+    });
+    expect(tune({ POLL_INTERVAL_SECONDS: '900', SUMMARIZE_MIN_CHARS: '3600', SUMMARIZE_MAX_WAIT_SECONDS: '3600' })).toEqual({
+      tuning: { pollIntervalSeconds: 900, summarize: { minChars: 3600, maxWaitSeconds: 3600 } },
+      warnings: [],
+    });
+  });
+
+  it.each([
+    ['POLL_INTERVAL_SECONDS', '4', 5, 900, 15],
+    ['POLL_INTERVAL_SECONDS', '901', 5, 900, 15],
+    ['POLL_INTERVAL_SECONDS', '30.5', 5, 900, 15],
+    ['POLL_INTERVAL_SECONDS', 'fast', 5, 900, 15],
+    ['POLL_INTERVAL_SECONDS', '-30', 5, 900, 15],
+    ['SUMMARIZE_MIN_CHARS', '0', 1, 3600, 400],
+    ['SUMMARIZE_MIN_CHARS', '3601', 1, 3600, 400],
+    ['SUMMARIZE_MAX_WAIT_SECONDS', '0', 1, 3600, 45],
+    ['SUMMARIZE_MAX_WAIT_SECONDS', '3601', 1, 3600, 45],
+    ['SUMMARIZE_MAX_WAIT_SECONDS', '1.5', 1, 3600, 45],
+  ] as const)('falls back to the default with a warning for %s=%s', (name, value, min, max, fallback) => {
+    const { tuning, warnings } = tune({ [name]: value });
+    expect(tuning).toEqual(DEFAULTS);
+    expect(warnings).toEqual([{ level: 'warn', message: expect.any(String), data: { name, value, min, max, default: fallback } }]);
+  });
+
+  it('judges every variable on its own', () => {
+    const { tuning, warnings } = tune({ POLL_INTERVAL_SECONDS: '1', SUMMARIZE_MIN_CHARS: '200', SUMMARIZE_MAX_WAIT_SECONDS: 'soon' });
+    expect(tuning).toEqual({ pollIntervalSeconds: 15, summarize: { minChars: 200, maxWaitSeconds: 45 } });
+    expect(warnings.map((entry) => entry.data?.name)).toEqual(['POLL_INTERVAL_SECONDS', 'SUMMARIZE_MAX_WAIT_SECONDS']);
   });
 });

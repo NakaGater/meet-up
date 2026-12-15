@@ -29,6 +29,7 @@ function setup(initial: BoardSnapshot = makeSnapshot([makeItem({ id: 'i1' })], {
       if (backend.outcome instanceof Error) throw backend.outcome;
       return backend.outcome;
     },
+    async endMeeting() {},
   };
   const timers = new FakeTimers();
   const connections: Array<RealtimeHandlers & { closed: boolean }> = [];

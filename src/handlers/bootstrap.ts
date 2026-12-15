@@ -19,7 +19,7 @@ import { SqsTickScheduler } from '../adapters/sqs.js';
 import { loadSecrets } from '../adapters/ssm.js';
 import { jsonLogger, memoizeAsync, randomIds, requireEnv, systemClock } from '../adapters/system.js';
 import { createApp, type App } from '../app/app.js';
-import { defaultConfig } from '../app/config.js';
+import { defaultConfig, tuningFromEnv } from '../app/config.js';
 
 export const log = jsonLogger((line) => console.log(line));
 
@@ -51,6 +51,8 @@ async function buildApp(env: NodeJS.ProcessEnv): Promise<App> {
       publicBaseUrl: requireEnv(env, 'PUBLIC_BASE_URL'),
       apiBaseUrl: env.API_BASE_URL || '',
       adminKey: secrets.adminKey,
+      // Deploy-time tuning (POLL_INTERVAL_SECONDS, SUMMARIZE_MIN_CHARS, SUMMARIZE_MAX_WAIT_SECONDS).
+      ...tuningFromEnv(env, log),
     }),
   );
 }

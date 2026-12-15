@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FREE_TIER_KEYS,
   PRICE_KEYS,
+  DEFAULT_TUNING,
   SERVICES,
   addUsage,
   computeIdle,
@@ -20,12 +21,14 @@ import {
   priceUsage,
   scaleUsage,
   storageGb,
+  summarizeIntervalSeconds,
   sweepInvocationsPerMonth,
   ticksPerMeeting,
   topDrivers,
   totalCost,
   validateModel,
   withAssumptions,
+  withTuning,
   type CostLine,
   type CostModel,
   type Service,
@@ -364,6 +367,45 @@ describe('computeScenario', () => {
     expect(idle.perMeeting).toBe(0);
     expect(idle.perMeetingAllIn).toBe(0);
     expect(idle.monthlyWithoutFreeTier).toBeCloseTo(totalCost(priceUsage(idleUsage(model.assumptions), model, { freeTier: false })), 9);
+  });
+});
+
+describe('pacing settings (pollIntervalSeconds / summarizeMinChars / summarizeMaxWaitSeconds)', () => {
+  it('the app defaults give the modelled cadence: a summarizer call every 45 s, a poll every 15 s', () => {
+    expect(DEFAULT_TUNING).toEqual({ pollIntervalSeconds: 15, summarizeMinChars: 400, summarizeMaxWaitSeconds: 45 });
+    expect(summarizeIntervalSeconds({})).toBe(45);
+    const model = loadRealModel();
+    expect(withTuning(model, {}).assumptions).toEqual(model.assumptions);
+  });
+
+  it('a call is due at the character threshold or the maximum wait, whichever comes first, on the next poll', () => {
+    // 300 chars/min = 5 chars/s: 400 chars take 80 s, so the 45 s wait decides.
+    expect(summarizeIntervalSeconds({ summarizeMaxWaitSeconds: 90 })).toBe(90); // 80 s of speech -> next poll at 90 s
+    expect(summarizeIntervalSeconds({ summarizeMaxWaitSeconds: 600 })).toBe(90);
+    expect(summarizeIntervalSeconds({ summarizeMinChars: 150 })).toBe(30); // 150 chars after 30 s
+    expect(summarizeIntervalSeconds({ summarizeMinChars: 100 })).toBe(30); // 20 s -> next poll at 30 s
+    expect(summarizeIntervalSeconds({ pollIntervalSeconds: 60 })).toBe(60);
+    expect(summarizeIntervalSeconds({ pollIntervalSeconds: 5, summarizeMaxWaitSeconds: 42 })).toBe(45);
+    expect(summarizeIntervalSeconds({ summarizeMinChars: 400, summarizeMaxWaitSeconds: 600 }, 600)).toBe(45); // faster speech
+  });
+
+  it('applies the settings to the model without touching anything else', () => {
+    const model = unitModel();
+    const tuned = withTuning(model, { pollIntervalSeconds: 30, summarizeMinChars: 3000, summarizeMaxWaitSeconds: 120 });
+    expect(tuned.assumptions.tick).toEqual({ ...model.assumptions.tick, pollIntervalSeconds: 30 });
+    expect(tuned.assumptions.summarize).toEqual({ ...model.assumptions.summarize, intervalSeconds: 120 });
+    expect(ticksPerMeeting(tuned.assumptions, 60)).toBe(120);
+    expect(llmCallsPerMeeting(tuned.assumptions, 60)).toBe(30);
+    expect(model.assumptions.tick.pollIntervalSeconds).toBe(15);
+    expect(withTuning(model, { summarizeMinChars: 400, summarizeMaxWaitSeconds: 600 }, 600).assumptions.summarize.intervalSeconds).toBe(45);
+  });
+
+  it('slower pacing is cheaper', () => {
+    const model = loadRealModel();
+    const medium = model.scenarios.find((s) => s.name === 'medium')!;
+    const base = computeScenario(model, medium).monthlyWithoutFreeTier;
+    const slow = computeScenario(withTuning(model, { pollIntervalSeconds: 30, summarizeMaxWaitSeconds: 90 }), medium);
+    expect(slow.monthlyWithoutFreeTier).toBeLessThan(base);
   });
 });
 

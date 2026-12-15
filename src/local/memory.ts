@@ -3,6 +3,7 @@
  * Used by unit tests, the local dev server and the offline E2E environment.
  */
 import type {
+  BoardLinks,
   Broadcaster,
   Clock,
   ConfigStore,
@@ -74,6 +75,10 @@ export class MemoryMeetingRepository implements MeetingRepository {
     const stored = childMap(this.items, meeting.id);
     for (const item of items) stored.set(item.id, structuredClone(item));
     return true;
+  }
+
+  async listLiveMeetingIds(): Promise<string[]> {
+    return [...this.meetings.values()].filter((meeting) => meeting.status === 'live').map((meeting) => meeting.id);
   }
 
   async listItems(meetingId: string): Promise<BoardItem[]> {
@@ -163,7 +168,7 @@ interface FakeBlock {
 export class FakeNotion implements NotionGateway {
   private readonly blocks = new Map<string, FakeBlock>();
   /** Posted board links. `pageId` is the page of the meeting block, `parentId` where the link was appended. */
-  readonly boardLinks: Array<{ pageId: string; parentId: string; blockId: string; url: string }> = [];
+  readonly boardLinks: Array<{ pageId: string; parentId: string; blockId: string } & BoardLinks> = [];
   /** Set an error per method to make it reject until the entry is deleted. */
   readonly failures: Partial<Record<NotionMethod, Error>> = {};
 
@@ -238,10 +243,10 @@ export class FakeNotion implements NotionGateway {
     };
   }
 
-  async postBoardLink(parentId: string, blockId: string, url: string): Promise<void> {
+  async postBoardLink(parentId: string, blockId: string, links: BoardLinks): Promise<void> {
     this.failIfScripted('postBoardLink');
     if (parentId === '') throw new Error('cannot post a board link without a parent');
-    this.boardLinks.push({ pageId: this.blocks.get(blockId)?.block.pageId ?? '', parentId, blockId, url });
+    this.boardLinks.push({ pageId: this.blocks.get(blockId)?.block.pageId ?? '', parentId, blockId, ...links });
   }
 
   private mustGet(blockId: string): FakeBlock {

@@ -407,9 +407,10 @@ describe('parseNotionPageId', () => {
 });
 
 describe('boardLinkBlocks', () => {
-  it('builds a single callout block titled ライブ議事ボード that links to the board', () => {
-    const url = 'https://example.com/#/m/abc/key';
-    expect(boardLinkBlocks(url)).toEqual([
+  it('builds a single callout block titled ライブ議事ボード with the edit link and the view-only link', () => {
+    const editUrl = 'https://example.com/#/m/abc/edit-key';
+    const viewUrl = 'https://example.com/#/m/abc/view-key';
+    expect(boardLinkBlocks({ editUrl, viewUrl })).toEqual([
       {
         object: 'block',
         type: 'callout',
@@ -417,8 +418,10 @@ describe('boardLinkBlocks', () => {
           icon: { type: 'emoji', emoji: '📋' },
           color: 'blue_background',
           rich_text: [
-            { type: 'text', text: { content: 'ライブ議事ボード: ' } },
-            { type: 'text', text: { content: url, link: { url } } },
+            { type: 'text', text: { content: 'ライブ議事ボード\n編集できるリンク（参加者向け）: ' } },
+            { type: 'text', text: { content: editUrl, link: { url: editUrl } } },
+            { type: 'text', text: { content: '\n閲覧専用リンク: ' } },
+            { type: 'text', text: { content: viewUrl, link: { url: viewUrl } } },
           ],
         },
       },

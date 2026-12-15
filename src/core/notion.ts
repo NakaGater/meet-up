@@ -3,6 +3,7 @@
  * (untrusted JSON) and never throws: malformed parts degrade to ''/undefined.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import type { BoardLinks } from './ports.js';
 import type { DetectedMeetingBlock, SourceTranscript } from './types.js';
 
 type Json = Record<string, unknown>;
@@ -183,8 +184,13 @@ export function parseNotionPageId(urlOrId: string): string | undefined {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
-/** Notion block(s) to append to the page: a callout "📋 ライブ議事ボード" linking to the board. */
-export function boardLinkBlocks(url: string): unknown[] {
+/**
+ * Notion block(s) to append to the page: a callout "📋 ライブ議事ボード" with the edit link
+ * (for the participants) and the view-only link of the board, one per line.
+ */
+export function boardLinkBlocks(links: BoardLinks): unknown[] {
+  const text = (content: string): unknown => ({ type: 'text', text: { content } });
+  const link = (url: string): unknown => ({ type: 'text', text: { content: url, link: { url } } });
   return [
     {
       object: 'block',
@@ -193,8 +199,10 @@ export function boardLinkBlocks(url: string): unknown[] {
         icon: { type: 'emoji', emoji: '📋' },
         color: 'blue_background',
         rich_text: [
-          { type: 'text', text: { content: 'ライブ議事ボード: ' } },
-          { type: 'text', text: { content: url, link: { url } } },
+          text('ライブ議事ボード\n編集できるリンク（参加者向け）: '),
+          link(links.editUrl),
+          text('\n閲覧専用リンク: '),
+          link(links.viewUrl),
         ],
       },
     },

@@ -8,6 +8,7 @@ import {
   summarizeRetryDue,
   takeBatch,
   tickClaim,
+  chainRecovery,
 } from './transcript.js';
 import type { LifecycleArgs } from './transcript.js';
 import type { TranscriptSegment } from './types.js';
@@ -162,6 +163,42 @@ describe('tickClaim', () => {
 
   it('never reclaims on unparseable timestamps', () => {
     expect(tickClaim({ ...base, seq: 6, tickClaimedAt: '' }, 150)).toBe('drop');
+  });
+});
+
+describe('chainRecovery', () => {
+  const T = '2026-01-01T00:00:00.000Z';
+  const later = (seconds: number): string => new Date(Date.parse(T) + seconds * 1000).toISOString();
+
+  it('leaves a chain alone whose latest tick was claimed recently', () => {
+    const args = { tickSeq: 7, tickClaimedAt: T, createdAt: '2025-12-31T00:00:00.000Z' };
+    expect(chainRecovery({ ...args, now: later(0) }, 300)).toBeUndefined();
+    expect(chainRecovery({ ...args, now: later(299.999) }, 300)).toBeUndefined();
+  });
+
+  it('runs the latest claimed tick again once the chain has been silent for the stale time', () => {
+    const args = { tickSeq: 7, tickClaimedAt: T, createdAt: '2025-12-31T00:00:00.000Z' };
+    expect(chainRecovery({ ...args, now: later(300) }, 300)).toBe(6);
+    expect(chainRecovery({ ...args, now: later(10) }, 10)).toBe(6);
+    expect(chainRecovery({ ...args, tickSeq: 1, now: later(86400) }, 300)).toBe(0);
+  });
+
+  it('sends the first tick again for a meeting that was never ticked, measured from its creation', () => {
+    const args = { tickSeq: 0, tickClaimedAt: '', createdAt: T };
+    expect(chainRecovery({ ...args, now: later(299) }, 300)).toBeUndefined();
+    expect(chainRecovery({ ...args, now: later(300) }, 300)).toBe(0);
+  });
+
+  it('proposes only ticks that the claim rule accepts for a dead chain', () => {
+    const claimed = { tickSeq: 4, tickClaimedAt: T, createdAt: T, now: later(300) };
+    expect(tickClaim({ ...claimed, seq: chainRecovery(claimed, 300) as number }, 150)).toBe('reclaim');
+    const fresh = { tickSeq: 0, tickClaimedAt: '', createdAt: T, now: later(300) };
+    expect(tickClaim({ ...fresh, seq: chainRecovery(fresh, 300) as number }, 150)).toBe('claim');
+  });
+
+  it('never takes a chain with unparseable timestamps for stale', () => {
+    expect(chainRecovery({ tickSeq: 3, tickClaimedAt: 'soon', createdAt: T, now: later(9999) }, 300)).toBeUndefined();
+    expect(chainRecovery({ tickSeq: 0, tickClaimedAt: '', createdAt: '', now: later(9999) }, 300)).toBeUndefined();
   });
 });
 

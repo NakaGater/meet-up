@@ -141,6 +141,8 @@ export interface FakeServer {
   transcriptStatus: number;
   /** Decides the answer to POST /ops; default acknowledges with the op target at version+1. */
   onOp: (request: OpRequest) => { status: number; outcome?: OpOutcome } | Promise<{ status: number; outcome?: OpOutcome }>;
+  /** HTTP status of POST /end; 0 = network failure. */
+  endStatus: number;
   /** Every op request received, in order. */
   ops: OpRequest[];
   /** Every request received as `METHOD url`. */
@@ -194,6 +196,7 @@ export async function renderApp(options: HarnessOptions = {}): Promise<Harness> 
         ? { status: 200, outcome: { ok: true, item: { ...target, version: target.version + 1 } } }
         : { status: 200, outcome: { ok: true, summary: true } };
     },
+    endStatus: 200,
     ops: [],
     requests: [],
     authHeaders: [],
@@ -228,6 +231,9 @@ export async function renderApp(options: HarnessOptions = {}): Promise<Harness> 
             server.ops.push(request);
             const answer = await server.onOp(request);
             return respond(answer.status, { outcome: answer.outcome });
+          }
+          if (url === `${base}/api/meetings/m1/end` && init.method === 'POST') {
+            return respond(server.endStatus, { ok: true });
           }
           return respond(404, {});
         },

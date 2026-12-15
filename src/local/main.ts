@@ -92,11 +92,13 @@ meet-up local server: ${base}
 Try it (each command prints JSON; copy pageId/blockId from the first one):
   curl -s -X POST ${base}/dev/meetings -d '{"title":"週次定例"}'
   curl -s -X POST ${base}/dev/webhook -d '{"pageId":"<pageId>"}'          # signed Notion webhook -> meeting detected
-  curl -s ${base}/dev/state                                               # board link posted to the Notion page
+  curl -s ${base}/dev/state                                               # board links (edit + view-only) posted to the Notion page
   curl -s -X POST ${base}/dev/transcript -d '{"blockId":"<blockId>","speaker":"田中","text":"リリースは金曜に決定です。"}'
   curl -s -X POST ${base}/dev/transcript/edit -d '{"blockId":"<blockId>","sourceId":"<sourceId>","text":"..."}'
   curl -s -X POST ${base}/dev/end -d '{"blockId":"<blockId>"}'
   curl -s -X POST ${base}/dev/disconnect                                   # drop all WebSockets (reconnect test)
+  curl -s -X POST ${base}/dev/chain/kill -d '{"meetingId":"<meetingId>"}'  # lose the meeting's queued tick (its polling stops)
+  curl -s -X POST ${base}/dev/sweep                                        # the periodic sweep: detects missed meetings, repairs dead tick chains
   curl -s -X POST ${base}/api/meetings -H 'authorization: Bearer ${adminKey}' -d '{"title":"手動の会議"}'   # push-source meeting
 `);
 
@@ -108,7 +110,9 @@ if (demo && notion) {
   const { pageId, blockId } = await dev('/dev/meetings', { title: script.title });
   await dev('/dev/webhook', { pageId });
   const link = server.world.notion.boardLinks.at(-1);
-  console.log(`Demo meeting "${script.title}" detected. Open the board (edit link):\n\n  ${link?.url}\n`);
+  console.log(
+    `Demo meeting "${script.title}" detected. Open the board:\n\n  edit link:      ${link?.editUrl}\n  view-only link: ${link?.viewUrl}\n`,
+  );
   await sleep(lineDelayMs * 2);
   for (const line of script.lines) {
     console.log(`  ${line.speaker}: ${line.text}`);

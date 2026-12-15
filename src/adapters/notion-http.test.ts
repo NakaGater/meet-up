@@ -286,16 +286,18 @@ describe('HttpNotionGateway.listRecentMeetingBlocks', () => {
   });
 });
 
+const LINKS = { editUrl: 'https://board.example/#/m/m1/k', viewUrl: 'https://board.example/#/m/m1/v' };
+
 describe('HttpNotionGateway.postBoardLink', () => {
   it('appends the board link callout right after the meeting block', async () => {
     const { gateway, calls } = setup([{ json: { results: [] } }]);
-    await gateway.postBoardLink('page-1', 'b1', 'https://board.example/#/m/m1/k');
+    await gateway.postBoardLink('page-1', 'b1', LINKS);
     expect(calls).toEqual([
       expect.objectContaining({
         method: 'PATCH',
         url: 'https://api.notion.com/v1/blocks/page-1/children',
         body: {
-          children: boardLinkBlocks('https://board.example/#/m/m1/k'),
+          children: boardLinkBlocks(LINKS),
           position: { type: 'after_block', after_block: { id: 'b1' } },
         },
       }),
@@ -304,20 +306,20 @@ describe('HttpNotionGateway.postBoardLink', () => {
 
   it('appends the link under the parent block of a nested meeting block', async () => {
     const { gateway, calls } = setup([{ json: {} }]);
-    await gateway.postBoardLink('column-1', 'b1', 'https://board.example/#/m/m1/k');
+    await gateway.postBoardLink('column-1', 'b1', LINKS);
     expect(requests(calls)).toEqual(['PATCH /v1/blocks/column-1/children']);
   });
 
   it('appends the link to a full-page meeting note itself, without a position', async () => {
     const { gateway, calls } = setup([{ json: {} }]);
-    await gateway.postBoardLink('page-1', 'page-1', 'https://board.example/#/m/m1/k');
+    await gateway.postBoardLink('page-1', 'page-1', LINKS);
     expect(requests(calls)).toEqual(['PATCH /v1/blocks/page-1/children']);
-    expect(calls[0]?.body).toEqual({ children: boardLinkBlocks('https://board.example/#/m/m1/k') });
+    expect(calls[0]?.body).toEqual({ children: boardLinkBlocks(LINKS) });
   });
 
   it('refuses to post a link when the parent is unknown', async () => {
     const { gateway, calls } = setup([{ json: {} }]);
-    await expect(gateway.postBoardLink('', 'b1', 'u')).rejects.toThrow(
+    await expect(gateway.postBoardLink('', 'b1', LINKS)).rejects.toThrow(
       'Cannot post the board link: the parent of block b1 is unknown',
     );
     expect(calls).toEqual([]);
@@ -408,7 +410,7 @@ describe('HttpNotionGateway error handling', () => {
 
   it.each([400, 401, 404, 500])('fails immediately with the status on HTTP %d', async (status) => {
     const { gateway, calls, sleeps } = setup([{ status, json: { message: 'nope' } }, { json: {} }]);
-    await expect(gateway.postBoardLink('p', 'b', 'u')).rejects.toMatchObject({ status });
+    await expect(gateway.postBoardLink('p', 'b', LINKS)).rejects.toMatchObject({ status });
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([]);
   });

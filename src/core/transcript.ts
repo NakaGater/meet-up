@@ -80,6 +80,33 @@ export function tickClaim(
   return args.seq === args.tickSeq - 1 && leaseOver ? 'reclaim' : 'drop';
 }
 
+/**
+ * Repair of a tick chain whose pending message got lost (e.g. it ended up in the
+ * dead-letter queue): the sequence number of the tick message to send again, or
+ * undefined while the chain looks alive.
+ *
+ * A chain is stale when its last sign of life, the latest claim (`tickClaimedAt`,
+ * or `createdAt` while no tick was ever claimed), is at least `staleSeconds` old.
+ * The number returned is one that `tickClaim` accepts for a dead chain only:
+ *
+ *  - never claimed -> `tickSeq`: the very first tick got lost.
+ *  - otherwise -> `tickSeq - 1`: the latest claimed tick is run again as a
+ *    redelivery. `tickClaim` takes it once that tick's lease ran out and drops it
+ *    while the tick may still be running, so a repair can never run next to a
+ *    live tick; and when the chain was alive after all, the repair and the
+ *    chain's own message collapse into one like any duplicate.
+ *
+ * Unparseable timestamps never look stale.
+ */
+export function chainRecovery(
+  args: { tickSeq: number; tickClaimedAt: string; createdAt: string; now: string },
+  staleSeconds: number,
+): number | undefined {
+  const stale = secondsBetween(args.tickClaimedAt || args.createdAt, args.now) >= staleSeconds;
+  if (!stale) return undefined;
+  return args.tickClaimedAt === '' ? args.tickSeq : args.tickSeq - 1;
+}
+
 export interface SummarizePolicy {
   minChars: number;
   maxWaitSeconds: number;
@@ -90,6 +117,8 @@ export interface SummarizePolicy {
  * the pending segments (current segments with seq > summarizedSeq).
  *
  *  - nothing pending (pendingChars <= 0) -> false, even on the final pass
+ *    (the closing call of a final pass without pending transcript is the
+ *    caller's business: there is no batch to digest)
  *  - final pass -> true
  *  - pendingChars >= minChars -> true
  *  - otherwise true once `maxWaitSeconds` elapsed since `lastSummarizedAt`,

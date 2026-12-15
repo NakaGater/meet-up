@@ -18,6 +18,7 @@ import type {
   TickScheduler,
 } from '../core/ports.js';
 import {
+  chainRecovery,
   currentSegments,
   diffTranscript,
   lifecycleDecision,
@@ -86,6 +87,12 @@ export interface App {
    * `blockIds` are hints (from a webhook) to blocks that may be nested inside the page.
    */
   detectPage(pageId: string, blockIds?: string[]): Promise<CreatedMeeting[]>;
+  /**
+   * The periodic safety net. First repairs tick chains: a live meeting whose chain has
+   * been silent for `chainStaleSeconds` longer than its poll interval gets its tick
+   * message again (see `chainRecovery`; harmless for a chain that is alive after all).
+   * Then looks for meetings the webhook missed and returns the ones it created.
+   */
   sweep(): Promise<CreatedMeeting[]>;
   /** Returns the created meeting, or undefined when nothing was created. */
   ensureMeetingForBlock(block: DetectedMeetingBlock): Promise<CreatedMeeting | undefined>;
@@ -289,7 +296,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     const created = { meetingId, editUrl: boardUrl(meetingId, editKey), viewUrl: boardUrl(meetingId, viewKey) };
     if (source.type === 'notion') {
       try {
-        await notion.postBoardLink(linkParentId, source.blockId, created.editUrl);
+        await notion.postBoardLink(linkParentId, source.blockId, { editUrl: created.editUrl, viewUrl: created.viewUrl });
       } catch (error) {
         // Stryker disable next-line StringLiteral: log text
         log.warn('posting the board link failed', { meetingId, error: String(error) });
@@ -367,6 +374,20 @@ export function createApp(deps: Deps, config: AppConfig): App {
     return { meeting, stored: fresh.length };
   }
 
+  /** The tail of the already summarized transcript that the summarizer gets as context. */
+  const contextOf = (summarized: TranscriptSegment[]): TranscriptSegment[] =>
+    summarized.slice(summarized.length - Math.min(summarized.length, config.contextSegments));
+
+  /** An AI result that changes nothing. */
+  const NO_OPS: AiResult = { ops: [] };
+
+  function logSkipped(meetingId: string, skipped: Array<{ index: number; reason: string }>): void {
+    for (const skip of skipped) {
+      // Stryker disable next-line StringLiteral: log text
+      log.info('AI op skipped', { meetingId, ...skip });
+    }
+  }
+
   /**
    * One summarizer call for `batch` (the oldest pending segments), folded into the board.
    * Returns the meeting afterwards, or undefined when the batch was not digested.
@@ -386,7 +407,6 @@ export function createApp(deps: Deps, config: AppConfig): App {
     final: boolean,
   ): Promise<Meeting | undefined> {
     const meetingId = meeting.id;
-    const summarized = segments.filter((s) => s.seq <= meeting.summarizedSeq);
     const fromSeq = Math.min(...batch.map((s) => s.seq));
     const toSeq = Math.max(...batch.map((s) => s.seq));
     let result: AiResult;
@@ -395,7 +415,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
         meetingTitle: meeting.title,
         summary: meeting.summary,
         items: await meetings.listItems(meetingId),
-        contextSegments: summarized.slice(summarized.length - Math.min(summarized.length, config.contextSegments)),
+        contextSegments: contextOf(segments.filter((s) => s.seq <= meeting.summarizedSeq)),
         newSegments: batch,
         final,
       });
@@ -418,10 +438,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       if (current.summarizedSeq >= toSeq) return UNCHANGED;
       const now = clock.now();
       const applied = applyAiResult(boardOf(current, await meetings.listItems(meetingId)), result, { now });
-      for (const skip of applied.skipped) {
-        // Stryker disable next-line StringLiteral: log text
-        log.info('AI op skipped', { meetingId, ...skip });
-      }
+      logSkipped(meetingId, applied.skipped);
       return {
         value: undefined,
         change: {
@@ -438,6 +455,29 @@ export function createApp(deps: Deps, config: AppConfig): App {
       };
     });
     return after;
+  }
+
+  /**
+   * The closing call of a final pass that has no transcript left to digest: the model
+   * sees the board once more with `final: true` (and no new transcript), so that it can
+   * close the topics and write the final summary. A failure only costs these last
+   * touches: it is logged and the meeting ends with the board as it is.
+   */
+  async function closingResult(meeting: Meeting, segments: TranscriptSegment[]): Promise<AiResult> {
+    try {
+      return await summarizer.summarize({
+        meetingTitle: meeting.title,
+        summary: meeting.summary,
+        items: await meetings.listItems(meeting.id),
+        contextSegments: contextOf(segments),
+        newSegments: [],
+        final: true,
+      });
+    } catch (error) {
+      // Stryker disable next-line StringLiteral: log text
+      log.error('closing summarizer call failed', { meetingId: meeting.id, error: String(error) });
+      return NO_OPS;
+    }
   }
 
   /**
@@ -488,6 +528,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
       config.lifecycle,
     );
     const final = meeting.endRequested || decision === 'end';
+    // Whether the whole transcript is on the board already (decided before this tick digests more).
+    const digested = hasTranscript && segments.every((s) => s.seq <= meeting.summarizedSeq);
 
     // One batch per tick keeps a tick short; the final pass drains what is left (within limits).
     const maxCalls = final ? MAX_FINAL_SUMMARIZE_CALLS : 1;
@@ -508,11 +550,35 @@ export function createApp(deps: Deps, config: AppConfig): App {
     }
 
     if (!final) return true;
-    await transact(meetingId, async (current) => ({
-      value: undefined,
-      change: current.status === 'ended' ? undefined : { set: { status: 'ended', endedAt: now }, items: [], meetingChanged: true },
-    }));
+    // Nothing was left to digest on this final pass: the model still gets one call to close the board.
+    const closing = digested ? await closingResult(meeting, segments) : NO_OPS;
+    await transact(meetingId, async (current) => {
+      if (current.status === 'ended') return UNCHANGED;
+      // The closing changes and the end reach the clients as one patch.
+      const applied = applyAiResult(boardOf(current, await meetings.listItems(meetingId)), closing, { now });
+      logSkipped(meetingId, applied.skipped);
+      const { summary, itemCounter } = applied.state;
+      return {
+        value: undefined,
+        change: { set: { summary, itemCounter, status: 'ended', endedAt: now }, items: applied.changed, meetingChanged: true },
+      };
+    });
     return false;
+  }
+
+  /** Sends the tick message again for every live meeting whose chain went silent. */
+  async function recoverChains(): Promise<void> {
+    const staleSeconds = config.pollIntervalSeconds + config.chainStaleSeconds;
+    for (const meetingId of await meetings.listLiveMeetingIds()) {
+      const meeting = await meetings.getMeeting(meetingId);
+      if (meeting?.status !== 'live') continue;
+      const { tickSeq, tickClaimedAt, createdAt } = meeting;
+      const seq = chainRecovery({ tickSeq, tickClaimedAt, createdAt, now: clock.now() }, staleSeconds);
+      if (seq === undefined) continue;
+      // Stryker disable next-line StringLiteral: log text
+      log.warn('tick chain silent, sending its tick again', { meetingId, seq });
+      await scheduler.scheduleTick(meetingId, 0, seq);
+    }
   }
 
   return {
@@ -540,6 +606,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
     detectPage,
 
     async sweep() {
+      // Repairs first: they must not depend on Notion being reachable.
+      await recoverChains();
       return ensureAll(await notion.listRecentMeetingBlocks(SWEEP_LIMIT));
     },
 

@@ -113,7 +113,7 @@ describe('DynamoMeetingRepository', () => {
     expect(await repo.getMeeting('nope')).toBeUndefined();
   });
 
-  it('creates a meeting bound to its source only if neither row exists yet', async () => {
+  it('creates a meeting bound to its source only if neither row exists yet, and lists it as live', async () => {
     ddb.on(TransactWriteCommand).resolves({});
     const m = meeting();
     expect(await repo.createMeeting(m, 'notion:b1')).toBe(true);
@@ -127,6 +127,7 @@ describe('DynamoMeetingRepository', () => {
               ConditionExpression: 'attribute_not_exists(pk)',
             },
           },
+          { Put: { TableName: TABLE, Item: { pk: 'LIVE', sk: 'm1' } } },
           {
             Put: {
               TableName: TABLE,
@@ -153,6 +154,7 @@ describe('DynamoMeetingRepository', () => {
               ConditionExpression: 'attribute_not_exists(pk)',
             },
           },
+          { Put: { TableName: TABLE, Item: { pk: 'LIVE', sk: 'm1' } } },
         ],
       },
     ]);
@@ -207,6 +209,52 @@ describe('DynamoMeetingRepository', () => {
         ],
       },
     ]);
+  });
+
+  it('takes a meeting off the list of live meetings in the commit that stores it as ended', async () => {
+    ddb.on(TransactWriteCommand).resolves({});
+    const m = meeting({ writeCount: 8, status: 'ended' });
+    const a = item('i1', 1);
+    expect(await repo.commit(m, 7, [a])).toBe(true);
+    expect(inputs(TransactWriteCommand)).toEqual([
+      {
+        TransactItems: [
+          {
+            Put: {
+              TableName: TABLE,
+              Item: { pk: 'M#m1', sk: 'META', writeCount: 8, data: m },
+              ConditionExpression: 'writeCount = :expected',
+              ExpressionAttributeValues: { ':expected': 7 },
+            },
+          },
+          { Put: { TableName: TABLE, Item: { pk: 'M#m1', sk: 'ITEM#i1', data: a } } },
+          { Delete: { TableName: TABLE, Key: { pk: 'LIVE', sk: 'm1' } } },
+        ],
+      },
+    ]);
+  });
+
+  it('lists the ids of the live meetings across result pages', async () => {
+    ddb
+      .on(QueryCommand)
+      .resolvesOnce({ Items: [{ pk: 'LIVE', sk: 'm1' }, { pk: 'LIVE', sk: 'm2' }], LastEvaluatedKey: { pk: 'LIVE', sk: 'm2' } })
+      .resolvesOnce({ Items: [{ pk: 'LIVE', sk: 'm3' }] });
+    expect(await repo.listLiveMeetingIds()).toEqual(['m1', 'm2', 'm3']);
+    const query = {
+      TableName: TABLE,
+      KeyConditionExpression: 'pk = :pk',
+      ExpressionAttributeValues: { ':pk': 'LIVE' },
+      ConsistentRead: true,
+    };
+    expect(inputs(QueryCommand)).toEqual([
+      { ...query, ExclusiveStartKey: undefined },
+      { ...query, ExclusiveStartKey: { pk: 'LIVE', sk: 'm2' } },
+    ]);
+  });
+
+  it('lists no live meetings when there are none', async () => {
+    ddb.on(QueryCommand).resolves({});
+    expect(await repo.listLiveMeetingIds()).toEqual([]);
   });
 
   it('reports false when the write count moved underneath the commit', async () => {
@@ -305,7 +353,7 @@ describe('data retention', () => {
   const created = Math.floor(Date.UTC(2026, 10, 1, 8, 30, 0) / 1000);
   const m = meeting({ createdAt: '2026-11-01T08:30:00.700Z', writeCount: 8 });
 
-  it('lets a new meeting and its source binding expire one retention period after its creation', async () => {
+  it('lets a new meeting, its live-index entry and its source binding expire one retention period after its creation', async () => {
     ddb.on(TransactWriteCommand).resolves({});
     await repo.createMeeting(m, 'notion:b1');
     const [{ TransactItems }] = inputs<{ TransactItems: Array<{ Put: { Item: unknown } }> }>(TransactWriteCommand) as [
@@ -313,6 +361,7 @@ describe('data retention', () => {
     ];
     expect(TransactItems.map((entry) => entry.Put.Item)).toEqual([
       { pk: 'M#m1', sk: 'META', writeCount: 8, data: m, ttl: created + 90 * DAY },
+      { pk: 'LIVE', sk: 'm1', ttl: created + 90 * DAY },
       { pk: 'SRC#notion:b1', sk: 'META', meetingId: 'm1', ttl: created + 90 * DAY },
     ]);
   });

@@ -1,3 +1,4 @@
+import type { Logger } from '../core/ports.js';
 import type { LifecyclePolicy, SummarizePolicy } from '../core/transcript.js';
 
 export interface AppConfig {
@@ -24,6 +25,12 @@ export interface AppConfig {
   maxSummarizeFailures: number;
   /** Most transcript characters handed to one summarizer call. */
   maxCharsPerSummarize: number;
+  /**
+   * The sweep sends a live meeting's tick message again once its tick chain has been
+   * silent for `pollIntervalSeconds` plus this long (its pending message is taken for
+   * lost). Should exceed the tick worker's timeout.
+   */
+  chainStaleSeconds: number;
 }
 
 export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -39,7 +46,51 @@ export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     tickLeaseSeconds: 150,
     maxSummarizeFailures: 3,
     maxCharsPerSummarize: 12000,
+    chainStaleSeconds: 300,
     ...overrides,
+  };
+}
+
+/**
+ * Deploy-time tuning: environment variable -> accepted range (whole numbers, both ends included).
+ * A poll interval cannot exceed the longest delay of the tick queue (SQS: 900 s).
+ */
+export const TUNING_LIMITS = {
+  POLL_INTERVAL_SECONDS: { min: 5, max: 900 },
+  SUMMARIZE_MIN_CHARS: { min: 1, max: 3600 },
+  SUMMARIZE_MAX_WAIT_SECONDS: { min: 1, max: 3600 },
+} as const;
+
+export type TuningVariable = keyof typeof TUNING_LIMITS;
+
+/**
+ * The pacing settings that can be tuned per deployment without a code change, read from
+ * `POLL_INTERVAL_SECONDS`, `SUMMARIZE_MIN_CHARS` and `SUMMARIZE_MAX_WAIT_SECONDS`.
+ * A variable that is unset or empty means the default. A value that is not a whole number
+ * within `TUNING_LIMITS` is ignored with a warning: a typo must not take the service down
+ * (or make it poll every millisecond).
+ */
+export function tuningFromEnv(
+  env: Partial<Record<TuningVariable, string>>,
+  log: Pick<Logger, 'warn'>,
+): Pick<AppConfig, 'pollIntervalSeconds' | 'summarize'> {
+  const defaults = defaultConfig();
+  const read = (name: TuningVariable, fallback: number): number => {
+    const raw = env[name];
+    if (raw === undefined || raw === '') return fallback;
+    const value = Number(raw);
+    const { min, max } = TUNING_LIMITS[name];
+    if (Number.isInteger(value) && value >= min && value <= max) return value;
+    // Stryker disable next-line StringLiteral: log text
+    log.warn('invalid setting ignored, using the default', { name, value: raw, min, max, default: fallback });
+    return fallback;
+  };
+  return {
+    pollIntervalSeconds: read('POLL_INTERVAL_SECONDS', defaults.pollIntervalSeconds),
+    summarize: {
+      minChars: read('SUMMARIZE_MIN_CHARS', defaults.summarize.minChars),
+      maxWaitSeconds: read('SUMMARIZE_MAX_WAIT_SECONDS', defaults.summarize.maxWaitSeconds),
+    },
   };
 }
 

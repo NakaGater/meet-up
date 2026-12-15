@@ -60,6 +60,11 @@ export function itemsOfKind(state: BoardSnapshot, kind: ItemKind): BoardItem[] {
   return state.items.filter((i) => i.kind === kind && !i.deleted).sort((a, b) => a.order - b.order);
 }
 
+/** Deleted items (tombstones) of every kind in board order; they can be restored. */
+export function deletedItems(state: BoardSnapshot): BoardItem[] {
+  return state.items.filter((i) => i.deleted).sort((a, b) => a.order - b.order);
+}
+
 export function progress(state: BoardSnapshot): { done: number; total: number } {
   const topics = itemsOfKind(state, 'topic');
   return { done: topics.filter((t) => t.status === 'done').length, total: topics.length };

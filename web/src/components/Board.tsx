@@ -5,6 +5,7 @@ import type { Api } from '../api.js';
 import type { Env } from '../env.js';
 import { progress, toMarkdown } from '../state.js';
 import type { SendResult, Store, ViewState } from '../store.js';
+import { Deleted } from './Deleted.js';
 import { Section } from './Section.js';
 import { Summary } from './Summary.js';
 import { Transcript } from './Transcript.js';
@@ -75,6 +76,36 @@ function NameControl({ name, onSave }: { name: string; onSave(name: string): voi
   );
 }
 
+/** "End the meeting" with an inline confirmation step. */
+function EndControl({ onConfirm }: { onConfirm(): void }): JSX.Element {
+  const [confirming, setConfirming] = useState(false);
+  if (!confirming) {
+    return (
+      <button type="button" onClick={() => setConfirming(true)}>
+        会議を終了
+      </button>
+    );
+  }
+  return (
+    <div class="confirm" role="group" aria-label="会議の終了の確認">
+      <span>会議を終了しますか？AIが最終まとめを行い、記録を締めます。</span>
+      <button
+        type="button"
+        class="danger"
+        onClick={() => {
+          setConfirming(false);
+          onConfirm();
+        }}
+      >
+        終了する
+      </button>
+      <button type="button" onClick={() => setConfirming(false)}>
+        キャンセル
+      </button>
+    </div>
+  );
+}
+
 export function BoardPage({ env, api, store }: { env: Env; api: Api; store: Store }): JSX.Element {
   const view = useStoreState(store);
   const [notice, setNotice] = useState<Notice>();
@@ -118,6 +149,11 @@ export function BoardPage({ env, api, store }: { env: Env; api: Api; store: Stor
       () => setNotice({ text: copied }),
       () => setNotice({ text: 'コピーできませんでした' }),
     );
+  const endMeeting = (): Promise<void> =>
+    api.endMeeting().then(
+      () => setNotice({ text: '終了をリクエストしました。まもなく最終まとめが反映されます' }),
+      () => setNotice({ text: '終了をリクエストできませんでした。もう一度お試しください。' }),
+    );
   const saveName = (name: string): void => {
     env.storage.setItem(EDITOR_KEY, name);
     setEditor(name);
@@ -143,6 +179,7 @@ export function BoardPage({ env, api, store }: { env: Env; api: Api; store: Stor
         </div>
         <div class="toolbar">
           {canEdit && <NameControl name={editor} onSave={saveName} />}
+          {canEdit && board.meeting.status === 'live' && <EndControl onConfirm={() => void endMeeting()} />}
           <button type="button" onClick={() => void copy(env.location.href, 'リンクをコピーしました')}>
             リンクをコピー
           </button>
@@ -189,6 +226,7 @@ export function BoardPage({ env, api, store }: { env: Env; api: Api; store: Stor
           <Section kind="open_question" {...sectionProps} />
           <Section kind="action_item" {...sectionProps} />
         </div>
+        <Deleted board={board} canEdit={canEdit} actions={actions} />
         <Transcript api={api} />
       </main>
     </div>

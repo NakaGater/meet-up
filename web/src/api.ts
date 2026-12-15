@@ -23,6 +23,8 @@ export interface Api {
   getTranscript(): Promise<TranscriptSegment[]>;
   /** Resolves with the outcome for both 200 and 409 (conflict); rejects otherwise. */
   sendOp(editor: string, op: HumanOp): Promise<OpOutcome>;
+  /** Asks the server to end the meeting (edit key only); it ends shortly after, on its next poll. */
+  endMeeting(): Promise<void>;
 }
 
 export function createApi(fetchFn: FetchLike, baseUrl: string, meetingId: string, key: string): Api {
@@ -41,5 +43,8 @@ export function createApi(fetchFn: FetchLike, baseUrl: string, meetingId: string
     getTranscript: async () => ((await call('GET', '/transcript', [200])) as { segments: TranscriptSegment[] }).segments,
     sendOp: async (editor, op) =>
       ((await call('POST', '/ops', [200, 409], { editor, op })) as { outcome: OpOutcome }).outcome,
+    endMeeting: async () => {
+      await call('POST', '/end', [200]);
+    },
   };
 }
