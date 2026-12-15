@@ -2,7 +2,7 @@
 <h2 id="what">これは何か（5 文で）</h2>
 <ol>
 <li><strong>meet-up</strong> は、Notion の AI ミーティングノート（会議を録音して文字起こしする Notion の機能）が始まったことを自動で検知します。</li>
-<li>検知すると、その会議専用の Web ページ（<strong>ボード</strong>）を作り、リンクを Notion のページに書き込みます。</li>
+<li>検知すると、その会議専用の Web ページ（<strong>ボード</strong>）を作り、編集できるリンクと閲覧専用リンクを Notion のページに書き込みます。</li>
 <li>会議中は文字起こしを定期的に読み取り、AI（Claude）が「進捗・決定事項・未決事項・アクションアイテム・全体サマリー」に整理して、ボードをリアルタイムに更新します。</li>
 <li>参加者はリンクを共有するだけでボードを見られ、AI の誤りやニュアンスをその場で直せます。人が直した箇所を AI は上書きしません。</li>
 <li>全体は AWS のサーバーレス構成で動き、会議がないあいだの費用はほぼゼロです。</li>
@@ -25,8 +25,8 @@
 <li>動くシステム一式：業務ルール、ユースケース、AWS 用の接続部品と Lambda、ボードの画面、AWS の構成定義（CDK）、コスト計算プログラム。</li>
 <li>手元の PC だけで全体を動かせるローカル環境とデモ（<code>npm run dev -- --demo</code>。<a href="guide.html#local">3 分で試す</a>）。</li>
 <li>振る舞いテスト、ミューテーションテスト、ブラウザ通しテスト（<a href="quality.html">品質と検証</a>）。</li>
-<li>独立レビューと、それを受けた堅牢化（<a href="quality.html#review">内容</a>）。</li>
-<li>このドキュメント一式。</li>
+<li>独立レビュー（14 件の指摘）と、それを受けた堅牢化（<a href="quality.html#review">内容</a>）。</li>
+<li>このドキュメント一式。GitHub Pages でも公開されます（下の<a href="#map">「ドキュメントの地図」</a>）。</li>
 </ul>
 
 <h3 id="goals">4 つの目標の状態</h3>
@@ -36,9 +36,9 @@
 <tbody>
 <tr><th>G1 会議の開始を検知して自動で開始する</th><td><span class="badge ok">実装済み</span></td><td>Webhook と定期巡回の両経路、重複防止、署名検証</td><td>Notion が返すデータの形、Webhook が届くタイミング</td><td><a href="spec.html#ac-det">SPEC-DET</a>、<a href="quality.html#e2e">E2E G1</a></td></tr>
 <tr><th>G2 議論の進行をリアルタイムに反映する</th><td><span class="badge ok">実装済み</span></td><td>取得・差分・要約の判断・配信・再接続</td><td><strong>Notion が録音中に文字起こしを返すか</strong>（最重要）。本物の Claude の要約品質</td><td><a href="spec.html#ac-rt">SPEC-RT</a>、<a href="quality.html#e2e">E2E G2・G5</a></td></tr>
-<tr><th>G3 参加者がページを共有できる</th><td><span class="badge ok">実装済み</span></td><td>編集リンク・閲覧リンク、キーの秘匿</td><td>—（ただし自動検知の経路では閲覧リンクを取得できない。下記）</td><td><a href="spec.html#ac-shr">SPEC-SHR</a>、<a href="quality.html#e2e">E2E G3</a></td></tr>
+<tr><th>G3 参加者がページを共有できる</th><td><span class="badge ok">実装済み</span></td><td>編集リンク・閲覧リンク、キーの秘匿</td><td>—</td><td><a href="spec.html#ac-shr">SPEC-SHR</a>、<a href="quality.html#e2e">E2E G3</a></td></tr>
 <tr><th>G4 参加者がページを編集できる</th><td><span class="badge ok">実装済み</span></td><td>編集・削除・追加・ロック・競合の検知</td><td>—</td><td><a href="spec.html#ac-edt">SPEC-EDT</a>、<a href="quality.html#e2e">E2E G4</a></td></tr>
-<tr><th>振る舞いテスト／ミューテーションテスト</th><td><span class="badge ok">実施</span></td><td colspan="2">結果は上のタイルと <a href="quality.html">品質と検証</a>。ミューテーションの数値が「増分キャッシュの合算」と表示されている場合は暫定値です</td><td><a href="quality.html#results-modules">結果</a></td></tr>
+<tr><th>振る舞いテスト／ミューテーションテスト</th><td><span class="badge ok">実施</span></td><td colspan="2">結果は上のタイルと <a href="quality.html">品質と検証</a>。ミューテーションテストは全体を通しで実行した結果です</td><td><a href="quality.html#results-modules">結果</a></td></tr>
 <tr><th>AWS の最小コスト構成と試算</th><td><span class="badge ok">作成済み</span></td><td colspan="2">未使用時は月 1 米ドル未満の試算。一部の単価（特に Bedrock 上の Claude）は未検証</td><td><a href="cost.html">コスト試算</a></td></tr>
 </tbody></table></div>
 
@@ -47,12 +47,13 @@
 <p><strong>Notion が、録音の最中に文字起こしを API で返すかどうかが分かっていません。</strong>作業環境から Notion の公式ドキュメントにも本物の Notion にもアクセスできなかったためです。返すなら設計どおりリアルタイムに動きます。返さない（録音終了後にだけ返す）なら、ボードは<strong>会議の終了後にまとめて</strong>埋まります。その場合に備えて、文字起こしを外部から送り込む API と Chrome 拡張（実験的）を用意してあります。確認方法は 10 分で済みます（<a href="guide.html#smoke">動作確認</a>）。</p></div>
 <ul>
 <li><strong>AWS に一度もデプロイしていません。</strong>構成定義はテスト済みですが、実環境で初めて出る問題がありえます。特に Bedrock を呼ぶ権限の書式が未確認です（<a href="quality.html#gap-bedrock">詳細</a>）。</li>
+<li><strong>ミューテーションテストの対象外にした箇所があります。</strong>起動用のファイルや文言など、理由つきで除外したものの全一覧は <a href="quality.html#disables">品質と検証</a> にあります。</li>
 <li><strong>本物の Claude で要約していません。</strong>プロンプトと出力の検証は実装済みですが、要約の品質は未確認です。</li>
-<li><strong>tick の鎖が切れた会議は自動復旧しません。</strong>同じ処理が 3 回続けて失敗した場合に限られますが、復旧は手作業です（<a href="guide.html#ops-dlq">手順</a>）。</li>
-<li><strong>自動検知された会議の閲覧専用リンクを取得する手段がありません。</strong>Notion に書き込まれるのは編集リンクだけです。</li>
-<li>画面から会議を終了する・削除済みの項目を一覧から復元する・トピックを並べ替える、といった操作は画面にありません（<a href="spec.html#non-goals">対象外の一覧</a>）。</li>
+
+
+<li>トピックの並べ替え、画面からのトピックへのひもづけの変更、キーの失効・再発行などはありません（<a href="spec.html#non-goals">対象外の一覧</a>）。</li>
 <li>Chrome 拡張は本物の Notion の画面で動かしたことがなく、調整が必要な見込みです。</li>
-<li>E2E で、最初の読み込みがまれに止まる現象が報告され、ドキュメント作成時点で修正が作業中でした（<a href="quality.html#e2e">詳細</a>）。</li>
+
 </ul>
 <p>すべての未検証事項と、それぞれの確認手順は <a href="quality.html#gaps">既知のギャップ</a> にあります。</p>
 
@@ -72,18 +73,18 @@
 <li>録音中にボードが埋まるかどうかを確認した（埋まらなければ下の判断 1 へ）</li>
 <li>tick のログに権限エラー（AccessDenied）が出ていない</li>
 <li>録音を止めて 1〜2 分でボードが「終了」になった</li>
-<li>DLQ のメッセージ数を監視するアラームを作った（任意だが推奨）</li>
+<li>DLQ のメッセージ数を監視するアラームを作った（任意）</li>
 </ul>
 <p><strong>判断が必要なこと</strong></p>
 <div class="table-wrap"><table>
 <thead><tr><th>#</th><th>判断</th><th>選択肢</th><th>現在の既定</th></tr></thead>
 <tbody>
 <tr><th>1</th><td>録音中の文字起こしが API で取れなかった場合の方針</td><td>(a) 会議直後に議事録ができる道具として使う／(b) Chrome 拡張を調整して使う／(c) 別の文字起こし手段を送り込み API につなぐ</td><td>(a) の動作になる</td></tr>
-<tr><th>2</th><td>Notion のページを見られる人全員に編集を許してよいか。閲覧専用リンクをどこに出すか</td><td>現状維持／Notion に閲覧リンクも書く／画面に「閲覧リンクをコピー」を足す（設計変更が必要）</td><td>編集リンクだけを Notion に書く</td></tr>
+<tr><th>2</th><td>Notion のページを見られる人全員に編集を許してよいか</td><td>現状維持（編集リンクと閲覧専用リンクの両方を Notion に書く）／閲覧専用リンクだけを書く（コードの変更が必要）</td><td>両方を書く</td></tr>
 <tr><th>3</th><td>会議データの保存期間</td><td>日数を指定／無期限</td><td>90 日</td></tr>
 <tr><th>4</th><td>LLM の経路</td><td>Bedrock／Anthropic 直販 API</td><td>Bedrock（価格・権限が未検証）</td></tr>
-<tr><th>5</th><td>反映の速さと費用の釣り合い</td><td>要約の最長間隔 45 秒のまま／延ばして費用を下げる（コードの変更が必要）</td><td>45 秒</td></tr>
-<tr><th>6</th><td>tick の鎖の自動復旧を作るか</td><td>手作業のまま／定期巡回に復旧処理を足す</td><td>手作業</td></tr>
+<tr><th>5</th><td>反映の速さと費用の釣り合い</td><td>既定（15 秒ごとに取得、400 文字または 45 秒で要約）のまま／デプロイ時の設定で間隔を延ばして費用を下げる（<a href="cost.html#levers">費用の下げ方</a>）</td><td>既定のまま</td></tr>
+<tr><th>6</th><td>定期巡回を有効のままにするか</td><td>有効（新しい会議の検知の保険と、止まった会議の自動復旧を兼ねる）／無効（未使用時の費用がさらに下がるが、どちらも失われる）</td><td>有効・1 分ごと</td></tr>
 </tbody></table></div>
 <p>背景は <a href="worklog.html#open">作業記録の「確認事項」</a> と <a href="worklog.html#decisions">「自律的に下した判断」</a> にあります。</p>
 </section>
@@ -101,7 +102,14 @@
 <tr><th><a href="cost.html">コスト</a></th><td>いくらかかるか。何で決まるか</td><td>費用を見積もる・下げる</td></tr>
 <tr><th><a href="worklog.html">作業記録</a></th><td>どういう経緯でこうなったか</td><td>エージェントが勝手に決めたことを確認したい</td></tr>
 </tbody></table></div>
-<div class="callout"><span class="label">このドキュメントの位置づけ</span><p>このドキュメント一式が、このシステムの唯一の正（SSOT：Single Source of Truth）です。仕様の受け入れ基準には固定の ID があり、それぞれがテストに対応づけられています。コードを変えるときは、先にここを直してください。数値（テスト数、スコア、費用）は本文に書き写さず、<code>node scripts/docs-data.mjs --collect --e2e</code> が生成する <code>docs/assets/data.js</code> から表示しています。</p></div>
+<div class="callout"><span class="label">このドキュメントの位置づけ</span><p>このドキュメント一式が、このシステムの唯一の正（SSOT：Single Source of Truth）です。仕様の受け入れ基準には固定の ID があり、それぞれがテストに対応づけられています。コードを変えるときは、先にここを直してください。数値（テスト数、スコア、費用）は本文に書き写さず、<code>npm run docs:data</code> が生成する <code>docs/assets/data.js</code> から表示しています。</p></div>
+<h3 id="docs-build">このドキュメントの作り方と公開</h3>
+<ul>
+<li><strong>原稿</strong>は <code>docs-src/</code> にあります（<code>pages/*.html</code> が各ページの本文、<code>defs.mjs</code> が図）。<code>docs/*.html</code> は生成物なので直接は編集しません。</li>
+<li><code>npm run docs:build</code> で <code>docs/*.html</code> を生成します。このとき、本文が引用しているテスト名が実際のテストファイルに存在するかを 1 件ずつ照合し、存在しなければ失敗します。</li>
+<li><code>npm run docs:data</code> でテスト・カバレッジ・E2E を実行して数値を作り直します。<code>npm run docs:check</code> でリンクとアンカーの切れを検査します。</li>
+<li><strong>公開</strong>：<code>docs/</code> は、リポジトリへの push のたびに GitHub Actions（<code>.github/workflows/pages.yml</code>）が GitHub Pages に公開します。公開先は <code>https://nakagater.github.io/meet-up/</code> の見込みです。<strong>最初に 1 回だけ、リポジトリの Settings → Pages → Source を「GitHub Actions」に設定する必要があります。</strong><code>docs/</code> は外部のファイルや CDN に依存しないので、ファイルをそのままブラウザで開いても同じように読めます。</li>
+</ul>
 </section>
 
 <section class="card">
@@ -118,7 +126,8 @@
 ├─ extension/      Chrome 拡張（任意・実験的）
 ├─ e2e/            ブラウザ通しテスト
 ├─ scripts/        画面のビルド、コスト計算、ドキュメント用データの生成
-├─ docs/           このドキュメント（HTML）、コストモデル（cost-model.json）
+├─ docs-src/       このドキュメントの原稿とビルド・検査スクリプト
+├─ docs/           このドキュメント（生成された HTML）、コストモデル（cost-model.json）
 └─ reports/        テスト・カバレッジ・ミューテーションの出力（Git 管理外）</code></pre>
 <p>テストは対象ファイルの隣（<code>*.test.ts</code>）にあります。主なコマンドは次のとおりです。</p>
 <div class="table-wrap"><table>
@@ -131,7 +140,7 @@
 <tr><th><code>npm run e2e</code></th><td>ブラウザ通しテスト</td></tr>
 <tr><th><code>cd infra &amp;&amp; npm run cost</code></th><td>コスト試算</td></tr>
 <tr><th><code>cd infra &amp;&amp; npx cdk deploy</code></th><td>AWS へのデプロイ</td></tr>
-<tr><th><code>node scripts/docs-data.mjs --collect --e2e</code></th><td>ドキュメントの数値の再生成</td></tr>
+<tr><th><code>npm run docs:data</code>／<code>docs:build</code>／<code>docs:check</code></th><td>ドキュメントの数値の再生成／HTML の生成／リンクの検査</td></tr>
 </tbody></table></div>
 </section>
 
@@ -150,7 +159,7 @@
 <dt>墓標（トゥームストーン）</dt><dd>削除された項目を、消さずに「削除済み」として残したもの。AI が同じ項目を復活させないために使います。</dd>
 <dt>文字起こしセグメント</dt><dd>文字起こしの 1 単位（1 行、または長い行の一部）。</dd>
 <dt>tick（ティック）</dt><dd>進行中の会議ごとに約 15 秒おきに繰り返される処理 1 回分。</dd>
-<dt>スイープ（定期巡回）</dt><dd>1 分ごとに Notion を見回り、検知し損ねた会議を拾う処理。</dd>
+<dt>スイープ（定期巡回）</dt><dd>1 分ごとに動く見回り。止まった会議の tick を投入し直し、Notion を見て検知し損ねた会議を拾います。</dd>
 <dt>Webhook</dt><dd>外部サービス（ここでは Notion）が、出来事を HTTP で通知してくる仕組み。</dd>
 <dt>検証トークン</dt><dd>Notion が Webhook の購読時に送ってくる秘密の値。以後の通知の署名の検証に使います。</dd>
 <dt>push ソース</dt><dd>文字起こしを Notion から読むのではなく、外部から API で送り込む会議の種類。</dd>

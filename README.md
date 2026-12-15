@@ -2,7 +2,7 @@
 
 Notion の AI ミーティングノートの開始を自動検知し、議論の進行（進捗・決定事項・未決事項・アクションアイテム・全体サマリー）をリアルタイムに構造化して、参加者が共有・編集できる Web ボードとして配信するシステムです。AWS のサーバーレス構成で動き、会議がないあいだの費用はほぼゼロです。
 
-**ドキュメント（仕様・設計・手引きの唯一の正）は [`docs/index.html`](docs/index.html) をブラウザで開いてください。** まず「朝いちばんに読む」を読むと、できていること・未検証のこと・次にやることが分かります。
+**ドキュメント（仕様・設計・手引きの唯一の正）は [`docs/index.html`](docs/index.html) をブラウザで開くか、GitHub Pages（<https://nakagater.github.io/meet-up/>）で読めます。** Pages は `docs/` を push のたびに自動公開します（`.github/workflows/pages.yml`。初回だけリポジトリの Settings → Pages → Source を「GitHub Actions」に設定してください）。 まず「朝いちばんに読む」を読むと、できていること・未検証のこと・次にやることが分かります。
 
 > 注意：本物の Notion・Claude・AWS に対しては一度も実行していません。特に「Notion が録音中の文字起こしを API で返すか」は未検証です（`docs/quality.html` の「既知のギャップ」）。
 
@@ -30,6 +30,8 @@ npm run dev -- --demo
 | `cd infra && npm run cost` | コスト試算 |
 | `cd infra && npx cdk deploy -c budgetEmail=you@example.com` | AWS へのデプロイ（手順は `docs/guide.html`） |
 | `node scripts/docs-data.mjs --collect --e2e` | ドキュメントに表示する数値（`docs/assets/data.js`）の再生成 |
+| `node docs-src/build.mjs` | ドキュメントの生成（`docs-src/` → `docs/*.html`。引用したテスト名の実在も検査） |
+| `node docs-src/check.mjs` | ドキュメントのリンク・アンカーの検査 |
 
 ## 構成
 
@@ -44,7 +46,8 @@ npm run dev -- --demo
 | `infra/` | AWS の構成定義（CDK）、コスト計算 |
 | `extension/` | Chrome 拡張（任意・実験的） |
 | `e2e/` | ブラウザ通しテスト |
-| `docs/` | ドキュメント（HTML）、コストモデル |
+| `docs-src/` | ドキュメントの原稿（`pages/`）、図（`defs.mjs`）、ビルド・検査スクリプト |
+| `docs/` | ドキュメント（生成された HTML。直接は編集しない）、コストモデル |
 
 ## ドキュメント
 

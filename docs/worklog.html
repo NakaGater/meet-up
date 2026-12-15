@@ -19,7 +19,7 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#about">この記録について</a></li><li><a href="#organisation">作業の進め方</a><ol><li><a href="#team">体制</a></li><li><a href="#rules">全担当に課された規則</a></li><li><a href="#timeline">コミット履歴で見る流れ</a></li></ol></li><li><a href="#research">調査で分かったこと・分からなかったこと</a><ol><li><a href="#research-notion">Notion</a></li><li><a href="#research-claude">Claude</a></li><li><a href="#research-aws">AWS の料金</a></li></ol></li><li><a href="#decisions">自律的に下した判断</a><ol><li><a href="#decisions-product">製品の振る舞いに関する判断</a></li><li><a href="#decisions-fallback">未検証の前提に備えて追加したもの</a></li></ol></li><li><a href="#review">独立レビューと堅牢化</a></li><li><a href="#deviations">当初の計画（設計ブリーフ）からの変更点</a></li><li><a href="#open">オーナーへの確認事項</a></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#about">この記録について</a></li><li><a href="#organisation">作業の進め方</a><ol><li><a href="#team">体制</a></li><li><a href="#rules">全担当に課された規則</a></li><li><a href="#timeline">コミット履歴で見る流れ</a></li></ol></li><li><a href="#research">調査で分かったこと・分からなかったこと</a><ol><li><a href="#research-notion">Notion</a></li><li><a href="#research-claude">Claude</a></li><li><a href="#research-aws">AWS の料金</a></li></ol></li><li><a href="#decisions">自律的に下した判断</a><ol><li><a href="#decisions-product">製品の振る舞いに関する判断</a></li><li><a href="#decisions-fallback">未検証の前提に備えて追加したもの</a></li></ol></li><li><a href="#review">独立レビューと堅牢化</a><ol><li><a href="#gaps-closed">最後に埋めた機能の穴</a></li></ol></li><li><a href="#deviations">当初の計画（設計ブリーフ）からの変更点</a></li><li><a href="#open">オーナーへの確認事項</a></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">作業記録</li></ol></nav>
@@ -30,7 +30,7 @@
 <p>このページは、オーナーが不在の一晩のあいだに、AI エージェントのチームがこのシステムをどう作ったかの記録です。目的は 2 つあります。(1) 成果物がどういう経緯と判断でこの形になったかを後から追えるようにすること。(2) エージェントが<strong>自分の判断で決めたこと</strong>を一覧にして、オーナーが必要なら覆せるようにすること。</p>
 <div class="callout">
 <span class="label">この記録の出典</span>
-<p>この記録は、ドキュメント担当のエージェントが、リポジトリに残っている証拠（コミット履歴、作業開始時の設計ブリーフ、各ソースファイル冒頭の「判断」コメント、テスト、各 README）から再構成したものです。各担当エージェントの作業中のやり取りそのものの記録ではありません。そのため、時刻や順序はコミット履歴で確認できる範囲に限って書いています。</p>
+<p>この記録は、ドキュメント担当のエージェントが、リポジトリに残っている証拠（コミット履歴、作業開始時の設計ブリーフとその追補、各ソースファイル冒頭の「判断」コメント、テスト、各 README）から再構成したものです。各担当エージェントの作業中のやり取りそのものの記録ではありません。そのため、時刻や順序はコミット履歴で確認できる範囲に限って書いています。</p>
 </div>
 </section>
 
@@ -39,13 +39,13 @@
 <h3 id="team">体制<a class="anchor" href="#team" aria-label="この見出しへのリンク">#</a></h3>
 <p>1 つの<strong>リード</strong>（全体の指揮役）と、担当範囲を分けた複数の<strong>専門エージェント</strong>が並行して作業しました。並行作業で互いの成果物が噛み合うように、リードは最初に 2 つのものを固定しました。</p>
 <ol>
-<li><strong>設計ブリーフ</strong>（<code>docs/DESIGN-BRIEF.md</code>）：目的、調査で確認できた外部仕様、層の分け方、各モジュールの関数シグネチャ、ユースケースの手順、HTTP API、DynamoDB のキー設計、テストの規則をまとめた作業用の契約書。本ドキュメント一式はこのブリーフの内容をすべて取り込み、置き換えるものです（ブリーフは本ドキュメントの完成後に削除されます）。</li>
+<li><strong>設計ブリーフ</strong>（作業用の文書。現在は削除済み）：目的、調査で確認できた外部仕様、層の分け方、各モジュールの関数シグネチャ、ユースケースの手順、HTTP API、DynamoDB のキー設計、テストの規則をまとめた作業用の契約書。本ドキュメント一式がこのブリーフの内容をすべて取り込んで置き換えたので、ブリーフ自体は削除しました（Git の履歴には残っています）。</li>
 <li><strong>コア契約</strong>（<code>src/core/types.ts</code> と <code>src/core/ports.ts</code>）：データ型と、外部とのやり取りのインターフェース。「リードに断りなく変更しない」と定められ、各担当はこの契約だけを頼りに、他の担当の実装を待たずに自分の層を作りました。</li>
 </ol>
 <div class="table-wrap"><table>
 <thead><tr><th>担当</th><th>範囲</th><th>主な成果物</th></tr></thead>
 <tbody>
-<tr><th>リード</th><td>全体設計、契約の固定、統合、コミット、最終検証</td><td><code>docs/DESIGN-BRIEF.md</code>、<code>src/core/types.ts</code>、<code>src/core/ports.ts</code>、テスト基盤の設定</td></tr>
+<tr><th>リード</th><td>全体設計、契約の固定、統合、コミット、最終検証</td><td>設計ブリーフ、<code>src/core/types.ts</code>、<code>src/core/ports.ts</code>、テスト基盤の設定</td></tr>
 <tr><th>調査 ① Notion API</th><td>ミーティングノートのブロック、文字起こしの取得方法、Webhook、ブロック追記 API の仕様調査</td><td>ブリーフの「確認済みの外部仕様」</td></tr>
 <tr><th>調査 ② Claude API</th><td>モデル、価格、厳密なツール利用、Bedrock 経由の呼び出し方の調査</td><td>同上</td></tr>
 <tr><th>コアドメイン ①</th><td>ボードの編集ルール</td><td><code>src/core/board.ts</code>、<code>auth.ts</code>、<code>wire.ts</code></td></tr>
@@ -81,6 +81,9 @@
 <tr><th>8</th><td><code>feat(web): Preact live board; config cleanups</code></td><td>ボード画面</td></tr>
 <tr><th>9</th><td><code>wip: local server, e2e, docs, post-review hardening in progress</code> ほか</td><td>ローカルサーバー、E2E、ドキュメント、レビュー後の堅牢化の途中経過</td></tr>
 <tr><th>10</th><td><code>fix: post-review hardening A-L …</code></td><td>独立レビューの指摘への対応（<a href="#review">下記</a>）</td></tr>
+<tr><th>11</th><td><code>fix(web): store subscription race … ; e2e G6 late transcript …</code></td><td>画面の読み込みが止まる不具合の修正、E2E の追加</td></tr>
+<tr><th>12</th><td><code>ci: publish docs/ to GitHub Pages</code></td><td>ドキュメントの公開の自動化</td></tr>
+<tr><th>13</th><td><code>feat: final closing pass, view link in Notion, end/restore UI, deploy-time tuning, self-healing tick chains; full mutation run 100%</code></td><td>機能の穴埋めと、ミューテーションテストの全体実行</td></tr>
 </tbody></table></div>
 <p>最新のコミットは各ページ下部の「コミット」表示を参照してください。</p>
 </section>
@@ -147,7 +150,7 @@
 <tr><th>キーが違う場合と会議がない場合を同じ 404 にする</th><td>会議 ID の存在を探られないようにするため</td><td><code>src/app/app.ts</code> の <code>authorize</code></td></tr>
 <tr><th>終了後のボードも編集可能</th><td>会議直後に議事録を整える使い方を想定</td><td><code>src/app/app.ts</code></td></tr>
 <tr><th>検知時点で終了済みでも、30 分以内なら会議を作る</th><td>Webhook の遅れや短い会議でも、最終要約だけは残せるようにするため</td><td><code>recentlyEndedWindowSeconds</code></td></tr>
-<tr><th>Notion には編集リンクを書き込む（閲覧リンクではなく）</th><td>Notion のページを見られる人＝会議の参加者とみなし、参加者には編集を許す、と解釈した。<strong>副作用として閲覧リンクを渡す手段が自動検知の経路にない</strong>（<a href="index.html#next">判断事項</a>）</td><td><code>src/app/app.ts</code> の会議作成処理</td></tr>
+<tr><th>Notion には編集リンクと閲覧専用リンクの両方を書き込む</th><td>Notion のページを見られる人＝会議の参加者とみなし、参加者には編集を許す、と解釈した。当初は編集リンクだけだったが、閲覧専用リンクを渡す手段がなかったため両方を書くようにした</td><td><code>src/core/notion.ts</code> の <code>boardLinkBlocks</code></td></tr>
 <tr><th>会議データは作成から 90 日で自動削除する。テーブル自体はスタック削除後も残す</th><td>当初は無期限でしたが、発言の文字起こしを無期限に持つべきではないというレビューの指摘で保存期間を導入しました。90 日は「四半期の振り返りまでは残る」程度の目安で、根拠のある数字ではありません</td><td><code>-c retentionDays=…</code></td></tr>
 <tr><th>文字起こしの 1 行が「名前: 本文」の形なら話者として切り出す</th><td>Notion に話者欄がないため、文面から得られる範囲で話者を拾う（名前は 40 文字まで）</td><td><code>src/core/notion.ts</code></td></tr>
 <tr><th>プロンプトは英語で書き、出力は会議の言語（日本語の会議なら日本語）にするよう指示</th><td>指示は英語の方がモデルに安定して伝わり、出力言語は別途指定できるため</td><td><code>src/core/prompt.ts</code></td></tr>
@@ -165,9 +168,29 @@
 
 <section class="card">
 <h2 id="review">独立レビューと堅牢化<a class="anchor" href="#review" aria-label="この見出しへのリンク">#</a></h2>
-<p>実装が出そろった段階で、リードは実装に関わっていないエージェントにコード全体のレビューを依頼しました。観点は「テストは通っているが、本番で壊れるところはどこか」です。レビューは 14 件を指摘しました（コードから確認できたもの 11 件、疑いにとどまるもの 3 件）。主な内容は、定期処理（tick）の鎖が重複・断絶しうること、LLM の失敗時に費用を浪費しボードが止まりうること、Notion の録音終了後に届く文字起こしを取りこぼすこと、入れ子や全画面のミーティングノートを検知できないこと、外部呼び出しに制限時間がないこと、データが無期限に残ること、などです。</p>
-<p>これらは 12 項目の対策（A〜L）にまとめて実装され、設計ブリーフに追補として記録されました。各対策の「問題・対応・テスト」の表と、対応後も残っている点は <a href="quality.html#review">品質と検証の「独立レビューとその対応」</a> にあります。残っている点は 3 つです：(1) tick の鎖が DLQ 行きで切れた場合に自動復旧しない、(2) Bedrock の権限の書式が未検証、(3) 本物の AWS・Notion・Claude で一度も動かしていない。</p>
+<p>実装が出そろった段階で、リードは実装に関わっていないエージェントにコード全体のレビューを依頼しました。観点は「テストは通っているが、本番で壊れるところはどこか」です。レビューは 14 件を指摘しました（コードから確認できたもの 11 件、疑いにとどまるもの 3 件）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>#</th><th>重大度</th><th>指摘</th><th>対応</th><th>状態</th></tr></thead>
+<tbody>
+<tr><th>1</th><td>高</td><td>会議の終了 API が、http Lambda の中で Notion の読み取りと LLM の最終要約を行っていた。http Lambda には Bedrock を呼ぶ権限がなく、制限時間も 15 秒なので、最終要約が失われる</td><td>C：終了 API は依頼（<code>endRequested</code>）を記録して tick を起こすだけにし、最終要約は tick が行う</td><td>解決</td></tr>
+<tr><th>2</th><td>高</td><td>tick のメッセージが DLQ に落ちると、その会議の tick の鎖は二度と再開しない</td><td>B：tick を確保した後の失敗では鎖を切らない（記録して次を予約）。Q：定期巡回が、止まった鎖を見つけて tick を投入し直す</td><td>解決</td></tr>
+<tr><th>3</th><td>高</td><td>LLM と Notion の呼び出しに制限時間がなく、相手が応答しないと Lambda の制限時間まで待ち続ける</td><td>I：Notion は 1 リクエスト 10 秒（待ち指示は最長 5 秒）、LLM は 60 秒・再試行 1 回。L：tick Lambda を 180 秒、キューの可視性タイムアウトを 210 秒に</td><td>解決</td></tr>
+<tr><th>4</th><td>高</td><td>失敗する要約を 15 秒ごとに永久に再試行し、費用を浪費してボードが止まったままになる</td><td>D：失敗のたびに待ち時間を倍にし（最長 10 分）、3 回で区間を飛ばす。1 回に渡す量を 12,000 文字に制限</td><td>解決</td></tr>
+<tr><th>5</th><td>高</td><td>Notion が終了を報告した時点で会議を閉じるため、遅れて届く文字起こしを取りこぼす</td><td>E：終了報告の後も文字起こしが落ち着くまで待つ（60 秒〜15 分）。録音中は無発話でも閉じない</td><td>解決</td></tr>
+<tr><th>6</th><td>中</td><td>同時に走った 2 つの tick が、同じ文字起こしを 2 回要約する</td><td>A：tick の確保とリース。他の tick が要約済みの区間の結果は捨てる</td><td>解決</td></tr>
+<tr><th>7</th><td>中</td><td>1 つの会議の tick の鎖が複数に増えうる</td><td>A：tick に通し番号（<code>tickSeq</code>）を付け、会議が待つ番号だけを処理する</td><td>解決</td></tr>
+<tr><th>8</th><td>中</td><td>Webhook の検証トークンを一度保存すると置き換えられない</td><td>F：管理者用の消去 API（<code>POST /api/admin/webhook-reset</code>）</td><td>解決</td></tr>
+<tr><th>9</th><td>中</td><td>配信が 1 回失われると、そのブラウザのボードが古いままになる</td><td>K：接続中も 60 秒ごとに全体を取り直す</td><td>解決</td></tr>
+<tr><th>10</th><td>中</td><td>検知がページ直下の子ブロックしか見ず、Webhook の「更新されたブロック」を無視している</td><td>G：Webhook が名指ししたブロックも調べ、リンクはブロックの実際の親に書き込む</td><td>解決</td></tr>
+<tr><th>11</th><td>低</td><td>文字起こしと会議のデータが無期限に残る</td><td>J：保存期間（既定 90 日）を導入し、会議の行が一斉に消えるようにした</td><td>解決</td></tr>
+<tr><th>12</th><td>疑い</td><td>Bedrock の Messages API 用の IAM アクション名・リソース ARN が誤っている可能性がある</td><td>机上では確認できない。初回デプロイ時に実際の呼び出しで確かめる必要がある（<a href="quality.html#gap-bedrock">手順</a>）</td><td><strong>未解決</strong></td></tr>
+<tr><th>13</th><td>疑い</td><td>Notion が文字起こしを 1 つのブロックに書き足していく形式の場合、ブロック全体が毎回「変更」として送り直される</td><td>H：ブロックを行・文で区切り、書き足しても前の区切りが変わらないようにした</td><td>解決（Notion の実際の形式は未確認）</td></tr>
+<tr><th>14</th><td>疑い</td><td>ページ全体がミーティングノートである形式（全画面のミーティングノート）を扱えていない</td><td>G：ページ自身をブロックとして取得して調べる</td><td>解決（Notion の実際の形式は未確認）</td></tr>
+</tbody></table></div>
+<p>各指摘を確かめているテストは <a href="quality.html#review">品質と検証の「独立レビューとその対応」</a> に載せています。未解決は指摘 12（Bedrock の権限の書式）だけで、これは実際にデプロイしないと確かめられません。</p>
 <div class="callout why"><span class="label">この工程から分かること</span><p>レビュー前の時点でも、テストは全件成功し、ミューテーションスコアも目標に達していました。それでも 14 件が見つかりました。テストは「決めた仕様どおりか」を確かめるもので、「仕様が現実の障害を想定しているか」は確かめないからです。同じ理由で、実環境で動かせば、まだ見つかっていない問題が出る可能性があります。</p></div>
+<h3 id="gaps-closed">最後に埋めた機能の穴<a class="anchor" href="#gaps-closed" aria-label="この見出しへのリンク">#</a></h3>
+<p>レビュー対応の後、ドキュメントの初版が「できていないこと」に挙げていた点を順に埋めました：会議終了時の「締め」、Notion への閲覧専用リンクの書き込み、画面の「会議を終了」と「削除済み」の復元、tick の間隔と要約条件のデプロイ時設定、定期巡回による tick の鎖の自動復旧。あわせて、E2E が見つけた画面の読み込みの不具合を修正し、ミューテーションテストを全体で通しで実行しました（<a href="quality.html#review-after">詳細</a>）。</p>
 </section>
 
 <section class="card">
@@ -183,13 +206,17 @@
 <tr><th>文字起こしの ID</th><td><code>sourceId</code> ＝ Notion のブロック ID</td><td><code>&lt;ブロックID&gt;:&lt;連番&gt;</code>（行・文で分割）</td><td>レビュー対策 H</td></tr>
 <tr><th>ミーティングノートの探索</th><td>ページ直下の子ブロックのみ</td><td>ページ自身と、Webhook が名指ししたブロックも</td><td>レビュー対策 G</td></tr>
 <tr><th>データの保存期間</th><td>記述なし（無期限）</td><td>既定 90 日</td><td>レビュー対策 J</td></tr>
+<tr><th>Notion に書き込むリンク</th><td>編集リンク 1 つ</td><td>編集リンクと閲覧専用リンク</td><td>閲覧専用リンクを渡す手段がなかったため</td></tr>
+<tr><th>会議終了時の要約</th><td>未要約分があるときだけ最終要約</td><td>未要約分がなくても「締めの呼び出し」を 1 回</td><td>議論中のままのトピックと途中のサマリーが残るのを防ぐため</td></tr>
+<tr><th>定期巡回の役割</th><td>Webhook の取りこぼしの検知</td><td>加えて、止まった tick の鎖の復旧</td><td>レビュー指摘 2</td></tr>
+<tr><th>tick の間隔・要約の条件</th><td>コード内の定数</td><td>デプロイ時の設定で変更可能</td><td>費用と速さの調整をコード変更なしで行うため</td></tr>
 <tr><th>管理 API</th><td>手動作成と設定確認の 2 つ</td><td>検証トークンの消去を追加</td><td>レビュー対策 F</td></tr>
 <tr><th>Notion の読み取り失敗時の tick</th><td>「次の tick を予約して終わる」</td><td>保存済みのデータで要約・終了判断まで進む</td><td>Notion が永久に読めない会議でも、いずれ終了させるため</td></tr>
 <tr><th>設定 <code>apiBaseUrl</code></th><td>記述なし</td><td>あり（API を別ドメインに置く場合の Webhook URL 表示用。スタックは設定しない）</td><td>Chrome 拡張や別ドメイン構成への備え</td></tr>
 <tr><th>話者の切り出しの正規表現</th><td>行末を示す <code>$</code> つき</td><td><code>$</code> なし</td><td>1 行ずつ適用するため結果は同じ（コード内に注記あり）</td></tr>
 <tr><th>文字起こしの送り込み後の動作</th><td>送り込み時に tick を予約</td><td>予約しない（push ソースの会議も作成時に鎖が始まり、tick が拾う）</td><td>鎖を 1 本に保つため（対策 A）</td></tr>
 </tbody></table></div>
-<p>設計ブリーフ自体は、本ドキュメントに内容を移したうえで削除されます。</p>
+<p>設計ブリーフは、本ドキュメントに内容を移したうえで削除しました。</p>
 </section>
 
 <section class="card">
@@ -197,11 +224,10 @@
 <p>判断が必要な事項と最初にやるべきことは、入口ページの <a href="index.html#next">「オーナーが次にやること」</a> に優先順位つきでまとめています。ここには、その背景となる問いを残します。</p>
 <ol>
 <li><strong>録音中の文字起こしが API で取れなかった場合、どうしますか。</strong>(a) Chrome 拡張を前提にした運用にする、(b) 「会議直後に構造化された議事録ができる」ツールとして使う、(c) 別の文字起こし手段を push API につなぐ。</li>
-<li><strong>閲覧専用リンクは必要ですか。</strong>必要なら、自動検知の経路でどこに提示するか（Notion に 2 つのリンクを書く／編集画面に「閲覧リンクをコピー」を置く、など）を決める必要があります。後者は、サーバーが閲覧キーそのものを保存するか、編集キーから導出できる設計に変える必要があります。</li>
-<li><strong>Notion のページを見られる人全員に編集を許してよいですか。</strong>現状は編集リンクがページに書き込まれるので、そうなります。</li>
+<li><strong>Notion のページに編集リンクと閲覧専用リンクの両方を書いてよいですか。</strong>ページを見られる人は全員が編集できることになります。</li>
 <li><strong>会議データの保存期間は 90 日でよいですか。</strong>文字起こしには発言内容がそのまま含まれます。</li>
 <li><strong>LLM は Bedrock 経由でよいですか。</strong>データの経路（AWS 内で完結）と請求の一本化を理由に Bedrock を既定にしましたが、価格と利用可否が未検証です。</li>
-<li><strong>要約の間隔（最長 45 秒）と費用のバランスはこれでよいですか。</strong>90 秒にすると LLM 費用はほぼ半分になります（<a href="cost.html#levers">費用の下げ方</a>）。</li>
+<li><strong>要約の間隔（最長 45 秒）と費用のバランスはこれでよいですか。</strong>デプロイ時の設定で変えられます（<a href="cost.html#levers">費用の下げ方</a>）。</li>
 </ol>
 </section>
 <nav class="pager" aria-label="前後のページ"><a class="prev" href="cost.html"><span>← 前のページ</span>コスト試算</a></nav>

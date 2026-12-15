@@ -15,7 +15,10 @@
     "build:web": "node scripts/build-web.mjs",
     "dev": "tsx src/local/main.ts",
     "e2e": "node e2e/run.mjs",
-    "verify": "npm run typecheck && npm run test:coverage && npm run build:web && npm run e2e"
+    "verify": "npm run typecheck && npm run test:coverage && npm run build:web && npm run e2e",
+    "docs:build": "node docs-src/build.mjs",
+    "docs:data": "node scripts/docs-data.mjs --collect --e2e",
+    "docs:check": "node docs-src/check.mjs"
   },
   "devDependencies": {
     "@stryker-mutator/core": "^10.1.1",

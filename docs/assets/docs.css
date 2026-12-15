@@ -339,3 +339,12 @@ figure.shot .frame { padding: 0; overflow: hidden; }
 figure.shot img { display: block; width: 100%; height: auto; }
 figure.shot.narrow { max-width: 360px; }
 kbd { font: inherit; font-size: .85em; padding: .05em .4em; border: 1px solid var(--line, #8884); border-bottom-width: 2px; border-radius: 4px; }
+
+/* Wide tables: keep prose columns readable; the wrapper scrolls sideways instead */
+.table-wrap table:has(thead th:nth-child(5)) td:nth-child(3),
+.table-wrap table:has(thead th:nth-child(5)) td:nth-child(4) { min-width: 15em; }
+@media (max-width: 720px) {
+  .table-wrap table:has(thead th:nth-child(3)) { min-width: 540px; }
+  .table-wrap table:has(thead th:nth-child(4)) { min-width: 700px; }
+  .table-wrap table:has(thead th:nth-child(5)) { min-width: 860px; }
+}

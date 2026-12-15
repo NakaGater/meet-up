@@ -41,10 +41,11 @@
 <h3 id="board-layout">画面に表示されるもの</h3>
 <p>ボードは上から順に次の部分で構成されます（実装は <code>web/src/components/Board.tsx</code>）。</p>
 <ol>
-<li><strong>ヘッダー</strong>：会議のタイトル、状態バッジ（進行中は「LIVE」、終了後は「終了」）、通信状態（「接続中」または「再接続中」）、閲覧キーで開いている場合は「閲覧のみ」。右側に「表示名」（編集キーの場合のみ）、「リンクをコピー」、「Markdownをコピー」のボタン。</li>
+<li><strong>ヘッダー</strong>：会議のタイトル、状態バッジ（進行中は「LIVE」、終了後は「終了」）、通信状態（「接続中」または「再接続中」）、閲覧キーで開いている場合は「閲覧のみ」。右側に「表示名」（編集キーの場合のみ）、「リンクをコピー」、「Markdownをコピー」、進行中の会議を編集キーで開いている場合は「会議を終了」のボタン。</li>
 <li><strong>全体サマリー</strong>：会議が今どういう状況かを述べる数文の文章。</li>
 <li><strong>進捗</strong>：トピック（議題）の一覧と、完了数／全数の進捗バー。</li>
 <li><strong>決定事項・未決事項・アクションアイテム</strong>：3 列（狭い画面では縦並び）。</li>
+<li><strong>削除済み</strong>：削除された項目が 1 件以上あるときだけ現れる折りたたみ式の一覧（「削除済み (件数)」）。編集キーがあれば各項目を「復元」できます。</li>
 <li><strong>文字起こし</strong>：折りたたみ式。開くたびにサーバーから最新を取得します。</li>
 </ol>
 
@@ -107,14 +108,14 @@
 {{T:src/core/notion.test.ts|maps %s on a page to page_changed}}</td></tr>
 <tr><th><span class="id">SPEC-DET-02</span></th><td>作成される会議は状態 <code>live</code> で、会議 ID・編集キー・閲覧キーがそれぞれ新しい乱数で発行され、保存されるのはキーのハッシュだけである。</td><td>
 {{T:src/app/app.test.ts|creates a live meeting with fresh keys for a recording block}}</td></tr>
-<tr><th><span class="id">SPEC-DET-03</span></th><td>会議を作成したら、Notion のミーティングノートの直後（同じ親ブロックの中）に「ライブ議事ボード」のリンク（編集リンク）を書き込み、最初の tick を遅延なしで予約する。ページそのものがミーティングノートの場合はそのページの末尾に、親が分からない場合はページ直下に書き込む。</td><td>
+<tr><th><span class="id">SPEC-DET-03</span></th><td>会議を作成したら、Notion のミーティングノートの直後（同じ親ブロックの中）に「ライブ議事ボード」という囲み（コールアウト）を書き込み、最初の tick を遅延なしで予約する。囲みには「編集できるリンク（参加者向け）」と「閲覧専用リンク」の 2 つのリンクが入る。ページそのものがミーティングノートの場合はそのページの末尾に、親が分からない場合はページ直下に書き込む。</td><td>
 {{T:src/app/app.test.ts|finds a nested block when told where to look, and posts the link next to it||posts the link into a full-page meeting note itself||posts the link at the top of the page when the parent of the block is unknown}}
-{{T:src/app/app.test.ts|posts the edit link into the Notion page and schedules the first tick immediately}}
+{{T:src/app/app.test.ts|posts the edit link and the view-only link into the Notion page and schedules the first tick immediately}}
 {{T:src/adapters/notion-http.test.ts|appends the board link callout right after the meeting block}}
-{{T:src/core/notion.test.ts|builds a single callout block titled ライブ議事ボード that links to the board}}</td></tr>
+{{T:src/core/notion.test.ts|builds a single callout block titled ライブ議事ボード with the edit link and the view-only link}}</td></tr>
 <tr><th><span class="id">SPEC-DET-04</span></th><td>同じミーティングノート（Notion ブロック）からは、何度検知しても、同時に検知が走っても、会議は 1 つしか作られない。</td><td>
 {{T:src/app/app.test.ts|creates the meeting only once however often the page is seen||does nothing when a concurrent detection wins the creation race}}
-{{T:src/adapters/dynamo.test.ts|creates a meeting bound to its source only if neither row exists yet}}</td></tr>
+{{T:src/adapters/dynamo.test.ts|creates a meeting bound to its source only if neither row exists yet, and lists it as live}}</td></tr>
 <tr><th><span class="id">SPEC-DET-05</span></th><td>1 つのページに録音中のミーティングノートが複数あれば、それぞれに会議を作る。</td><td>
 {{T:src/app/app.test.ts|creates one meeting per recording block of the page}}</td></tr>
 <tr><th><span class="id">SPEC-DET-06</span></th><td>録音がまだ始まっていないミーティングノートでは会議を作らない。</td><td>
@@ -164,12 +165,18 @@
 {{T:src/adapters/claude.test.ts|fails when the model stops with %s, even if a tool block is present||fails when the response contains no board tool call||propagates API errors}}</td></tr>
 <tr><th><span class="id">SPEC-RT-07</span></th><td>Notion が読めない間も tick は続く。読めない状態が 30 分続いた場合は、文字起こしが増えていないものとして会議を終了する。</td><td>
 {{T:src/app/app.test.ts|keeps ticking and changes nothing when Notion cannot be read||still ends a meeting whose Notion block stays unreadable}}</td></tr>
-<tr><th><span class="id">SPEC-RT-08</span></th><td>会議は次のいずれかで終了する。(a) Notion が録音の終了を報告し、その後、文字起こしの増加が止まった（終了報告から 60 秒以上たち、文字起こしが 1 件以上あり、その tick で新しいセグメントがなかった）。(b) Notion の終了報告から 15 分たった（文字起こしが一度も現れなくても終了する）。(c) 作成から 4 時間たった。(d) Notion が「録音中」と報告していない状態（push ソースの会議、または Notion が読めない状態）で、文字起こしが 30 分増えていない。(e) 編集キーで終了を指示された。<strong>Notion が「録音中」と報告している間は、発話がなくても終了しない</strong>（沈黙は会議の終わりではないため）。終了時は未要約分があれば最終要約を行い（最大 5 回の LLM 呼び出し）、状態を <code>ended</code> にして全ブラウザに通知する。最終要約が失敗しても終了はする。終了の通知は 1 回だけ。終了後の tick は何もしない。</td><td>
+<tr><th><span class="id">SPEC-RT-08</span></th><td>会議は次のいずれかで終了する。(a) Notion が録音の終了を報告し、その後、文字起こしの増加が止まった（終了報告から 60 秒以上たち、文字起こしが 1 件以上あり、その tick で新しいセグメントがなかった）。(b) Notion の終了報告から 15 分たった（文字起こしが一度も現れなくても終了する）。(c) 作成から 4 時間たった。(d) Notion が「録音中」と報告していない状態（push ソースの会議、または Notion が読めない状態）で、文字起こしが 30 分増えていない。(e) 編集キーで終了を指示された。<strong>Notion が「録音中」と報告している間は、発話がなくても終了しない</strong>（沈黙は会議の終わりではないため）。終了時は未要約分があれば最終要約を行い（最大 5 回の LLM 呼び出し）、状態を <code>ended</code> にして全ブラウザに通知する。最終要約が失敗しても終了はする（<span class="id">SPEC-RT-14</span> も参照）。終了の通知は 1 回だけ。終了後の tick は何もしない。</td><td>
 {{T:src/core/transcript.test.ts|ends exactly when the maximum duration is reached, even while the source records||never ends for idleness while the source says it is recording||ends once the transcript has been quiet for the settle time||keeps draining while new segments still arrive||keeps draining while no transcript has shown up at all||gives up waiting exactly when the grace period is over||ends exactly when the idle timeout is reached}}
-{{T:src/app/app.test.ts|ends without summarizing when nothing is pending||ends the meeting even when the final summarization fails||does nothing once the meeting has ended}}</td></tr>
+{{T:src/app/app.test.ts|ends the meeting even when the final summarization fails||does nothing once the meeting has ended}}</td></tr>
 <tr><th><span class="id">SPEC-RT-13</span></th><td>1 つの会議の tick は常に 1 本の鎖として動く。tick のメッセージには通し番号が付いており、会議が次に待っている番号のメッセージだけが処理される。重複して届いたメッセージや古いメッセージは何もせずに捨てる。処理中に異常終了した tick が再配達された場合は、前回の処理開始から 150 秒（リース）たっていれば引き継ぐ。tick の中の処理が予期せず失敗しても、次の tick は必ず予約する。</td><td>
 {{T:src/core/transcript.test.ts|claims the expected tick, whatever the lease says||drops a duplicate of the tick that holds the lease||reclaims a redelivered tick exactly when its lease ran out||drops older and future ticks even after the lease ran out}}
 {{T:src/handlers/tick.test.ts|reports only the failed messages for redelivery and keeps processing the rest||reports malformed messages as failures without ticking}}</td></tr>
+<tr><th><span class="id">SPEC-RT-14</span></th><td>会議が終了するとき、ボードは必ず「締め」られる。未要約の文字起こしが残っていれば最終要約がそれを行う。残っていない場合でも、文字起こしが 1 件以上あれば、新しい発話なしの「締めの呼び出し」を 1 回行い、議論中のままのトピックを完了にし、全体サマリーを会議の結論に書き直す。その結果は「終了」と同じ 1 回の保存・1 回の配信で反映される。締めの呼び出しが失敗しても、ボードはそのままの内容で終了する。文字起こしが 1 件もない会議、最終要約が失敗・打ち切りになった会議では締めの呼び出しを行わない。</td><td>
+{{T:src/app/app.test.ts|lets the model close the board when the meeting ends with nothing left to digest||also closes the board of a meeting that ends on its own||is not made while the meeting goes on||is not made on top of a final pass that had transcript to digest||ends the meeting with the board as it is when the closing call fails||is discarded when an overlapping final pass ended the meeting meanwhile}}</td></tr>
+<tr><th><span class="id">SPEC-RT-15</span></th><td>tick の鎖が切れた会議（tick が最後に確保されてから「tick の間隔＋ 300 秒」以上たっても進行中のままの会議）は、定期巡回が見つけて tick を投入し直し、自動的に再開する。再開は Notion の読み取りの成否に依存しない。鎖が生きていた場合、投入し直した tick は重複として捨てられ、余分な要約は起きない。定期巡回を無効にしたデプロイではこの復旧は働かない。</td><td>
+{{T:src/app/app.test.ts|sends the tick again once the chain has been silent for the poll interval plus the stale time||brings the meeting back to life: the repeated tick works and continues the chain||repairs chains even when Notion cannot be asked for new meetings||leaves a healthy chain alone: sweeping all along causes no extra tick and no extra summarization||never touches an ended meeting}}
+{{T:src/core/transcript.test.ts|runs the latest claimed tick again once the chain has been silent for the stale time||proposes only ticks that the claim rule accepts for a dead chain}}
+{{T:src/adapters/dynamo.test.ts|takes a meeting off the list of live meetings in the commit that stores it as ended||lists the ids of the live meetings across result pages}}</td></tr>
 <tr><th><span class="id">SPEC-RT-09</span></th><td>ブラウザは、届いたパッチを再読み込みなしで画面に反映し、変わった項目に約 4 秒間「更新」の印を付ける。会議が終了すると状態バッジが「LIVE」から「終了」に変わる。</td><td>
 {{T:web/src/components/App.test.tsx|shows items pushed by the server with a brief 更新 mark||shows LIVE while the meeting runs and 終了 once a patch ends it}}
 {{T:web/src/store.test.ts|applies the next patch without refetching and marks its items as fresh||clears the fresh marks 4 seconds after the last patch}}</td></tr>
@@ -239,7 +246,7 @@
 {{T:src/app/app.test.ts|reports a conflict with the current item for an edit based on an old version}}
 {{T:src/app/http.test.ts|answers 409 with the current item on a version conflict}}
 {{T:web/src/components/Section.test.tsx|keeps the draft while updates arrive, reports the conflict, and retries on the new version}}</td></tr>
-<tr><th><span class="id">SPEC-EDT-04</span></th><td>項目を削除すると画面から消えるが、記録（墓標）は残る。削除直後は「元に戻す」で復元できる。AI は削除された項目を更新できず、同じ文面の項目を再び追加することもできない。</td><td>
+<tr><th><span class="id">SPEC-EDT-04</span></th><td>項目を削除すると画面から消えるが、記録（墓標）は残る。削除直後は「元に戻す」で、その後も「削除済み」の一覧から復元できる（<span class="id">SPEC-EDT-16</span>）。AI は削除された項目を更新できず、同じ文面の項目を再び追加することもできない。</td><td>
 {{T:src/core/board.test.ts|tombstones and restores an item||treats tombstones and earlier adds of the same batch as duplicates||skips unknown and deleted items as not_found}}
 {{T:web/src/components/Section.test.tsx|deletes the item and offers an undo that restores it}}</td></tr>
 <tr><th><span class="id">SPEC-EDT-05</span></th><td>AI は、人が作った項目と、人が 1 か所でも編集した項目を削除できない。</td><td>
@@ -272,6 +279,11 @@
 {{T:src/app/http.test.ts|answers 400 with the outcome for a semantically invalid edit||rejects bodies over 256 KB||accepts a body of exactly 256 KB}}</td></tr>
 <tr><th><span class="id">SPEC-EDT-15</span></th><td>画面は、内容が空のままの保存と、送信中の二重保存を許さない。保存に失敗した場合は下書きを保持したままその旨を表示する。</td><td>
 {{T:web/src/components/Section.test.tsx|does not allow saving an empty text||cannot be saved twice while the request is on its way||keeps the draft and says so when saving fails}}</td></tr>
+<tr><th><span class="id">SPEC-EDT-16</span></th><td>削除された項目は、画面の「削除済み (件数)」の一覧にいつでも表示でき、編集キーがあれば「復元」で元の区画に戻せる。閲覧キーでは一覧は見えるが復元はできない。他の人が先にその項目を変更していた場合は通知され、もう一度押すと最新の版に対して復元する。</td><td>
+{{T:web/src/components/Deleted.test.tsx|are not mentioned while nothing is deleted||are counted on a collapsed panel that lists them, with their kind, when opened||can be restored by an editor: the item returns to its section||tell the editor when someone else changed the item first, and retry on its latest version||are listed for a viewer too, but without a way to restore them}}</td></tr>
+<tr><th><span class="id">SPEC-EDT-17</span></th><td>進行中の会議を編集キーで開いている人は、画面の「会議を終了」から会議を終了できる。押すとその場に確認（「会議を終了しますか？AIが最終まとめを行い、記録を締めます。」）が出て、「終了する」で終了を依頼する。閲覧キーの画面と終了済みの会議にはこのボタンは出ない。</td><td>
+{{T:web/src/components/App.test.tsx|asks for confirmation in place, then requests the end and says what happens next||does nothing when the confirmation is cancelled||is not offered once the meeting has ended}}
+{{T:src/app/app.test.ts|only records the request and wakes the tick chain, leaving the work to the tick}}</td></tr>
 </tbody></table></div>
 
 <h3 id="ac-ops">基盤に関する基準（SPEC-OPS）</h3>
@@ -290,6 +302,10 @@
 {{T:infra/test/cost.test.ts|reproduces the published headline numbers||follows the per-meeting model: 240 ticks, 80 LLM calls, 43,200 sweeps||marks the LLM prices and from-memory allowances as unverified, everything else as verified}}</td></tr>
 <tr><th><span class="id">SPEC-OPS-05</span></th><td>通知先メールアドレスを指定してデプロイした場合、月額の予算アラート（実績 80%、予測 100%）が作られる。</td><td>
 {{T:infra/test/meet-up-stack.test.ts|budgetEmail creates a monthly cost budget with actual and forecast alerts to that address||the default budget limit is 10 USD}}</td></tr>
+<tr><th><span class="id">SPEC-OPS-06</span></th><td>tick の間隔と要約の条件（最小文字数・最長待ち時間）は、コードを変えずにデプロイ時の設定で変えられる。範囲外・不正な値は、デプロイ時（CDK）には拒否され、実行時（環境変数）には既定値に置き換えて警告を記録する。</td><td>
+{{T:src/app/config.test.ts|keeps the defaults, silently, when nothing is set||reads each setting from its own variable||accepts the documented ranges, ends included}}
+{{T:infra/test/meet-up-stack.test.ts|reads the pacing settings as whole numbers within their ranges, ends included}}
+{{T:infra/test/cost.test.ts|the app defaults give the modelled cadence: a summarizer call every 45 s, a poll every 15 s}}</td></tr>
 </tbody></table></div>
 </section>
 
@@ -409,14 +425,11 @@
 <div class="table-wrap"><table>
 <thead><tr><th>キーの種類</th><th>どこで手に入るか</th><th>できること</th><th>できないこと</th></tr></thead>
 <tbody>
-<tr><th>編集キー</th><td>自動検知の場合：Notion のページに書き込まれる「ライブ議事ボード」のリンク。手動作成の場合：作成 API の応答の <code>editUrl</code></td><td>ボードの閲覧、文字起こしの閲覧、すべての編集、文字起こしの送り込み（push ソースの会議のみ）、会議の終了、リアルタイム受信</td><td>管理者用 API</td></tr>
-<tr><th>閲覧キー</th><td>手動作成 API の応答の <code>viewUrl</code>、または Chrome 拡張のパネルの「Copy view link」</td><td>ボードの閲覧、文字起こしの閲覧、リアルタイム受信、リンクと Markdown のコピー</td><td>編集、文字起こしの送り込み、会議の終了（いずれも 403）</td></tr>
+<tr><th>編集キー</th><td>自動検知の場合：Notion のページに書き込まれる「ライブ議事ボード」の「編集できるリンク（参加者向け）」。手動作成の場合：作成 API の応答の <code>editUrl</code></td><td>ボードの閲覧、文字起こしの閲覧、すべての編集、文字起こしの送り込み（push ソースの会議のみ）、会議の終了、リアルタイム受信</td><td>管理者用 API</td></tr>
+<tr><th>閲覧キー</th><td>Notion のページに書き込まれる「閲覧専用リンク」、手動作成 API の応答の <code>viewUrl</code>、または Chrome 拡張のパネルの「Copy view link」</td><td>ボードの閲覧、文字起こしの閲覧、リアルタイム受信、リンクと Markdown のコピー</td><td>編集、文字起こしの送り込み、会議の終了（いずれも 403）</td></tr>
 <tr><th>管理キー</th><td>デプロイ時に管理者が SSM パラメータストアに登録する値</td><td>会議の手動作成、セットアップ情報（Webhook URL と検証トークン）の取得</td><td>個々のボードの閲覧・編集（管理キーはボードのキーではない）</td></tr>
 </tbody></table></div>
-<div class="callout warn">
-<span class="label">注意：自動検知された会議の閲覧リンクは、現状どこにも表示されません</span>
-<p>自動検知で作られた会議では、編集リンクだけが Notion に書き込まれます。閲覧キーは生成されハッシュが保存されますが、キーそのものはどこにも出力・保存されないため、後から取り出せません（ハッシュから元のキーは復元できません）。Web 画面の「リンクをコピー」は今開いている URL をコピーするだけなので、編集リンクで開いていれば編集リンクがコピーされます。<strong>閲覧専用リンクが必要な場合は、現状では手動作成 API か Chrome 拡張を使う必要があります。</strong>これは仕様上の未解決事項として <a href="index.html#next">オーナーの判断事項</a> に挙げています。</p>
-</div>
+<p>自動検知された会議では、編集リンクと閲覧専用リンクの両方が Notion のページに書き込まれます。Notion のページを見られる人は、どちらのリンクも使えることになります。社外など、編集させたくない相手には閲覧専用リンクだけを渡してください。Web 画面の「リンクをコピー」は今開いている URL をコピーするので、編集リンクで開いていれば編集リンクがコピーされます。</p>
 <p>その他の性質は次のとおりです。</p>
 <ul>
 <li>キーは 192 ビットの乱数（URL セーフな Base64 で 32 文字）で、推測は現実的に不可能です。</li>
@@ -448,6 +461,8 @@
 <tr><th>1 回の要約に渡す文字起こし</th><td>12,000 文字</td><td>超える分は次の要約に回す（1 セグメントが単独で超える場合はそのセグメントだけを渡す）</td><td><code>maxCharsPerSummarize</code></td></tr>
 <tr><th>要約の連続失敗</th><td>3 回</td><td>その区間の文字起こしの要約をあきらめて先へ進む</td><td><code>maxSummarizeFailures</code></td></tr>
 <tr><th>最終要約の LLM 呼び出し</th><td>5 回</td><td>残りは未要約のまま終了する</td><td><code>MAX_FINAL_SUMMARIZE_CALLS</code></td></tr>
+<tr><th>tick の間隔／要約の最小文字数／要約の最長待ち時間</th><td>15 秒／400 文字／45 秒（既定）</td><td>デプロイ時に変更可能。範囲は 5〜900 秒／1〜3,600 文字／1〜3,600 秒</td><td><code>src/app/config.ts</code> <code>TUNING_LIMITS</code></td></tr>
+<tr><th>鎖の停止とみなす時間</th><td>tick の間隔＋ 300 秒</td><td>定期巡回が tick を投入し直す</td><td><code>chainStaleSeconds</code></td></tr>
 <tr><th>tick のリース</th><td>150 秒</td><td>再配達された tick は、前回の開始からこの時間がたつまで無視される</td><td><code>tickLeaseSeconds</code></td></tr>
 <tr><th>Webhook 1 件から読むブロックのヒント</th><td>20 件</td><td>21 件目以降を無視</td><td><code>src/core/notion.ts</code> <code>MAX_WEBHOOK_BLOCK_HINTS</code></td></tr>
 <tr><th>データの保存期間</th><td>90 日（会議の作成から）</td><td>DynamoDB の TTL（有効期限）機能により自動削除。デプロイ時の設定 <code>-c retentionDays=&lt;日数&gt;</code>（環境変数 <code>RETENTION_DAYS</code>）で変更でき、<code>0</code> で無期限。文字起こしだけは「保存した時点から」数えるので、会議本体より最大で会議 1 回分だけ遅れて消える。接続情報は 24 時間で消える</td><td><code>src/adapters/dynamo.ts</code> <code>retentionSeconds</code></td></tr>
@@ -480,11 +495,11 @@
 <tbody>
 <tr><th>ユーザーアカウント・ログイン・権限管理</th><td>なし</td><td>共有の手軽さを優先（<a href="architecture.html#adr-capability">設計判断</a>）</td></tr>
 <tr><th>キーの失効・再発行</th><td>なし</td><td>未実装。必要性はオーナー判断</td></tr>
-<tr><th>自動検知された会議の閲覧リンクの提示</th><td>なし</td><td>上の「注意」参照</td></tr>
+
 <tr><th>編集履歴・変更の取り消し（削除直後の「元に戻す」以外）</th><td>なし</td><td>保存されるのは各項目の最新版だけ</td></tr>
-<tr><th>削除済み項目の一覧表示と後からの復元</th><td>画面にはなし</td><td>API（<code>restore</code>）では可能。画面は削除直後の通知からのみ</td></tr>
+
 <tr><th>画面からトピックへのひもづけを変える</th><td>なし</td><td>API（<code>topicId</code>）では可能。編集フォームに欄がない</td></tr>
-<tr><th>画面から会議を終了する</th><td>なし</td><td>API（<code>POST …/end</code>）では可能。終了は依頼として記録され、直後の tick が最終要約と終了を行う（応答が返った時点ではまだ終了していない）</td></tr>
+
 <tr><th>項目の並べ替え</th><td>なし</td><td>常に作成順</td></tr>
 <tr><th>話者の識別</th><td>限定的</td><td>Notion の文字起こしに話者欄はない。行頭が「名前: 」の形なら話者として切り出すだけ</td></tr>
 <tr><th>ボードの内容を Notion に書き戻す</th><td>なし</td><td>Notion に書くのはボードへのリンクだけ。会議後の内容は Markdown コピーで持ち出す</td></tr>

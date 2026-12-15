@@ -19,7 +19,7 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#local">1. 手元で 3 分で試す</a><ol><li><a href="#local-tour">画面の見かた</a></li><li><a href="#local-manual">自分で操作してみる</a></li></ol></li><li><a href="#deploy">2. AWS への初回デプロイ</a></li><li><a href="#notion">3. Notion の設定</a><ol><li><a href="#smoke">動作確認（最初の 1 回）</a></li></ol></li><li><a href="#daily">4. 日常の使い方（参加者向け）</a><ol><li><a href="#daily-edit">ボードを直す</a></li><li><a href="#daily-share">共有と持ち出し</a></li><li><a href="#daily-manual">手動でボードを作る（管理者）</a></li></ol></li><li><a href="#extension">5. Chrome 拡張（任意・実験的）</a></li><li><a href="#ops">6. 運用</a><ol><li><a href="#ops-monitor">見るべきもの</a></li><li><a href="#ops-logs">ログの読み方</a></li><li><a href="#ops-dlq">tick が止まった会議を復旧する（DLQ）</a></li><li><a href="#ops-cost">費用の歯止め</a></li><li><a href="#ops-keys">キーの更新</a></li><li><a href="#ops-data">データの保存と削除</a></li><li><a href="#faq">困ったとき（FAQ）</a></li><li><a href="#uninstall">撤去</a></li></ol></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#local">1. 手元で 3 分で試す</a><ol><li><a href="#local-tour">画面の見かた</a></li><li><a href="#local-manual">自分で操作してみる</a></li></ol></li><li><a href="#deploy">2. AWS への初回デプロイ</a></li><li><a href="#notion">3. Notion の設定</a><ol><li><a href="#smoke">動作確認（最初の 1 回）</a></li></ol></li><li><a href="#daily">4. 日常の使い方（参加者向け）</a><ol><li><a href="#daily-edit">ボードを直す</a></li><li><a href="#daily-share">共有と持ち出し</a></li><li><a href="#daily-manual">手動でボードを作る（管理者）</a></li></ol></li><li><a href="#extension">5. Chrome 拡張（任意・実験的）</a></li><li><a href="#ops">6. 運用</a><ol><li><a href="#ops-monitor">見るべきもの</a></li><li><a href="#ops-logs">ログの読み方</a></li><li><a href="#ops-dlq">tick が止まった会議（DLQ）</a></li><li><a href="#ops-tuning">速さと費用の調整</a></li><li><a href="#ops-cost">費用の歯止め</a></li><li><a href="#ops-keys">キーの更新</a></li><li><a href="#ops-data">データの保存と削除</a></li><li><a href="#faq">困ったとき（FAQ）</a></li><li><a href="#uninstall">撤去</a></li></ol></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">利用の手引き</li></ol></nav>
@@ -43,6 +43,8 @@
 <figure class="shot"><div class="frame"><img src="assets/screenshots/board-conflict.png" alt="編集の競合を知らせる表示" loading="lazy"></div><figcaption>図：他の人と同時に同じ項目を編集した場合。後から保存した人に、相手の変更が示されます。</figcaption></figure>
 <figure class="shot"><div class="frame"><img src="assets/screenshots/board-viewonly.png" alt="閲覧のみのボード" loading="lazy"></div><figcaption>図：閲覧リンクで開いた場合。「閲覧のみ」と表示され、編集用のボタンは出ません。</figcaption></figure>
 <figure class="shot"><div class="frame"><img src="assets/screenshots/board-ended.png" alt="終了した会議のボード" loading="lazy"></div><figcaption>図：終了後のボード。同じリンクで引き続き閲覧・編集できます。</figcaption></figure>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/board-end-confirm.png" alt="会議の終了の確認が表示されたボード" loading="lazy"></div><figcaption>図：「会議を終了」を押したところ。その場に確認が出ます。</figcaption></figure>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/board-deleted.png" alt="削除済みの一覧を開いたボード" loading="lazy"></div><figcaption>図：「削除済み」の一覧。削除した項目を「復元」で戻せます。</figcaption></figure>
 <figure class="shot narrow"><div class="frame"><img src="assets/screenshots/board-mobile.png" alt="スマートフォンで表示したボード" loading="lazy"></div><figcaption>図：スマートフォンでの表示。</figcaption></figure>
 
 <h3 id="local-manual">自分で操作してみる<a class="anchor" href="#local-manual" aria-label="この見出しへのリンク">#</a></h3>
@@ -51,7 +53,7 @@
 curl -s -X POST http://localhost:8787/dev/meetings -d '{"title":"週次定例"}'
 # Notion の Webhook を送る → 会議が検知される
 curl -s -X POST http://localhost:8787/dev/webhook -d '{"pageId":"&lt;pageId&gt;"}'
-# Notion のページに書き込まれたボードのリンクを見る
+# Notion のページに書き込まれたボードのリンク（editUrl と viewUrl）を見る
 curl -s http://localhost:8787/dev/state
 # 発話を追加する
 curl -s -X POST http://localhost:8787/dev/transcript -d '{"blockId":"&lt;blockId&gt;","speaker":"田中","text":"リリースは金曜に決定です。"}'
@@ -112,9 +114,9 @@ curl -s -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/setup"
 <h3 id="smoke">動作確認（最初の 1 回）<a class="anchor" href="#smoke" aria-label="この見出しへのリンク">#</a></h3>
 <ol>
 <li>共有済みのページで AI ミーティングノートの録音を始め、30 秒ほど話します。</li>
-<li>1 分以内に、ページのミーティングノートの直後に「ライブ議事ボード」のリンクが現れることを確認します。</li>
-<li>リンクを開き、<strong>録音を続けたまま</strong>ボードが埋まっていくかを見ます。これが <a href="quality.html#gap-transcript">最重要の未検証事項</a> の確認です。</li>
-<li>録音を止め、1〜2 分後にボードが「終了」になることを確認します。</li>
+<li>1 分以内に、ページのミーティングノートの直後に「ライブ議事ボード」の囲み（編集できるリンクと閲覧専用リンク）が現れることを確認します。</li>
+<li>編集できるリンクを開き、<strong>録音を続けたまま</strong>ボードが埋まっていくかを見ます。これが <a href="quality.html#gap-transcript">最重要の未検証事項</a> の確認です。</li>
+<li>録音を止め、1〜2 分後にボードが「終了」になり、トピックが完了になって最終のサマリーが入ることを確認します。</li>
 </ol>
 <div class="table-wrap"><table>
 <thead><tr><th>結果</th><th>意味</th><th>次にすること</th></tr></thead>
@@ -129,15 +131,15 @@ curl -s -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/setup"
 <h2 id="daily">4. 日常の使い方（参加者向け）<a class="anchor" href="#daily" aria-label="この見出しへのリンク">#</a></h2>
 <ol>
 <li><strong>いつもどおり Notion で AI ミーティングノートの録音を始めます。</strong>特別な操作は不要です。</li>
-<li>1 分以内に、同じページに「ライブ議事ボード」のリンクが現れます。<strong>このリンクを開けば、誰でも閲覧・編集できます。</strong>他の参加者にはこのリンクを渡すか、Notion のページを見てもらいます。</li>
+<li>1 分以内に、同じページに「ライブ議事ボード」という囲みが現れ、中に 2 つのリンクがあります。<strong>「編集できるリンク（参加者向け）」</strong>は開いた人が閲覧も編集もでき、<strong>「閲覧専用リンク」</strong>は閲覧だけができます。他の参加者には Notion のページを見てもらうか、リンクを渡します。</li>
 <li>ボードは自動で更新されます。再読み込みは不要です。</li>
-<li>録音を止めると、1〜2 分後（遅れて届く文字起こしを待つため）にボードが「終了」になります。終了後も同じリンクで開けます。</li>
+<li>録音を止めると、1〜2 分後（遅れて届く文字起こしを待つため）にボードが「終了」になります。このとき AI が議論中のトピックを完了にし、サマリーを会議の結論に書き直します。すぐに締めたい場合は、画面の「会議を終了」を押して「終了する」を選びます。終了後も同じリンクで開け、編集もできます。</li>
 </ol>
 <h3 id="daily-edit">ボードを直す<a class="anchor" href="#daily-edit" aria-label="この見出しへのリンク">#</a></h3>
 <dl class="defs">
 <dt>項目を直す</dt><dd>項目の「編集」を押し、内容・詳細・状態・担当・期限・トピックを変えて保存します。変えた欄には「手動編集済み」の印が付き、AI は以後その欄を変更しません。</dd>
 <dt>AI に戻す</dt><dd>「AIに戻す」を押すと、その項目の欄を再び AI が更新できるようになります。</dd>
-<dt>項目を消す</dt><dd>「削除」を押します。AI は消された項目を言い換えても再追加しません。削除の直後に出る通知の「元に戻す」で取り消せます。</dd>
+<dt>項目を消す</dt><dd>「削除」を押します。AI は消された項目を言い換えても再追加しません。削除の直後に出る通知の「元に戻す」で取り消せます。後からでも、画面下部の「削除済み (件数)」を開いて「復元」を押せば戻せます。</dd>
 <dt>項目を足す</dt><dd>各区画の「追加」から入力します。人が足した項目は AI には消せません。</dd>
 <dt>サマリーを直す</dt><dd>全体サマリーの「編集」から書き換えます。以後 AI はサマリーを上書きしません（「AIに戻す」で解除）。</dd>
 <dt>名前</dt><dd>最初の編集時に表示名を入力できます（ブラウザに保存されます。空なら「匿名」）。本人確認はありません。</dd>
@@ -149,7 +151,7 @@ curl -s -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/setup"
 <li>「Markdownをコピー」：ボード全体を Markdown 形式でコピーします。Notion や Slack に貼り付けられます。</li>
 <li>「文字起こしを表示」：取り込んだ文字起こしを確認できます。</li>
 </ul>
-<div class="callout warn"><span class="label">注意</span><p>リンクは鍵そのものです。編集リンクを受け取った人は誰でも編集できます。社外に見せるだけの場合は閲覧リンクを使ってください。ただし現状、<strong>自動検知された会議の閲覧リンクを取得する手段がありません</strong>（閲覧リンクが得られるのは手動作成の API 応答と Chrome 拡張のパネルだけです）。これは <a href="index.html#next">オーナーの判断事項</a> に挙げています。</p></div>
+<div class="callout warn"><span class="label">注意</span><p>リンクは鍵そのものです。編集できるリンクを受け取った人は誰でも編集できます。社外など、見せるだけの相手には「閲覧専用リンク」を渡してください。リンクの失効や再発行はできません。また、Notion のページを見られる人は両方のリンクを使えます。</p></div>
 <h3 id="daily-manual">手動でボードを作る（管理者）<a class="anchor" href="#daily-manual" aria-label="この見出しへのリンク">#</a></h3>
 <p>自動検知が働かないときや、Notion を使わない会議で使います。</p>
 <pre><code># Notion のページにひもづける
@@ -175,7 +177,7 @@ node extension/build.mjs</code></pre></li>
 <li>Notion のデスクトップアプリ・モバイルアプリでは動きません。文字起こしが画面に表示されている必要があります。</li>
 <li>管理キーはそのブラウザに保存されます。拡張を入れる人は管理者に限ってください。</li>
 <li>セレクターの調整方法は <code>extension/README.md</code> の「Tuning the selectors」に手順があります。</li>
-<li>Webhook や定期巡回による自動検知と併用すると、同じ会議にボードが 2 つできます（Notion 由来と拡張由来）。拡張を使う場合は <code>-c sweepEnabled=false</code> とし Webhook の購読も止めるか、どちらを使うか運用で決めてください。</li>
+<li>Webhook や定期巡回による自動検知と併用すると、同じ会議にボードが 2 つできます（Notion 由来と拡張由来）。どちらを使うかを運用で決めてください。自動検知の側を止めるには Webhook の購読を止めます。定期巡回まで止める（<code>-c sweepEnabled=false</code>）と、止まった会議の自動復旧も失われる点に注意してください。</li>
 </ul>
 </section>
 
@@ -185,11 +187,11 @@ node extension/build.mjs</code></pre></li>
 <div class="table-wrap"><table>
 <thead><tr><th>対象</th><th>場所</th><th>正常な状態</th></tr></thead>
 <tbody>
-<tr><th>DLQ のメッセージ数</th><td>SQS コンソールの <code>…TickDlq…</code>（指標 <code>ApproximateNumberOfMessagesVisible</code>）</td><td>0。1 以上なら tick の鎖が止まった会議があります（下記）</td></tr>
+<tr><th>DLQ のメッセージ数</th><td>SQS コンソールの <code>…TickDlq…</code>（指標 <code>ApproximateNumberOfMessagesVisible</code>）</td><td>0。1 以上なら tick が 3 回続けて失敗した会議があります（会議自体は自動で再開します。下記）</td></tr>
 <tr><th>Lambda のエラー</th><td>CloudWatch の各関数の <code>Errors</code>、<code>Throttles</code></td><td>0 付近</td></tr>
 <tr><th>費用</th><td>予算アラートのメール、Cost Explorer</td><td><a href="cost.html">試算</a>の範囲内</td></tr>
 </tbody></table></div>
-<p>CloudWatch のアラームやダッシュボードはスタックに含まれていません。DLQ のメッセージ数が 1 以上でメール通知するアラームを 1 つ作っておくことを勧めます。</p>
+<p>CloudWatch のアラームやダッシュボードはスタックに含まれていません。DLQ のメッセージ数が 1 以上でメール通知するアラームを作っておくと、失敗の原因に早く気づけます。</p>
 
 <h3 id="ops-logs">ログの読み方<a class="anchor" href="#ops-logs" aria-label="この見出しへのリンク">#</a></h3>
 <p>各 Lambda のロググループ（<code>MeetUpStack-HttpLogs…</code>、<code>…TickLogs…</code> など。2 週間保持）に、1 行 1 件の JSON が出ます。</p>
@@ -202,26 +204,41 @@ node extension/build.mjs</code></pre></li>
 <tr><th><code>summarizer failed</code></th><td>error</td><td>LLM の呼び出しに失敗。<code>AccessDenied</code> なら Bedrock の権限・モデル利用設定を確認</td></tr>
 <tr><th><code>transcript skipped after repeated summarizer failures</code></th><td>error</td><td>3 回続けて失敗した区間（<code>fromSeq</code>〜<code>toSeq</code>）の要約をあきらめた。その区間はボードに反映されていない</td></tr>
 <tr><th><code>AI op skipped</code></th><td>info</td><td>AI の操作を規則で却下した（ロックされた欄、重複など）。正常な動作</td></tr>
+<tr><th><code>closing summarizer call failed</code></th><td>error</td><td>会議の終了時の「締め」の LLM 呼び出しに失敗。会議は終了しているが、トピックの状態とサマリーが締められていない可能性がある</td></tr>
+<tr><th><code>tick chain silent, sending its tick again</code></th><td>warn</td><td>定期巡回が、tick の止まった会議を見つけて再開させた。頻発するなら tick のログで元の失敗を調べる</td></tr>
+<tr><th><code>invalid setting ignored, using the default</code></th><td>warn</td><td>tick の間隔・要約の条件の環境変数が不正で、既定値を使った</td></tr>
 <tr><th><code>tick failed</code></th><td>error</td><td>tick の中で予期しない失敗。次の tick は予約済みなので単発なら問題なし</td></tr>
 <tr><th><code>broadcast failed</code></th><td>warn</td><td>1 つの接続への配信に失敗。そのブラウザは次の取り直しで追いつく</td></tr>
 <tr><th><code>http request failed</code></th><td>error</td><td>API が 500 を返した。原因が併記される</td></tr>
 </tbody></table></div>
 
-<h3 id="ops-dlq">tick が止まった会議を復旧する（DLQ）<a class="anchor" href="#ops-dlq" aria-label="この見出しへのリンク">#</a></h3>
-<p>同じ tick のメッセージが 3 回続けて失敗すると、メッセージは DLQ に移り、その会議の定期処理は止まります。<strong>自動では再開しません</strong>（定期巡回は新しい会議を見つけるだけで、止まった会議を起こしません）。ボードは「LIVE」のまま更新されなくなります。</p>
+<h3 id="ops-dlq">tick が止まった会議（DLQ）<a class="anchor" href="#ops-dlq" aria-label="この見出しへのリンク">#</a></h3>
+<p>同じ tick のメッセージが 3 回続けて失敗すると、メッセージは DLQ に移り、その会議の定期処理はいったん止まります。<strong>定期巡回が有効（既定）なら、自動で再開します。</strong>定期巡回は 1 分ごとに、tick が「tick の間隔＋ 300 秒」以上止まっている進行中の会議を見つけ、tick を投入し直します。既定の設定では、止まってからおよそ 6〜7 分以内に再開します（ログに <code>tick chain silent, sending its tick again</code>）。</p>
+<p>人がすること：</p>
 <ol>
-<li>tick のログで失敗の原因を確認し、取り除きます（権限、Notion の障害など）。</li>
-<li>SQS コンソールで DLQ を開き、「DLQ 再処理の開始（リドライブ）」で元の tick キューへ戻します。戻されたメッセージは、リース（150 秒）が切れていれば受け付けられ、鎖が再開します。</li>
-<li>または、その会議を終わらせてよいなら、編集キーで終了を依頼します。新しい tick が投入され、最終要約をして終了します。
-<pre><code>curl -s -X POST "$SITE_URL/api/meetings/&lt;会議ID&gt;/end" -H "Authorization: Bearer &lt;編集キー&gt;"</code></pre></li>
+<li>DLQ にメッセージがあれば、tick のログで失敗の原因を確認し、取り除きます（権限、Notion の障害など）。原因が残っていると、再開してもまた失敗します。</li>
+<li>DLQ のメッセージは、確認が済んだら削除して構いません（会議は定期巡回が再開させるので、元のキューに戻す必要はありません。戻しても重複として捨てられるだけで害はありません）。放置しても 14 日で消えます。</li>
 </ol>
-<p>何もしなくても、DLQ のメッセージは 14 日で消え、会議のデータは保存期間（既定 90 日）で消えます。放置による課金はほぼありません。</p>
+<p><strong>定期巡回を無効（<code>-c sweepEnabled=false</code>）にしている場合は自動では再開しません。</strong>その場合は、SQS コンソールの「DLQ 再処理の開始（リドライブ）」でメッセージを元の tick キューへ戻すか、その会議を終わらせてよいなら画面の「会議を終了」（または下の API）で終了を依頼します。終了の依頼は新しい tick を投入するので、最終要約をして終了します。</p>
+<pre><code>curl -s -X POST "$SITE_URL/api/meetings/&lt;会議ID&gt;/end" -H "Authorization: Bearer &lt;編集キー&gt;"</code></pre>
+
+<h3 id="ops-tuning">速さと費用の調整<a class="anchor" href="#ops-tuning" aria-label="この見出しへのリンク">#</a></h3>
+<p>ボードへの反映の速さと費用は、デプロイ時の 3 つの設定で調整できます。値を変えたら再デプロイします。</p>
+<pre><code>npx cdk deploy -c pollIntervalSeconds=30 -c summarizeMinChars=800 -c summarizeMaxWaitSeconds=90</code></pre>
+<div class="table-wrap"><table>
+<thead><tr><th>設定</th><th>既定</th><th>範囲</th><th>大きくすると</th></tr></thead>
+<tbody>
+<tr><th><code>pollIntervalSeconds</code></th><td>15</td><td>5〜900</td><td>Notion を見に行く回数が減り、tick の費用と Notion への負荷が下がる。反映が遅くなる</td></tr>
+<tr><th><code>summarizeMinChars</code></th><td>400</td><td>1〜3,600</td><td>活発な議論中の要約の回数が減り、LLM の費用が下がる</td></tr>
+<tr><th><code>summarizeMaxWaitSeconds</code></th><td>45</td><td>1〜3,600</td><td>静かな場面での要約の回数が減り、LLM の費用が下がる。反映が遅くなる</td></tr>
+</tbody></table></div>
+<p>変更後の費用は <code>cd infra &amp;&amp; npm run cost -- --poll-interval 30 --summarize-min-chars 800 --summarize-max-wait 90</code> で試算できます（<a href="cost.html#levers">費用の下げ方</a>）。</p>
 
 <h3 id="ops-cost">費用の歯止め<a class="anchor" href="#ops-cost" aria-label="この見出しへのリンク">#</a></h3>
 <ul>
 <li>予算アラート（<code>-c budgetEmail=…</code>）。実績が 80%、予測が 100% を超えるとメールが届きます。<strong>通知だけで、自動停止はしません。</strong></li>
 <li>会議は最長 4 時間で必ず終了し、LLM は発話があるときしか呼ばれません。</li>
-<li>緊急停止：定期巡回を止めるには <code>-c sweepEnabled=false</code> で再デプロイ。すべてを止めるには Notion の Webhook 購読を止め、tick キューを空にします（進行中の会議の更新が止まります）。</li>
+<li>緊急停止：定期巡回を止めるには <code>-c sweepEnabled=false</code> で再デプロイ（止まった会議の自動復旧も止まります）。すべてを止めるには Notion の Webhook 購読を止め、tick キューを空にします（進行中の会議の更新が止まります）。</li>
 </ul>
 <p>詳細は <a href="cost.html#guardrail">コスト試算の「歯止め」</a>。</p>
 
@@ -247,9 +264,9 @@ node extension/build.mjs</code></pre></li>
 <details class="more"><summary>リンクは現れたが、ボードが空のまま</summary>
 <p>tick のログを見ます。<code>summarizer failed</code> が出ていれば LLM の問題（Bedrock の権限・モデル ID。<a href="architecture.html#sec-iam">IAM の注意</a>）。何も出ておらず「文字起こしを表示」も空なら、Notion が録音中の文字起こしを返していません（<a href="#smoke">動作確認</a>の表）。</p></details>
 <details class="more"><summary>ボードが「LIVE」のまま止まっている</summary>
-<p>DLQ を確認します（<a href="#ops-dlq">復旧手順</a>）。</p></details>
+<p>tick が止まっています。定期巡回が有効なら 6〜7 分以内に自動で再開します。再開しない、または繰り返す場合は tick のログと DLQ を確認します（<a href="#ops-dlq">詳細</a>）。会議を終わらせてよければ、画面の「会議を終了」を押します。</p></details>
 <details class="more"><summary>ボードのリンクをなくした</summary>
-<p>復元できません（サーバーはキーのハッシュしか持ちません）。Notion のページに書き込まれたリンクが残っていればそれを使います。残っていなければ、その会議のボードには誰もアクセスできません。</p></details>
+<p>復元できません（サーバーはキーのハッシュしか持ちません）。Notion のページに書き込まれた「ライブ議事ボード」の囲みが残っていればそれを使います。残っていなければ、その会議のボードには誰もアクセスできません。</p></details>
 <details class="more"><summary>「再接続中」と出る</summary>
 <p>WebSocket が切れています。画面は自動で再接続し、切れているあいだも 20 秒ごとに更新されます。社内ネットワークが WebSocket を遮断している場合も、この仕組みで（遅れますが）使えます。</p></details>
 <details class="more"><summary>同じ会議にボードが 2 つできた</summary>

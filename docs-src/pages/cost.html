@@ -89,7 +89,7 @@
 <div id="c-levers"><p class="unmeasured">未計測</p></div>
 <div class="callout warn">
 <span class="label">注意：表の施策のうち、設定だけで実行できるものは一部です</span>
-<p>デプロイ時のフラグだけで実行できるのは、<code>-c sweepEnabled=false</code>（定期巡回の停止）と <code>-c sweepRateMinutes=5</code>（巡回間隔の変更）だけです。要約間隔（<code>summarize.maxWaitSeconds</code>）、ポーリング間隔（<code>pollIntervalSeconds</code>）は、アプリの設定値（<code>src/app/config.ts</code> の <code>defaultConfig</code>）としては存在しますが、<strong>現状はデプロイ時に外から変える手段がなく</strong>、変更には <code>src/handlers/bootstrap.ts</code> で <code>defaultConfig({...})</code> に値を渡すコード修正が必要です。tick Lambda のメモリは <code>infra/lib/meet-up-stack.ts</code> の <code>FUNCTION_SPECS</code> の修正、「出力トークンの半減」「ボード状態の送信量の上限」はプロンプトやアダプターの変更が必要で、未実装の改善案です。</p>
+<p>次のものはデプロイ時の設定だけで変えられます（コードの変更は不要）：定期巡回の停止（<code>-c sweepEnabled=false</code>。ただし止まった会議の自動復旧も失われます）と間隔（<code>-c sweepRateMinutes=5</code>）、tick の間隔（<code>-c pollIntervalSeconds=30</code>）、要約の条件（<code>-c summarizeMinChars=800 -c summarizeMaxWaitSeconds=90</code>）。変えた場合の費用は、同じ値をコスト計算に渡して確かめられます：<code>cd infra &amp;&amp; npm run cost -- --poll-interval 30 --summarize-min-chars 800 --summarize-max-wait 90</code>。コスト計算は「1 分あたり 300 文字話す」という前提で、文字数の条件と最長待ち時間のうち先に満たされる方を要約の間隔とみなします。一方、tick Lambda のメモリは <code>infra/lib/meet-up-stack.ts</code> の <code>FUNCTION_SPECS</code> の修正、「出力トークンの半減」「ボード状態の送信量の上限」はプロンプトやアダプターの変更が必要で、未実装の改善案です。</p>
 </div>
 <p>逆に、費用が<strong>増える</strong>要因は次のとおりです。</p>
 <ul>

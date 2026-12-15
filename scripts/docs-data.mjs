@@ -10,7 +10,8 @@
 //   reports/vitest-infra.json               `cd infra && npx vitest run --reporter=json --outputFile=../reports/vitest-infra.json`
 //   reports/coverage/coverage-summary.json  `npm run test:coverage`
 //   reports/mutation/mutation.json          `npm run mutation` (fallback: reports/stryker-inc*.json incremental caches)
-//   reports/e2e.log                         output of `npm run e2e` (its `PASS  G1  title  (123 ms)` / `FAIL  G1  title` lines);
+//   reports/e2e.json                        written by `npm run e2e` ({scenarios:[{id,name,status,durationMs}]})
+//   reports/e2e.log                         fallback: output of `npm run e2e` (its `PASS  G1  title  (123 ms)` / `FAIL  G1  title` lines);
 //                                           written by `--e2e`, or by `npm run e2e | tee reports/e2e.log`. A reports/e2e.json wins if present.
 //   docs/cost-model.json + `tsx scripts/cost.mjs --json`
 //   `// Stryker disable` comments in src/, web/src/, extension/src/
@@ -88,6 +89,7 @@ if (args.includes('--collect')) {
 if (args.includes('--e2e')) {
   mkdirSync(at('reports'), { recursive: true });
   console.error('[docs-data] running the E2E suite ...');
+  // The suite writes reports/e2e.json itself; its console output is kept as a fallback source.
   const output = run(process.execPath, [at('e2e', 'run.mjs')]);
   if (typeof output === 'string') writeFileSync(at('reports', 'e2e.log'), output);
 }
@@ -266,7 +268,7 @@ function e2eReport(jsonPath) {
   if (Array.isArray(json.suites)) {
     for (const suite of json.suites) walk(suite, []);
   } else {
-    const list = Array.isArray(json.tests) ? json.tests : Array.isArray(json.results) ? json.results : Array.isArray(json) ? json : [];
+    const list = Array.isArray(json.scenarios) ? json.scenarios.map((t) => ({ ...t, name: [t.id, t.name].filter(Boolean).join(' ') })) : Array.isArray(json.tests) ? json.tests : Array.isArray(json.results) ? json.results : Array.isArray(json) ? json : [];
     for (const t of list) {
       const status = t.status ?? (t.ok === true || t.passed === true ? 'passed' : t.ok === false || t.passed === false ? 'failed' : 'unknown');
       tests.push({ name: String(t.name ?? t.title ?? t.id ?? '?'), status: status === 'pass' || status === 'ok' ? 'passed' : status === 'fail' ? 'failed' : status, durationMs: t.durationMs ?? t.duration ?? null });
