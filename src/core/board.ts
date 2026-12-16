@@ -4,7 +4,7 @@
  *  - humans (`applyHumanOp`): authoritative, optimistic-locked per item via `baseVersion`.
  * `result` / `op` are treated as hostile (any JSON shape); `state` and `ctx` are trusted server values.
  *
- * Decisions taken where the contract (docs-src/CONTRACT-V2.md) is silent or ambiguous:
+ * Decisions taken where the specification (docs/spec.html) is silent or ambiguous:
  *  - Strings are trimmed, then truncated for the AI (text/nextUp MAX_TEXT; detail/rationale/rejectedReason/
  *    reconsider/summary MAX_DETAIL; owner/due/speaker/axis MAX_SHORT). Human input over a limit is rejected
  *    by `validateHumanOp` instead of being cut silently.
@@ -49,7 +49,7 @@
  *  - `changed` lists items in board order. `lockedFields` is kept in canonical field order.
  *  - A blank editor name is stored as 'anonymous'; editor names are truncated to MAX_SHORT.
  *
- * Second audit (docs-src/CONTRACT-V2.md, "Addendum: second audit"):
+ * Second audit (docs/security.html, 第2回監査):
  *  - N1 text hygiene: every string a human or the AI supplies loses its control / format / invisible
  *    characters (`stripInvisible`) BEFORE any length check; only `detail`, `rationale` and the summary keep
  *    line feeds. `validateHumanOp` returns the cleaned strings.

@@ -1,5 +1,5 @@
 /**
- * Second security audit (docs-src/CONTRACT-V2.md, "Addendum: second audit"): each test plays the
+ * Second security audit (docs/security.html, 第2回監査): each test plays the
  * attack of one finding against the app, through its public use cases, on the in-memory ports.
  */
 import { describe, expect, it } from 'vitest';

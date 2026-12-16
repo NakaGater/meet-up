@@ -1,5 +1,5 @@
 /**
- * Third security audit (docs-src/CONTRACT-V2.md, "Addendum: third audit"): each test plays the attack of
+ * Third security audit (docs/security.html, 第3回監査): each test plays the attack of
  * one finding against the app, through its public use cases, on the in-memory ports.
  */
 import { describe, expect, it } from 'vitest';

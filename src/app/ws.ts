@@ -38,7 +38,7 @@ const READS_AS_AI = /^\P{L}*a\P{L}*i(?!\p{Ll})/u;
  * Decision: that also costs "Al", "A1", "A.I." and names like "Al Smith" or "Al-Amin", whose first word
  * is indistinguishable from "AI" in most typefaces - a small price next to a forged author. The list of
  * confusables can never be complete; it does not have to be: what the clients show as the AI's work is
- * decided by fields the server sets (`origin`, `BoardEvent.actor`), not by a name (see CONTRACT-V2).
+ * decided by fields the server sets (`origin`, `BoardEvent.actor`), not by a name (see docs/security.html).
  */
 export function displayName(raw: unknown): string {
   if (typeof raw !== 'string') return '';

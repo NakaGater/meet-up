@@ -1,7 +1,7 @@
 /**
  * Application layer: every use case of the system, depending only on ports.
  *
- * Second audit (docs-src/CONTRACT-V2.md, "Addendum: second audit"), the parts that live here:
+ * Second audit (docs/security.html, 第2回監査), the parts that live here:
  *  - N2 writers. Every write to a meeting is an optimistic commit (`tryTransact`). There are two kinds of
  *    writer. Everything done on behalf of a key holder (`'human'`: ops, ingest, end, clearing the
  *    history) gets 5 attempts and is rate limited per meeting: at most `maxOpsPerSecond` such
