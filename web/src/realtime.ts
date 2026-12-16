@@ -1,6 +1,7 @@
 /**
  * One WebSocket per meeting, kept open with exponential backoff. The socket is opened WITHOUT credentials;
  * the first message is `auth`, and nothing counts as connected until the server answers `auth_ok`.
+ * While authenticated it sends `ping` every 4 minutes (keepalive; the server ignores the content).
  * Everything received is untrusted: only well-formed messages for this meeting are passed on.
  */
 import type { BoardPatch, ClientMessage, PresenceMessage } from '../../src/core/types.js';
@@ -50,6 +51,8 @@ export interface Realtime {
 
 export const RECONNECT_MIN_MS = 1000;
 export const RECONNECT_MAX_MS = 15000;
+/** An authenticated socket says `ping` this often, so the server's idle timeout (10 min) never closes it. */
+export const PING_MS = 240000;
 /** Largest coordinate the protocol allows. */
 export const MAX_COORDINATE = 100000;
 
@@ -89,6 +92,16 @@ export function connectRealtime(options: RealtimeOptions): Realtime {
   let timer: unknown;
   let socket: SocketLike;
   let authed: boolean;
+  let pinger: unknown;
+
+  const keepAlive = (current: SocketLike): void => {
+    pinger = options.timers.setTimeout(() => {
+      // A socket that was replaced or dropped stops pinging.
+      if (current !== socket || !authed) return;
+      current.send(JSON.stringify({ type: 'ping' } satisfies ClientMessage));
+      keepAlive(current);
+    }, PING_MS);
+  };
 
   const open = (): void => {
     const current = new options.WebSocket(options.url);
@@ -106,6 +119,8 @@ export function connectRealtime(options: RealtimeOptions): Realtime {
       } else if (message.type === 'auth_ok') {
         attempt = 0;
         authed = true;
+        options.timers.clearTimeout(pinger);
+        keepAlive(current);
         options.onStatus(true);
       } else if (!authed) {
         // Nothing is trusted before the handshake succeeds.
@@ -143,6 +158,7 @@ export function connectRealtime(options: RealtimeOptions): Realtime {
       closed = true;
       authed = false;
       options.timers.clearTimeout(timer);
+      options.timers.clearTimeout(pinger);
       socket.close();
     },
   };

@@ -21,7 +21,7 @@ await build({
   platform: 'browser',
   target: 'es2022',
   minify: true,
-  sourcemap: true,
+  sourcemap: false, // never deployed: source maps would publish the source next to the bundle
   jsx: 'automatic',
   jsxImportSource: 'preact',
   logLevel: 'info',

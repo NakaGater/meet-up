@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanName, createPrefs, MAX_DISMISSED, MAX_NAME } from './prefs.js';
+import { cleanName, createPrefs, MAX_DISMISSED, MAX_NAME, nextTheme, resolveTheme } from './prefs.js';
 
 function memory(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -101,5 +101,19 @@ describe('prefs', () => {
     expect(prefs.dismissed()).toEqual([]);
     expect(() => prefs.setName('x')).not.toThrow();
     expect(prefs.dismiss('a')).toEqual(['a']);
+  });
+});
+
+describe('themes', () => {
+  it('applies the chosen scheme, or the system\'s when left to it', () => {
+    expect(resolveTheme('light', true)).toBe('light');
+    expect(resolveTheme('dark', false)).toBe('dark');
+    expect(resolveTheme('system', true)).toBe('dark');
+    expect(resolveTheme('system', false)).toBe('light');
+  });
+  it('cycles system → light → dark → system', () => {
+    expect(nextTheme('system')).toBe('light');
+    expect(nextTheme('light')).toBe('dark');
+    expect(nextTheme('dark')).toBe('system');
   });
 });

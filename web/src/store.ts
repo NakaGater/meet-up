@@ -4,14 +4,14 @@
  *    connected, 15 s while not): pushes are best effort, so a lost patch never leaves the board stale;
  *  - realtime: auth handshake, patches, presence in both directions (see `setCursor`);
  *  - `execute(op)`: sends a human op, folds the answer in, records undo history, surfaces conflicts;
- *  - events (timeline / replay) and transcript are loaded on demand.
+ *  - events (timeline / replay) and transcript are loaded on demand, page by page; a later load only fetches what is new.
  * All methods are safe to call at any time and never reject.
  */
 import type { BoardItem, BoardPatch, BoardSnapshot, HumanOp, PresenceMessage } from '../../src/core/types.js';
 import { canRedo, canUndo, createHistory, entryFor, nextRedo, nextUndo, record, settleRedo, settleUndo } from './map/history.js';
 import { ApiError, type Api } from './api.js';
 import type { OneShotTimers, Realtime, RealtimeHandlers } from './realtime.js';
-import { initialState, isReplay, lastEventRevision, patchEffect, reduce, type Action, type AppState, type Notice, type PanelName } from './state.js';
+import { initialState, isReplay, lastEventRevision, lastSeq, patchEffect, reduce, type Action, type AppState, type Notice, type PanelName } from './state.js';
 
 export interface Timers extends OneShotTimers {
   setInterval(fn: () => void, ms: number): unknown;
@@ -89,6 +89,8 @@ export const NOTICE_MS = 5000;
 export const ALERT_MS = 10000;
 /** Pages fetched per `loadEvents` call at most. */
 export const MAX_EVENT_PAGES = 50;
+/** Transcript pages fetched per `loadTranscript` call at most (each call continues where the last one stopped). */
+export const MAX_TRANSCRIPT_PAGES = 50;
 
 export const TEXT = {
   readonly: '過去の時点を表示中です。ライブに戻ると編集できます',
@@ -267,7 +269,11 @@ export function createStore(deps: StoreDeps): Store {
   const fetchTranscript = async (): Promise<void> => {
     if (state.transcriptStatus === 'idle') dispatch({ type: 'transcript_status', status: 'loading' });
     try {
-      dispatch({ type: 'transcript', segments: await api.getTranscript() });
+      for (let page = 0; page < MAX_TRANSCRIPT_PAGES; page++) {
+        const { segments, more } = await api.getTranscript(lastSeq(state));
+        dispatch({ type: 'transcript', segments });
+        if (!more || segments.length === 0) break;
+      }
     } catch {
       if (state.transcriptStatus === 'loading') dispatch({ type: 'transcript_status', status: 'error' });
     }

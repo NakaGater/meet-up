@@ -56,11 +56,22 @@ export function useNow(clock: Clock, periodMs: number): string {
  * Returns a ref for a scrolling container: whenever `id` changes, the element inside it marked
  * `data-id={id}` is scrolled into view (only as far as needed).
  */
-export function useReveal<T extends HTMLElement>(id: string): RefObject<T> {
+export function useReveal<T extends HTMLElement>(id: string): RefObject<T | null> {
   const ref = useRef<T>(null);
   useEffect(() => {
     const marked = [...(ref.current as T).querySelectorAll('[data-id]')];
     marked.find((element) => element.getAttribute('data-id') === id)?.scrollIntoView({ block: 'nearest' });
   }, [id]);
   return ref;
+}
+
+/** Listens to key presses anywhere on the page for as long as the component is mounted (always with the latest handler). */
+export function useKeyDown(handler: (event: KeyboardEvent) => void): void {
+  const latest = useRef(handler);
+  latest.current = handler;
+  useMount(() => {
+    const listen = (event: KeyboardEvent): void => latest.current(event);
+    document.addEventListener('keydown', listen);
+    return () => document.removeEventListener('keydown', listen);
+  });
 }

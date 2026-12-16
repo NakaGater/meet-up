@@ -45,10 +45,12 @@ describe('api', () => {
   it('fetches the transcript segments', async () => {
     const segments = [{ seq: 1, sourceId: 's1', speaker: '', text: 'こんにちは' }];
     const { api, calls } = setup(200, { segments });
-    expect(await api.getTranscript()).toEqual(segments);
-    expect(calls[0]).toMatchObject({ url: '/api/meetings/m%201/transcript', method: 'GET' });
-    expect(await failure(setup(200, { segments: 'x' }).api.getTranscript())).toBeInstanceOf(ApiError);
-    expect(await failure(setup(500, { segments }).api.getTranscript())).toBeInstanceOf(ApiError);
+    expect(await api.getTranscript(7)).toEqual({ segments, more: false });
+    expect(calls[0]).toMatchObject({ url: '/api/meetings/m%201/transcript?after=7', method: 'GET' });
+    expect(await setup(200, { segments, more: true }).api.getTranscript(0)).toEqual({ segments, more: true });
+    expect(await setup(200, { segments, more: 'yes' }).api.getTranscript(0)).toEqual({ segments, more: false });
+    expect(await failure(setup(200, { segments: 'x' }).api.getTranscript(0))).toBeInstanceOf(ApiError);
+    expect(await failure(setup(500, { segments }).api.getTranscript(0))).toBeInstanceOf(ApiError);
   });
 
   it('fetches events after a revision', async () => {

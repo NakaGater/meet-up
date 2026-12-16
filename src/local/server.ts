@@ -176,6 +176,7 @@ async function readBody(request: IncomingMessage, maxBytes: number): Promise<str
   let bytes = 0;
   for await (const chunk of request) {
     bytes += (chunk as Buffer).length;
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent for the answer (the size alone decides it); the condition only bounds the memory an oversized body takes
     if (bytes <= maxBytes) chunks.push(chunk as Buffer);
   }
   return bytes > maxBytes ? undefined : Buffer.concat(chunks).toString('utf8');
@@ -222,23 +223,24 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
   let closed = false;
 
   const server = createServer((request, response) => {
-    handle(request)
-      .catch((error: unknown) => {
+    handle(request).then(
+      (reply) => response.writeHead(reply.status, { ...reply.headers, ...SECURITY_HEADERS }).end(reply.body),
+      (error: unknown) => {
+        // Only a request that broke off while its body was read gets here: there is nobody to answer.
         // Stryker disable next-line StringLiteral: log text
         log.error('request failed', { error: String(error) });
-        return json(500, { error: 'internal' });
-      })
-      .then((reply) => response.writeHead(reply.status, { ...reply.headers, ...SECURITY_HEADERS }).end(reply.body));
+      },
+    );
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     // Loopback only (SEC-7): the dev server is never reachable from another machine.
     server.listen(options.port ?? 0, '127.0.0.1', resolve);
   });
-  const { port } = server.address() as AddressInfo;
-  const url = `http://127.0.0.1:${port}`;
+  const { address, port } = server.address() as AddressInfo;
+  const url = `http://${address}:${port}`;
   /** The names a browser on this machine can reach the server by; any other `Host` is not us. */
-  const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
+  const hosts = new Set([`${address}:${port}`, `localhost:${port}`, `[::1]:${port}`]);
 
   // A key per run: nothing a web page or another local user could know in advance.
   const config = defaultConfig({ publicBaseUrl: url, adminKey: randomIds.randomId(), ...options.config });
@@ -315,6 +317,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     const post = (pathname: string, headers: Record<string, string>, body: string) =>
       route(app, { method: 'POST', path: pathname, query: {}, headers, body }, onRouteError);
     if ((await world.config.get(VERIFICATION_TOKEN_KEY)) === undefined) {
+      // Stryker disable next-line StringLiteral: equivalent, the arm route does not read its body
       await post('/api/admin/webhook-arm', { authorization: `Bearer ${config.adminKey}` }, '');
       await post('/webhooks/notion', {}, JSON.stringify({ verification_token: webhookSecret }));
     }
@@ -473,6 +476,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
       enqueue(() => app.wsMessage(connectionId, String(data)));
     });
     webSocket.on('close', () => {
+      // Stryker disable next-line all: equivalent for what anyone sees (terminating a closed socket does nothing); it only frees the timer
       clearTimeout(idle);
       sockets.delete(connectionId);
       enqueue(() => app.disconnect(connectionId));
@@ -495,7 +499,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
 
   return {
     url,
-    wsUrl: `ws://127.0.0.1:${port}/ws`,
+    wsUrl: `ws://${address}:${port}/ws`,
     adminKey: config.adminKey,
     world,
     app,

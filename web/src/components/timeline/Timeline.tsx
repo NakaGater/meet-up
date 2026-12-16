@@ -1,0 +1,120 @@
+/**
+ * The timeline: which topic was discussed when, where decisions were made or taken back, and a scrubber that
+ * shows the board as it was at any change (read-only) — to answer "how did we get here?". Folded away by
+ * default; the history is loaded when it is first opened.
+ */
+import type { JSX } from 'preact';
+import { useEffect } from 'preact/hooks';
+import type { BoardSnapshot } from '../../../../src/core/types.js';
+import { TICK_LABEL } from '../../labels.js';
+import { clockAt } from '../../time.js';
+import type { Ctx, ViewProps } from '../ctx.js';
+import { TimelineIcon } from '../icons.js';
+import { buildTimeline, cursorAtIndex, indexAtTime, indexOfCursor, momentAt, percent } from './model.js';
+
+const NOTE = { idle: '', loading: '履歴を読み込み中…', error: '履歴を読み込めませんでした。', ready: 'まだ記録がありません。' } as const;
+
+/** Slider keys: how many changes to move (Home / End: to the first one / back to live). */
+const STEP = new Map([
+  ['ArrowLeft', -1],
+  ['ArrowDown', -1],
+  ['ArrowRight', 1],
+  ['ArrowUp', 1],
+  ['PageDown', -10],
+  ['PageUp', 10],
+  ['Home', -Infinity],
+  ['End', Infinity],
+]);
+
+function Track({ ctx }: { ctx: Ctx }): JSX.Element {
+  const { store, clock } = ctx;
+  const state = store.getState();
+  const { events } = state;
+  if (events.length === 0) return <p class="tl-note">{NOTE[state.eventsStatus]}</p>;
+  const { meeting } = state.board as BoardSnapshot;
+  const axis = buildTimeline(events, meeting.createdAt, meeting.endedAt || new Date(clock.now()).toISOString());
+  const index = indexOfCursor(events, state.replayAt);
+  const shown = state.replayAt === null ? axis.end : Date.parse((events[index] as { at: string }).at);
+  const clockOf = (ms: number): string => clockAt(meeting.createdAt, new Date(ms).toISOString());
+  const at = (ms: number): number => percent(ms, axis.start, axis.end);
+  const go = (next: number): void => store.replayTo(cursorAtIndex(events, next));
+  const seek = (event: MouseEvent): void => {
+    const box = (event.currentTarget as Element).getBoundingClientRect();
+    go(indexAtTime(events, momentAt(event.clientX, box.left, box.width, axis.start, axis.end)));
+  };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    const step = STEP.get(event.key);
+    if (step === undefined) return;
+    event.preventDefault();
+    go(index + step);
+  };
+  return (
+    <div class="tlw">
+      <span class="tl0">0:00</span>
+      <div
+        class="tl-track"
+        role="slider"
+        tabIndex={0}
+        aria-label="会議の時間。動かすと、その時点のボードを表示します"
+        aria-valuemin={0}
+        aria-valuemax={events.length - 1}
+        aria-valuenow={index}
+        aria-valuetext={`${clockOf(shown)}${state.replayAt === null ? '（ライブ）' : ''}`}
+        onKeyDown={onKeyDown}
+        onMouseDown={seek}
+        onMouseMove={(event) => event.buttons === 1 && seek(event)}
+      >
+        <div class="tl-segs">
+          {axis.segments.map((segment) => (
+            <div
+              class="seg"
+              key={segment.from}
+              title={`${segment.title}（${clockOf(segment.from)}〜${clockOf(segment.to)}）`}
+              style={{ left: `${at(segment.from)}%`, width: `${at(segment.to) - at(segment.from)}%` }}
+            >
+              <span>{segment.title}</span>
+            </div>
+          ))}
+        </div>
+        {axis.marks.map((mark) => (
+          <button
+            type="button"
+            class="tick"
+            key={`${mark.revision}:${mark.itemId}`}
+            data-kind={mark.kind}
+            style={{ left: `${at(Date.parse(mark.at))}%` }}
+            aria-label={`${clockOf(Date.parse(mark.at))} ${TICK_LABEL[mark.kind]}：${mark.text}`}
+            title={`${clockOf(Date.parse(mark.at))} ${TICK_LABEL[mark.kind]}：${mark.text}`}
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={() => go(indexOfCursor(events, mark.revision))}
+          />
+        ))}
+        <div class="playhead" style={{ left: `${at(shown)}%` }}>
+          <span>{clockOf(shown)}</span>
+        </div>
+      </div>
+      <span class="tl0">{clockOf(axis.end)}</span>
+    </div>
+  );
+}
+
+export function Timeline({ ctx, ui }: ViewProps): JSX.Element {
+  const { store, model } = ctx;
+  useEffect(() => {
+    if (ui.timelineOpen) void store.loadEvents();
+  }, [ui.timelineOpen]);
+  return (
+    <footer class="tl" aria-label="タイムライン" data-open={ui.timelineOpen} data-replay={model.replaying}>
+      <button type="button" class="btn" data-tone="ghost" title="議論の流れをさかのぼる" aria-expanded={ui.timelineOpen} onClick={ui.toggleTimeline}>
+        {TimelineIcon}
+        タイムライン
+      </button>
+      {ui.timelineOpen && <Track ctx={ctx} />}
+      {model.replaying && (
+        <button type="button" class="btn livebtn" title="最新の状態に戻る" onClick={() => store.replayTo(null)}>
+          ライブに戻る
+        </button>
+      )}
+    </footer>
+  );
+}

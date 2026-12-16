@@ -179,7 +179,8 @@ export function reduce(state: AppState, action: Action): AppState {
     case 'events_status':
       return { ...state, eventsStatus: action.status };
     case 'transcript':
-      return { ...state, transcript: action.segments, transcriptStatus: 'ready' };
+      // Pages arrive in order; anything at or before what we hold is a repeat.
+      return { ...state, transcript: [...state.transcript, ...action.segments.filter((segment) => segment.seq > lastSeq(state))], transcriptStatus: 'ready' };
     case 'transcript_status':
       return { ...state, transcriptStatus: action.status };
     case 'replay':
@@ -212,6 +213,11 @@ export function reduce(state: AppState, action: Action): AppState {
 
 export function isReplay(state: AppState): boolean {
   return state.replayAt !== null;
+}
+
+/** Number of the last transcript segment held (0 when none). */
+export function lastSeq(state: AppState): number {
+  return state.transcript.at(-1)?.seq ?? 0;
 }
 
 /** Highest event revision known (0 when none). */

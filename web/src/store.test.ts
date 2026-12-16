@@ -10,6 +10,7 @@ import {
   HEARTBEAT_MS,
   HOUSEKEEPING_MS,
   MAX_EVENT_PAGES,
+  MAX_TRANSCRIPT_PAGES,
   NOTICE_MS,
   PEER_TTL_MS,
   POLL_MS,
@@ -811,17 +812,54 @@ describe('transcript', () => {
     const { store, backend, start } = setup();
     backend.transcript = [{ seq: 1, sourceId: 's1', speaker: '', text: 'こんにちは' }];
     await start();
-    expect(backend.count('GET /transcript')).toBe(0);
+    expect(backend.count('GET /transcript?after=0')).toBe(0);
     const loading = store.loadTranscript();
     void store.loadTranscript();
     expect(store.getState().transcriptStatus).toBe('loading');
     await loading;
     expect(store.getState().transcriptStatus).toBe('ready');
     expect(store.getState().transcript).toEqual(backend.transcript);
-    expect(backend.count('GET /transcript')).toBe(1);
+    expect(backend.count('GET /transcript?after=0')).toBe(1);
     backend.transcript = [...backend.transcript, { seq: 2, sourceId: 's2', speaker: '', text: '次' }];
     await store.loadTranscript();
     expect(store.getState().transcript).toHaveLength(2);
+  });
+
+  it('loads page by page until the server has no more, and later only what is new', async () => {
+    const { store, backend, start } = setup();
+    const segment = (seq: number) => ({ seq, sourceId: `s${seq}`, speaker: '', text: `発話 ${seq}` });
+    backend.transcript = [1, 2, 3, 4, 5].map(segment);
+    backend.transcriptPageSize = 2;
+    await start();
+    await store.loadTranscript();
+    expect(store.getState().transcript.map((entry) => entry.seq)).toEqual([1, 2, 3, 4, 5]);
+    expect(backend.requests.filter((request) => request.startsWith('GET /transcript'))).toEqual(['GET /transcript?after=0', 'GET /transcript?after=2', 'GET /transcript?after=4']);
+    backend.transcript = [...backend.transcript, segment(6)];
+    await store.loadTranscript();
+    expect(store.getState().transcript.map((entry) => entry.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(backend.requests.at(-1)).toBe('GET /transcript?after=5');
+  });
+
+  it('stops after MAX_TRANSCRIPT_PAGES pages per load, and when a page makes no progress', async () => {
+    const { store, backend, start } = setup();
+    backend.transcript = Array.from({ length: MAX_TRANSCRIPT_PAGES + 3 }, (_, index) => ({ seq: index + 1, sourceId: `s${index}`, speaker: '', text: 'x' }));
+    backend.transcriptPageSize = 1;
+    await start();
+    await store.loadTranscript();
+    expect(store.getState().transcript).toHaveLength(MAX_TRANSCRIPT_PAGES);
+    const stuck = setup();
+    await stuck.start();
+    const original = stuck.backend.fetch;
+    let calls = 0;
+    stuck.backend.fetch = async (url, init) => {
+      if (!url.includes('/transcript')) return original(url, init);
+      calls += 1;
+      return { status: 200, json: async () => ({ segments: [], more: true }) };
+    };
+    const store2 = setupWith(stuck.backend);
+    await store2.loadTranscript();
+    expect(calls).toBe(1);
+    expect(store2.getState().transcriptStatus).toBe('ready');
   });
 
   it('reports a failed first load; a failed reload keeps what was loaded', async () => {

@@ -1,0 +1,41 @@
+/** The other participants on the canvas: what each has selected (outline + name) and where their pointer is. */
+import type { JSX } from 'preact';
+import type { Layout } from '../../map/layout.js';
+import { hueOf } from '../../model.js';
+import type { Peer } from '../../state.js';
+import { rectOf } from './camera.js';
+import { C } from './cls.js';
+import { boxStyle } from './Frames.js';
+
+export interface PresenceProps {
+  peers: readonly Peer[];
+  layout: Layout;
+  /** Zoom of the canvas: cursors keep their size on screen. */
+  k: number;
+}
+
+export function Presence({ peers, layout, k }: PresenceProps): JSX.Element {
+  return (
+    <div class={C.presence} aria-hidden="true">
+      {peers.map((peer) => {
+        const rect = rectOf(layout, peer.selection);
+        const hue = hueOf(peer.name);
+        return [
+          rect && (
+            <div key={`selection ${peer.peer}`} class={C.peer} style={{ ...boxStyle(rect), '--h': hue }}>
+              <span>{peer.name}が選択中</span>
+            </div>
+          ),
+          peer.cursor && (
+            <div key={`cursor ${peer.peer}`} class={C.cursor} style={{ transform: `translate(${peer.cursor.x}px,${peer.cursor.y}px) scale(${1 / k})`, '--h': hue }}>
+              <svg class={C.icon} viewBox="0 0 16 16">
+                <path d="M2 1.5l11.5 5.2-5 1.6-1.7 5z" />
+              </svg>
+              <span>{peer.name}</span>
+            </div>
+          ),
+        ];
+      })}
+    </div>
+  );
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardSnapshot, PresenceMessage } from '../../src/core/types.js';
 import { makeEvent, makeItem, makePatch, makeSnapshot } from './fakeBackend.kit.js';
-import { initialState, isReplay, lastEventRevision, MAX_NOTICES, MAX_PEERS, mergeItem, patchEffect, reduce, replayEvent, shownBoard, type Action, type AppState } from './state.js';
+import { initialState, isReplay, lastEventRevision, lastSeq, MAX_NOTICES, MAX_PEERS, mergeItem, patchEffect, reduce, replayEvent, shownBoard, type Action, type AppState } from './state.js';
 
 const run = (actions: Action[], from: AppState = initialState('田中', [])): AppState => actions.reduce(reduce, from);
 const board = (state: AppState): BoardSnapshot => state.board as BoardSnapshot;
@@ -172,7 +172,11 @@ describe('transcript', () => {
     const segments = [{ seq: 1, sourceId: 's1', speaker: '', text: 'a' }];
     expect(run([{ type: 'transcript_status', status: 'error' }]).transcriptStatus).toBe('error');
     const state = run([{ type: 'transcript', segments }]);
-    expect(state.transcript).toBe(segments);
+    expect(state.transcript).toEqual(segments);
+    const more = [...segments, { seq: 99, sourceId: 's99', speaker: '', text: '続き' }];
+    expect(reduce(state, { type: 'transcript', segments: more }).transcript).toEqual(more);
+    expect(lastSeq(state)).toBe(segments.at(-1)?.seq);
+    expect(lastSeq(run([]))).toBe(0);
     expect(state.transcriptStatus).toBe('ready');
   });
 });

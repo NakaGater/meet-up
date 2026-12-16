@@ -1,7 +1,7 @@
 // Stryker disable all: logic-free browser bootstrap (wires real browser globals into <App>); exercised by the E2E suite.
 import { render } from 'preact';
 import { App } from './components/App.js';
-import { MapPlaceholder as MapView } from './components/MapPlaceholder.js';
+import { MapView } from './components/map/MapView.js';
 import { loadConfig } from './config.js';
 
 const root = document.getElementById('app') as HTMLElement;

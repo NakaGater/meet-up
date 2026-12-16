@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FakeTimers } from './fakeBackend.kit.js';
-import { useMount, useNow, useStoreState, type Readable } from './hooks.js';
+import { useKeyDown, useMount, useNow, useReveal, useStoreState, type Readable } from './hooks.js';
 
 afterEach(cleanup);
 
@@ -135,5 +135,52 @@ describe('useNow', () => {
     expect(screen.getByText('2026-12-15T00:00:03.000Z')).toBeTruthy();
     act(() => view.unmount());
     expect(timers.pending).toBe(0);
+  });
+});
+
+describe('useReveal', () => {
+  function List({ id }: { id: string }): JSX.Element {
+    const ref = useReveal<HTMLUListElement>(id);
+    return (
+      <ul ref={ref}>
+        <li data-id="a">A</li>
+        <li data-id="b">B</li>
+        <li>no id</li>
+      </ul>
+    );
+  }
+  it('scrolls the marked element into view when the id changes, and only then', () => {
+    const calls: Array<[string, unknown]> = [];
+    Element.prototype.scrollIntoView = function record(this: Element, options?: unknown): void {
+      calls.push([this.textContent ?? '', options]);
+    };
+    const view = render(<List id="b" />);
+    expect(calls).toEqual([['B', { block: 'nearest' }]]);
+    view.rerender(<List id="b" />);
+    expect(calls).toHaveLength(1);
+    view.rerender(<List id="a" />);
+    expect(calls.at(-1)).toEqual(['A', { block: 'nearest' }]);
+    view.rerender(<List id="" />);
+    view.rerender(<List id="zzz" />);
+    expect(calls).toHaveLength(2);
+  });
+});
+
+describe('useKeyDown', () => {
+  it('hears key presses anywhere on the page with the latest handler, until unmounted', () => {
+    const heard: string[] = [];
+    function Listener({ tag }: { tag: string }): JSX.Element {
+      useKeyDown((event) => heard.push(`${tag}:${event.key}`));
+      return <input aria-label="field" />;
+    }
+    const view = render(<Listener tag="one" />);
+    fireEvent.keyDown(document.body, { key: 'a' });
+    fireEvent.keyDown(screen.getByLabelText('field'), { key: 'b' });
+    view.rerender(<Listener tag="two" />);
+    fireEvent.keyDown(document.body, { key: 'c' });
+    expect(heard).toEqual(['one:a', 'one:b', 'two:c']);
+    act(() => view.unmount());
+    fireEvent.keyDown(document.body, { key: 'd' });
+    expect(heard).toHaveLength(3);
   });
 });

@@ -23,9 +23,15 @@ export interface EventsPage {
   more: boolean;
 }
 
+export interface TranscriptPage {
+  segments: TranscriptSegment[];
+  more: boolean;
+}
+
 export interface Api {
   getSnapshot(): Promise<BoardSnapshot>;
-  getTranscript(): Promise<TranscriptSegment[]>;
+  /** One page of the transcript after segment number `afterSeq` (0 = from the start). */
+  getTranscript(afterSeq: number): Promise<TranscriptPage>;
   getEvents(afterRevision: number): Promise<EventsPage>;
   /** Resolves with the outcome for both 200 and 409 (conflict); rejects otherwise. */
   sendOp(editor: string, op: HumanOp): Promise<OpOutcome>;
@@ -65,7 +71,10 @@ export function createApi(fetchFn: FetchLike, baseUrl: string, meetingId: string
       if (typeof body.meeting !== 'object' || body.meeting === null) throw new ApiError(0);
       return body as unknown as BoardSnapshot;
     },
-    getTranscript: async () => shaped(await call('GET', '/transcript', [200]), 'segments').segments as TranscriptSegment[],
+    async getTranscript(afterSeq) {
+      const body = shaped(await call('GET', `/transcript?after=${afterSeq}`, [200]), 'segments');
+      return { segments: body.segments as TranscriptSegment[], more: body.more === true };
+    },
     async getEvents(afterRevision) {
       const body = shaped(await call('GET', `/events?after=${afterRevision}`, [200]), 'events');
       return { events: body.events as BoardEvent[], more: body.more === true };

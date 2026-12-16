@@ -1,0 +1,92 @@
+import type { JSX } from 'preact';
+import { PANEL_LABEL, THEME_LABEL, VIEW_HINT, VIEW_LABEL } from '../../labels.js';
+import { VIEWS } from '../../route.js';
+import { clockAt } from '../../time.js';
+import { Avatar } from '../cards/parts.js';
+import type { ViewProps } from '../ctx.js';
+import { BrandIcon, ClockIcon, FocusIcon, HelpIcon, InboxIcon, ListIcon, MapIcon, MoonIcon, ShareIcon, SunIcon, SystemIcon, TextIcon } from '../icons.js';
+import { MoreMenu } from './MoreMenu.js';
+
+// Stryker disable next-line ObjectLiteral: decorative, aria-hidden icons — every button also carries its name in words.
+const VIEW_ICON = { map: MapIcon, focus: FocusIcon, outline: ListIcon } as const;
+// Stryker disable next-line ObjectLiteral: decorative, aria-hidden icons — the button's label names the scheme.
+const THEME_ICON = { system: SystemIcon, light: SunIcon, dark: MoonIcon } as const;
+
+const STATUS = { live: 'LIVE', ended: '終了' } as const;
+
+/** Shown next to the title while the live connection is down (the board keeps refreshing by polling). */
+function connection(connected: boolean, realtime: 'on' | 'full'): string {
+  return connected || realtime === 'full' ? '' : '再接続中…';
+}
+
+export function TopBar({ ctx, ui }: ViewProps): JSX.Element {
+  const { store, model } = ctx;
+  const state = store.getState();
+  const { meeting } = model;
+  return (
+    <header class="top">
+      <div class="tl-left">
+        <span class="brand">{BrandIcon}</span>
+        <h1>{meeting.title}</h1>
+        <span class="livepill" data-status={meeting.status}>
+          <i class="dot" />
+          {STATUS[meeting.status]}
+        </span>
+        <span class="elapsed" title="会議の経過時間">
+          {ClockIcon}
+          {clockAt(meeting.createdAt, meeting.endedAt || model.now)}
+        </span>
+        <span class="conn" role="status">
+          {connection(state.connected, state.realtime)}
+        </span>
+      </div>
+      <nav class="vsw" aria-label="表示の切り替え">
+        {VIEWS.map((view) => (
+          <button type="button" key={view} title={VIEW_HINT[view]} aria-current={view === ui.view ? 'page' : 'false'} onClick={() => ui.setView(view)}>
+            {VIEW_ICON[view]}
+            <span>{VIEW_LABEL[view]}</span>
+          </button>
+        ))}
+      </nav>
+      <div class="tl-right">
+        <ul class="avatars" aria-label="参加者">
+          <li>
+            <Avatar name={model.me} />
+          </li>
+          {model.peers.map((peer) => (
+            <li key={peer.peer}>
+              <Avatar name={peer.name} />
+            </li>
+          ))}
+        </ul>
+        <button type="button" class="tbtn" title="共有リンク" aria-label="共有" onClick={() => ui.openDialog('share')}>
+          {ShareIcon}
+          <span>共有</span>
+        </button>
+        <button type="button" class="tbtn" title="要確認（I）" aria-label={`${PANEL_LABEL.inbox} ${model.nudges.length} 件`} aria-pressed={state.panel === 'inbox'} onClick={() => store.togglePanel('inbox')}>
+          {InboxIcon}
+          <span>{PANEL_LABEL.inbox}</span>
+          <em class="n">{model.nudges.length || ''}</em>
+        </button>
+        <button
+          type="button"
+          class="tbtn"
+          data-icon
+          title="文字起こし（T）"
+          aria-label={PANEL_LABEL.transcript}
+          aria-pressed={state.panel === 'transcript'}
+          onClick={() => store.togglePanel('transcript')}
+        >
+          {TextIcon}
+        </button>
+        <button type="button" class="tbtn" data-icon data-hide-phone title="配色を切り替え（D）" aria-label={`配色：${THEME_LABEL[ui.theme]}`} onClick={ui.cycleTheme}>
+          {THEME_ICON[ui.theme]}
+        </button>
+        <button type="button" class="tbtn" data-icon data-hide-phone title="キーボードショートカット（?）" aria-label="キーボードショートカット" onClick={() => ui.openDialog('help')}>
+          {HelpIcon}
+        </button>
+        <MoreMenu ctx={ctx} ui={ui} />
+      </div>
+    </header>
+  );
+}

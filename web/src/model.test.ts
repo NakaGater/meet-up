@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardItem } from '../../src/core/types.js';
 import { makeEvent, makeItem, makeSnapshot } from './fakeBackend.kit.js';
-import { buildModel, decisionText, hueOf, initialOf, optionLetter, standing, viewOf, type BoardModel } from './model.js';
+import { buildModel, decisionText, hueOf, initialOf, optionLetter, standing, viewOf, visibleCards, type BoardModel } from './model.js';
 import { initialState, reduce, type Action, type AppState } from './state.js';
 
 const NOW = '2026-12-15T00:30:00.000Z';
@@ -171,5 +171,20 @@ describe('avatar helpers', () => {
     expect(initialOf('😀笑')).toBe('😀');
     expect(initialOf('')).toBe('?');
     expect(initialOf('   ')).toBe('?');
+  });
+});
+
+describe('visibleCards', () => {
+  it('lists every visible card in reading order: topics with what hangs below them, then the rest; no links, nothing deleted', () => {
+    const view = viewOf([
+      makeItem({ id: 'n9', kind: 'note' }),
+      makeItem({ id: 't1', kind: 'topic' }),
+      makeItem({ id: 'i2', kind: 'issue', parentId: 't1' }),
+      makeItem({ id: 'o3', kind: 'option', parentId: 'i2' }),
+      makeItem({ id: 'f4', kind: 'fact', parentId: 't1', deleted: true }),
+      makeItem({ id: 't5', kind: 'topic' }),
+      makeItem({ id: 'l6', kind: 'link', from: 'o3', to: 'n9', linkType: 'supports' }),
+    ]);
+    expect(visibleCards(view).map((item) => item.id)).toEqual(['t1', 'i2', 'o3', 't5', 'n9']);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardPatch, PresenceMessage } from '../../src/core/types.js';
 import { FakeSocket, FakeTimers, makePatch } from './fakeBackend.kit.js';
-import { backoffMs, connectRealtime, MAX_COORDINATE, RECONNECT_MAX_MS, RECONNECT_MIN_MS } from './realtime.js';
+import { backoffMs, connectRealtime, MAX_COORDINATE, PING_MS, RECONNECT_MAX_MS, RECONNECT_MIN_MS } from './realtime.js';
 
 function setup(name = '田中') {
   const sockets: FakeSocket[] = [];
@@ -214,6 +214,62 @@ describe('connectRealtime', () => {
     timers.advance(60000);
     expect(sockets).toHaveLength(1);
     expect(log).toEqual(['up']);
+  });
+
+  describe('keepalive', () => {
+    const pings = (socket: FakeSocket): number => socket.sent.filter((message) => message.type === 'ping').length;
+    it('pings every 4 minutes once authenticated, not before', () => {
+      const { socket, timers, auth } = setup();
+      expect(PING_MS).toBe(240000);
+      socket().emit('open');
+      timers.advance(PING_MS);
+      expect(pings(socket())).toBe(0);
+      auth();
+      timers.advance(PING_MS - 1);
+      expect(pings(socket())).toBe(0);
+      timers.advance(1);
+      expect(socket().sent.at(-1)).toEqual({ type: 'ping' });
+      timers.advance(PING_MS * 2);
+      expect(pings(socket())).toBe(3);
+    });
+    it('does not ping a dropped socket, and starts over on the next one', () => {
+      const { sockets, socket, timers, auth } = setup();
+      auth();
+      socket().emit('close');
+      timers.advance(RECONNECT_MIN_MS);
+      timers.advance(PING_MS);
+      expect(pings(sockets[0] as FakeSocket)).toBe(0);
+      expect(pings(socket())).toBe(0);
+      auth();
+      timers.advance(PING_MS);
+      expect(pings(sockets[0] as FakeSocket)).toBe(0);
+      expect(pings(socket())).toBe(1);
+    });
+    it('keeps one ping schedule per connection: a repeated auth_ok or a reconnect() does not double it', () => {
+      const { sockets, socket, timers, auth, realtime } = setup();
+      auth();
+      timers.advance(1000);
+      socket().emit('message', { type: 'auth_ok', peer: 'p1' });
+      expect(timers.pending).toBe(1);
+      timers.advance(PING_MS - 1);
+      expect(pings(socket())).toBe(0);
+      timers.advance(1);
+      expect(pings(socket())).toBe(1);
+      realtime.reconnect();
+      auth();
+      timers.advance(PING_MS);
+      expect(pings(sockets[0] as FakeSocket)).toBe(1);
+      expect(pings(socket())).toBe(1);
+      expect(timers.pending).toBe(1);
+    });
+    it('close() stops pinging and leaves no timer behind', () => {
+      const { socket, timers, auth, realtime } = setup();
+      auth();
+      realtime.close();
+      expect(timers.pending).toBe(0);
+      timers.advance(PING_MS * 2);
+      expect(pings(socket())).toBe(0);
+    });
   });
 
   it('close() cancels a pending reconnect', () => {

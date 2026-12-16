@@ -68,6 +68,12 @@ export const NUDGE_LABEL: Record<NudgeKind, string> = {
   reconsider: '再検討の提案',
 };
 
+export const VIEW_LABEL = { map: 'マップ', focus: 'フォーカス', outline: 'アウトライン' } as const;
+export const VIEW_HINT = { map: 'マップ：議論の全体像（M）', focus: 'フォーカス：いま決めること（F）', outline: 'アウトライン：決定と宿題の一覧（O）' } as const;
+export const THEME_LABEL = { system: 'システムに合わせる', light: 'ライト', dark: 'ダーク' } as const;
+export const PANEL_LABEL = { inbox: '要確認', transcript: '文字起こし' } as const;
+export const TICK_LABEL = { tentative: '仮決定', decided: '決定', reverted: '撤回', topic: '議題' } as const;
+
 /** The status a "done" checkbox switches between, for the kinds that have one: [open, closed, checkbox label]. */
 export const DONE_TOGGLE: Partial<Record<ItemKind, readonly [ItemStatus, ItemStatus, string]>> = {
   action_item: ['todo', 'done', '完了'],

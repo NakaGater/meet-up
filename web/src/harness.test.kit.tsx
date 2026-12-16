@@ -8,15 +8,27 @@ import type { JSX } from 'preact';
 import { afterEach } from 'vitest';
 import type { BoardSnapshot } from '../../src/core/types.js';
 import { createApi } from './api.js';
-import { useCtx, type Ctx } from './components/ctx.js';
+import { App } from './components/App.js';
+import { useCtx, type Ctx, type MapViewProps, type Ui } from './components/ctx.js';
+import type { Env } from './env.js';
 import { createFakeBackend, FakeTimers, makeSnapshot, type FakeBackend } from './fakeBackend.kit.js';
 import { connectRealtime } from './realtime.js';
 import { createStore, type Store } from './store.js';
 
 export * from './fakeBackend.kit.js';
 
+/** Elements scrolled into view so far in this test (jsdom has no layout, so the call is recorded instead). */
+export const revealed: Array<{ element: Element; options: unknown }> = [];
+Element.prototype.scrollIntoView = function scrollIntoView(this: Element, options?: unknown): void {
+  revealed.push({ element: this, options });
+};
+
 // Vitest globals are off, so testing-library cannot register its own cleanup.
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  revealed.length = 0;
+  delete document.documentElement.dataset.theme;
+});
 
 export const settle = (): Promise<void> =>
   act(async () => {
@@ -39,6 +51,8 @@ export interface BoardHarness {
 export interface BoardOptions {
   name?: string;
   dismissed?: string[];
+  /** Runs against the backend before the store starts. */
+  before?: (backend: FakeBackend) => void;
   /** Runs against the store after the board has loaded, before the first assertion. */
   prepare?: (store: Store, backend: FakeBackend) => void | Promise<void>;
 }
@@ -46,6 +60,7 @@ export interface BoardOptions {
 export function makeStore(snapshot: BoardSnapshot, options: BoardOptions = {}): { store: Store; backend: FakeBackend; timers: FakeTimers } {
   const timers = new FakeTimers();
   const backend = createFakeBackend(snapshot, timers.now);
+  options.before?.(backend);
   const dismissed = [...(options.dismissed ?? [])];
   const store = createStore({
     api: createApi((url, init) => backend.fetch(url, init), '', snapshot.meeting.id, 'k1'),
@@ -91,4 +106,123 @@ export async function renderBoard(ui: (ctx: Ctx) => JSX.Element, snapshot: Board
     unmount: () => act(() => view.unmount()),
     container: view.container as HTMLElement,
   };
+}
+
+/** A `Ui` that records what the component asked the shell to do (as `name:argument`). */
+export function fakeUi(over: Partial<Ui> = {}): Ui & { calls: string[] } {
+  const calls: string[] = [];
+  const log =
+    (name: string) =>
+    (argument: unknown = ''): void =>
+      void calls.push(`${name}:${typeof argument === 'string' ? argument : ''}`);
+  return {
+    calls,
+    view: 'outline',
+    setView: log('setView'),
+    theme: 'system',
+    cycleTheme: log('cycleTheme'),
+    dialog: '',
+    openDialog: log('openDialog'),
+    timelineOpen: false,
+    toggleTimeline: log('toggleTimeline'),
+    jump: log('jump'),
+    copyMarkdown: log('copyMarkdown'),
+    link: 'https://board.example/app/#/m/m1/k1',
+    copyLink: log('copyLink'),
+    navigate: log('navigate'),
+    rename: log('rename'),
+    ...over,
+  };
+}
+
+export interface AppOptions {
+  /** Default `#/m/m1/k1`. */
+  hash?: string;
+  /** Stored display name; '' = none yet (default 田中). */
+  name?: string;
+  phone?: boolean;
+  dark?: boolean;
+  /** Extra localStorage entries. */
+  stored?: Record<string, string>;
+  /** Runs before the app is rendered. */
+  prepare?: (backend: FakeBackend) => void;
+}
+
+export interface AppHarness {
+  backend: FakeBackend;
+  timers: FakeTimers;
+  user: ReturnType<typeof userEvent.setup>;
+  env: Env;
+  storage: Map<string, string>;
+  /** Texts written to the clipboard; set `clipboardFails` to make writing fail. */
+  copied: string[];
+  clipboardFails: boolean;
+  advance(ms: number): Promise<void>;
+  settle(): Promise<void>;
+  unmount(): void;
+}
+
+export function StubMap({ ctx }: MapViewProps): JSX.Element {
+  return <p>map of {ctx.model.meeting.title}</p>;
+}
+
+/** Renders the whole app against the fake backend and a fake browser environment. */
+export async function renderApp(snapshot: BoardSnapshot = makeSnapshot(), options: AppOptions = {}): Promise<AppHarness> {
+  const timers = new FakeTimers();
+  const backend = createFakeBackend(snapshot, timers.now);
+  options.prepare?.(backend);
+  const storage = new Map<string, string>(Object.entries({ 'meetup.name': options.name ?? '田中', ...options.stored }));
+  const listeners = new Set<() => void>();
+  let hash = options.hash ?? '#/m/m1/k1';
+  const harness: AppHarness = {
+    backend,
+    timers,
+    user: userEvent.setup(),
+    storage,
+    copied: [],
+    clipboardFails: false,
+    env: {
+      config: { apiBaseUrl: '', wsUrl: 'wss://board.example/ws' },
+      fetch: (url, init) => backend.fetch(url, init),
+      WebSocket: backend.WebSocket,
+      timers,
+      storage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => void storage.set(key, value) },
+      clipboard: {
+        writeText: async (text) => {
+          if (harness.clipboardFails) throw new Error('denied');
+          harness.copied.push(text);
+        },
+      },
+      location: {
+        get hash() {
+          return hash;
+        },
+        set hash(next: string) {
+          hash = next;
+          act(() => listeners.forEach((listener) => listener()));
+        },
+        get href() {
+          return `https://board.example/app/${hash}`;
+        },
+      },
+      now: timers.now,
+      onHashChange(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      prefersDark: () => options.dark === true,
+      isPhone: () => options.phone === true,
+    },
+    advance: (ms) =>
+      act(async () => {
+        timers.advance(ms);
+        for (let i = 0; i < 30; i++) await Promise.resolve();
+      }),
+    settle,
+    unmount: () => undefined,
+  };
+  const view = render(<App env={harness.env} MapView={StubMap} />);
+  harness.unmount = () => act(() => view.unmount());
+  await settle();
+  return harness;
 }

@@ -137,6 +137,7 @@ export interface OpRequest {
 export interface FakeBackend {
   snapshot: BoardSnapshot;
   transcript: TranscriptSegment[];
+  transcriptPageSize: number;
   events: BoardEvent[];
   /** Events served per page. */
   pageSize: number;
@@ -204,6 +205,7 @@ export function createFakeBackend(initial: BoardSnapshot = makeSnapshot(), now: 
     key: 'k1',
     snapshot: initial,
     transcript: [],
+    transcriptPageSize: 500,
     events: [],
     pageSize: 100,
     fail: {},
@@ -233,7 +235,11 @@ export function createFakeBackend(initial: BoardSnapshot = makeSnapshot(), now: 
       const route = `${init.method} ${path.split('?')[0]}`;
       if (init.headers.authorization !== `Bearer ${backend.key}`) return respond(undefined, 404, {});
       if (route === 'GET ') return respond(backend.fail.snapshot, 200, structuredClone(backend.snapshot));
-      if (route === 'GET /transcript') return respond(backend.fail.transcript, 200, { segments: backend.transcript });
+      if (route === 'GET /transcript') {
+        const after = Number(new URLSearchParams(path.split('?')[1]).get('after'));
+        const rest = backend.transcript.filter((segment) => segment.seq > after);
+        return respond(backend.fail.transcript, 200, { segments: rest.slice(0, backend.transcriptPageSize), more: rest.length > backend.transcriptPageSize });
+      }
       if (route === 'GET /events') {
         const after = Number(new URLSearchParams(path.split('?')[1]).get('after'));
         const rest = backend.events.filter((event) => event.revision > after);

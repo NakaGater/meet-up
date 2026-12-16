@@ -1,21 +1,24 @@
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { NOTION_VERSION } from '../adapters/notion-http.js';
-import { defaultConfig } from '../app/config.js';
+import { defaultConfig, MAX_BODY_BYTES } from '../app/config.js';
 import { verifySignature } from '../core/notion.js';
 import type { NotionGateway } from '../core/ports.js';
-import type { BoardPatch, BoardSnapshot } from '../core/types.js';
+import type { BoardSnapshot, ServerMessage } from '../core/types.js';
 import { FakeNotion, RecordingLogger, ScriptedSummarizer } from './memory.js';
-import { startLocalServer } from './server.js';
+import { isLoopback, MAX_WS_FRAME_BYTES, SECURITY_HEADERS, startLocalServer } from './server.js';
 import type { LocalServer, LocalServerOptions } from './server.js';
 
-const ADMIN = 'admin-key';
+const ADMIN = 'local-admin-key-0123456789-0123456789';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PAGE = '11111111-2222-4333-8444-555555555555';
+const BLOCK = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 
 let sandbox: string;
 let webRoot: string;
@@ -31,6 +34,10 @@ beforeAll(async () => {
   await writeFile(path.join(webRoot, 'styles.css'), 'body{}');
   await writeFile(path.join(webRoot, 'config.json'), '{"apiBaseUrl":"https://deployed.example"}');
   await writeFile(path.join(webRoot, 'data.bin'), 'bin');
+  await writeFile(path.join(webRoot, 'manifest.json'), '{"name":"board"}');
+  await writeFile(path.join(webRoot, 'icon.svg'), '<svg/>');
+  await writeFile(path.join(webRoot, 'icon.png'), 'png');
+  await writeFile(path.join(webRoot, 'favicon.ico'), 'ico');
   await writeFile(path.join(webRoot, 'assets/app.js'), 'console.log(1)');
   await writeFile(path.join(webRoot, 'assets/app.js.map'), '{}');
   await writeFile(path.join(webRoot, 'assets/index.html'), 'nested index');
@@ -41,12 +48,15 @@ afterAll(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const client of clients.splice(0)) client.terminate();
   await Promise.all(servers.splice(0).map((server) => server.close()));
 });
 
+type Started = LocalServer & { log: RecordingLogger; port: number };
+
 /** A fast server: 1 scheduled second = 10 ms, lines are summarized at once, an ended recording ends the meeting at once. */
-async function start(options: Partial<LocalServerOptions> = {}): Promise<LocalServer & { log: RecordingLogger }> {
+async function start(options: Partial<LocalServerOptions> = {}): Promise<Started> {
   const log = new RecordingLogger();
   const server = await startLocalServer({
     webRoot,
@@ -62,32 +72,60 @@ async function start(options: Partial<LocalServerOptions> = {}): Promise<LocalSe
     },
   });
   servers.push(server);
-  return { ...server, log };
+  return { ...server, log, port: Number(new URL(server.url).port) };
 }
 
 interface Answer {
   status: number;
-  type: string | null;
-  headers: Headers;
+  type: string | undefined;
+  headers: Record<string, string | string[] | undefined>;
   text: string;
   json: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
-async function call(server: LocalServer, method: string, pathname: string, body?: unknown, key?: string): Promise<Answer> {
-  const response = await fetch(server.url + pathname, {
-    method,
-    headers: key === undefined ? {} : { authorization: `Bearer ${key}` },
-    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
-  });
-  const text = await response.text();
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    json = undefined;
-  }
-  return { status: response.status, type: response.headers.get('content-type'), headers: response.headers, text, json };
+interface CallOptions {
+  body?: unknown;
+  key?: string;
+  /** Extra request headers (`host` replaces the one of the server's URL). */
+  headers?: Record<string, string>;
 }
+
+/** One HTTP request, sent exactly as given (no client-side path normalization, any Host). */
+function send(server: LocalServer, method: string, pathname: string, options: CallOptions = {}): Promise<Answer> {
+  const { body, key, headers = {} } = options;
+  const payload = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(
+      {
+        host: '127.0.0.1',
+        port: new URL(server.url).port,
+        method,
+        path: pathname,
+        agent: false,
+        headers: { ...(key === undefined ? {} : { authorization: `Bearer ${key}` }), ...headers },
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json: unknown;
+          try {
+            json = JSON.parse(text);
+          } catch {
+            json = undefined;
+          }
+          resolve({ status: response.statusCode as number, type: response.headers['content-type'], headers: response.headers, text, json });
+        });
+      },
+    );
+    request.on('error', reject);
+    request.end(payload);
+  });
+}
+
+const call = (server: LocalServer, method: string, pathname: string, body?: unknown, key?: string): Promise<Answer> =>
+  send(server, method, pathname, { body, key });
 
 interface Live {
   pageId: string;
@@ -96,38 +134,62 @@ interface Live {
   key: string;
 }
 
+const linkParts = (url: unknown): { meetingId: string; key: string } => {
+  const [, meetingId, key] = /#\/m\/([^/]+)\/([^/]+)$/.exec(String(url)) as RegExpExecArray;
+  return { meetingId: meetingId as string, key: key as string };
+};
+
 /** A simulated Notion meeting that the app has detected through a signed webhook. */
 async function detectedMeeting(server: LocalServer): Promise<Live> {
   const { pageId, blockId } = (await call(server, 'POST', '/dev/meetings', {})).json as Record<string, string>;
   await call(server, 'POST', '/dev/webhook', { pageId });
   const link = server.world.notion.boardLinks.find((l) => l.blockId === blockId);
-  const [, meetingId, key] = /#\/m\/([^/]+)\/([^/]+)$/.exec(String(link?.editUrl)) as RegExpExecArray;
-  return { pageId: pageId as string, blockId: blockId as string, meetingId: meetingId as string, key: key as string };
+  return { pageId: pageId as string, blockId: blockId as string, ...linkParts(link?.url) };
 }
 
-async function pushMeeting(server: LocalServer): Promise<{ meetingId: string; editKey: string; viewKey: string }> {
-  const { json } = await call(server, 'POST', '/api/meetings', { title: 'Push' }, ADMIN);
-  return { meetingId: json.meetingId, editKey: json.editUrl.split('/').at(-1), viewKey: json.viewUrl.split('/').at(-1) };
+async function pushMeeting(server: LocalServer): Promise<{ meetingId: string; key: string }> {
+  const { json } = await call(server, 'POST', '/api/meetings', { title: 'Push' }, server.adminKey);
+  return linkParts(json.url);
 }
 
-function socketFor(server: LocalServer, meetingId: string, key: string, pathname = ''): WebSocket {
-  const client = new WebSocket(`${pathname ? server.url.replace('http', 'ws') + pathname : server.wsUrl}?meetingId=${meetingId}&key=${key}`);
-  client.on('error', () => {}); // refused handshakes are asserted through their own events
-  clients.push(client);
-  return client;
+interface Client {
+  socket: WebSocket;
+  messages: ServerMessage[];
+  /** Resolves with the close code. */
+  closed: Promise<number>;
 }
 
-async function openSocket(server: LocalServer, meetingId: string, key: string): Promise<{ client: WebSocket; patches: BoardPatch[] }> {
-  const client = socketFor(server, meetingId, key);
-  const patches: BoardPatch[] = [];
-  client.on('message', (data) => patches.push(JSON.parse(String(data)) as BoardPatch));
-  await once(client, 'open');
-  return { client, patches };
+/** An open WebSocket that has not authenticated yet. */
+async function openSocket(server: LocalServer, options: { origin?: string; headers?: Record<string, string>; pathname?: string } = {}): Promise<Client> {
+  const socket = new WebSocket(`${server.url.replace('http', 'ws')}${options.pathname ?? '/ws'}`, { origin: options.origin, headers: options.headers });
+  socket.on('error', () => {}); // refused handshakes are asserted through their own events
+  clients.push(socket);
+  const messages: ServerMessage[] = [];
+  socket.on('message', (data) => messages.push(JSON.parse(String(data)) as ServerMessage));
+  const closed = once(socket, 'close').then(([code]) => code as number);
+  await once(socket, 'open');
+  return { socket, messages, closed };
+}
+
+const authFrame = (meeting: { meetingId: string; key: string }, name = 'Ann'): string =>
+  JSON.stringify({ type: 'auth', meetingId: meeting.meetingId, key: meeting.key, name });
+
+/** A WebSocket that has authenticated for the meeting; `messages` holds what arrived after `auth_ok`. */
+async function joined(server: LocalServer, meeting: { meetingId: string; key: string }, name = 'Ann'): Promise<Client & { peer: string }> {
+  const client = await openSocket(server);
+  client.socket.send(authFrame(meeting, name));
+  await vi.waitFor(() => expect(client.messages).toHaveLength(1));
+  const [reply] = client.messages.splice(0);
+  if (reply?.type !== 'auth_ok') throw new Error('expected auth_ok');
+  return { ...client, peer: reply.peer };
 }
 
 /** The HTTP status a refused WebSocket handshake was answered with. */
-async function refusal(client: WebSocket): Promise<number> {
-  const [, response] = (await once(client, 'unexpected-response')) as [unknown, { statusCode: number }];
+async function refusal(server: LocalServer, options: { origin?: string; headers?: Record<string, string>; pathname?: string }): Promise<number> {
+  const socket = new WebSocket(`${server.url.replace('http', 'ws')}${options.pathname ?? '/ws'}`, { origin: options.origin, headers: options.headers });
+  socket.on('error', () => {});
+  clients.push(socket);
+  const [, response] = (await once(socket, 'unexpected-response')) as [unknown, { statusCode: number }];
   return response.statusCode;
 }
 
@@ -136,79 +198,198 @@ const snapshot = async (server: LocalServer, live: { meetingId: string; key: str
 
 const addTopic = { editor: 'Ann', op: { op: 'add', kind: 'topic', text: '予算' } };
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const TOPIC_LINE = '次の議題は、リリース時期です。';
 
 describe('local server: addresses', () => {
-  it('listens on a free local port and reports its HTTP and WebSocket URLs', async () => {
+  it('listens on a free loopback port and reports its HTTP and WebSocket URLs', async () => {
     const server = await start();
-    expect(server.url).toMatch(/^http:\/\/127\.0\.0\.1:[1-9]\d+$/);
+    expect(server.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(server.wsUrl).toBe(`${server.url.replace('http', 'ws')}/ws`);
     expect((await call(server, 'GET', '/')).status).toBe(200);
   });
 
-  it('listens on the requested port and interface', async () => {
-    const first = await start();
-    const port = Number(new URL(first.url).port);
-    await servers.pop()?.close();
-    const second = await start({ port, host: 'localhost' });
-    expect(second.url).toBe(`http://localhost:${port}`);
-    expect((await call(second, 'GET', '/')).status).toBe(200);
+  it('listens on the requested port', async () => {
+    const probe = await start();
+    const { port } = probe;
+    servers.pop();
+    await probe.close();
+    const server = await start({ port });
+    expect(server.url).toBe(`http://127.0.0.1:${port}`);
+    expect((await call(server, 'GET', '/')).status).toBe(200);
   });
 
   it('fails to start when the port is taken', async () => {
     const first = await start();
-    await expect(startLocalServer({ webRoot, port: Number(new URL(first.url).port) })).rejects.toThrow(/EADDRINUSE/);
+    await expect(startLocalServer({ webRoot, port: first.port })).rejects.toThrow(/EADDRINUSE/);
   });
 
   it('builds board links from its own URL unless a public base URL is configured', async () => {
     const own = await start();
-    const { json } = await call(own, 'POST', '/api/meetings', {}, ADMIN);
-    expect(json.editUrl).toMatch(new RegExp(`^${own.url}/#/m/${json.meetingId}/`));
+    expect((await call(own, 'POST', '/api/meetings', {}, ADMIN)).json.url).toMatch(new RegExp(`^${own.url}/#/m/`));
+    const configured = await start({ config: { publicBaseUrl: 'http://localhost:9999' } });
+    expect((await call(configured, 'POST', '/api/meetings', {}, ADMIN)).json.url).toMatch(/^http:\/\/localhost:9999\/#\/m\//);
+  });
+});
 
-    const proxied = await start({ config: { publicBaseUrl: 'https://board.example' } });
-    expect((await call(proxied, 'POST', '/api/meetings', {}, ADMIN)).json.viewUrl).toMatch(/^https:\/\/board\.example\/#\/m\//);
+describe('local server: admin key (SEC-7)', () => {
+  it('makes up a key per run that opens the admin API', async () => {
+    const first = await startLocalServer({ webRoot });
+    const second = await startLocalServer({ webRoot });
+    servers.push(first, second);
+    expect(first.adminKey).toMatch(/^[A-Za-z0-9_-]{32,}$/);
+    expect(second.adminKey).not.toBe(first.adminKey);
+    expect((await call(first, 'GET', '/api/admin/setup', undefined, first.adminKey)).status).toBe(200);
+    expect((await call(first, 'GET', '/api/admin/setup', undefined, second.adminKey)).status).toBe(401);
+    expect((await call(first, 'GET', '/api/admin/setup', undefined, 'dev-admin')).status).toBe(401);
+  });
+
+  it('uses a configured key instead', async () => {
+    const server = await start();
+    expect(server.adminKey).toBe(ADMIN);
+    expect((await call(server, 'GET', '/api/admin/setup', undefined, ADMIN)).status).toBe(200);
+  });
+
+  it('refuses to start with a key shorter than 32 characters, and keeps nothing listening', async () => {
+    const probe = await start();
+    const { port } = probe;
+    servers.pop();
+    await probe.close();
+    await expect(startLocalServer({ webRoot, port, config: { adminKey: 'x'.repeat(31) } })).rejects.toThrow(/admin key/);
+    const server = await start({ port, config: { adminKey: 'x'.repeat(32) } });
+    expect((await call(server, 'GET', '/api/admin/setup', undefined, 'x'.repeat(32))).status).toBe(200);
+  });
+
+  it('turns the admin API off for an empty key', async () => {
+    const server = await start({ config: { adminKey: '' } });
+    expect(server.adminKey).toBe('');
+    expect((await call(server, 'GET', '/api/admin/setup', undefined, '')).status).toBe(401);
+  });
+});
+
+describe('local server: Host allowlist (SEC-7)', () => {
+  it.each([['127.0.0.1'], ['localhost'], ['[::1]'], ['LocalHost']])('answers requests sent to %s and its port', async (name) => {
+    const server = await start();
+    expect((await send(server, 'GET', '/', { headers: { host: `${name}:${server.port}` } })).status).toBe(200);
+  });
+
+  it.each([
+    ['another site', () => 'evil.example'],
+    ['another site on our port', (port: number) => `evil.example:${port}`],
+    ['our name without the port', () => 'localhost'],
+    ['our name with another port', (port: number) => `127.0.0.1:${port + 1}`],
+    ['a name that only starts like ours', (port: number) => `localhost:${port}.evil.example`],
+  ])('answers 421 to a request for %s, whatever the path', async (_name, host) => {
+    const server = await start();
+    for (const [method, pathname] of [['GET', '/'], ['GET', '/config.json'], ['POST', '/api/meetings'], ['POST', '/dev/meetings'], ['OPTIONS', '/api/meetings']]) {
+      const answer = await send(server, method as string, pathname as string, { key: ADMIN, body: method === 'POST' ? {} : undefined, headers: { host: host(server.port) } });
+      expect(answer).toMatchObject({ status: 421, type: 'application/json; charset=utf-8', json: { error: 'misdirected_request' } });
+    }
+    expect(await server.world.meetings.listLiveMeetingIds()).toEqual([]);
+    expect(await server.world.notion.listRecentMeetingBlocks(10)).toEqual([]);
+  });
+});
+
+describe('local server: response headers (SEC-6, SEC-7)', () => {
+  it('sends the security headers of production', () => {
+    expect(SECURITY_HEADERS).toEqual({
+      'content-security-policy':
+        "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'x-frame-options': 'DENY',
+      'permissions-policy':
+        'accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), usb=(), browsing-topics=()',
+    });
+  });
+
+  it.each([
+    ['GET', '/', 200],
+    ['GET', '/assets/app.js', 200],
+    ['GET', '/config.json', 200],
+    ['GET', '/nope', 404],
+    ['POST', '/', 405],
+    ['GET', '/api/meetings/ghost', 404],
+    ['POST', '/api/meetings', 201],
+    ['OPTIONS', '/api/meetings', 204],
+    ['POST', '/webhooks/notion', 401],
+    ['POST', '/dev/meetings', 200],
+    ['GET', '/dev/nope', 404],
+  ])('puts them on the answer to %s %s (%i), and never a CORS header', async (method, pathname, status) => {
+    const server = await start();
+    const answer = await send(server, method, pathname, { key: ADMIN, body: method === 'POST' ? {} : undefined, headers: { origin: server.url } });
+    expect(answer.status).toBe(status);
+    expect(answer.headers).toMatchObject(SECURITY_HEADERS);
+    expect(Object.keys(answer.headers).filter((name) => name.startsWith('access-control-'))).toEqual([]);
+  });
+
+  it('puts them on a 421 too', async () => {
+    const server = await start();
+    expect((await send(server, 'GET', '/', { headers: { host: 'evil.example' } })).headers).toMatchObject(SECURITY_HEADERS);
   });
 });
 
 describe('local server: web board files', () => {
   it('serves index.html for the root', async () => {
-    const answer = await call(await start(), 'GET', '/');
+    const server = await start();
+    const answer = await call(server, 'GET', '/');
     expect(answer).toMatchObject({ status: 200, type: 'text/html; charset=utf-8', text: '<!doctype html><title>board</title>' });
-    expect(answer.headers.get('cache-control')).toBe('no-store');
+    expect(answer.headers['cache-control']).toBe('no-store');
   });
 
   it('serves index.html of a sub directory', async () => {
-    expect((await call(await start(), 'GET', '/assets/')).text).toBe('nested index');
+    const server = await start();
+    expect(await call(server, 'GET', '/assets/')).toMatchObject({ status: 200, type: 'text/html; charset=utf-8', text: 'nested index' });
   });
 
   it.each([
-    ['/assets/app.js', 'text/javascript; charset=utf-8', 'console.log(1)'],
-    ['/styles.css', 'text/css; charset=utf-8', 'body{}'],
-    ['/assets/app.js.map', 'application/json; charset=utf-8', '{}'],
     ['/index.html', 'text/html; charset=utf-8', '<!doctype html><title>board</title>'],
+    ['/styles.css', 'text/css; charset=utf-8', 'body{}'],
+    ['/assets/app.js', 'text/javascript; charset=utf-8', 'console.log(1)'],
+    ['/assets/app.js.map', 'application/json; charset=utf-8', '{}'],
+    ['/manifest.json', 'application/json; charset=utf-8', '{"name":"board"}'],
+    ['/icon.svg', 'image/svg+xml', '<svg/>'],
+    ['/icon.png', 'image/png', 'png'],
+    ['/favicon.ico', 'image/x-icon', 'ico'],
     ['/data.bin', 'application/octet-stream', 'bin'],
   ])('serves %s as %s', async (pathname, type, text) => {
-    expect(await call(await start(), 'GET', pathname)).toMatchObject({ status: 200, type, text });
-  });
-
-  it('ignores the query string', async () => {
-    expect((await call(await start(), 'GET', '/styles.css?v=2')).text).toBe('body{}');
-  });
-
-  it.each(['/missing.js', '/assets', '/%E0%A4%A'])('answers 404 for %s', async (pathname) => {
-    const answer = await call(await start(), 'GET', pathname);
-    expect(answer).toMatchObject({ status: 404, type: 'application/json; charset=utf-8', json: { error: 'not_found' } });
-    expect(answer.headers.get('cache-control')).toBe('no-store');
-  });
-
-  it('never serves files outside the web root', async () => {
     const server = await start();
-    expect((await call(server, 'GET', '/%2e%2e%2fsecret.txt')).status).toBe(404);
-    expect((await call(server, 'GET', '/assets/%2e%2e%2f%2e%2e%2fsecret.txt')).status).toBe(404);
+    expect(await call(server, 'GET', pathname)).toMatchObject({ status: 200, type, text });
+  });
+
+  it('ignores the query string, also one that holds a question mark', async () => {
+    const server = await start();
+    expect(await call(server, 'GET', '/styles.css?v=1')).toMatchObject({ status: 200, text: 'body{}' });
+    expect(await call(server, 'GET', '/styles.css?v=1?w=2\n'.trim())).toMatchObject({ status: 200, text: 'body{}' });
+    expect(await call(server, 'GET', '/?x')).toMatchObject({ status: 200, type: 'text/html; charset=utf-8' });
+    expect((await call(server, 'GET', '/config.json?x=1')).json).toEqual({ apiBaseUrl: '', wsUrl: '' });
+  });
+
+  it('decodes the path', async () => {
+    const server = await start();
+    expect(await call(server, 'GET', '/styles%2Ecss')).toMatchObject({ status: 200, text: 'body{}' });
+  });
+
+  it.each([['/../secret.txt'], ['/%2e%2e/secret.txt'], ['/..%2fsecret.txt'], ['/assets/../../secret.txt'], ['http://x/../../../secret.txt'], ['http://x/../../secret.txt']])(
+    'never serves files outside the web root: %s',
+    async (pathname) => {
+      const server = await start();
+      const answer = await call(server, 'GET', pathname);
+      expect(answer).toMatchObject({ status: 404, type: 'application/json; charset=utf-8', json: { error: 'not_found' } });
+      expect(answer.headers['cache-control']).toBe('no-store');
+    },
+  );
+
+  it.each([['/missing.js'], ['/%E0%A4%A'], ['/assets']])('answers 404 for %s', async (pathname) => {
+    const server = await start();
+    expect(await call(server, 'GET', pathname)).toMatchObject({ status: 404, json: { error: 'not_found' } });
   });
 
   it('generates config.json pointing the board at the same origin, whatever the build wrote', async () => {
-    const answer = await call(await start(), 'GET', '/config.json');
+    const server = await start();
+    const answer = await call(server, 'GET', '/config.json');
     expect(answer).toMatchObject({ status: 200, type: 'application/json; charset=utf-8', json: { apiBaseUrl: '', wsUrl: '' } });
+    expect(answer.json).toEqual({ apiBaseUrl: '', wsUrl: '' });
+    expect(answer.headers['cache-control']).toBe('no-store');
   });
 
   it('rejects other methods on files', async () => {
@@ -217,40 +398,63 @@ describe('local server: web board files', () => {
     expect((await call(server, 'POST', '/config.json')).status).toBe(405);
   });
 
-  it('answers 500 and logs when a request cannot be handled at all', async () => {
+  it('logs a request that breaks off half way, and keeps serving', async () => {
     const server = await start();
-    expect(await call(server, 'GET', '//')).toMatchObject({ status: 500, type: 'application/json; charset=utf-8', json: { error: 'internal' } });
-    expect(server.log.entries).toEqual([expect.objectContaining({ level: 'error', data: { error: expect.stringContaining('Invalid URL') } })]);
+    const raw = connect(server.port, '127.0.0.1');
+    raw.on('error', () => {});
+    raw.write(`POST /api/meetings HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nContent-Length: 100\r\n\r\n{"title":`);
+    await pause(30);
+    raw.destroy();
+    await vi.waitFor(() => expect(server.log.entries).toEqual([{ level: 'error', message: expect.any(String), data: { error: expect.stringMatching(/aborted/) } }]));
     expect((await call(server, 'GET', '/')).status).toBe(200);
+    expect(await server.world.meetings.listLiveMeetingIds()).toEqual([]);
   });
 });
 
 describe('local server: API', () => {
-  it('routes /api requests (method, path, bearer key, body) to the app', async () => {
+  it('routes /api requests (method, path, query, bearer key, body) to the app', async () => {
     const server = await start();
     const meeting = await pushMeeting(server);
-    const added = await call(server, 'POST', `/api/meetings/${meeting.meetingId}/ops`, addTopic, meeting.editKey);
-    expect(added).toMatchObject({ status: 200, json: { outcome: { ok: true, item: { text: '予算', updatedBy: 'Ann' } } } });
-    const board = await snapshot(server, { meetingId: meeting.meetingId, key: meeting.viewKey });
-    expect(board).toMatchObject({ access: 'view', meeting: { title: 'Push' }, items: [{ text: '予算' }] });
+    const applied = await call(server, 'POST', `/api/meetings/${meeting.meetingId}/ops`, addTopic, meeting.key);
+    expect(applied).toMatchObject({ status: 200, type: 'application/json; charset=utf-8', json: { outcome: { ok: true, item: { text: '予算' } } } });
+    await call(server, 'POST', `/api/meetings/${meeting.meetingId}/ops`, { ...addTopic, op: { ...addTopic.op, text: '体制' } }, meeting.key);
+    expect((await snapshot(server, meeting)).items).toHaveLength(2);
+    const events = await call(server, 'GET', `/api/meetings/${meeting.meetingId}/events?after=1&x=y`, undefined, meeting.key);
+    expect(events.json).toMatchObject({ events: [{ revision: 2, by: 'Ann' }], more: false });
+    expect((await call(server, 'GET', `/api/meetings/${meeting.meetingId}/events?after=x`, undefined, meeting.key)).status).toBe(400);
   });
 
   it('answers unknown API paths and bad keys like production', async () => {
     const server = await start();
-    expect(await call(server, 'GET', '/api/nothing')).toMatchObject({ status: 404, json: { error: 'not_found' } });
-    expect((await call(server, 'POST', '/api/meetings', {}, 'wrong')).status).toBe(401);
+    expect(await call(server, 'GET', '/api/nope')).toMatchObject({ status: 404, json: { error: 'not_found' } });
+    expect(await call(server, 'POST', '/api/meetings', {}, 'wrong')).toMatchObject({ status: 401, json: { error: 'unauthorized' } });
   });
 
-  it('answers CORS preflights on any path', async () => {
-    const answer = await call(await start(), 'OPTIONS', '/index.html');
-    expect(answer.status).toBe(204);
-    expect(answer.headers.get('access-control-allow-origin')).toBe('*');
+  it('answers preflights on any path with nothing: no CORS', async () => {
+    const server = await start();
+    for (const pathname of ['/api/meetings', '/anything', '/dev/meetings']) {
+      const answer = await send(server, 'OPTIONS', pathname, { headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST' } });
+      expect(answer).toMatchObject({ status: 204, text: '' });
+      expect(Object.keys(answer.headers).filter((name) => name.startsWith('access-control-'))).toEqual([]);
+    }
   });
 
   it('routes /webhooks requests to the app: an unsigned event is rejected', async () => {
     const server = await start();
-    const event = { type: 'page.content_updated', entity: { id: 'p1', type: 'page' } };
+    const event = { type: 'page.content_updated', entity: { id: PAGE, type: 'page' } };
     expect(await call(server, 'POST', '/webhooks/notion', event)).toMatchObject({ status: 401, json: { error: 'unauthorized' } });
+    expect((await call(server, 'GET', '/webhooks')).status).toBe(404);
+  });
+
+  it('answers 413 to a body over 256 KiB without handing it to anyone, and takes one of exactly that size', async () => {
+    const server = await start();
+    const over = await call(server, 'POST', '/api/meetings', 'x'.repeat(MAX_BODY_BYTES + 1), ADMIN);
+    expect(over).toMatchObject({ status: 413, type: 'application/json; charset=utf-8', json: { error: 'too_large' } });
+    expect((await call(server, 'POST', '/dev/meetings', `{"title":"${'x'.repeat(MAX_BODY_BYTES)}"}`)).status).toBe(413);
+    expect(await server.world.notion.listRecentMeetingBlocks(10)).toEqual([]);
+    const title = 'x'.repeat(MAX_BODY_BYTES - '{"title":""}'.length);
+    expect((await call(server, 'POST', '/dev/meetings', `{"title":"${title}"}`)).status).toBe(200);
+    expect((await call(server, 'POST', '/api/meetings', 'x'.repeat(MAX_BODY_BYTES), ADMIN)).status).toBe(400);
   });
 
   it('answers 500 and logs the cause when the app fails unexpectedly', async () => {
@@ -258,8 +462,9 @@ describe('local server: API', () => {
     server.world.meetings.getMeeting = async () => {
       throw new Error('disk on fire');
     };
-    expect(await call(server, 'GET', '/api/meetings/m1', undefined, 'k')).toMatchObject({ status: 500, json: { error: 'internal' } });
-    expect(server.log.entries).toEqual([expect.objectContaining({ level: 'error', data: { error: 'Error: disk on fire' } })]);
+    const answer = await call(server, 'GET', '/api/meetings/any', undefined, 'key');
+    expect(answer).toMatchObject({ status: 500, json: { error: 'internal' } });
+    expect(server.log.entries).toEqual([{ level: 'error', message: expect.any(String), data: { error: 'Error: disk on fire' } }]);
   });
 });
 
@@ -267,151 +472,250 @@ describe('local server: Notion simulator controls (/dev)', () => {
   it('creates a page with a meeting-notes block that is being transcribed', async () => {
     const server = await start();
     const before = Date.now();
-    const { status, json } = await call(server, 'POST', '/dev/meetings', '');
-    expect(status).toBe(200);
-    expect(json).toEqual({ pageId: expect.stringMatching(UUID), blockId: expect.stringMatching(UUID) });
-    expect(json.pageId).not.toBe(json.blockId);
-    const [block] = await server.world.notion.findMeetingBlocks(json.pageId);
-    expect(block).toMatchObject({ pageId: json.pageId, blockId: json.blockId, title: 'ミーティング', state: 'in_progress' });
+    const answer = await call(server, 'POST', '/dev/meetings');
+    expect(answer).toMatchObject({ status: 200, type: 'application/json; charset=utf-8' });
+    expect(answer.json).toEqual({ pageId: expect.stringMatching(UUID), blockId: expect.stringMatching(UUID) });
+    expect(answer.json.pageId).not.toBe(answer.json.blockId);
+    const [block] = await server.world.notion.findMeetingBlocks(answer.json.pageId);
+    expect(block).toMatchObject({ blockId: answer.json.blockId, title: 'ミーティング', state: 'in_progress', parentId: answer.json.pageId });
     expect(Date.parse(String(block?.lastActivityAt))).toBeGreaterThanOrEqual(before);
-    expect(Date.parse(String(block?.lastActivityAt))).toBeLessThanOrEqual(Date.now());
   });
 
-  it('creates the page with the given ids and title', async () => {
+  it('creates the page with the given ids (as dashed UUIDs) and title', async () => {
     const server = await start();
-    const { json } = await call(server, 'POST', '/dev/meetings', { pageId: 'page-1', blockId: 'block-1', title: '週次定例' });
-    expect(json).toEqual({ pageId: 'page-1', blockId: 'block-1' });
-    expect(await server.world.notion.findMeetingBlocks('page-1')).toMatchObject([{ blockId: 'block-1', title: '週次定例' }]);
+    const answer = await call(server, 'POST', '/dev/meetings', { pageId: PAGE.replace(/-/g, '').toUpperCase(), blockId: BLOCK, title: '週次定例' });
+    expect(answer.json).toEqual({ pageId: PAGE, blockId: BLOCK });
+    expect(await server.world.notion.findMeetingBlocks(PAGE)).toMatchObject([{ blockId: BLOCK, title: '週次定例' }]);
   });
 
-  it('delivers a correctly signed Notion webhook through the real route, after the verification handshake', async () => {
+  it('delivers a correctly signed Notion webhook through the real route, after an admin-armed verification handshake', async () => {
     const server = await start();
-    const { json: created } = await call(server, 'POST', '/dev/meetings', { title: '計画' });
-    const { status, json } = await call(server, 'POST', '/dev/webhook', { pageId: created.pageId });
+    const { pageId, blockId } = (await call(server, 'POST', '/dev/meetings', {})).json as Record<string, string>;
+    const before = Date.now();
 
-    expect(status).toBe(200);
-    expect(json).toEqual({
-      event: {
-        id: expect.stringMatching(UUID),
-        timestamp: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
-        type: 'page.content_updated',
-        entity: { id: created.pageId, type: 'page' },
-        data: { updated_blocks: [{ id: created.blockId, type: 'block' }] },
-        workspace_id: 'local-workspace',
-        subscription_id: 'local-subscription',
-        integration_id: 'local-integration',
-        attempt_number: 1,
-        api_version: NOTION_VERSION,
-      },
-      signature: expect.stringMatching(/^sha256=[0-9a-f]{64}$/),
-      status: 200,
-      response: { ok: true, result: 'page_changed' },
+    const answer = await call(server, 'POST', '/dev/webhook', { pageId });
+
+    expect(answer.status).toBe(200);
+    expect(answer.json).toMatchObject({ status: 200, response: { ok: true, result: 'page_changed' } });
+    expect(answer.json.event).toEqual({
+      id: expect.stringMatching(UUID),
+      timestamp: expect.any(String),
+      type: 'page.content_updated',
+      entity: { id: pageId, type: 'page' },
+      data: { updated_blocks: [{ id: blockId, type: 'block' }] },
+      workspace_id: 'local-workspace',
+      subscription_id: 'local-subscription',
+      integration_id: 'local-integration',
+      attempt_number: 1,
+      api_version: NOTION_VERSION,
     });
-    // The app learnt the signing secret from the handshake, and the event is signed with it.
-    const { verificationToken } = (await call(server, 'GET', '/api/admin/setup', undefined, ADMIN)).json;
-    expect(verificationToken).toMatch(/^secret_.{20,}$/);
-    expect(verifySignature(JSON.stringify(json.event), json.signature, verificationToken)).toBe(true);
-    // Detection went through: the meeting exists and its board link was posted to the page.
-    const state = await call(server, 'GET', '/dev/state');
-    expect(state).toMatchObject({ status: 200, json: { boardLinks: [{ pageId: created.pageId, blockId: created.blockId }] } });
-    const [, meetingId, key] = /#\/m\/([^/]+)\/([^/]+)$/.exec(state.json.boardLinks[0].editUrl) as RegExpExecArray;
-    expect(await snapshot(server, { meetingId: String(meetingId), key: String(key) })).toMatchObject({ access: 'edit', meeting: { title: '計画' } });
+    expect(Date.parse(answer.json.event.timestamp)).toBeGreaterThanOrEqual(before);
+    // The app trusts the simulator's secret now, and the event was signed with it.
+    const { json: setup } = await call(server, 'GET', '/api/admin/setup', undefined, ADMIN);
+    expect(setup.verificationToken).toMatch(/^secret_.{32}$/);
+    expect(verifySignature(JSON.stringify(answer.json.event), answer.json.signature, setup.verificationToken)).toBe(true);
+    // The handshake used up the window the admin route opened.
+    expect(await server.world.config.get('notion.handshakeArmedUntil')).toBeUndefined();
+    // The meeting was detected: its board link is in the page.
+    expect((await call(server, 'GET', '/dev/state')).json).toEqual({
+      boardLinks: [{ pageId, parentId: pageId, blockId, url: expect.stringMatching(new RegExp(`^${server.url}/#/m/[\\w-]+/[\\w-]+$`)), calloutBlockIds: ['callout-1'] }],
+    });
+    expect(server.log.entries.filter((entry) => entry.level !== 'info')).toEqual([]);
   });
 
-  it('detects a meeting once, however often the webhook repeats', async () => {
+  it('shakes hands once: later webhooks neither arm nor replace anything, and each is a new event', async () => {
     const server = await start();
-    const live = await detectedMeeting(server);
-    expect((await call(server, 'POST', '/dev/webhook', { pageId: live.pageId })).json.status).toBe(200);
-    expect((await call(server, 'GET', '/dev/state')).json.boardLinks).toHaveLength(1);
+    const { pageId } = (await call(server, 'POST', '/dev/meetings', {})).json as Record<string, string>;
+    const first = (await call(server, 'POST', '/dev/webhook', { pageId })).json;
+    const token = await server.world.config.get('notion.verificationToken');
+    const second = (await call(server, 'POST', '/dev/webhook', { pageId })).json;
+    expect(second).toMatchObject({ status: 200, response: { result: 'page_changed' } });
+    expect(second.event.id).not.toBe(first.event.id);
+    expect(await server.world.config.get('notion.verificationToken')).toBe(token);
+    expect(await server.world.config.get('notion.handshakeArmedUntil')).toBeUndefined();
+    // The meeting is detected once, however often the webhook repeats.
+    expect(server.world.notion.boardLinks).toHaveLength(1);
+    expect(await server.world.meetings.listLiveMeetingIds()).toHaveLength(1);
   });
 
   it('uses a different signing secret per server', async () => {
-    const tokens = [];
-    for (const server of [await start(), await start()]) {
-      await call(server, 'POST', '/dev/webhook', { pageId: 'p' });
-      tokens.push((await call(server, 'GET', '/api/admin/setup', undefined, ADMIN)).json.verificationToken);
-    }
-    expect(tokens[0]).not.toBe(tokens[1]);
+    const first = await start();
+    const second = await start();
+    await call(first, 'POST', '/dev/webhook', { pageId: PAGE });
+    await call(second, 'POST', '/dev/webhook', { pageId: PAGE });
+    const token = async (server: LocalServer) => (await call(server, 'GET', '/api/admin/setup', undefined, ADMIN)).json.verificationToken as string;
+    expect(await token(first)).not.toBe(await token(second));
   });
 
-  it('reports the rejection when the app already trusts another webhook secret', async () => {
+  it('leaves a webhook secret the app got from someone else alone, and reports the rejection', async () => {
     const server = await start();
-    await call(server, 'POST', '/webhooks/notion', { verification_token: 'secret_of_someone_else' });
-    const { json: created } = await call(server, 'POST', '/dev/meetings', {});
-    const { json } = await call(server, 'POST', '/dev/webhook', { pageId: created.pageId });
-    expect(json).toMatchObject({ status: 401, response: { error: 'unauthorized' } });
+    await call(server, 'POST', '/api/admin/webhook-arm', {}, ADMIN);
+    await call(server, 'POST', '/webhooks/notion', { verification_token: 'secret_from_the_real_notion' });
+    const { pageId } = (await call(server, 'POST', '/dev/meetings', {})).json as Record<string, string>;
+    const answer = await call(server, 'POST', '/dev/webhook', { pageId });
+    expect(answer.status).toBe(200);
+    expect(answer.json).toMatchObject({ status: 401, response: { error: 'unauthorized' } });
+    expect(await server.world.config.get('notion.verificationToken')).toBe('secret_from_the_real_notion');
+    expect(await server.world.config.get('notion.handshakeArmedUntil')).toBeUndefined();
     expect(server.world.notion.boardLinks).toEqual([]);
+  });
+
+  it('cannot shake hands without an admin key: the event is refused', async () => {
+    const server = await start({ config: { adminKey: '' } });
+    const { pageId } = (await call(server, 'POST', '/dev/meetings', {})).json as Record<string, string>;
+    expect((await call(server, 'POST', '/dev/webhook', { pageId })).json).toMatchObject({ status: 401 });
+    expect(await server.world.config.get('notion.verificationToken')).toBeUndefined();
+  });
+
+  it('reports a webhook for a page id the app does not take as ignored', async () => {
+    const server = await start();
+    expect((await call(server, 'POST', '/dev/webhook', { pageId: 'not-a-uuid' })).json).toMatchObject({ status: 200, response: { result: 'ignore' }, event: { data: { updated_blocks: [] } } });
   });
 
   it('appends transcript lines, with or without a speaker', async () => {
     const server = await start();
-    await call(server, 'POST', '/dev/meetings', { pageId: 'p', blockId: 'b' });
-    const first = await call(server, 'POST', '/dev/transcript', { blockId: 'b', speaker: '田中', text: 'こんにちは' });
-    const second = await call(server, 'POST', '/dev/transcript', { blockId: 'b', text: 'どうも' });
-    expect(first).toMatchObject({ status: 200, json: { sourceId: 'b-s1' } });
-    expect(second.json).toEqual({ sourceId: 'b-s2' });
-    expect((await server.world.notion.fetchTranscript('b')).segments).toEqual([
-      { sourceId: 'b-s1', speaker: '田中', text: 'こんにちは' },
-      { sourceId: 'b-s2', speaker: '', text: 'どうも' },
+    await call(server, 'POST', '/dev/meetings', { pageId: PAGE, blockId: BLOCK });
+    const first = await call(server, 'POST', '/dev/transcript', { blockId: BLOCK, speaker: '田中', text: 'おはよう' });
+    const second = await call(server, 'POST', '/dev/transcript', { blockId: BLOCK, text: '始めます' });
+    expect(first).toMatchObject({ status: 200, json: { sourceId: `${BLOCK}-s1` } });
+    expect(second.json).toEqual({ sourceId: `${BLOCK}-s2` });
+    expect((await server.world.notion.fetchTranscript(BLOCK)).segments).toEqual([
+      { sourceId: `${BLOCK}-s1`, speaker: '田中', text: 'おはよう' },
+      { sourceId: `${BLOCK}-s2`, speaker: '', text: '始めます' },
     ]);
   });
 
   it('rewrites a transcript line', async () => {
     const server = await start();
-    await call(server, 'POST', '/dev/meetings', { pageId: 'p', blockId: 'b' });
-    await call(server, 'POST', '/dev/transcript', { blockId: 'b', text: 'きんようび' });
-    const edited = await call(server, 'POST', '/dev/transcript/edit', { blockId: 'b', sourceId: 'b-s1', text: '金曜日' });
-    expect(edited).toMatchObject({ status: 200, json: { ok: true } });
-    expect((await server.world.notion.fetchTranscript('b')).segments).toMatchObject([{ sourceId: 'b-s1', text: '金曜日' }]);
+    await call(server, 'POST', '/dev/meetings', { pageId: PAGE, blockId: BLOCK });
+    const { sourceId } = (await call(server, 'POST', '/dev/transcript', { blockId: BLOCK, text: 'リリースは金曜' })).json as Record<string, string>;
+    const answer = await call(server, 'POST', '/dev/transcript/edit', { blockId: BLOCK, sourceId, text: 'リリースは来週' });
+    expect(answer).toMatchObject({ status: 200, json: { ok: true } });
+    expect((await server.world.notion.fetchTranscript(BLOCK)).segments).toMatchObject([{ sourceId, text: 'リリースは来週' }]);
   });
 
   it('ends the recording', async () => {
     const server = await start();
-    await call(server, 'POST', '/dev/meetings', { pageId: 'p', blockId: 'b' });
-    server.world.notion.updateBlock('b', { lastActivityAt: '' });
+    await call(server, 'POST', '/dev/meetings', { pageId: PAGE, blockId: BLOCK });
+    server.world.notion.updateBlock(BLOCK, { lastActivityAt: '' });
     const before = Date.now();
-    expect(await call(server, 'POST', '/dev/end', { blockId: 'b' })).toMatchObject({ status: 200, json: { ok: true } });
-    const [block] = await server.world.notion.findMeetingBlocks('p');
+    expect(await call(server, 'POST', '/dev/end', { blockId: BLOCK })).toMatchObject({ status: 200, json: { ok: true } });
+    const [block] = await server.world.notion.findMeetingBlocks(PAGE);
     expect(block?.state).toBe('ended');
     expect(Date.parse(String(block?.lastActivityAt))).toBeGreaterThanOrEqual(before);
+    expect((await server.world.notion.fetchTranscript(BLOCK)).state).toBe('ended');
+  });
+
+  it('reports nothing posted before a meeting was detected', async () => {
+    const server = await start();
+    expect(await call(server, 'GET', '/dev/state')).toMatchObject({ status: 200, json: { boardLinks: [] } });
   });
 
   it.each([
+    ['POST', '/dev/meetings', '{oops', 'body is not JSON'],
+    ['POST', '/dev/meetings', 'null', 'body is not a JSON object'],
+    ['POST', '/dev/meetings', '"text"', 'body is not a JSON object'],
+    ['POST', '/dev/meetings', { title: 5 }, 'title must be a string'],
+    ['POST', '/dev/meetings', { pageId: 'p' }, 'pageId must be a UUID'],
+    ['POST', '/dev/meetings', { blockId: 'b' }, 'blockId must be a UUID'],
+    ['POST', '/dev/meetings', { blockId: 7 }, 'blockId must be a string'],
     ['POST', '/dev/transcript', { text: 'x' }, 'blockId is required'],
-    ['POST', '/dev/transcript', { blockId: 'b' }, 'text is required'],
-    ['POST', '/dev/transcript', { blockId: 'b', text: '' }, 'text is required'],
-    ['POST', '/dev/transcript', { blockId: 'b', text: 'x', speaker: 7 }, 'speaker must be a string'],
-    ['POST', '/dev/transcript', { blockId: ['b'], text: 'x' }, 'blockId must be a string'],
-    ['POST', '/dev/transcript/edit', { blockId: 'b', text: 'x' }, 'sourceId is required'],
-    ['POST', '/dev/transcript/edit', { blockId: 'b', sourceId: 'b-s1' }, 'text is required'],
-    ['POST', '/dev/transcript/edit', { sourceId: 'b-s1', text: 'x' }, 'blockId is required'],
+    ['POST', '/dev/transcript', { blockId: BLOCK }, 'text is required'],
+    ['POST', '/dev/transcript', { blockId: BLOCK, text: '' }, 'text is required'],
+    ['POST', '/dev/transcript', { blockId: BLOCK, text: 'x', speaker: 1 }, 'speaker must be a string'],
+    ['POST', '/dev/transcript/edit', { blockId: BLOCK, text: 'x' }, 'sourceId is required'],
     ['POST', '/dev/end', {}, 'blockId is required'],
     ['POST', '/dev/webhook', {}, 'pageId is required'],
-    ['POST', '/dev/meetings', { title: 1 }, 'title must be a string'],
-    ['POST', '/dev/meetings', { pageId: 1 }, 'pageId must be a string'],
-    ['POST', '/dev/meetings', { blockId: 1 }, 'blockId must be a string'],
-    ['POST', '/dev/meetings', '{not json', 'body is not JSON'],
-    ['POST', '/dev/meetings', '"text"', 'body is not a JSON object'],
-    ['POST', '/dev/meetings', 'null', 'body is not a JSON object'],
-  ])('rejects a malformed request: %s %s %j', async (method, pathname, body, error) => {
+    ['POST', '/dev/chain/kill', {}, 'meetingId is required'],
+  ])('answers 400 to a malformed request: %s %s %j', async (method, pathname, body, error) => {
     const server = await start();
-    await call(server, 'POST', '/dev/meetings', { pageId: 'p', blockId: 'b' });
-    await call(server, 'POST', '/dev/transcript', { blockId: 'b', text: 'line' });
+    await call(server, 'POST', '/dev/meetings', { pageId: PAGE, blockId: BLOCK });
     const answer = await call(server, method, pathname, body);
     expect(answer).toMatchObject({ status: 400, type: 'application/json; charset=utf-8', json: { error } });
   });
 
   it.each([
     ['POST', '/dev/transcript', { blockId: 'nope', text: 'x' }, 'unknown meeting block nope'],
-    ['POST', '/dev/transcript/edit', { blockId: 'b', sourceId: 'nope', text: 'x' }, 'unknown transcript segment nope'],
+    ['POST', '/dev/transcript/edit', { blockId: BLOCK, sourceId: 'nope', text: 'x' }, 'unknown transcript segment nope'],
     ['POST', '/dev/end', { blockId: 'nope' }, 'unknown meeting block nope'],
     ['POST', '/dev/nothing', {}, 'unknown dev endpoint'],
     ['GET', '/dev/meetings', undefined, 'unknown dev endpoint'],
     ['POST', '/dev/state', {}, 'unknown dev endpoint'],
+    ['POST', '/dev/constructor', {}, 'unknown dev endpoint'],
   ])('answers 404 for what the simulator does not know: %s %s %j', async (method, pathname, body, error) => {
     const server = await start();
-    await call(server, 'POST', '/dev/meetings', { pageId: 'p', blockId: 'b' });
+    await call(server, 'POST', '/dev/meetings', { pageId: PAGE, blockId: BLOCK });
     expect(await call(server, method, pathname, body)).toMatchObject({ status: 404, json: { error } });
+  });
+});
+
+describe('local server: who may use /dev (SEC-7)', () => {
+  const devCalls: Array<[string, string]> = [['POST', '/dev/meetings'], ['GET', '/dev/state'], ['POST', '/dev/sweep'], ['POST', '/dev/nothing']];
+
+  it('serves nothing under /dev when NODE_ENV is production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const server = await start();
+    for (const [method, pathname] of devCalls) {
+      expect(await call(server, method, pathname, method === 'GET' ? undefined : {})).toMatchObject({ status: 404, type: 'application/json; charset=utf-8', json: { error: 'not_found' } });
+    }
+    expect(await server.world.notion.listRecentMeetingBlocks(10)).toEqual([]);
+    // Everything else works as usual.
+    expect((await call(server, 'GET', '/')).status).toBe(200);
+    expect((await call(server, 'POST', '/api/meetings', {}, ADMIN)).status).toBe(201);
+  });
+
+  it.each([['development'], ['test'], ['']])('serves /dev when NODE_ENV is %j', async (value) => {
+    vi.stubEnv('NODE_ENV', value);
+    const server = await start();
+    expect((await call(server, 'POST', '/dev/meetings', {})).status).toBe(200);
+  });
+
+  it('lets the caller decide instead of NODE_ENV', async () => {
+    const off = await start({ dev: false });
+    expect(await call(off, 'POST', '/dev/meetings', {})).toMatchObject({ status: 404, json: { error: 'not_found' } });
+    vi.stubEnv('NODE_ENV', 'production');
+    const on = await start({ dev: true });
+    expect((await call(on, 'POST', '/dev/meetings', {})).status).toBe(200);
+  });
+
+  it('refuses a request that a page of another origin made', async () => {
+    const server = await start();
+    for (const origin of ['https://evil.example', `http://evil.example:${server.port}`, `http://localhost:${server.port}`, 'null', `https://127.0.0.1:${server.port}`]) {
+      const answer = await send(server, 'POST', '/dev/meetings', { body: {}, headers: { origin } });
+      expect(answer).toMatchObject({ status: 403, type: 'application/json; charset=utf-8', json: { error: 'forbidden' } });
+    }
+    expect(await server.world.notion.listRecentMeetingBlocks(10)).toEqual([]);
+  });
+
+  it('serves the board itself (same origin, under either name) and clients that send no Origin', async () => {
+    const server = await start();
+    expect((await send(server, 'POST', '/dev/meetings', { body: {}, headers: { origin: server.url } })).status).toBe(200);
+    const asLocalhost = { host: `localhost:${server.port}`, origin: `http://localhost:${server.port}` };
+    expect((await send(server, 'POST', '/dev/meetings', { body: {}, headers: asLocalhost })).status).toBe(200);
+    expect((await send(server, 'POST', '/dev/meetings', { body: {} })).status).toBe(200);
+  });
+
+  it('does not judge the Origin of API requests: the key decides there, as in production', async () => {
+    const server = await start();
+    expect((await send(server, 'POST', '/api/meetings', { body: {}, key: ADMIN, headers: { origin: 'https://evil.example' } })).status).toBe(201);
+  });
+
+  it.each([
+    ['127.0.0.1', true],
+    ['127.8.9.10', true],
+    ['::1', true],
+    ['::ffff:127.0.0.1', true],
+    ['192.168.1.20', false],
+    ['10.127.0.1', false],
+    ['1270.0.0.1', false],
+    ['::ffff:192.168.1.20', false],
+    ['x::ffff:127.0.0.1', false],
+    ['::1:2', false],
+    ['::2', false],
+    ['', false],
+    [undefined, false],
+  ])('knows whether %j is a loopback address: %j', (address, expected) => {
+    expect(isLoopback(address)).toBe(expected);
   });
 });
 
@@ -436,24 +740,19 @@ describe('local server: tick queue and sweep controls (/dev)', () => {
     expect((await server.world.meetings.getMeeting(dead.meetingId))?.status).toBe('live');
   });
 
-  it('needs the meeting id to lose a tick', async () => {
-    const server = await start();
-    expect(await call(server, 'POST', '/dev/chain/kill', {})).toMatchObject({ status: 400, json: { error: 'meetingId is required' } });
-  });
-
   it('repairs a dead tick chain on POST /dev/sweep once the chain has been silent for long enough', async () => {
     // Real seconds here (the clock is not scaled): silent for 0.05 + 0.05 s, lease 0.1 s.
     const server = await start({ msPerSecond: 1000, config: { pollIntervalSeconds: 0.05, chainStaleSeconds: 0.05, tickLeaseSeconds: 0.1 } });
     const live = await detectedMeeting(server);
     await pause(120);
     await call(server, 'POST', '/dev/chain/kill', { meetingId: live.meetingId });
-    server.world.notion.appendTranscript(live.blockId, '金曜に決定');
+    server.world.notion.appendTranscript(live.blockId, TOPIC_LINE);
     await pause(150);
     expect(await lastSeq(server, live)).toBe(0);
 
     expect(await call(server, 'POST', '/dev/sweep')).toMatchObject({ status: 200, json: { created: 0 } });
 
-    await vi.waitFor(async () => expect((await snapshot(server, live)).items).toMatchObject([{ text: '金曜に決定' }]));
+    await vi.waitFor(async () => expect((await snapshot(server, live)).items).toMatchObject([{ kind: 'topic' }]));
     // The chain runs by itself again.
     server.world.notion.appendTranscript(live.blockId, '場所は未定');
     await vi.waitFor(async () => expect(await lastSeq(server, live)).toBe(2));
@@ -472,100 +771,262 @@ describe('local server: tick queue and sweep controls (/dev)', () => {
 });
 
 describe('local server: WebSocket', () => {
-  it('pushes board patches to connected browsers of that meeting', async () => {
+  it('accepts a connection without credentials, registers it on auth and pushes the board patches of its meeting', async () => {
     const server = await start();
     const meeting = await pushMeeting(server);
     const other = await pushMeeting(server);
-    const viewer = await openSocket(server, meeting.meetingId, meeting.viewKey);
-    const editor = await openSocket(server, meeting.meetingId, meeting.editKey);
-    const elsewhere = await openSocket(server, other.meetingId, other.editKey);
+    const client = await openSocket(server);
+    const elsewhere = await joined(server, other);
+    expect(await server.world.connections.listConnections(meeting.meetingId)).toEqual([]);
 
-    await call(server, 'POST', `/api/meetings/${meeting.meetingId}/ops`, addTopic, meeting.editKey);
+    client.socket.send(authFrame(meeting, '田中'));
+    await vi.waitFor(() => expect(client.messages).toEqual([{ type: 'auth_ok', peer: expect.any(String) }]));
+    expect(await server.world.connections.listConnections(meeting.meetingId)).toMatchObject([{ name: '田中', connectionId: expect.stringMatching(UUID) }]);
 
-    await vi.waitFor(() => expect(viewer.patches.length + editor.patches.length).toBe(2));
-    expect(viewer.patches).toEqual(editor.patches);
-    expect(viewer.patches[0]).toMatchObject({ type: 'patch', meetingId: meeting.meetingId, revision: 1, items: [{ text: '予算' }] });
-    expect(elsewhere.patches).toEqual([]);
+    await call(server, 'POST', `/api/meetings/${meeting.meetingId}/ops`, addTopic, meeting.key);
+    await vi.waitFor(() => expect(client.messages).toHaveLength(2));
+    expect(client.messages[1]).toMatchObject({ type: 'patch', meetingId: meeting.meetingId, revision: 1, items: [{ kind: 'topic', text: '予算' }] });
+    await pause(30);
+    expect(elsewhere.messages).toEqual([]);
   });
 
-  it('refuses the handshake for a wrong key, a missing meeting or another path', async () => {
+  it('gives every connection its own id', async () => {
     const server = await start();
     const meeting = await pushMeeting(server);
-    expect(await refusal(socketFor(server, meeting.meetingId, 'wrong-key'))).toBe(404);
-    expect(await refusal(socketFor(server, 'no-such-meeting', meeting.editKey))).toBe(404);
-    expect(await refusal(socketFor(server, meeting.meetingId, meeting.editKey, '/socket'))).toBe(404);
+    await joined(server, meeting);
+    await joined(server, meeting);
+    const ids = (await server.world.connections.listConnections(meeting.meetingId)).map((c) => c.connectionId);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it('answers a wrong key with auth_failed and closes the socket', async () => {
+    const server = await start();
+    const meeting = await pushMeeting(server);
+    const client = await openSocket(server);
+    client.socket.send(authFrame({ ...meeting, key: 'wrong' }));
+    await client.closed;
+    expect(client.messages).toEqual([{ type: 'auth_failed', reason: 'invalid' }]);
     expect(await server.world.connections.listConnections(meeting.meetingId)).toEqual([]);
   });
 
-  it('forgets a connection when the browser goes away', async () => {
+  it('closes a connection that sends something else than auth first, without telling it anything', async () => {
+    const server = await start();
+    const client = await openSocket(server);
+    client.socket.send('{"type":"ping"}');
+    await client.closed;
+    expect(client.messages).toEqual([]);
+  });
+
+  it('handles the frames of a connection in order: one sent right after auth finds the connection registered', async () => {
     const server = await start();
     const meeting = await pushMeeting(server);
-    const { client } = await openSocket(server, meeting.meetingId, meeting.editKey);
+    const watcher = await joined(server, meeting, 'Bob');
+    const client = await openSocket(server);
+    client.socket.send(authFrame(meeting));
+    client.socket.send(JSON.stringify({ type: 'presence', cursor: { x: 3, y: 4 }, selection: '' }));
+    await vi.waitFor(() => expect(watcher.messages).toHaveLength(1));
+    expect(watcher.messages[0]).toMatchObject({ type: 'presence', name: 'Ann', cursor: { x: 3, y: 4 }, selection: '' });
+    expect(client.messages).toEqual([{ type: 'auth_ok', peer: expect.any(String) }]);
+    expect(client.socket.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('tells the others when a participant goes away, and forgets the connection', async () => {
+    const server = await start();
+    const meeting = await pushMeeting(server);
+    const watcher = await joined(server, meeting, 'Bob');
+    const leaver = await joined(server, meeting);
+    leaver.socket.close();
+    await vi.waitFor(() => expect(watcher.messages).toEqual([{ type: 'presence', peer: leaver.peer, name: 'Ann', cursor: null, selection: '', gone: true }]));
     expect(await server.world.connections.listConnections(meeting.meetingId)).toHaveLength(1);
-    client.close();
+  });
+
+  it('takes the keepalive ping of an authenticated connection silently', async () => {
+    const server = await start();
+    const meeting = await pushMeeting(server);
+    const watcher = await joined(server, meeting, 'Bob');
+    const client = await joined(server, meeting);
+    for (let i = 0; i < 5; i += 1) client.socket.send('{"type":"ping"}');
+    await pause(50);
+    expect(client.messages).toEqual([]);
+    expect(watcher.messages).toEqual([]);
+    expect(client.socket.readyState).toBe(WebSocket.OPEN);
+    expect(await server.world.connections.listConnections(meeting.meetingId)).toHaveLength(2);
+  });
+
+  it('drops a socket that stays silent for the idle time, like the gateway does, unless it keeps pinging', async () => {
+    const server = await start({ wsIdleMs: 150 });
+    const meeting = await pushMeeting(server);
+    const silent = await joined(server, meeting, 'Bob');
+    const pinging = await joined(server, meeting);
+    const neverSpoke = await openSocket(server);
+    const startedAt = Date.now();
+    const keepalive = setInterval(() => pinging.socket.send('{"type":"ping"}'), 50);
+    try {
+      await silent.closed;
+      await neverSpoke.closed;
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(100);
+      await pause(200);
+      expect(pinging.socket.readyState).toBe(WebSocket.OPEN);
+      await vi.waitFor(async () => expect(await server.world.connections.listConnections(meeting.meetingId)).toMatchObject([{ name: 'Ann' }]));
+    } finally {
+      clearInterval(keepalive);
+    }
+    await pinging.closed;
+  });
+
+  it('keeps sockets open for 10 minutes of silence by default', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const server = await start();
+      const client = await openSocket(server);
+      let closed = false;
+      void client.closed.then(() => (closed = true));
+      await vi.advanceTimersByTimeAsync(599_000);
+      vi.useRealTimers();
+      await pause(30);
+      expect(closed).toBe(false);
+      expect(client.socket.readyState).toBe(WebSocket.OPEN);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends a connection that sends a frame over 32 KiB, and silently drops one of exactly that size', async () => {
+    expect(MAX_WS_FRAME_BYTES).toBe(32768);
+    const server = await start();
+    const meeting = await pushMeeting(server);
+    const client = await joined(server, meeting);
+    client.socket.send('x'.repeat(MAX_WS_FRAME_BYTES));
+    await pause(50);
+    expect(client.socket.readyState).toBe(WebSocket.OPEN);
+    client.socket.send('x'.repeat(MAX_WS_FRAME_BYTES + 1));
+    expect(await client.closed).toBe(1009);
     await vi.waitFor(async () => expect(await server.world.connections.listConnections(meeting.meetingId)).toEqual([]));
+  });
+
+  it('refuses the handshake on another path', async () => {
+    const server = await start();
+    expect(await refusal(server, { pathname: '/api/ws' })).toBe(404);
+    expect(await refusal(server, { pathname: '/ws/x' })).toBe(404);
+    expect(await refusal(server, { pathname: '/' })).toBe(404);
+  });
+
+  it('accepts the handshake on /ws with a query string', async () => {
+    const server = await start();
+    const client = await openSocket(server, { pathname: '/ws?x=1' });
+    expect(client.socket.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('refuses the handshake for another Host (421)', async () => {
+    const server = await start();
+    expect(await refusal(server, { headers: { host: 'evil.example' } })).toBe(421);
+    expect(await refusal(server, { headers: { host: `evil.example:${server.port}` }, pathname: '/nope' })).toBe(421);
+  });
+
+  it('refuses the handshake of a page of another origin (403)', async () => {
+    const server = await start();
+    expect(await refusal(server, { origin: 'https://evil.example' })).toBe(403);
+    expect(await refusal(server, { origin: `http://localhost:${server.port}` })).toBe(403);
+    expect(await refusal(server, { origin: 'null' })).toBe(403);
+    expect(await refusal(server, { origin: 'https://evil.example', pathname: '/nope' })).toBe(404);
+  });
+
+  it('accepts the handshake of the board itself, under either name', async () => {
+    const server = await start();
+    const meeting = await pushMeeting(server);
+    const direct = await openSocket(server, { origin: server.url });
+    const named = await openSocket(server, { origin: `http://localhost:${server.port}`, headers: { host: `localhost:${server.port}` } });
+    for (const client of [direct, named]) {
+      client.socket.send(authFrame(meeting));
+      await vi.waitFor(() => expect(client.messages).toMatchObject([{ type: 'auth_ok' }]));
+    }
+  });
+
+  it('closes the sockets of a meeting whose key is rotated', async () => {
+    const server = await start();
+    const meeting = await pushMeeting(server);
+    const other = await pushMeeting(server);
+    const client = await joined(server, meeting);
+    const elsewhere = await joined(server, other);
+    expect((await call(server, 'POST', `/api/meetings/${meeting.meetingId}/rotate-keys`, undefined, meeting.key)).status).toBe(200);
+    await client.closed;
+    expect(client.messages).toEqual([]);
+    expect(elsewhere.socket.readyState).toBe(WebSocket.OPEN);
+    expect(server.log.entries.filter((entry) => entry.level !== 'info')).toEqual([]);
   });
 
   it('reports a connection without a live socket as gone, so the app drops it', async () => {
     const server = await start();
     const meeting = await pushMeeting(server);
-    await server.world.connections.addConnection(meeting.meetingId, 'ghost');
-    const { patches } = await openSocket(server, meeting.meetingId, meeting.editKey);
+    await server.world.connections.addConnection({ connectionId: 'ghost', meetingId: meeting.meetingId, peer: 'p', name: 'Ghost' });
+    const client = await joined(server, meeting);
 
-    await call(server, 'POST', `/api/meetings/${meeting.meetingId}/ops`, addTopic, meeting.editKey);
+    await call(server, 'POST', `/api/meetings/${meeting.meetingId}/ops`, addTopic, meeting.key);
 
-    await vi.waitFor(() => expect(patches).toHaveLength(1));
+    await vi.waitFor(() => expect(client.messages).toMatchObject([{ type: 'patch' }]));
     expect(await server.world.connections.listConnections(meeting.meetingId)).toHaveLength(1);
-    expect(server.log.entries).toEqual([]);
+    // Closing a connection that has no socket is fine as well.
+    await server.world.connections.addConnection({ connectionId: 'ghost', meetingId: meeting.meetingId, peer: 'p', name: 'Ghost' });
+    expect((await call(server, 'POST', `/api/meetings/${meeting.meetingId}/rotate-keys`, undefined, meeting.key)).status).toBe(200);
+    expect(server.log.entries.filter((entry) => entry.level !== 'info')).toEqual([]);
   });
 
   it('drops every live socket on POST /dev/disconnect and accepts reconnects', async () => {
     const server = await start();
     const meeting = await pushMeeting(server);
-    const first = await openSocket(server, meeting.meetingId, meeting.editKey);
-    const second = await openSocket(server, meeting.meetingId, meeting.viewKey);
-    const closed = [once(first.client, 'close'), once(second.client, 'close')];
+    const first = await joined(server, meeting);
+    const second = await joined(server, meeting, 'Bob');
 
     expect(await call(server, 'POST', '/dev/disconnect')).toMatchObject({ status: 200, json: { closed: 2 } });
-    await Promise.all(closed);
+    await Promise.all([first.closed, second.closed]);
     await vi.waitFor(async () => expect(await server.world.connections.listConnections(meeting.meetingId)).toEqual([]));
     expect((await call(server, 'POST', '/dev/disconnect')).json).toEqual({ closed: 0 });
 
-    const again = await openSocket(server, meeting.meetingId, meeting.editKey);
-    await call(server, 'POST', `/api/meetings/${meeting.meetingId}/ops`, addTopic, meeting.editKey);
-    await vi.waitFor(() => expect(again.patches).toHaveLength(1));
-    expect(first.patches).toEqual([]);
+    const again = await joined(server, meeting);
+    await call(server, 'POST', `/api/meetings/${meeting.meetingId}/ops`, addTopic, meeting.key);
+    await vi.waitFor(() => expect(again.messages).toMatchObject([{ type: 'patch' }]));
+    expect(first.messages.filter((m) => m.type === 'patch')).toEqual([]);
   });
 
   it('survives a client that breaks the WebSocket protocol', async () => {
     const server = await start();
-    const meeting = await pushMeeting(server);
-    const raw = connect(Number(new URL(server.url).port), '127.0.0.1');
+    const raw = connect(server.port, '127.0.0.1');
     raw.on('error', () => {});
     raw.write(
-      `GET /ws?meetingId=${meeting.meetingId}&key=${meeting.editKey} HTTP/1.1\r\nHost: local\r\nUpgrade: websocket\r\n` +
+      `GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nUpgrade: websocket\r\n` +
         'Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
     );
     const [handshake] = (await once(raw, 'data')) as [Buffer];
     expect(String(handshake)).toContain('101 Switching Protocols');
-    expect(await server.world.connections.listConnections(meeting.meetingId)).toHaveLength(1);
-
-    raw.write(Buffer.from([0x81, 0x01, 0x41])); // an unmasked client frame is a protocol error
-    await vi.waitFor(async () => expect(await server.world.connections.listConnections(meeting.meetingId)).toEqual([]));
+    expect((await call(server, 'POST', '/dev/disconnect')).json).toEqual({ closed: 1 });
     raw.destroy();
+
+    const second = connect(server.port, '127.0.0.1');
+    second.on('error', () => {});
+    second.write(
+      `GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nUpgrade: websocket\r\n` +
+        'Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+    );
+    await once(second, 'data');
+    second.write(Buffer.from([0x81, 0x01, 0x41])); // an unmasked client frame is a protocol error
+    await once(second, 'close');
+    await vi.waitFor(async () => expect((await call(server, 'POST', '/dev/disconnect')).json).toEqual({ closed: 0 }));
     expect((await call(server, 'GET', '/')).status).toBe(200);
   });
 
-  it('drops the socket when the handshake cannot be processed', async () => {
+  it('logs a frame that cannot be handled, and carries on with the next one', async () => {
     const server = await start();
     const meeting = await pushMeeting(server);
-    server.world.meetings.getMeeting = async () => {
+    const client = await openSocket(server);
+    const original = server.world.connections.getConnection.bind(server.world.connections);
+    server.world.connections.getConnection = async () => {
       throw new Error('disk on fire');
     };
-    const client = socketFor(server, meeting.meetingId, meeting.editKey);
-    const [error] = (await once(client, 'error')) as [Error];
-    expect(error.message).toMatch(/socket hang up|ECONNRESET/);
-    expect((await call(server, 'GET', '/')).status).toBe(200);
+    client.socket.send(authFrame(meeting));
+    await vi.waitFor(() => expect(server.log.entries).toEqual([{ level: 'error', message: expect.any(String), data: { error: 'Error: disk on fire' } }]));
+    server.world.connections.getConnection = original;
+    client.socket.send(authFrame(meeting));
+    await vi.waitFor(() => expect(client.messages).toMatchObject([{ type: 'auth_ok' }]));
   });
 });
 
@@ -573,14 +1034,13 @@ describe('local server: the whole loop', () => {
   it('summarizes transcript lines appended in the simulator and pushes the result, using the demo summarizer', async () => {
     const server = await start();
     const live = await detectedMeeting(server);
-    const { patches } = await openSocket(server, live.meetingId, live.key);
+    const client = await joined(server, live);
 
-    await call(server, 'POST', '/dev/transcript', { blockId: live.blockId, speaker: '田中', text: 'リリースは金曜に決定です。' });
+    await call(server, 'POST', '/dev/transcript', { blockId: live.blockId, speaker: '田中', text: TOPIC_LINE });
 
-    await vi.waitFor(() => expect(patches.flatMap((p) => p.items)).toMatchObject([{ kind: 'decision', text: 'リリースは金曜に決定です。' }]));
+    await vi.waitFor(() => expect(client.messages.flatMap((m) => (m.type === 'patch' ? m.items : []))).toMatchObject([{ kind: 'topic', origin: 'ai' }]));
     const board = await snapshot(server, live);
-    expect(board.items).toMatchObject([{ kind: 'decision', origin: 'ai' }]);
-    expect(board.meeting.summary).toContain('決定事項 1 件');
+    expect(board.items).toMatchObject([{ kind: 'topic', origin: 'ai', evidence: [`${live.blockId}-s1`] }]);
     expect(server.log.entries.filter((entry) => entry.level !== 'info')).toEqual([]);
   });
 
@@ -596,16 +1056,12 @@ describe('local server: the whole loop', () => {
     const summarizer = new ScriptedSummarizer();
     summarizer.fallback = { summary: 'scripted', ops: [] };
     const notion = new FakeNotion();
-    notion.addMeetingBlock({ pageId: 'p', blockId: 'b', title: 'Real' });
-    notion.appendTranscript('b', 'hello');
+    notion.addMeetingBlock({ pageId: PAGE, blockId: BLOCK, title: 'Real' });
+    notion.appendTranscript(BLOCK, 'hello');
     const server = await start({ summarizer, notion });
 
-    const { json } = await call(server, 'POST', '/api/meetings', { notionPage: '11111111222243338444555555555555' }, ADMIN);
-    expect(json).toEqual({ error: 'not_found', message: 'not_found' });
-    notion.addMeetingBlock({ pageId: '11111111-2222-4333-8444-555555555555', blockId: 'b2', title: 'Real' });
-    notion.appendTranscript('b2', 'hello');
-    const created = (await call(server, 'POST', '/api/meetings', { notionPage: '11111111222243338444555555555555' }, ADMIN)).json;
-    const live = { meetingId: created.meetingId as string, key: created.editUrl.split('/').at(-1) as string };
+    const created = (await call(server, 'POST', '/api/meetings', { notionPage: PAGE.replace(/-/g, '') }, ADMIN)).json;
+    const live = linkParts(created.url);
 
     await vi.waitFor(async () => expect((await snapshot(server, live)).meeting.summary).toBe('scripted'));
     expect(notion.boardLinks).toHaveLength(1);
@@ -615,18 +1071,20 @@ describe('local server: the whole loop', () => {
   it('waits the scheduled delay, scaled by msPerSecond, between polls', async () => {
     let polls = 0;
     const simulator = new FakeNotion();
-    simulator.addMeetingBlock({ pageId: 'p', blockId: 'b' });
+    simulator.addMeetingBlock({ pageId: PAGE, blockId: BLOCK });
     const notion: NotionGateway = {
       listRecentMeetingBlocks: (limit) => simulator.listRecentMeetingBlocks(limit),
       findMeetingBlocks: (pageId) => simulator.findMeetingBlocks(pageId),
-      postBoardLink: (pageId, blockId, links) => simulator.postBoardLink(pageId, blockId, links),
+      postBoardLink: (parentId, blockId, url) => simulator.postBoardLink(parentId, blockId, url),
+      updateBoardLink: (ids, url) => simulator.updateBoardLink(ids, url),
+      removeBoardLink: (ids) => simulator.removeBoardLink(ids),
       fetchTranscript: (blockId) => {
         polls += 1;
         return simulator.fetchTranscript(blockId);
       },
     };
     const server = await start({ notion, msPerSecond: 150, config: { pollIntervalSeconds: 2 } });
-    await server.app.detectPage('p');
+    await server.app.detectPage(PAGE);
 
     await vi.waitFor(() => expect(polls).toBe(1));
     await pause(150);
@@ -661,23 +1119,26 @@ describe('local server: the whole loop', () => {
 
     // Once the fault is gone the redelivered tick is accepted and the meeting is polled again.
     server.world.meetings.getMeeting = original;
-    await call(server, 'POST', '/dev/transcript', { blockId: live.blockId, text: '金曜に決定' });
-    await vi.waitFor(async () => expect((await snapshot(server, live)).items).toMatchObject([{ text: '金曜に決定' }]));
+    await call(server, 'POST', '/dev/transcript', { blockId: live.blockId, text: TOPIC_LINE });
+    await vi.waitFor(async () => expect((await snapshot(server, live)).items).toMatchObject([{ kind: 'topic' }]));
   });
 
   it('closes live sockets and stops ticking when closed', async () => {
     const server = await start({ msPerSecond: 100 });
     const live = await detectedMeeting(server);
-    const { client } = await openSocket(server, live.meetingId, live.key);
-    const closed = once(client, 'close');
+    const client = await joined(server, live);
 
     servers.pop();
     await server.close();
 
-    await closed;
+    await client.closed;
     await expect(fetch(server.url)).rejects.toThrow();
     server.world.notion.appendTranscript(live.blockId, 'after close');
     await pause(250);
     expect((await server.world.meetings.getMeeting(live.meetingId))?.lastSeq).toBe(0);
+    // Nothing is queued any more either: a tick asked for after the close never runs.
+    const late = linkParts((await server.app.createMeetingManually(server.adminKey, { title: 'late' })).url);
+    await pause(50);
+    expect((await server.world.meetings.getMeeting(late.meetingId))?.tickSeq).toBe(0);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DONE_TOGGLE, FIELD_LABEL, KIND_LABEL, NUDGE_LABEL, OPTION_MODE_LABEL, STAMP_LABEL, STATUS_LABELS, statusLabel } from './labels.js';
+import { DONE_TOGGLE, FIELD_LABEL, KIND_LABEL, NUDGE_LABEL, OPTION_MODE_LABEL, PANEL_LABEL, STAMP_LABEL, STATUS_LABELS, statusLabel, THEME_LABEL, TICK_LABEL, VIEW_HINT, VIEW_LABEL } from './labels.js';
 
 describe('labels', () => {
   it('names every kind of card', () => {
@@ -70,6 +70,13 @@ describe('labels', () => {
     });
   });
 
+  it('names views, themes, panels and timeline marks', () => {
+    expect(VIEW_LABEL).toEqual({ map: 'マップ', focus: 'フォーカス', outline: 'アウトライン' });
+    expect(VIEW_HINT).toEqual({ map: 'マップ：議論の全体像（M）', focus: 'フォーカス：いま決めること（F）', outline: 'アウトライン：決定と宿題の一覧（O）' });
+    expect(THEME_LABEL).toEqual({ system: 'システムに合わせる', light: 'ライト', dark: 'ダーク' });
+    expect(PANEL_LABEL).toEqual({ inbox: '要確認', transcript: '文字起こし' });
+    expect(TICK_LABEL).toEqual({ tentative: '仮決定', decided: '決定', reverted: '撤回', topic: '議題' });
+  });
   it('knows which kinds have a done checkbox', () => {
     expect(DONE_TOGGLE).toEqual({ action_item: ['todo', 'done', '完了'], open_question: ['open', 'resolved', '解決済み'] });
   });

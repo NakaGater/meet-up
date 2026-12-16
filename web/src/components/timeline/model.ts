@@ -54,3 +54,8 @@ export function cursorAtIndex(events: BoardEvent[], index: number): number | nul
 export function indexAtTime(events: BoardEvent[], ms: number): number {
   return Math.max(0, events.findLastIndex((event) => Date.parse(event.at) <= ms));
 }
+
+/** The moment under a pointer at horizontal position `x` over a track that spans `left`…`left + width`. */
+export function momentAt(x: number, left: number, width: number, start: number, end: number): number {
+  return start + ((x - left) / width) * (end - start);
+}
