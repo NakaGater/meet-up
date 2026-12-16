@@ -104,6 +104,8 @@ export interface NotionGateway {
 export interface SummarizerInput {
   meetingTitle: string;
   summary: string;
+  /** Current "next to decide" suggestion ('' when none). */
+  nextUp: string;
   /** Non-deleted items plus tombstones (so the model knows what not to re-add). */
   items: BoardItem[];
   /** Short tail of already-summarized transcript, for context. */
