@@ -242,6 +242,7 @@ export const goals: Scenario[] = [
     id: 'G4b',
     title: 'editing (conflict): saving a card somebody else changed meanwhile is reported with their value; nothing is overwritten; the latest content can be adopted',
     async run(env) {
+      env.allowConsole(/status of 409/); // the conflicting save is answered 409 by design
       const meeting = await detectedMeeting(TITLE);
       await speak(meeting, lines(1, 13), cardOf(LINE.risk));
       const a = await env.open(meeting, { name: '佐藤', view: 'outline' });

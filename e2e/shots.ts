@@ -26,6 +26,7 @@ export const shots: Scenario[] = [
     id: 'S1',
     title: 'documentation screenshots: views, catch-up panel, timeline replay, end confirmation, ended board, dark, phone',
     async run(env) {
+      env.allowConsole(/status of 409/); // the concurrent edit shown in board-conflict
       const meeting = await detectedMeeting(DEMO_SCRIPT.title);
       await speak(meeting, lines(1, 14), (board) => board.items.length > 10);
       await speak(meeting, lines(15, 31), cardOf(31));
