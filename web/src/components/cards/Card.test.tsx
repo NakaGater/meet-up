@@ -178,6 +178,16 @@ describe('Card', () => {
       expect(screen.getByText('手書き')).toBeTruthy();
       expect(screen.queryByText('12:05')).toBeNull();
     });
+    it('decides "written by a person" from the origin the server sets, never from a name: a human called "AI (bot)" is still human', async () => {
+      await show([makeItem({ id: 'i501', kind: 'note', origin: 'human', updatedBy: 'AI (bot)', speaker: 'AI (bot)', createdAt: '2026-12-15T00:12:05.000Z' })], 'i501');
+      expect(screen.getByText('手書き')).toBeTruthy();
+      expect(card('メモ：item i501').getAttribute('data-origin')).toBe('human');
+    });
+    it('and an AI card edited by a person is still an AI card, whatever the name on it', async () => {
+      await show([makeItem({ id: 'i301', kind: 'fact', origin: 'ai', updatedBy: '佐藤', createdAt: '2026-12-15T00:12:05.000Z' })], 'i301');
+      expect(screen.getByText('12:05')).toBeTruthy();
+      expect(card('前提・事実：item i301').getAttribute('data-origin')).toBe('ai');
+    });
     it('opens the evidence in the transcript', async () => {
       const h = await show([makeItem({ id: 'i301', kind: 'fact', evidence: ['s1'], createdAt: '2026-12-15T00:03:00.000Z' })], 'i301');
       await h.user.click(screen.getByRole('button', { name: '根拠の発話を見る（3:00）' }));

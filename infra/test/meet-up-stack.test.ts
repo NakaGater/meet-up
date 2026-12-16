@@ -368,7 +368,7 @@ describe('MeetUpStack (default configuration)', () => {
       template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
         StageName: '$default',
         AutoDeploy: true,
-        DefaultRouteSettings: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 50 },
+        DefaultRouteSettings: { ThrottlingRateLimit: 200, ThrottlingBurstLimit: 400 },
         RouteSettings: {
           'ANY /api/admin/{proxy+}': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 5 },
           'POST /webhooks/notion/{token}': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 20 },
@@ -411,7 +411,7 @@ describe('MeetUpStack (default configuration)', () => {
         ApiId: { Ref: apiId },
         StageName: 'prod',
         AutoDeploy: true,
-        DefaultRouteSettings: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 50 },
+        DefaultRouteSettings: { ThrottlingRateLimit: 50, ThrottlingBurstLimit: 100 },
       });
     });
   });
@@ -880,12 +880,18 @@ describe('MeetUpStack configuration flags', () => {
     const template = Template.fromStack(stack);
     const acl = (): Record<string, any> => Object.values(template.findResources('AWS::WAFv2::WebACL') as Record<string, Resource>)[0]!.Properties;
     const rule = (name: string): Record<string, any> => (acl().Rules as Array<Record<string, any>>).find((r) => r.Name === name)!;
+    /** Third audit, I1: a rate rule answers 429 with the app's own error code and a Retry-After. */
+    const tooMany = { Block: { CustomResponse: { ResponseCode: 429, CustomResponseBodyKey: 'rateLimited', ResponseHeaders: [{ Name: 'Retry-After', Value: '30' }] } } };
     const startsWith = (prefix: string) => ({
       ByteMatchStatement: {
         FieldToMatch: { UriPath: {} },
         PositionalConstraint: 'STARTS_WITH',
         SearchString: prefix,
-        TextTransformations: [{ Priority: 0, Type: 'NONE' }],
+        // Third audit, I2: compared after decoding and normalising, so `/api/%61dmin/` is the admin class.
+        TextTransformations: [
+          { Priority: 0, Type: 'URL_DECODE' },
+          { Priority: 1, Type: 'NORMALIZE_PATH' },
+        ],
       },
     });
 
@@ -912,7 +918,7 @@ describe('MeetUpStack configuration flags', () => {
       ['RateLimitWsPerIp', 200, '/ws'],
     ])('%s blocks an IP above %i requests per 5 minutes to %s', (name, limit, prefix) => {
       expect(rule(name)).toMatchObject({
-        Action: { Block: {} },
+        Action: tooMany,
         Statement: {
           RateBasedStatement: { Limit: limit, AggregateKeyType: 'IP', EvaluationWindowSec: 300, ScopeDownStatement: startsWith(prefix) },
         },
@@ -922,7 +928,7 @@ describe('MeetUpStack configuration flags', () => {
     it('the general rate limit covers exactly what the three classes do not', () => {
       expect(WAF_PATH_CLASSES).toEqual({ admin: '/api/admin/', webhook: '/webhooks/', ws: '/ws' });
       expect(rule('RateLimitPerIp')).toMatchObject({
-        Action: { Block: {} },
+        Action: tooMany,
         Statement: {
           RateBasedStatement: {
             Limit: 750,
@@ -934,6 +940,33 @@ describe('MeetUpStack configuration flags', () => {
           },
         },
       });
+    });
+
+    it('answers a rate-limited address like the app does: 429, JSON `rate_limited`, Retry-After (third audit, I1)', () => {
+      expect(acl().CustomResponseBodies).toEqual({ rateLimited: { ContentType: 'APPLICATION_JSON', Content: '{"error":"rate_limited"}' } });
+      expect(JSON.parse(acl().CustomResponseBodies.rateLimited.Content)).toEqual({ error: 'rate_limited' });
+      const rateRules = (acl().Rules as Array<Record<string, any>>).filter((r) => r.Statement.RateBasedStatement);
+      expect(rateRules).toHaveLength(4);
+      for (const r of rateRules) expect([r.Name, r.Action]).toEqual([r.Name, tooMany]);
+    });
+
+    it('classes a path by what it means, not by how it was spelled: every prefix match decodes and normalises first (third audit, I2)', () => {
+      const matches: Array<Record<string, any>> = [];
+      const collect = (node: unknown): void => {
+        if (typeof node !== 'object' || node === null) return;
+        for (const [key, value] of Object.entries(node)) {
+          if (key === 'ByteMatchStatement') matches.push(value as Record<string, any>);
+          else collect(value);
+        }
+      };
+      collect(acl().Rules);
+      // Three classes, each once on its own and once in the negation of the general rule.
+      expect(matches.map((m) => m.SearchString).sort()).toEqual(['/api/admin/', '/api/admin/', '/webhooks/', '/webhooks/', '/ws', '/ws']);
+      for (const match of matches) {
+        expect(match).toEqual(startsWith(match.SearchString).ByteMatchStatement);
+        // No lower-casing: `/api/Admin/` is not an admin route anywhere behind the distribution.
+        expect(match.TextTransformations.map((t: { Type: string }) => t.Type)).toEqual(['URL_DECODE', 'NORMALIZE_PATH']);
+      }
     });
 
     it('blocks the known bad inputs, and only counts the common rule set (it would refuse the transcript ingest)', () => {
@@ -1166,14 +1199,15 @@ describe('configFromContext', () => {
       bedrockRegion: undefined,
       budgetUsd: 25,
       budgetEmail: undefined,
-      httpRateLimit: 20,
-      httpBurstLimit: 50,
+      // Third audit, I1 / R1: the shared throttles are backstops; the per-IP WAF limits bind.
+      httpRateLimit: 200,
+      httpBurstLimit: 400,
       webhookRateLimit: 5,
       webhookBurstLimit: 20,
       adminRateLimit: 1,
       adminBurstLimit: 5,
-      wsRateLimit: 20,
-      wsBurstLimit: 50,
+      wsRateLimit: 50,
+      wsBurstLimit: 100,
       httpConcurrency: 20,
       wsConcurrency: 20,
       tickConcurrency: 10,
@@ -1181,9 +1215,9 @@ describe('configFromContext', () => {
       presenceEnabled: true,
       // Second audit, N5 / N10e: WAF and access logs are on unless switched off.
       wafEnabled: true,
-      wafRateLimit: 1000,
+      wafRateLimit: 3000,
       wafWebhookRateLimit: 600,
-      wafWsRateLimit: 300,
+      wafWsRateLimit: 100,
       wafAdminRateLimit: 50,
       accessLogs: true,
       domainName: undefined,

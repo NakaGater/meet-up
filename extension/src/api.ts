@@ -1,4 +1,4 @@
-import { apiOrigin } from './config.js';
+import { apiOrigin, boardLink, isNotionUrl, pageSettings, type Settings } from './config.js';
 import type { Segment } from './extract.js';
 
 /**
@@ -24,13 +24,20 @@ export type Send = (request: ApiRequest) => Promise<ApiResponse>;
 /** Who sent a runtime message (`chrome.runtime.MessageSender`, as far as it is used). */
 export interface Sender {
   id?: string;
+  /** URL of the frame the message came from. */
+  url?: string;
+  /** The tab that frame is in (absent for extension pages). */
+  tab?: { url?: string };
 }
+
+/** The other thing the content script may ask for: the non-secret settings (`PageSettings` in the body). */
+export const SETTINGS_REQUEST = { type: 'settings' } as const;
 
 export type Relay = (message: unknown, sender: Sender | undefined) => Promise<ApiResponse>;
 
 export interface Meeting {
   meetingId: string;
-  /** The board link (the single capability link of the meeting). */
+  /** The board link (the single capability link of the meeting); '' when the server's answer is not a link to the configured board. */
   url: string;
   /** The meeting key, i.e. the last segment of the link. */
   key: string;
@@ -43,7 +50,7 @@ export interface Api {
 }
 
 export const NOT_CONFIGURED = 'not configured: set the board URL and a push token in the extension options';
-export const FOREIGN_SENDER = 'refused: the message does not come from this extension';
+export const FOREIGN_SENDER = 'refused: the message does not come from this extension on a Notion page';
 export const FORBIDDEN_REQUEST = 'refused: not one of the calls this extension makes';
 export const UNSAFE_BASE = 'refused: the board URL must be https (or http on localhost)';
 
@@ -81,21 +88,27 @@ const refused = (error: string): ApiResponse => ({ status: 0, body: null, error 
 /**
  * Runs in the background service worker (host permission => no CORS / page-CSP limits; the
  * push token never enters the page). It is deliberately not a general-purpose fetch proxy:
- *  - only messages from this extension's own contexts are served (`sender.id === ownId`);
+ *  - only messages from this extension's own content script on a Notion page are served
+ *    (`sender.id === ownId`, and the sending frame and its tab are https pages of Notion; third audit, X1);
+ *  - besides the API calls it answers one question, `SETTINGS_REQUEST`, with the settings a page may
+ *    know (selectors and the board origin, never the token);
  *  - only the three API calls are relayed (exact path / validated meeting id);
  *  - the URL is built on the configured origin and must stay on it.
  */
 export function createRelay(
   fetchFn: typeof fetch,
-  loadSettings: () => Promise<{ apiBase: string; pushToken: string }>,
+  loadSettings: () => Promise<Settings>,
   ownId: string,
 ): Relay {
   return async (message, sender) => {
     try {
-      if (sender?.id !== ownId) return refused(FOREIGN_SENDER);
-      const { apiBase, pushToken } = await loadSettings();
+      const fromNotion = sender?.id === ownId && isNotionUrl(sender.url) && (sender.tab?.url === undefined || isNotionUrl(sender.tab.url));
+      if (!fromNotion) return refused(FOREIGN_SENDER);
+      const settings = await loadSettings();
+      const request = Object(message) as { type?: unknown; path?: unknown; token?: unknown; body?: unknown };
+      if (request.type === SETTINGS_REQUEST.type) return { status: 200, body: pageSettings(settings), error: '' };
+      const { apiBase, pushToken } = settings;
       if (apiBase === '' || pushToken === '') return refused(NOT_CONFIGURED);
-      const request = Object(message) as { path?: unknown; token?: unknown; body?: unknown };
       const bearer = bearerFor(request, pushToken);
       if (bearer === undefined) return refused(FORBIDDEN_REQUEST);
       const url = apiUrl(apiBase, request.path as string);
@@ -112,8 +125,12 @@ export function createRelay(
   };
 }
 
-/** Typed client for the push-ingestion API. Every method rejects unless the backend confirmed the call. */
-export function createApi(send: Send): Api {
+/**
+ * Typed client for the push-ingestion API. Every method rejects unless the backend confirmed the call.
+ * `boardOrigin` is the configured board origin: a meeting's `url` is only kept when it is a link to it
+ * (third audit, X2); the meeting key is taken from the answer either way.
+ */
+export function createApi(send: Send, boardOrigin: string): Api {
   const call = async (what: string, expected: number, request: ApiRequest): Promise<unknown> => {
     const response = await send(request);
     if (response.status !== expected) throw new Error(`${what} failed: ${response.error || `HTTP ${response.status}`}`);
@@ -126,7 +143,7 @@ export function createApi(send: Send): Api {
         unknown
       >;
       if (typeof meetingId !== 'string' || typeof url !== 'string') throw new Error('create meeting failed: unexpected response');
-      return { meetingId, url, key: url.slice(url.lastIndexOf('/') + 1) };
+      return { meetingId, url: boardLink(url, boardOrigin), key: url.slice(url.lastIndexOf('/') + 1) };
     },
     async pushSegments(meeting, segments) {
       await call('push segments', 200, {

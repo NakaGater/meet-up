@@ -133,13 +133,13 @@ variable); expect 403s during the few minutes in between.
 | `presenceEnabled` | `true` | `PRESENCE_ENABLED`: relay of cursors / selections between participants |
 | `budgetUsd` / `budgetEmail` | `25` / unset | AWS Budgets alert at 80% actual and 100% forecast (recommended) |
 | `alarmEmail` | unset | SNS e-mail for the CloudWatch alarms (confirm the subscription mail) |
-| `httpRateLimit` / `httpBurstLimit` | `20` / `50` | throttling of the board API (`/api/*`) |
+| `httpRateLimit` / `httpBurstLimit` | `200` / `400` | throttling of the board API (`/api/*`), shared by all callers: a backstop sized by `httpConcurrency`; the per-IP WAF limit is what binds one client |
 | `webhookRateLimit` / `webhookBurstLimit` | `5` / `20` | throttling of `POST /webhooks/notion/{token}` |
 | `adminRateLimit` / `adminBurstLimit` | `1` / `5` | throttling of `/api/admin/*` |
-| `wsRateLimit` / `wsBurstLimit` | `20` / `50` | WebSocket throttling (handshakes and messages) |
+| `wsRateLimit` / `wsBurstLimit` | `50` / `100` | WebSocket throttling (handshakes and messages), shared; the app closes a connection beyond 30 frames per 10 s |
 | `httpConcurrency` / `wsConcurrency` / `tickConcurrency` / `sweepConcurrency` | `20` / `20` / `10` / `1` | reserved concurrency per Lambda; `0` = none |
 | `wafEnabled` | `true` | AWS WAF web ACL on the distribution (see "AWS WAF" below). **11 USD/month** (5 web ACL + 6 rules) plus 0.60 USD per million requests. Deploys `MeetUpWafStack` in us-east-1 (bootstrap that region too). `false` = no web ACL, one stack |
-| `wafRateLimit` / `wafWebhookRateLimit` / `wafWsRateLimit` / `wafAdminRateLimit` | `1000` / `600` / `300` / `50` | requests per 5 minutes from one IP above which WAF blocks that IP: everything else (board API, site) / `/webhooks/*` / WebSocket handshakes (`/ws`) / `/api/admin/*`. 10 to 2,000,000,000 |
+| `wafRateLimit` / `wafWebhookRateLimit` / `wafWsRateLimit` / `wafAdminRateLimit` | `3000` / `600` / `100` / `50` | requests per 5 minutes from one IP above which WAF answers that IP 429 (`{"error":"rate_limited"}`, `Retry-After: 30`); paths are URL-decoded and normalised before they are classed: everything else (board API, site) / `/webhooks/*` / WebSocket handshakes (`/ws`) / `/api/admin/*`. 10 to 2,000,000,000 |
 | `accessLogs` | `true` | API Gateway access logs of the HTTP API and the WebSocket stage (see "Access logs" below); `false` to switch off |
 | `domainName` + `certificateArn` | unset | custom domain with an ACM certificate from us-east-1; minimum TLS 1.2 (`TLSv1.2_2021`). Both or neither |
 | `bedrockRegions` | unset (= `bedrockRegion`, else the stack region) | comma-separated regions the tick role may call Bedrock in |
@@ -152,8 +152,8 @@ front of CloudFront adds per-client limits and filters. Rules in order:
 
 | # | Rule | Action |
 |---|---|---|
-| 0-2 | rate limit per IP for `/api/admin/*` (50 / 5 min), `/webhooks/*` (600), `/ws` handshakes (300) | block |
-| 3 | rate limit per IP for everything else (1000 / 5 min) | block |
+| 0-2 | rate limit per IP for `/api/admin/*` (50 / 5 min), `/webhooks/*` (600), `/ws` handshakes (100) | block (429) |
+| 3 | rate limit per IP for everything else (3000 / 5 min) | block (429) |
 | 4 | `AWSManagedRulesKnownBadInputsRuleSet` (Log4j/JNDI strings, exploit probes) | **block** |
 | 5 | `AWSManagedRulesCommonRuleSet` | **count only** |
 
@@ -359,15 +359,15 @@ Headline numbers of the v2 model (Tokyo, list prices, 60-minute meetings; `npm r
 | Scenario | per meeting (marginal) | month, list | month, after always-free allowances |
 |---|---|---|---|
 | idle (0 meetings) | - | $12.51 | $11.06 |
-| small (20 meetings, 6 participants) | $0.110 | $14.73 | $13.11 |
-| medium (100 meetings, 8 participants) | $0.124 | $25.03 | $22.64 |
-| large (500 meetings, 10 participants) | $0.142 | $84.05 | $77.63 |
+| small (20 meetings, 6 participants) | $0.111 | $14.75 | $13.14 |
+| medium (100 meetings, 8 participants) | $0.126 | $25.19 | $22.81 |
+| large (500 meetings, 10 participants) | $0.144 | $85.08 | $78.66 |
 
 Of every month, **$11.00 is AWS WAF** (web ACL $5 + 6 rules; on by default since the second security audit).
-With `-c wafEnabled=false` the months are $1.51 / $3.73 / $14.01 / $72.99 at list price. API Gateway access
+With `-c wafEnabled=false` the months are $1.51 / $3.75 / $14.18 / $74.02 at list price. API Gateway access
 logs (also on by default) are the difference to the earlier numbers: under half a cent per meeting.
 
-What changed against v1 (medium went from $0.050 to $0.124 per meeting): the LLM prompt of the discussion map
+What changed against v1 (medium went from $0.050 to $0.126 per meeting): the LLM prompt of the discussion map
 is about twice as large ($0.041 -> $0.082 per meeting; estimate from `docs/ux.html`, not measured); presence
 (1 message/s per participant during 10% of the meeting, relayed to the others) adds about $0.03 per meeting
 with 8 participants and grows with the square of the audience (`-c presenceEnabled=false` removes it); replay

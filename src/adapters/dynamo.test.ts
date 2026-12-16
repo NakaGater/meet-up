@@ -812,12 +812,17 @@ describe('DynamoConnectionRepository', () => {
       expect(ddb.commandCalls(UpdateCommand)).toHaveLength(2);
     });
 
-    it('rethrows any other failure of either update, and refuses a hostile connection id', async () => {
+    it('rethrows any other failure of the first update, and refuses a hostile connection id', async () => {
       ddb.on(UpdateCommand).rejectsOnce(named('ThrottlingException'));
       await expect(repo.countFrame('c1', 170_000, 1)).rejects.toThrow('ThrottlingException');
+      expect(ddb.commandCalls(UpdateCommand)).toHaveLength(1);
+      await expect(repo.countFrame('c 1', 170_000, 1)).rejects.toBeInstanceOf(InvalidKeyError);
+    });
+
+    it('rethrows any other failure of the second update', async () => {
       ddb.on(UpdateCommand).rejectsOnce(conditionFailed({})).rejectsOnce(named('InternalServerError'));
       await expect(repo.countFrame('c1', 170_000, 1)).rejects.toThrow('InternalServerError');
-      await expect(repo.countFrame('c 1', 170_000, 1)).rejects.toBeInstanceOf(InvalidKeyError);
+      expect(ddb.commandCalls(UpdateCommand)).toHaveLength(2);
     });
   });
 

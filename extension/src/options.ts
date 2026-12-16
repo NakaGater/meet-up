@@ -1,5 +1,5 @@
 // Stryker disable all: logic-free options-page DOM wiring (form <-> chrome.storage); normalisation and permission-pattern logic live in config.ts and are mutation-tested there.
-import { DEFAULT_SELECTORS, normalizeSettings, originPattern, type Settings } from './config.js';
+import { DEFAULT_SELECTORS, fromStorage, normalizeSettings, originPattern, STORAGE_KEYS, toStorage, type Settings } from './config.js';
 
 const field = (id: string): HTMLInputElement => document.getElementById(id) as HTMLInputElement;
 const SELECTOR_KEYS = ['root', 'recording', 'line', 'title'] as const;
@@ -27,7 +27,8 @@ document.getElementById('form')!.addEventListener('submit', (event) => {
   void chrome.permissions
     .request({ origins: [pattern] })
     .then(async (granted) => {
-      await chrome.storage.local.set({ settings });
+      await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+      await chrome.storage.local.set(toStorage(settings));
       fill(settings);
       say(granted ? 'Saved. Reload open Notion tabs to apply.' : `Saved, but access to ${pattern} was denied - pushes will fail.`);
     })
@@ -39,4 +40,4 @@ document.getElementById('reset')!.addEventListener('click', () => {
   say('Default selectors restored (not saved yet).');
 });
 
-void chrome.storage.local.get('settings').then((stored) => fill(normalizeSettings(stored.settings)));
+void chrome.storage.local.get(STORAGE_KEYS).then((stored) => fill(fromStorage(stored)));

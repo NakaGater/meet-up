@@ -351,3 +351,161 @@ API: 429 / 503 with `Retry-After: 1` on every write; 409 with `{outcome:{ok:fals
 `DELETE /api/meetings/{id}/events`; `webhook-arm` answers `{webhookUrl, armedUntil}` and `setup` no longer has
 `webhookUrl`; event revisions have gaps; moves and stamps are not in the replay; item ids must be `i<n>`
 (fixtures of web tests that use other ids are refused as `invalid` by the shared `applyHumanOp`).
+
+## Addendum: third audit
+
+Findings of the third independent audit (backend, infrastructure, extension) and what was decided. Where
+this addendum and the text above disagree, the addendum wins. Each decision is also a doc comment next to
+the code.
+
+### I1 (Medium) — the per-IP limits bind, the shared throttles are backstops
+
+Before: the route throttle of `/api/{proxy+}` (20 req/s, shared by everyone) was tighter than what WAF let
+ONE address send (1,000 per 5 min = 3.3/s), so about seven addresses without any key starved every meeting.
+
+| CDK context | before | now | why |
+|---|---|---|---|
+| `wafRateLimit` (per IP, 5 min) | 1000 | **3000** (10/s) | 30 participants behind one NAT address, all editing: 30 × (6 requests to open + 5 polls + 30 ops) ≈ 1,250 per 5 min; 2.4-fold margin (the old limit would have blocked that office) |
+| `httpRateLimit` / `httpBurstLimit` | 20 / 50 | **200 / 400** | what `httpConcurrency` 20 serves at 100 ms per request; one address at its WAF limit is 5 % of it |
+| `wafWsRateLimit` (handshakes per IP, 5 min) | 300 | **100** | 30 participants × 3 reconnects; bounds "reconnect and flood" to 0.33 × 30 = 10 frames/s per address (see R1) |
+| `wsRateLimit` / `wsBurstLimit` | 20 / 50 | **50 / 100** | a full meeting (50 connections × 1 presence/s) fits; one connection (3 frames/s) is 6 % |
+
+Unchanged: `wafWebhookRateLimit` 600, `wafAdminRateLimit` 50, webhook route 5/20, admin route 1/5, reserved
+concurrency 20 / 20 / 10 / 1.
+
+- A WAF rate rule answers **429** with `Content-Type: application/json`, body `{"error":"rate_limited"}` and
+  `Retry-After: 30` (WAF custom response; `WAF_RATE_LIMITED` in `infra/lib/waf-stack.ts`). The app's own 429
+  is `{"error":"rate_limited","message":…}` with `Retry-After: 1`: same status, same `error` code, both
+  with `Retry-After`. Two answers cannot be given that shape: the API Gateway throttle itself (the
+  backstop) answers 429 `{"message":"Too Many Requests"}` without `Retry-After`, and a function at its
+  reserved concurrency 503 — HTTP APIs have no configurable gateway responses and CloudFront has no custom
+  error page for 429. **Clients treat every 429 and 503 as transient**; `Retry-After` when present, else
+  a short backoff.
+- Unauthenticated probes: WAF never sees the answer, so "requests that end in 401/404" cannot be a rule. A
+  rule on "no `Authorization` header" was considered and dropped (one more rule, 1 USD/month, defeated by
+  sending any header). Chosen instead: a probe is bounded like every request of its address (now 5 % of the
+  backstop instead of 17 %) and is cheap: an id that could not have been handed out is refused without
+  I/O, any other costs one read; unknown meeting and wrong key are indistinguishable.
+- Residual: a rate-based rule needs some seconds to notice an address; until then only the shared
+  throttle holds it.
+
+### I2 (Low) — WAF classes paths as the origin understands them
+
+Every prefix match (`/api/admin/`, `/webhooks/`, `/ws`, alone and inside the negation of the general rule)
+uses the text transformations `URL_DECODE` then `NORMALIZE_PATH`: `/api/%61dmin/x`, `/api//admin/x`,
+`/x/../api/admin/x` are in the admin class. No `LOWERCASE`: CloudFront behaviours and API Gateway routes
+are case-sensitive, `/api/Admin/x` is not an admin route (the function answers 404).
+
+### R1 (Medium) — frames of an authenticated connection are metered
+
+- `ConnectionRepository.countFrame(connectionId, windowStartMs, weight)` → `{connection, frames} | undefined`:
+  one conditional `UpdateItem` (`ADD frames :k` if `frameWindow = :w`, `ReturnValues ALL_NEW`) on the
+  connection's own row replaces the per-frame consistent read; a second write starts a new window (once
+  per window); a row that does not exist is never written. Memory fake equivalent.
+- Budget (`src/app/config.ts`): `WS_FRAME_BUDGET` **30 frames per** `WS_FRAME_WINDOW_MS` **10 s** (windows
+  start at multiples of 10 s); a frame that is not a well-formed message counts `WS_MALFORMED_WEIGHT` 2
+  (closing at once would cut off a client that is merely newer than the server). Beyond the budget the
+  connection is closed (as `wsViolation` does) and a warning is logged; `$disconnect` forgets it.
+- What a client sends: `ping` every 4 minutes, presence at most once per second (`web/src/store.ts`
+  `PRESENCE_MIN_INTERVAL_MS` 1000) → at most 12 frames per window. **The web client must stay at or below
+  2 presence frames per second**; a closed socket is reconnected with the usual backoff.
+- Presence is still relayed at most once per 200 ms per connection; the limiter now runs after the count.
+- Worst case of the presence relay with the new numbers (a key holder flooding; replaces the table in
+  "Leftovers" above): each connection ≤ 3 frames/s, the deployment ≤ 50 frames/s.
+
+  | Connections in the flooded meeting | inbound frames / h | relayed messages / h | USD / h |
+  |---|---|---|---|
+  | 8 | 86,400 | 604,800 | 0.91 |
+  | 20 | 180,000 (throttle) | 3,420,000 | 4.66 |
+  | 50 | 180,000 (throttle) | 8,820,000 | 11.46 |
+
+  (1.26 USD per million messages + up to 0.35 USD/h of Lambda and DynamoDB writes.) Higher than before for
+  large meetings (the old 20/s throttle also dropped honest traffic); `-c presenceEnabled=false` or a lower
+  `wsRateLimit` shrink it.
+
+### R2 (Low) — a long transcript cannot starve the tick
+
+`recordTranscript` reads the stored transcript once and again only when `Meeting.lastSeq` moved (someone
+else stored transcript meanwhile). A commit attempt repeated because of an op costs one read of the
+meeting record and the write. `app.audit3.test.ts` replays the audit's simulation (ops at 20/s, transcript
+reads of 30 ms to 1 s): the tick commits. The lease is not taken for this commit (it would make every
+key holder wait at every tick).
+
+### R3 (Low) — names, and who is the AI
+
+- Authorship is decided by server-set fields, never by a name:
+  `BoardItem.origin` (`'ai'` | `'human'`: who created the card) and the new, additive
+  **`BoardEvent.actor?: 'ai' | 'human'`** (who committed; set from the writer, present on every event
+  stored from now on). `confirmedBy`, the names in `reactions` and the `name` of a presence message are
+  always people (the AI never confirms, stamps or connects): clients render them as people and never as
+  the AI. `updatedBy` / event `by` are display strings; the exact string `AI` is reserved by the server and
+  no person's name can equal it. The AI badge in the UI must come from `origin` / `actor`.
+  No per-item "last writer is the AI" field was added: nothing shows it, and it would change every stored
+  item and strict fixture.
+- `displayName` fold: NFKD, combining marks dropped, lower case, confusables of A and I mapped (Latin
+  small capitals and alpha, Greek, Cyrillic incl. palochka, Coptic, Cherokee upper and lower case, Lisu,
+  Canadian syllabics, Carian, Old Italic, runic, Hebrew vav, Arabic alef, Tifinagh, Hangul, CJK stroke,
+  bars, digit one, lower-case L). Refused (replaced by `AI（参加者）`) when the folded name is "ai" or
+  begins with the word: `^\P{L}*a\P{L}*i` not followed by a lower-case letter. So `ꓮꓲ`, `AӀ`, `ᎪᏆ`,
+  `AI (bot)`, `AI-assistant`, `AI2`, `AIアシスタント`, `A.I. Smith` and also `Al Smith` are refused;
+  `Aiko`, `Aidan`, `AIDAN`, `Ali`, `A. Ivanov`, `xAI` are not. Accepted cost: `AIBot` passes (camel case
+  cannot be told from `AIDAN`), which is why the badge must not depend on names.
+
+### R4 (Low) — transcript hygiene
+
+Every ingest path ends in `recordTranscript` (Notion fetch, `POST /segments` from the extension, the dev
+endpoints through the simulator): `speaker` gets `stripInvisible`, `text` gets `stripInvisible` keeping
+line feeds, before the comparison with what is stored (so a dirty segment is not a "change" at every tick).
+
+### X1 (Low) — the push token stays out of the page context
+
+Storage: `settings` = `{apiBase, selectors}`, `pushToken` under its own key (a token inside an old
+`settings` object is still read until the options are saved again). The background calls
+`chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'})` (so does the options page before
+it saves): content scripts cannot read the area. The content script asks the background with
+`{type: 'settings'}` and gets `{selectors, boardOrigin}`. The relay serves only its own content script on
+a Notion page: `sender.id === chrome.runtime.id`, `sender.url` is `https://(*.)notion.so|notion.com`, and
+so is `sender.tab.url` when present.
+
+### X2 (Low) — the board link is not trusted
+
+`boardLink(url, boardOrigin)`: the link of a new meeting is kept only when its origin equals the configured
+board origin (https, or http on localhost / 127.0.0.1); otherwise `Meeting.url` is '' and the panel shows
+no link (the meeting key is still used for the pushes). The panel itself only ever sets an `href` that is
+such a URL.
+
+### Info — deleting a meeting can be interrupted
+
+- `MeetingRepository.deleteMeeting(meetingId, maxRows?)` → `Promise<boolean>` (true = nothing left).
+  One transaction first: delete the META row and the live-index row, put `PURGE / <meetingId>`. From then
+  on the meeting cannot be read and no commit succeeds. Then the source binding, then the other rows
+  (pointer rows first), at most about `maxRows`; the `PURGE` row goes last.
+- `MeetingRepository.listPendingDeletions()` reads the `PURGE` partition: that is how leftovers are found.
+  The sweep (every minute) repeats `deleteMeeting` for at most `SWEEP_PURGES` 3 of them per run.
+- `AppConfig.deleteRowsPerCall` 4000 for the request, the sweep and the repeat after a late transcript
+  write (N3): a full meeting (about 25,000 rows) is gone for everyone at once and from the table within
+  about six minutes. `DELETE /api/meetings/{id}` answers 204 either way. Rows also still expire by TTL.
+
+### Model-supplied ids (checked, no change)
+
+`src/core/prompt.ts` accepts ids and batch refs as `/^[A-Za-z0-9_-]{1,40}$/` on purpose: refs such as `n1`
+are not board ids. Names every object inherits (`__proto__`, `constructor`, `toString` …) are refused by
+`isId` there; fields are read with `Object.hasOwn`; refs live in a `Map`; a resolved id is only ever
+compared with the ids of existing items (`Array.find` / `some`), and every stored id is generated by the
+server (`i<n>`). A model-supplied id can therefore be neither a lookup key of a plain object nor stored as
+an id / parentId / from / to / chosen entry (tests: `prompt.test.ts` "ids", `board.test.ts` prototype cases).
+
+### What the web client and the E2E have to adopt
+
+- Types (additive): `BoardEvent.actor?: 'ai' | 'human'`. Ports: `ConnectionRepository.countFrame`,
+  `MeetingRepository.listPendingDeletions`, `deleteMeeting(id, maxRows?)` now resolves a boolean.
+  `AppConfig.deleteRowsPerCall`.
+- HTTP: unchanged, plus: any 429 / 503 is transient (WAF 429 has `{"error":"rate_limited"}` and
+  `Retry-After: 30`; the gateway's own 429 has neither).
+- WebSocket: more than 30 frames in 10 s closes the connection; keep presence ≤ 1–2 per second.
+- Names: more names are replaced by `AI（参加者）` (e.g. `AI2`, `2AI`, `AI bot`, `Al Smith`).
+- Transcript: served text and speakers carry no control / format characters (text keeps `\n`).
+- Cost (Tokyo, list | after free allowances): idle 12.51 | 11.06 (unchanged), small 14.75 | 13.14, medium
+  25.19 | 22.81, large 85.08 | 78.66 USD/month; per meeting 0.111 / 0.126 / 0.144 USD (a presence frame is
+  now a DynamoDB write instead of a read). Without WAF: 1.51 / 3.75 / 14.18 / 74.02. WAF itself: still 6
+  rules, 11 USD/month.

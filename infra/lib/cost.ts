@@ -90,7 +90,8 @@ export interface Assumptions {
    * Presence (cursors / selections): each participant sends `messagesPerSecond` during `activeShare`
    * of the meeting; every message is one ws Lambda invocation that relays it to the other participants.
    */
-  presence: { activeShare: number; messagesPerSecond: number; messageKb: number; lambdaSeconds: number; ddbReadUnits: number; logKb: number };
+  /** `ddbWriteUnits` (third audit, R1): the frame counter on the sender's connection row, which also fetches the row. */
+  presence: { activeShare: number; messagesPerSecond: number; messageKb: number; lambdaSeconds: number; ddbReadUnits: number; ddbWriteUnits: number; logKb: number };
   viewer: {
     apiRequests: number;
     ddbReadUnitsPerApiRequest: number;
@@ -318,6 +319,7 @@ export function meetingUsage(a: Assumptions, meeting: { durationMinutes: number;
   u.lambdaRequests += presenceIn;
   u.lambdaGbSeconds += presenceIn * a.presence.lambdaSeconds * wsGb;
   u.ddbReadUnits += presenceIn * a.presence.ddbReadUnits;
+  u.ddbWriteUnits += presenceIn * a.presence.ddbWriteUnits;
   u.cloudFrontGb += (presenceOut * a.presence.messageKb) / KB_PER_GB;
   u.logsGb += (presenceIn * a.presence.logKb) / KB_PER_GB;
 

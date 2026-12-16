@@ -164,7 +164,6 @@ export class MemoryMeetingRepository implements MeetingRepository {
       for (const key of doomed) stored.delete(key);
       room -= doomed.length;
       if (stored.size > 0) return false;
-      rows.delete(meetingId);
     }
     this.pending.delete(meetingId);
     return true;

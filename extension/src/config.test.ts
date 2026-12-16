@@ -1,6 +1,16 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SELECTORS, apiOrigin, normalizeSettings, originPattern } from './config.js';
+import { DEFAULT_SELECTORS, apiOrigin, normalizeSettings, originPattern,
+  boardLink,
+  fromStorage,
+  isNotionUrl,
+  normalizePageSettings,
+  pageSettings,
+  SETTINGS_KEY,
+  STORAGE_KEYS,
+  toStorage,
+  TOKEN_KEY,
+} from './config.js';
 
 describe('normalizeSettings', () => {
   it.each([undefined, null, 'garbage', 42, {}, { selectors: 'x' }])('falls back to defaults for %j', (raw) => {
@@ -87,5 +97,106 @@ describe('originPattern', () => {
     expect(originPattern('')).toBe('');
     expect(originPattern('not a url')).toBe('');
     expect(originPattern('http://board.example.com')).toBe('');
+  });
+});
+
+describe('storage layout (third audit, X1)', () => {
+  const selectors = { root: '.m', recording: '.rec', line: '.l', title: '.t' };
+  const settings = { apiBase: 'https://board.test', pushToken: 'push-token', selectors };
+
+  it('stores the push token under its own key, apart from the settings', () => {
+    expect(toStorage(settings)).toEqual({ settings: { apiBase: 'https://board.test', selectors }, pushToken: 'push-token' });
+    expect([SETTINGS_KEY, TOKEN_KEY]).toEqual(['settings', 'pushToken']);
+    expect(STORAGE_KEYS).toEqual(['settings', 'pushToken']);
+  });
+
+  it('reads back what it stored', () => {
+    expect(fromStorage(toStorage(settings))).toEqual(settings);
+  });
+
+  it('still understands a token stored inside the settings, unless a separate one exists', () => {
+    expect(fromStorage({ settings }).pushToken).toBe('push-token');
+    expect(fromStorage({ settings, pushToken: ' newer ' }).pushToken).toBe('newer');
+    expect(fromStorage({ settings, pushToken: '' }).pushToken).toBe('');
+    expect(fromStorage({ settings, pushToken: 7 }).pushToken).toBe('push-token');
+  });
+
+  it('reads an empty or broken storage as the defaults', () => {
+    for (const stored of [undefined, null, {}, { settings: 5 }, { pushToken: 't', settings: null }]) {
+      expect(fromStorage(stored)).toMatchObject({ apiBase: '', selectors: DEFAULT_SELECTORS });
+    }
+    expect(fromStorage({ pushToken: 't' }).pushToken).toBe('t');
+  });
+});
+
+describe('page settings (third audit, X1)', () => {
+  const selectors = { root: '.m', recording: '.rec', line: '.l', title: '.t' };
+
+  it('are the selectors and the board origin, and nothing else', () => {
+    expect(pageSettings({ apiBase: 'https://board.test/x', pushToken: 'push-token', selectors })).toEqual({ selectors, boardOrigin: 'https://board.test' });
+    expect(pageSettings({ apiBase: 'http://board.test', pushToken: 'push-token', selectors }).boardOrigin).toBe('');
+  });
+
+  it('are read tolerantly on the other side', () => {
+    expect(normalizePageSettings({ selectors, boardOrigin: ' https://board.test ', pushToken: 'x' })).toEqual({ selectors, boardOrigin: 'https://board.test' });
+    for (const raw of [undefined, null, 'x', {}, { selectors: 5, boardOrigin: 7 }]) {
+      expect(normalizePageSettings(raw)).toEqual({ selectors: DEFAULT_SELECTORS, boardOrigin: '' });
+    }
+  });
+});
+
+describe('isNotionUrl', () => {
+  it('accepts https pages of notion.so and notion.com and of their subdomains', () => {
+    for (const url of ['https://www.notion.so/page', 'https://notion.so/', 'https://team.notion.com/x?y#z', 'https://notion.com', 'https://a.b.notion.so/']) {
+      expect([url, isNotionUrl(url)]).toEqual([url, true]);
+    }
+  });
+
+  it('refuses everything else', () => {
+    const others: unknown[] = [
+      'http://www.notion.so/page',
+      'https://notion.so.evil.example/',
+      'https://evilnotion.so/',
+      'https://notion.sox/',
+      'https://notion.company/',
+      'https://xnotion.com/',
+      'https://notionXso/',
+      'https://www.notion.org/',
+      'chrome-extension://abc/options.html',
+      'notion.so',
+      '',
+      undefined,
+      null,
+      5,
+      { href: 'https://www.notion.so/' },
+      // Only a string is a URL here, whatever something else would read as.
+      { toString: () => 'https://www.notion.so/' },
+      ['https://www.notion.so/'],
+    ];
+    for (const url of others) expect([url, isNotionUrl(url)]).toEqual([url, false]);
+  });
+});
+
+describe('boardLink (third audit, X2)', () => {
+  const ORIGIN = 'https://board.test';
+
+  it('keeps a URL on the configured board origin as it is', () => {
+    expect(boardLink('https://board.test/#/m/m1/k', ORIGIN)).toBe('https://board.test/#/m/m1/k');
+    expect(boardLink('http://localhost:8787/#/m/m1/k', 'http://localhost:8787')).toBe('http://localhost:8787/#/m/m1/k');
+  });
+
+  it('is empty for another origin, another scheme, and for what is not a URL', () => {
+    const urls = ['https://evil.example/#/m/m1/k', 'http://board.test/x', 'https://board.test:444/x', 'javascript:alert(1)', 'data:text/html,x', '/#/m/m1/k', '', 7, null, undefined];
+    for (const url of urls) expect([url, boardLink(url, ORIGIN)]).toEqual([url, '']);
+    expect(boardLink('http://localhost:8787/x', 'http://localhost:9999')).toBe('');
+    // Only a string is a link, whatever something else would read as.
+    expect(boardLink({ toString: () => 'https://board.test/x' }, ORIGIN)).toBe('');
+    expect(boardLink(['https://board.test/x'], ORIGIN)).toBe('');
+  });
+
+  it('is empty while no board origin is configured, even for a URL that has no acceptable origin either', () => {
+    expect(boardLink('https://board.test/x', '')).toBe('');
+    expect(boardLink('javascript:alert(1)', '')).toBe('');
+    expect(boardLink('not a url', '')).toBe('');
   });
 });

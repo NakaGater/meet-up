@@ -2,8 +2,10 @@
 declare namespace chrome {
   namespace storage {
     const local: {
-      get(key: string): Promise<Record<string, unknown>>;
+      get(keys: string | string[]): Promise<Record<string, unknown>>;
       set(items: Record<string, unknown>): Promise<void>;
+      /** Who may use this storage area: with TRUSTED_CONTEXTS, content scripts may not. */
+      setAccessLevel(options: { accessLevel: 'TRUSTED_CONTEXTS' | 'TRUSTED_AND_UNTRUSTED_CONTEXTS' }): Promise<void>;
     };
   }
   namespace runtime {
@@ -12,7 +14,7 @@ declare namespace chrome {
     function sendMessage(message: unknown): Promise<unknown>;
     const onMessage: {
       addListener(
-        listener: (message: unknown, sender: { id?: string } | undefined, sendResponse: (response: unknown) => void) => boolean | void,
+        listener: (message: unknown, sender: { id?: string; url?: string; tab?: { url?: string } } | undefined, sendResponse: (response: unknown) => void) => boolean | void,
       ): void;
     };
   }

@@ -23,6 +23,8 @@ export interface StackConfig {
    * API Gateway throttling (requests/second and burst), one class per kind of route (SEC-6):
    * `http*` = the board API (`/api/*`), `webhook*` = `POST /webhooks/notion/{token}`, `admin*` = `/api/admin/*`.
    * A limit is shared by all callers of the route (API Gateway does not throttle per client).
+   * Third audit, I1: for the board API it is therefore only a backstop, sized by what the function's
+   * reserved concurrency can serve; what binds a single client is the per-IP WAF limit (see DEFAULT_CONFIG).
    */
   httpRateLimit: number;
   httpBurstLimit: number;
@@ -30,7 +32,11 @@ export interface StackConfig {
   webhookBurstLimit: number;
   adminRateLimit: number;
   adminBurstLimit: number;
-  /** WebSocket stage throttling (handshakes and messages). */
+  /**
+   * WebSocket stage throttling (handshakes and messages), shared by every connection of the deployment.
+   * Third audit, R1: one connection is held to 3 frames per second by the app (it is closed beyond
+   * 30 frames per 10 s), so it can use at most 6 % of the default.
+   */
   wsRateLimit: number;
   wsBurstLimit: number;
   /**
@@ -90,6 +96,33 @@ export const TUNING_RANGES = {
   summarizeMaxWaitSeconds: { min: 1, max: 3600 },
 } as const;
 
+/**
+ * Third audit, I1 / R1: how the default limits fit together.
+ *
+ * Board API (`/api/*` except admin, and the site). Before, the shared route throttle (20 req/s) was the
+ * tightest limit while WAF let one address send 1,000 requests per 5 minutes (3.3/s): seven addresses,
+ * without any key, used the whole throttle up and every meeting got 429. Now the per-IP limit binds:
+ *  - `wafRateLimit` 3000 per 5 minutes = 10 req/s on average from one address. An office of 30
+ *    participants behind one NAT address, all editing: 30 x (6 requests to open the board + 5 polls +
+ *    30 ops in 5 minutes) = about 1,250, a 2.4-fold margin (the old limit of 1,000 would have blocked it).
+ *  - `httpRateLimit` 200 req/s (burst 400): what `httpConcurrency` 20 can serve at 100 ms per request
+ *    (a snapshot or an op is two to four DynamoDB calls). It only keeps a flood from queueing on the
+ *    function; one address at its WAF limit is 5 % of it, and it takes twenty abusive addresses at once,
+ *    each soon blocked, to reach it. Raise both together with `httpConcurrency`.
+ *  Left open, by the nature of a rate-based rule: WAF needs some seconds to notice an address that
+ *  exceeds its limit, and until then that address is held only by the shared throttle.
+ *  Unauthenticated probes (404 / 401) cannot be told apart at the edge (WAF does not see the answer), so
+ *  they have no rule of their own; they are bounded like every request of their address, and made cheap:
+ *  an id that we could not have handed out is refused without any I/O, any other costs one read.
+ *
+ * WebSocket. Frames on an open socket never pass WAF; the app meters them per connection (30 per 10 s).
+ *  - `wsRateLimit` 50 frames/s (burst 100) for the whole deployment: a full meeting (50 connections, one
+ *    presence per second each) fits; one connection can use 3/s = 6 % of it.
+ *  - `wafWsRateLimit` 100 handshakes per 5 minutes from one address: 30 participants behind one NAT
+ *    address can all reconnect three times. It also bounds what an address gets by reconnecting over
+ *    and over: 0.33 connections/s x 30 frames = 10 frames/s (20 % of the stage throttle) with a key,
+ *    0.33 x 3 frames = 1 frame/s without one.
+ */
 export const DEFAULT_CONFIG: StackConfig = {
   pointInTimeRecovery: true,
   sweepEnabled: true,
@@ -97,23 +130,23 @@ export const DEFAULT_CONFIG: StackConfig = {
   llmProvider: 'bedrock',
   // Above the idle cost with WAF on (about 12.5 USD/month): a budget that alerts every month says nothing.
   budgetUsd: 25,
-  httpRateLimit: 20,
-  httpBurstLimit: 50,
+  httpRateLimit: 200,
+  httpBurstLimit: 400,
   webhookRateLimit: 5,
   webhookBurstLimit: 20,
   adminRateLimit: 1,
   adminBurstLimit: 5,
-  wsRateLimit: 20,
-  wsBurstLimit: 50,
+  wsRateLimit: 50,
+  wsBurstLimit: 100,
   httpConcurrency: 20,
   wsConcurrency: 20,
   tickConcurrency: 10,
   sweepConcurrency: 1,
   presenceEnabled: true,
   wafEnabled: true,
-  wafRateLimit: 1000,
+  wafRateLimit: 3000,
   wafWebhookRateLimit: 600,
-  wafWsRateLimit: 300,
+  wafWsRateLimit: 100,
   wafAdminRateLimit: 50,
   accessLogs: true,
   retentionDays: 90,

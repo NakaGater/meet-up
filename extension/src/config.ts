@@ -71,3 +71,64 @@ export function originPattern(apiBase: string): string {
   const url = new URL(origin);
   return `${url.protocol}//${url.hostname}/*`;
 }
+
+/**
+ * Storage layout (third audit, X1). The push token lives under its own key, apart from the settings a
+ * page may know: the content script never reads storage (the background closes `chrome.storage.local`
+ * to untrusted contexts) and is handed `PageSettings` only.
+ */
+export const SETTINGS_KEY = 'settings';
+export const TOKEN_KEY = 'pushToken';
+export const STORAGE_KEYS = [SETTINGS_KEY, TOKEN_KEY];
+
+/** What the options page stores for `settings`: the token under TOKEN_KEY, everything else under SETTINGS_KEY. */
+export function toStorage(settings: Settings): Record<string, unknown> {
+  const { pushToken, ...rest } = settings;
+  return { [SETTINGS_KEY]: rest, [TOKEN_KEY]: pushToken };
+}
+
+/**
+ * The settings as stored by `toStorage`. A token still stored inside the settings object (before the
+ * third audit) is understood as long as no separate one exists; saving the options moves it.
+ */
+export function fromStorage(stored: unknown): Settings {
+  const { [SETTINGS_KEY]: settings, [TOKEN_KEY]: token } = Object(stored) as Record<string, unknown>;
+  return normalizeSettings(typeof token === 'string' ? { ...Object(settings), pushToken: token } : settings);
+}
+
+/** The part of the settings the content script gets: nothing secret. */
+export interface PageSettings {
+  selectors: Selectors;
+  /** Origin of the configured board ('' when none is configured or it is not an acceptable one). */
+  boardOrigin: string;
+}
+
+export function pageSettings(settings: Settings): PageSettings {
+  return { selectors: settings.selectors, boardOrigin: apiOrigin(settings.apiBase) };
+}
+
+/** Tolerant reading of what the background answered. Never throws. */
+export function normalizePageSettings(raw: unknown): PageSettings {
+  const r = Object(raw) as Record<string, unknown>;
+  return { selectors: normalizeSettings({ selectors: r.selectors }).selectors, boardOrigin: str(r.boardOrigin, '') };
+}
+
+/** The sites the content script runs on (the manifest's `matches`). */
+const NOTION_HOST = /(^|\.)notion\.(so|com)$/;
+
+/** Whether `url` is an https page of Notion. */
+export function isNotionUrl(url: unknown): boolean {
+  if (typeof url !== 'string' || !URL.canParse(url)) return false;
+  const { protocol, hostname } = new URL(url);
+  return protocol === 'https:' && NOTION_HOST.test(hostname);
+}
+
+/**
+ * Third audit, X2: the board link as it may be shown and opened. The server's answer is not trusted
+ * with it: only a URL on the configured board origin (https, or http on localhost) is a link;
+ * anything else (`javascript:`, another site, not a URL) is ''.
+ */
+export function boardLink(url: unknown, boardOrigin: string): string {
+  if (typeof url !== 'string' || boardOrigin === '') return '';
+  return apiOrigin(url) === boardOrigin ? url : '';
+}

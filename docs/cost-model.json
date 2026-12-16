@@ -357,9 +357,10 @@
       "messagesPerSecond": 1,
       "messageKb": 0.2,
       "lambdaSeconds": 0.05,
-      "ddbReadUnits": 2,
+      "ddbReadUnits": 1,
+      "ddbWriteUnits": 1,
       "logKb": 0.3,
-      "$comment": "Shared cursors and selections (WebSocket protocol v2). Each participant sends 1 presence message per second during 10% of the meeting (pointer moving over the map; the server drops anything faster than 5 per second). Every message is one billed WebSocket message in, one ws Lambda invocation (~50 ms at 256 MB; 2 RRU: the sender's connection row and the list of the meeting's connections; ~0.3 KB of Lambda platform log lines) and N-1 billed messages out (~0.2 KB each, through CloudFront). Nothing is stored. With 8 participants and 60 minutes: 2,880 in + 20,160 out. Turn off with -c presenceEnabled=false."
+      "$comment": "Shared cursors and selections (WebSocket protocol v2). Each participant sends 1 presence message per second during 10% of the meeting (pointer moving over the map; the server drops anything faster than 5 per second). Every message is one billed WebSocket message in, one ws Lambda invocation (~50 ms at 256 MB; 1 WRU: the frame counter on the sender's connection row, which returns the row (third audit, R1: a connection is closed beyond 30 frames per 10 s); 1 RRU: the list of the meeting's connections; ~0.3 KB of Lambda platform log lines) and N-1 billed messages out (~0.2 KB each, through CloudFront). Nothing is stored. With 8 participants and 60 minutes: 2,880 in + 20,160 out. Turn off with -c presenceEnabled=false."
     },
     "viewer": {
       "apiRequests": 3,
@@ -406,7 +407,7 @@
     "waf": {
       "enabled": true,
       "rules": 6,
-      "$comment": "Second audit (N5): AWS WAF is ON by default (-c wafEnabled=false turns it off). One web ACL at CloudFront (5 USD/month) with 6 rules (1 USD/month each): four per-IP rate-based rules (admin, webhook, WebSocket handshake, everything else) and the two free AWS managed rule groups (Known bad inputs: block; Common rule set: count). 11 USD/month whether or not there are meetings, plus 0.60 USD per million requests that reach CloudFront (SPA files, API calls, WebSocket handshakes; WebSocket frames are not inspected). The web ACL uses about 950 of the 1,500 WCU included in the base request price."
+      "$comment": "Second audit (N5): AWS WAF is ON by default (-c wafEnabled=false turns it off). One web ACL at CloudFront (5 USD/month) with 6 rules (1 USD/month each): four per-IP rate-based rules (admin, webhook, WebSocket handshake, everything else) and the two free AWS managed rule groups (Known bad inputs: block; Common rule set: count). 11 USD/month whether or not there are meetings, plus 0.60 USD per million requests that reach CloudFront (SPA files, API calls, WebSocket handshakes; WebSocket frames are not inspected). The web ACL uses about 1,050 of the 1,500 WCU included in the base request price. Third audit (I1, I2): the rate rules answer 429 with a JSON body instead of 403 and compare paths after URL-decoding and normalising them; neither changes the price, nor do the new default limits (3,000 / 600 / 100 / 50 requests per 5 minutes and IP)."
     },
     "accessLog": {
       "enabled": true,

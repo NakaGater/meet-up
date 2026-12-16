@@ -8,9 +8,11 @@ import {
   bearerFor,
   createApi,
   createRelay,
+  SETTINGS_REQUEST,
   type ApiResponse,
   type Meeting,
 } from './api.js';
+import { DEFAULT_SELECTORS, type Settings } from './config.js';
 
 interface Call {
   url: string;
@@ -31,16 +33,19 @@ function fakeFetch(respond: (call: Call) => Response | Promise<Response>) {
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 const OWN_ID = 'this-extension-id';
-const self = { id: OWN_ID };
-const settings = { apiBase: 'https://board.test', pushToken: 'push-token' };
+/** The extension's content script on a Notion page. */
+const self = { id: OWN_ID, url: 'https://www.notion.so/page', tab: { url: 'https://www.notion.so/page' } };
+const settings: Settings = { apiBase: 'https://board.test', pushToken: 'push-token', selectors: DEFAULT_SELECTORS };
+const BOARD = 'https://board.test';
 const created = { meetingId: 'm1', url: 'https://board.test/#/m/m1/meeting-key' };
 const meeting: Meeting = { ...created, key: 'meeting-key' };
 
 /** Client wired to the relay exactly as content script + background do, over a fake fetch. */
-function wired(respond: (call: Call) => Response | Promise<Response>, config = settings) {
+function wired(respond: (call: Call) => Response | Promise<Response>, overrides: Partial<Settings> = {}) {
+  const config = { ...settings, ...overrides };
   const { calls, fetchFn } = fakeFetch(respond);
   const relay = createRelay(fetchFn, async () => config, OWN_ID);
-  return { calls, relay, api: createApi((request) => relay(request, self)) };
+  return { calls, relay, api: createApi((request) => relay(request, self), BOARD) };
 }
 
 describe('push API client over the relay', () => {
@@ -116,7 +121,7 @@ describe('push API client over the relay', () => {
   it.each([
     { apiBase: '', pushToken: 'k' },
     { apiBase: 'https://board.test', pushToken: '' },
-  ])('does not send anything while unconfigured (%j)', async (config) => {
+  ] satisfies Array<Partial<Settings>>)('does not send anything while unconfigured (%j)', async (config) => {
     const { api, calls } = wired(() => json(201, created), config);
     await expect(api.createMeeting('t')).rejects.toThrow(new Error(`create meeting failed: ${NOT_CONFIGURED}`));
     expect(NOT_CONFIGURED).toContain('extension options');
@@ -154,9 +159,17 @@ describe('createRelay: what it refuses (SEC-4)', () => {
   const refusal = (error: string): ApiResponse => ({ status: 0, body: null, error });
 
   it.each([
-    ['another extension', { id: 'another-extension-id' }],
-    ['a sender without an id (a web page)', {}],
+    ['another extension', { ...self, id: 'another-extension-id' }],
+    ['a sender without an id (a web page)', { url: self.url, tab: self.tab }],
     ['no sender', undefined],
+    // Third audit, X1: only the content script on a Notion page is served.
+    ['one of its own pages (no tab, an extension URL)', { id: OWN_ID, url: `chrome-extension://${OWN_ID}/options.html` }],
+    ['a sender without a URL', { id: OWN_ID }],
+    ['a sender without a URL in a Notion tab', { id: OWN_ID, tab: self.tab }],
+    ['a frame of another site inside a Notion tab', { id: OWN_ID, url: 'https://evil.example/frame', tab: self.tab }],
+    ['a Notion frame inside the tab of another site', { id: OWN_ID, url: self.url, tab: { url: 'https://evil.example/' } }],
+    ['a page that only looks like Notion', { id: OWN_ID, url: 'https://notion.so.evil.example/', tab: { url: 'https://notion.so.evil.example/' } }],
+    ['a Notion page over plain http', { id: OWN_ID, url: 'http://www.notion.so/page', tab: { url: 'http://www.notion.so/page' } }],
   ])('serves nothing to %s, and does not even read the settings', async (_who, sender) => {
     const { calls, fetchFn } = fakeFetch(() => json(201, created));
     let settingsRead = 0;
@@ -169,8 +182,18 @@ describe('createRelay: what it refuses (SEC-4)', () => {
       OWN_ID,
     );
     await expect(relay(create, sender)).resolves.toEqual(refusal(FOREIGN_SENDER));
+    await expect(relay(SETTINGS_REQUEST, sender)).resolves.toEqual(refusal(FOREIGN_SENDER));
     expect(calls).toEqual([]);
     expect(settingsRead).toBe(0);
+  });
+
+  it.each([
+    ['in a tab whose URL the browser does not tell', { id: OWN_ID, url: 'https://www.notion.so/x' }],
+    ['on notion.com', { id: OWN_ID, url: 'https://app.notion.com/x', tab: { url: 'https://notion.com/' } }],
+  ])('serves its content script on a Notion page %s', async (_where, sender) => {
+    const { relay, calls } = wired(() => json(201, created));
+    await expect(relay(create, sender)).resolves.toMatchObject({ status: 201 });
+    expect(calls).toHaveLength(1);
   });
 
   it.each([
@@ -242,15 +265,65 @@ describe('createRelay: what it refuses (SEC-4)', () => {
   });
 
   it('refuses to send the push token to a board URL that is not https', async () => {
-    const { relay, calls } = wired(() => json(201, created), { apiBase: 'http://board.example.com', pushToken: 'push-token' });
+    const { relay, calls } = wired(() => json(201, created), { apiBase: 'http://board.example.com' });
     await expect(relay(create, self)).resolves.toEqual(refusal(UNSAFE_BASE));
     expect(calls).toEqual([]);
   });
 
   it('stays on the configured origin even when the board URL carries a path', async () => {
-    const { relay, calls } = wired(() => json(201, created), { apiBase: 'https://board.test/some/path', pushToken: 'push-token' });
+    const { relay, calls } = wired(() => json(201, created), { apiBase: 'https://board.test/some/path' });
     await relay(create, self);
     expect(calls.map((call) => call.url)).toEqual(['https://board.test/api/meetings']);
+  });
+});
+
+describe('createRelay: the settings a page may know (third audit, X1)', () => {
+  it('answers the content script with the selectors and the board origin, and never with the token', async () => {
+    const { relay, calls } = wired(() => json(200, {}), { apiBase: 'https://board.test/some/path' });
+    const answer = await relay(SETTINGS_REQUEST, self);
+    expect(answer).toEqual({ status: 200, body: { selectors: DEFAULT_SELECTORS, boardOrigin: 'https://board.test' }, error: '' });
+    expect(JSON.stringify(answer)).not.toContain('push-token');
+    expect(calls).toEqual([]);
+    expect(SETTINGS_REQUEST).toEqual({ type: 'settings' });
+  });
+
+  it('answers even while nothing is configured, with no board origin', async () => {
+    const { relay } = wired(() => json(200, {}), { apiBase: '', pushToken: '' });
+    await expect(relay(SETTINGS_REQUEST, self)).resolves.toEqual({ status: 200, body: { selectors: DEFAULT_SELECTORS, boardOrigin: '' }, error: '' });
+  });
+
+  it('takes nothing else for that question: another type is one more refused request', async () => {
+    const { relay } = wired(() => json(200, {}));
+    await expect(relay({ type: 'token' }, self)).resolves.toMatchObject({ status: 0, error: FORBIDDEN_REQUEST });
+    // A settings request is answered whatever else it carries; nothing is relayed for it.
+    await expect(relay({ ...SETTINGS_REQUEST, path: '/api/meetings', body: {} }, self)).resolves.toMatchObject({ status: 200, body: { boardOrigin: BOARD } });
+  });
+});
+
+describe('the board link of a new meeting (third audit, X2)', () => {
+  const answering = (url: unknown) => wired(() => json(201, { meetingId: 'm1', url })).api.createMeeting('t');
+
+  it.each([
+    'javascript:alert(1)//#/m/m1/meeting-key',
+    'https://evil.example/#/m/m1/meeting-key',
+    'http://board.test/#/m/m1/meeting-key',
+    'https://board.test:8443/#/m/m1/meeting-key',
+    'https://board.test.evil.example/#/m/m1/meeting-key',
+    'data:text/html,x/meeting-key',
+    '/#/m/m1/meeting-key',
+  ])('is not kept when the server answers %j, while the meeting key still is', async (url) => {
+    await expect(answering(url)).resolves.toEqual({ meetingId: 'm1', url: '', key: 'meeting-key' });
+  });
+
+  it('is kept when it is on the configured board origin', async () => {
+    await expect(answering('https://board.test/#/m/m1/meeting-key')).resolves.toEqual(meeting);
+    await expect(answering('https://BOARD.test:443/x/#/m/m1/meeting-key')).resolves.toMatchObject({ url: 'https://BOARD.test:443/x/#/m/m1/meeting-key' });
+  });
+
+  it('is never kept while no board origin is known', async () => {
+    const { relay } = wired(() => json(201, created));
+    const api = createApi((request) => relay(request, self), '');
+    await expect(api.createMeeting('t')).resolves.toEqual({ ...meeting, url: '' });
   });
 });
 

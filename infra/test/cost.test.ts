@@ -71,7 +71,7 @@ function unitModel(): CostModel {
       humanEdit: { perMeetingHour: 30, ddbReadUnits: 1, ddbWriteUnits: 4, patchKb: 0 },
       httpRequest: { lambdaSeconds: 1, memoryMb: 1024, responseKb: 0, logKb: 0 },
       // Off in the unit model (activeShare 0) so the hand-checked figures below stay simple; see 'presence'.
-      presence: { activeShare: 0, messagesPerSecond: 1, messageKb: 0, lambdaSeconds: 1, ddbReadUnits: 2, logKb: 0 },
+      presence: { activeShare: 0, messagesPerSecond: 1, messageKb: 0, lambdaSeconds: 1, ddbReadUnits: 2, ddbWriteUnits: 3, logKb: 0 },
       viewer: {
         apiRequests: 3,
         ddbReadUnitsPerApiRequest: 2,
@@ -201,7 +201,7 @@ describe('meetingUsage', () => {
 
 describe('presence', () => {
   const on = withAssumptions(unitModel(), {
-    presence: { activeShare: 0.1, messagesPerSecond: 1, messageKb: 1024, lambdaSeconds: 2, ddbReadUnits: 2, logKb: 1024 },
+    presence: { activeShare: 0.1, messagesPerSecond: 1, messageKb: 1024, lambdaSeconds: 2, ddbReadUnits: 2, ddbWriteUnits: 3, logKb: 1024 },
   }).assumptions;
   const off = unitModel().assumptions;
 
@@ -220,8 +220,8 @@ describe('presence', () => {
     expect(u.ddbReadUnits - base.ddbReadUnits).toBe(2880);
     expect(u.cloudFrontGb - base.cloudFrontGb).toBeCloseTo((1440 * 3) / 1024, 10); // relayed copies x 1 MB
     expect(u.logsGb - base.logsGb).toBeCloseTo(1440 / 1024, 10);
-    // nothing is stored and no other service is involved
-    expect(u.ddbWriteUnits).toBe(base.ddbWriteUnits);
+    // Third audit, R1: the frame counter is a write on the sender's connection row; nothing else is stored.
+    expect(u.ddbWriteUnits - base.ddbWriteUnits).toBe(1440 * 3);
     expect(u.httpApiRequests).toBe(base.httpApiRequests);
     expect(u.sqsRequests).toBe(base.sqsRequests);
   });
@@ -653,7 +653,7 @@ describe('formatting', () => {
     for (const text of ['idle', 'small', 'medium', 'large', 'Top cost drivers', 'Cost-reduction levers', 'not verified', 'prices.llmInputPerMTok']) {
       expect(report).toContain(text);
     }
-    expect(report).toMatch(/^medium\s+100\s+60\s+8\s+\$0\.1243\s+\$25\.03\s+\$22\.64\s+\$0\.2503$/m);
+    expect(report).toMatch(/^medium\s+100\s+60\s+8\s+\$0\.1259\s+\$25\.19\s+\$22\.81\s+\$0\.2519$/m);
     expect(report).toMatch(/^idle\s+0\s+-\s+-\s+-\s+\$12\.51\s+\$11\.06\s+-$/m);
   });
 });
@@ -695,7 +695,7 @@ describe('docs/cost-model.json (the published model)', () => {
     const medium = model.scenarios.find((s) => s.name === 'medium')!;
     const without = computeScenario(withAssumptions(model, { presence: { activeShare: 0 } }), medium);
     const presence = scenario('medium').perMeeting - without.perMeeting;
-    expect(presence).toBeCloseTo(0.032, 3);
+    expect(presence).toBeCloseTo(0.034, 3);
     // 23,040 messages x $1.26 per million
     const ws = cost(scenario('medium').perMeetingLines, 'API Gateway WebSocket') - cost(without.perMeetingLines, 'API Gateway WebSocket');
     expect(ws).toBeCloseTo(0.0290304, 9);
@@ -716,9 +716,10 @@ describe('docs/cost-model.json (the published model)', () => {
     expect(idle.monthlyWithFreeTier).toBeCloseTo(11.0617, 4);
 
     const expected = {
-      small: { perMeeting: 0.1101, list: 14.7274, free: 13.1126 },
-      medium: { perMeeting: 0.1243, list: 25.0256, free: 22.6433 },
-      large: { perMeeting: 0.1422, list: 84.054, free: 77.6336 },
+      // Third audit, R1: every presence frame is now a write (the frame counter) instead of a read.
+      small: { perMeeting: 0.1113, list: 14.7521, free: 13.1373 },
+      medium: { perMeeting: 0.1259, list: 25.1905, free: 22.8082 },
+      large: { perMeeting: 0.1443, list: 85.0845, free: 78.6641 },
     };
     for (const [name, e] of Object.entries(expected)) {
       const r = scenario(name);
@@ -744,12 +745,12 @@ describe('docs/cost-model.json (the published model)', () => {
     expect(idle.topDrivers.map((d) => d.service)).toEqual(['WAF', 'CloudWatch (logs, alarms)', 'SQS']);
   });
 
-  it('without WAF and access logs the published numbers are the ones from before the second audit', () => {
+  it('without WAF and access logs only the usage-driven costs are left', () => {
     const before = withAssumptions(model, { waf: { enabled: false }, accessLog: { enabled: false } });
     expect(computeIdle(before).monthlyWithoutFreeTier).toBeCloseTo(1.5085, 4);
     const medium = computeScenario(before, model.scenarios.find((s) => s.name === 'medium')!);
-    expect(medium.perMeeting).toBeCloseTo(0.1238, 4);
-    expect(medium.monthlyWithoutFreeTier).toBeCloseTo(13.9812, 4);
+    expect(medium.perMeeting).toBeCloseTo(0.1255, 4);
+    expect(medium.monthlyWithoutFreeTier).toBeCloseTo(14.146, 4);
   });
 
   it('WAF costs 11 USD a month plus 0.60 USD per million requests; access logs well under a cent per meeting', () => {

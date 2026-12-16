@@ -220,4 +220,83 @@ describe('EditForm', () => {
     expect(field('決定の理由').maxLength).toBe(2000);
     expect(field('対立軸').maxLength).toBe(100);
   });
+
+  describe('someone else saves the card while the editor is open', () => {
+    const base = makeItem({ id: 'i101', kind: 'fact', text: '元の文言', detail: '元の補足', origin: 'human', lockedFields: [] });
+    const theirs = (over: Partial<BoardItem>): BoardItem => ({ ...base, version: 2, updatedBy: '佐藤', ...over });
+        const alerts = (h: { store: { getState(): { notices: Array<{ tone: string; text: string }> } } }): string[] => h.store.getState().notices.filter((notice) => notice.tone === 'alert').map((notice) => notice.text);
+    const save = async (h: { user: { click(element: Element): Promise<void> } }): Promise<void> => h.user.click(screen.getByRole('button', { name: '保存' }));
+
+    it('does not overwrite their change: the user sees the conflict alert, keeps the typed words, and sees what the other person saved', async () => {
+      const h = await edit([base], 'i101');
+      await h.user.clear(field('内容'));
+      await h.user.type(field('内容'), '私の文言');
+      h.backend.change([theirs({ text: '佐藤さんの文言' })]);
+      await h.settle();
+      await save(h);
+      await h.settle();
+      expect(alerts(h)).toContain(TEXT.conflict);
+      expect(h.backend.snapshot.items[0]?.text).toBe('佐藤さんの文言');
+      expect(h.store.getState().editing).toBe('i101');
+      expect(field('内容').value).toBe('私の文言');
+      const seen = screen.getByRole('group', { name: '他の参加者の変更' });
+      expect(within(seen).getByText('内容：佐藤さんの文言')).toBeTruthy();
+    });
+
+    it('saves against the newer version once the user chose to go on, changing only what they changed', async () => {
+      const h = await edit([base], 'i101');
+      await h.user.clear(field('補足'));
+      await h.user.type(field('補足'), '私の補足');
+      h.backend.change([theirs({ text: '佐藤さんの文言' })]);
+      await h.settle();
+      await save(h);
+      await h.settle();
+      expect(alerts(h)).toContain(TEXT.conflict);
+      // Their words in the field the user did not touch are shown, not reverted.
+      expect(field('内容').value).toBe('佐藤さんの文言');
+      expect(field('補足').value).toBe('私の補足');
+      await save(h);
+      await h.settle();
+      expect(h.backend.snapshot.items[0]).toMatchObject({ text: '佐藤さんの文言', detail: '私の補足', version: 3 });
+      expect(h.store.getState().editing).toBe('');
+    });
+
+    it('lets the user take the other person\'s words instead', async () => {
+      const h = await edit([base], 'i101');
+      await h.user.clear(field('内容'));
+      await h.user.type(field('内容'), '私の文言');
+      h.backend.change([theirs({ text: '佐藤さんの文言' })]);
+      await h.settle();
+      await save(h);
+      await h.settle();
+      await h.user.click(screen.getByRole('button', { name: '最新の内容を取り込む' }));
+      expect(field('内容').value).toBe('佐藤さんの文言');
+      expect(screen.queryByRole('group', { name: '他の参加者の変更' })).toBeNull();
+      await save(h);
+      expect(h.store.getState().editing).toBe('');
+      expect(h.backend.snapshot.items[0]).toMatchObject({ text: '佐藤さんの文言', version: 2 });
+    });
+
+    it('says so when the other person made the same change', async () => {
+      const h = await edit([base], 'i101');
+      await h.user.clear(field('内容'));
+      await h.user.type(field('内容'), '同じ文言');
+      h.backend.change([theirs({ text: '同じ文言' })]);
+      await h.settle();
+      await save(h);
+      await h.settle();
+      const seen = screen.getByRole('group', { name: '他の参加者の変更' });
+      expect(within(seen).getByText('他の参加者の変更を取り込みました。')).toBeTruthy();
+      expect(within(seen).queryByRole('button')).toBeNull();
+    });
+
+    it('still saves at once when nobody else touched the card', async () => {
+      const h = await edit([base], 'i101');
+      await h.user.type(field('内容'), '！');
+      await save(h);
+      await h.settle();
+      expect(h.backend.snapshot.items[0]?.text).toBe('元の文言！');
+      expect(alerts(h)).toEqual([]);
+    });
+  });
 });

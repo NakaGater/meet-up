@@ -42,7 +42,11 @@ same key as in the board link) and authorises pushing lines to, and ending, that
 The background service worker is the only part that talks to the backend, and it is not a general
 fetch proxy:
 
-- it serves only messages from this extension's own contexts (`sender.id === chrome.runtime.id`);
+- it serves only messages from this extension's own content script on a Notion page: `sender.id ===
+  chrome.runtime.id`, and the sending frame (`sender.url`) and its tab are `https` pages of `notion.so` /
+  `notion.com`;
+- the content script never reads storage: it asks the background for the settings a page may know
+  (the selectors and the board origin) and never sees the push token;
 - it relays only the three calls above: the path must be exactly `/api/meetings` or
   `/api/meetings/<id>/(segments|end)` with `<id>` matching `[A-Za-z0-9_-]{1,64}`;
 - the push token is attached to `POST /api/meetings` only; the two per-meeting calls must carry a
@@ -113,7 +117,11 @@ Details that matter when choosing the line selector:
 - If the tab is closed mid-meeting the board is not ended by the extension; the backend's idle
   timeout ends it.
 - A pause longer than 60 s ends the board; resuming creates a new one (with the full transcript).
-- The push token is kept in `chrome.storage.local` of the browser profile (not synced). Requests are
+- The push token is kept in `chrome.storage.local` of the browser profile (not synced), under its own
+  key (`pushToken`), and the storage area is closed to content scripts
+  (`setAccessLevel('TRUSTED_CONTEXTS')`): only the background service worker and the options page can
+  read it. The "Open board" link is shown only when the server's answer is a URL on the configured
+  board origin. Requests are
   made by the background service worker and only to the configured board origin. If a browser profile
   is lost or shared, revoke its token. Settings saved by an older version of the extension (which
   asked for the admin key) are ignored: save the options again, and rotate that admin key.

@@ -41,6 +41,26 @@ describe('floating panel', () => {
     expect(link.rel).toBe('noopener');
   });
 
+  it.each(['javascript:alert(1)', 'data:text/html,x', 'http://b.test/#/m/m1/k', 'not a url', 'ftp://b.test/x'])(
+    'offers no link at all for %j (third audit, X2)',
+    (url) => {
+      const { panel, root, shown, byText } = setup();
+      panel.render(live);
+      panel.render({ ...live, url });
+      expect(shown(byText('Open board'))).toBe(false);
+      expect(shown(byText('Copy link'))).toBe(false);
+      expect(byText('Open board').hasAttribute('href')).toBe(false);
+      expect(shown(root)).toBe(true);
+    },
+  );
+
+  it('links to a board on the local machine over plain http', () => {
+    const { panel, shown, byText } = setup();
+    panel.render({ ...live, url: 'http://localhost:8787/#/m/m1/k' });
+    expect(shown(byText('Open board'))).toBe(true);
+    expect(byText('Open board').getAttribute('href')).toBe('http://localhost:8787/#/m/m1/k');
+  });
+
   it('copies the board link of the latest status', () => {
     const { panel, copied, byText } = setup();
     panel.render({ ...live, url: 'old-link' });

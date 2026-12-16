@@ -1,3 +1,4 @@
+import { apiOrigin } from './config.js';
 import type { Status } from './session.js';
 
 export const PANEL_ID = 'meetup-panel';
@@ -8,7 +9,10 @@ const LABELS: Record<Status['phase'], string> = {
   ended: 'Ended',
 };
 
-/** Small floating panel (styled by panel.css): status, last error, and the one board link (open / copy). */
+/**
+ * Small floating panel (styled by panel.css): status, last error, and the one board link (open / copy).
+ * Third audit, X2: whatever it is handed, only an https URL (http on localhost) ever becomes a link.
+ */
 export function createPanel(doc: Document, deps: { copy(text: string): void }): { render(status: Status): void } {
   let current: Status | undefined;
   const add = <K extends keyof HTMLElementTagNameMap>(parent: Element, tag: K): HTMLElementTagNameMap[K] => {
@@ -36,8 +40,10 @@ export function createPanel(doc: Document, deps: { copy(text: string): void }): 
       root.hidden = status.phase === 'idle' && status.error === '';
       statusLine.textContent = `meet-up: ${LABELS[status.phase]} · ${status.sent} lines sent`;
       errorLine.textContent = status.error;
-      links.hidden = status.url === '';
-      open.href = status.url;
+      const linkable = apiOrigin(status.url) !== '';
+      links.hidden = !linkable;
+      if (linkable) open.href = status.url;
+      else open.removeAttribute('href');
     },
   };
 }

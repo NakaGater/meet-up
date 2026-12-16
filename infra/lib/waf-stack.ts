@@ -17,6 +17,15 @@ export interface MeetUpWafStackProps extends StackProps {
   readonly rateLimits: WafRateLimits;
 }
 
+/**
+ * What a client gets from a rate rule (third audit, I1): 429 with the JSON error code the app itself uses
+ * for `rate_limited` and a `Retry-After`, so that a client treats both alike, as something that passes.
+ * (WAF's default would be a 403 with an HTML body, which reads like a refused key.) An address stays
+ * blocked until its count for the trailing window is under the limit again; WAF re-evaluates that every
+ * few seconds, so "try again in half a minute" is the honest hint.
+ */
+export const WAF_RATE_LIMITED = { status: 429, bodyKey: 'rateLimited', body: '{"error":"rate_limited"}', retryAfterSeconds: 30 } as const;
+
 /** Path prefixes of the classes that have their own rate limit (the general class is "none of these"). */
 export const WAF_PATH_CLASSES = { admin: '/api/admin/', webhook: '/webhooks/', ws: '/ws' } as const;
 
@@ -26,9 +35,15 @@ export const WAF_PATH_CLASSES = { admin: '/api/admin/', webhook: '/webhooks/', w
  *
  * Rules, in order of evaluation:
  *  0-2  one rate-based rule per client IP for each class of path that has its own limit (admin,
- *       webhook, WebSocket handshake), scoped down to that path prefix;
+ *       webhook, WebSocket handshake), scoped down to that path prefix. Third audit, I2: the prefix is
+ *       compared with the path as the origin will understand it, not as it was sent: URL-decoded and
+ *       normalised (`/api/%61dmin/x`, `/api//admin/x`, `/api/./admin/x`, `/x/../api/admin/x` are all in
+ *       the admin class). Not lower-cased: paths are case-sensitive at CloudFront and API Gateway alike,
+ *       `/api/Admin/x` is no admin route (the function answers 404) and belongs to the general class;
  *  3    one for everything else. API Gateway throttling is shared by all callers of a route; these
- *       rules are what stops ONE address from using it up.
+ *       rules are what stops ONE address from using it up (third audit, I1: they are the binding
+ *       limit, the route throttles a backstop far above them; see `DEFAULT_CONFIG` in config.ts).
+ *       A blocked address is answered 429 `{"error":"rate_limited"}` with `Retry-After` (WAF_RATE_LIMITED).
  *  4    AWSManagedRulesKnownBadInputsRuleSet, BLOCKING: request patterns that are never legitimate
  *       here (Log4j / JNDI strings, known exploit probes, bad hosts and paths).
  *  5    AWSManagedRulesCommonRuleSet, COUNT only: it holds rules that a JSON API carrying free
@@ -42,7 +57,8 @@ export const WAF_PATH_CLASSES = { admin: '/api/admin/', webhook: '/webhooks/', w
  * webhook URL (N4), which must not be recorded anywhere. For the same reason no WAF logging is set up.
  *
  * Cost: 5 USD (web ACL) + 6 x 1 USD (rules; a managed rule group counts as one) = 11 USD/month, plus
- * 0.60 USD per million requests (about 950 of the 1,500 WCU the base price includes).
+ * 0.60 USD per million requests (about 1,050 of the 1,500 WCU the base price includes; the two text
+ * transformations of the third audit cost 10 WCU each per rule that uses them, the custom response nothing).
  */
 export class MeetUpWafStack extends Stack {
   readonly webAclArn: string;
@@ -59,14 +75,25 @@ export class MeetUpWafStack extends Stack {
         fieldToMatch: { uriPath: {} },
         positionalConstraint: 'STARTS_WITH',
         searchString: prefix,
-        textTransformations: [{ priority: 0, type: 'NONE' }],
+        textTransformations: [
+          { priority: 0, type: 'URL_DECODE' },
+          { priority: 1, type: 'NORMALIZE_PATH' },
+        ],
       },
     });
     const classes = Object.entries(WAF_PATH_CLASSES) as Array<[keyof typeof WAF_PATH_CLASSES, string]>;
     const rateRule = (name: string, priority: number, limit: number, scopeDownStatement: wafv2.CfnWebACL.StatementProperty): wafv2.CfnWebACL.RuleProperty => ({
       name,
       priority,
-      action: { block: {} },
+      action: {
+        block: {
+          customResponse: {
+            responseCode: WAF_RATE_LIMITED.status,
+            customResponseBodyKey: WAF_RATE_LIMITED.bodyKey,
+            responseHeaders: [{ name: 'Retry-After', value: String(WAF_RATE_LIMITED.retryAfterSeconds) }],
+          },
+        },
+      },
       statement: { rateBasedStatement: { limit, aggregateKeyType: 'IP', evaluationWindowSec: 300, scopeDownStatement } },
       visibilityConfig: visibility(`MeetUp${name}`),
     });
@@ -82,6 +109,7 @@ export class MeetUpWafStack extends Stack {
       scope: 'CLOUDFRONT',
       defaultAction: { allow: {} },
       visibilityConfig: visibility('MeetUpWebAcl'),
+      customResponseBodies: { [WAF_RATE_LIMITED.bodyKey]: { contentType: 'APPLICATION_JSON', content: WAF_RATE_LIMITED.body } },
       rules: [
         rateRule('RateLimitAdminPerIp', 0, props.rateLimits.admin, startsWith(WAF_PATH_CLASSES.admin)),
         rateRule('RateLimitWebhookPerIp', 1, props.rateLimits.webhook, startsWith(WAF_PATH_CLASSES.webhook)),
