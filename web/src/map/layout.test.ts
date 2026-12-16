@@ -253,6 +253,8 @@ describe('layoutBoard: 未分類 frame', () => {
     expect(card(l, 'f1').x).toBe(card(l, 'n1').x + COL_PITCH);
     // the frame of the loose cards can never be mistaken for a topic: its id is not one a client may give an item
     expect(UNASSIGNED_ID).not.toMatch(/^[A-Za-z0-9_-]{1,40}$/);
+    // …and it is a real id: the frame can be told apart from "no frame" ('').
+    expect(UNASSIGNED_ID).not.toBe('');
   });
 
   it('exists for a lone unassigned card and for a lone unassigned issue', () => {

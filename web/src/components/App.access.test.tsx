@@ -16,6 +16,8 @@ describe('a refused key is shown as a connection problem, never as a missing mee
     const h = await renderApp(board(), { hash: '#/m/m1/k1/outline', prepare: (backend) => void (backend.fail.snapshot = 403) });
     expect(heading()).toBe('再接続しています…');
     expect(screen.queryByRole('button')).toBeNull();
+    // Nothing but the heading while it quietly retries: no explanation either.
+    expect(screen.getByRole('main').textContent).toBe('再接続しています…');
     await wait(h, 60000);
     expect(heading()).toBe('アクセスできませんでした');
     expect(screen.getByText(/通信状況とリンクを確認して/)).toBeTruthy();

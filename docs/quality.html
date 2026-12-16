@@ -198,7 +198,8 @@
 <li><strong>インフラはミューテーションテストの対象外</strong>で、コスト計算も同様です（合成したテンプレートの検査のみ。CI には入りました）。</li>
 <li><strong>本物の AWS・Notion・Claude に対しては一度も実行していません</strong>。<strong>システムプロンプトは、本物の会議の文字起こしで評価したことがありません</strong>（プロンプトの文言は振る舞いテストの対象外です）。</li>
 <li>ミューテーションの<strong>除外コメント</strong>は残っています（ログの文言、AI 向けの文章、証明できる等価ミュータント、起動・組み立てだけのファイル）。分類と全件は <a href="#disables">除外コメントの全一覧</a> に、コードの原文のまま自動で表示します。</li>
-<li>ミューテーションの結果は、各担当が自分のファイルについて取った増分の合算で、最新の木全体に対する 1 回の完全な実行ではない場合があります（上の「数値の再現方法」と <code>data.js</code> の注記を見てください）。</li>
+<li>このページのミューテーションの数値は、<strong>最新の木全体を最初からやり直した実行</strong>の結果です（増分キャッシュの合算ではありません）。ただし 1 回では完走していません。全 13,776 個のうち約 13,000 個を処理したところで実行環境の時間上限（2 時間）に達して止まり、保存された途中結果から残りを再開しました。その過程で次の 3 点を直しています：(1) テスト用の偽バックエンド <code>web/src/fakeBackend.kit.ts</code>（製品コードではない）が変異の対象に入っていたので対象から外した（<code>!**/*.kit.*</code>）、(2) <code>web/src/store.ts</code> の初期値 2 個を、呼び出し元をすべて確かめたうえで等価ミュータントとして理由つきで除外した、(3) 生存していた 2 個（再接続中の画面に余計な文が出ないこと、未分類フレームの ID が空でないこと）に振る舞いのテストを足した。直したファイルは強制的にやり直し、最後に全体で生存 0・カバーなし 0 を確認しました。</li>
+<li><strong>「エラー」に数えられたミュータントが 17 個あります</strong>。変異を入れるとテストファイルの読み込み自体が失敗する、またはテストランナーが落ちるものです。テストは通っていないので見逃しではありませんが、Stryker はこれを「検出」にも「生存」にも数えず、スコアの分母から外します。つまりスコア 100% は、この 17 個を除いた有効なミュータントについての値です。</li>
 </ul>
 </section>
 
@@ -258,7 +259,7 @@
 <tr><th>型検査＋テスト＋カバレッジ＋画面ビルド＋ E2E を一括</th><td><code>npm run verify</code></td><td><code>reports/coverage/</code>、<code>dist/web/</code>、E2E 結果</td><td>1〜数分</td></tr>
 <tr><th>テストだけ</th><td><code>npm test</code></td><td>端末に結果</td><td>約 10 秒</td></tr>
 <tr><th>カバレッジつきテスト</th><td><code>npm run test:coverage</code></td><td><code>reports/coverage/coverage-summary.json</code>、<code>reports/coverage/index.html</code></td><td>約 15 秒</td></tr>
-<tr><th>ミューテーションテスト（全体）</th><td><code>npm run mutation</code></td><td><code>reports/mutation/mutation.json</code>、<code>reports/mutation/index.html</code>（ミュータントごとの詳細を閲覧できる）</td><td>数十分（増分キャッシュがあれば短縮）</td></tr>
+<tr><th>ミューテーションテスト（全体）</th><td><code>npm run mutation</code></td><td><code>reports/mutation/mutation.json</code>、<code>reports/mutation/index.html</code>（ミュータントごとの詳細を閲覧できる）</td><td>最初からだと 2 時間を超える（増分キャッシュがあれば数分〜数十分）</td></tr>
 <tr><th>ミューテーションテスト（1 ファイルだけ）</th><td><code>npx stryker run -m 'src/core/board.ts'</code></td><td>同上</td><td>数分</td></tr>
 <tr><th>インフラのテスト</th><td><code>cd infra &amp;&amp; npm test</code></td><td>端末に結果</td><td>約 10 秒</td></tr>
 <tr><th>E2E だけ</th><td><code>npm run e2e</code></td><td><code>reports/e2e.json</code>、端末に各シナリオの <code>PASS</code>／<code>FAIL</code>、スクリーンショット（<code>docs/assets/screenshots/</code>）、失敗時の画面（<code>reports/e2e/</code>）</td><td>1 分前後</td></tr>
