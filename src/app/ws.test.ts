@@ -38,9 +38,50 @@ describe('displayName', () => {
   });
 
   it('leaves names alone that only contain it', () => {
-    for (const name of ['AIko', 'Kai', 'AI2', 'AI（参加者）', 'A', 'I', 'Ali', 'Alu', 'IA', 'lA', 'B1', 'Ao', 'AAI', 'AII', '2AI', 'A|I']) {
+    for (const name of ['AIko', 'Kai', 'AI（参加者）', 'A', 'I', 'Ali', 'Alu', 'IA', 'lA', 'B1', 'Ao', 'AAI', 'AII', 'A|I']) {
       expect(displayName(name)).toBe(name);
     }
+  });
+
+  describe('third audit, R3: confusables of more scripts, and names that begin with the word AI', () => {
+    const cp = (...points: number[]): string => String.fromCodePoint(...points);
+    const REFUSED = 'AI（参加者）';
+
+    it('refuses the four names the audit got through', () => {
+      for (const spoof of ['ꓮꓲ', 'AӀ', 'ᎪᏆ', 'AI (bot)']) expect([spoof, displayName(spoof)]).toEqual([spoof, REFUSED]);
+    });
+
+    it('reads every known look-alike of A and of I as that letter', () => {
+      const likeA = [0x0251, 0x1d00, 0x03b1, 0x0391, 0x0430, 0x0410, 0x2c81, 0x2c80, 0x13aa, 0xab7a, 0xa4ee, 0x15c5, 0x102a0];
+      const likeI = [
+        0x0131, 0x026a, 0x0269, 0x0196, 0x01c0, 0x03b9, 0x0399, 0x0456, 0x0406, 0x04cf, 0x04c0, 0x2c93, 0x2c92, 0x13c6, 0xab96, 0xa4f2, 0x16c1, 0x10309, 0xa647,
+        0x2d4f, 0x05d5, 0x05df, 0x0627, 0x2223, 0x23d0, 0x2502, 0x4e28, 0x3163, 0x2113, 0xff5c,
+      ];
+      for (const a of likeA) expect([a.toString(16), displayName(`${cp(a)}I`)]).toEqual([a.toString(16), REFUSED]);
+      for (const i of likeI) expect([i.toString(16), displayName(`A${cp(i)}`)]).toEqual([i.toString(16), REFUSED]);
+      // Both at once, and both in their lower-case forms.
+      expect(displayName(cp(0xab7a, 0xab96))).toBe(REFUSED);
+      expect(displayName(cp(0x102a0, 0x10309))).toBe(REFUSED);
+    });
+
+    it('drops combining marks before it compares, whether they compose with the letter or not', () => {
+      for (const spoof of ['ÄÏ', 'ÄÏ', 'A⃝I', 'Á̧I', 'А́Ї']) expect([spoof, displayName(spoof)]).toEqual([spoof, REFUSED]);
+    });
+
+    it('refuses a name whose first word is AI, whatever follows the word', () => {
+      const spoofs = ['AI (bot)', 'AI-assistant', 'AI bot', 'AI2', 'AI_', 'AI:', 'AIアシスタント', 'AI担当', '(AI) helper', '2AI', '- A.I. -', 'A.I. Smith', 'Al Smith', 'A1 team', 'ai　bot', 'A-I-bot', 'AIก'];
+      for (const spoof of spoofs) expect([spoof, displayName(spoof)]).toEqual([spoof, REFUSED]);
+    });
+
+    it('leaves a name alone in which the letters merely begin, or belong to, another word', () => {
+      const names = ['Aiko', 'aiko', 'Aidan', 'AIDAN', 'Ali', 'Alice', 'Alu', 'A. Ivanov', 'A-lex', 'Mai', 'KAI', 'Kai', 'xAI', 'B AI', 'Dr. AI', '田中 AI', 'A', 'I', '1', 'aä', 'Aïko', 'Аіко'];
+      for (const name of names) expect([name, displayName(name)]).toEqual([name, name]);
+    });
+
+    it('keeps the name it shows untouched by the folding (only the comparison is folded)', () => {
+      expect(displayName('Åsa Ａｎｎ')).toBe('Åsa Ａｎｎ');
+      expect(displayName('AI（参加者）')).toBe(REFUSED);
+    });
   });
 
   describe('look-alikes of the reserved name (second audit, N7)', () => {

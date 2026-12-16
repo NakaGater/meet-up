@@ -261,6 +261,97 @@ describe('MemoryMeetingRepository: deleteMeeting', () => {
     expect(await repo.listItems('m1')).toEqual([]);
   });
 
+  describe('interrupted deletion (third audit)', () => {
+    async function large() {
+      const { repo, connections } = await filled();
+      const m = meeting('m1', { writeCount: 2 });
+      expect(await repo.commit(m, 1, [item('i2', 2), item('i3', 3)], event(2))).toBe(true);
+      await repo.putSegments('m1', [
+        { seq: 2, sourceId: 'b', speaker: '', text: 'b' },
+        { seq: 3, sourceId: 'c', speaker: '', text: 'c' },
+      ]);
+      return { repo, connections };
+    }
+    const left = async (repo: MemoryMeetingRepository): Promise<number[]> => [
+      (await repo.listItems('m1')).length,
+      (await repo.listEvents('m1', 0, 10)).length,
+      (await repo.listSegments('m1')).length,
+    ];
+
+    it('takes the meeting, its source binding and its connections away at once, and at most `maxRows` of the other rows per call', async () => {
+      const { repo, connections } = await large();
+      expect(await left(repo)).toEqual([3, 2, 3]);
+      expect(await repo.deleteMeeting('m1', 4)).toBe(false);
+      expect(await repo.getMeeting('m1')).toBeUndefined();
+      expect(await repo.findMeetingIdBySource('notion:block-of-m1')).toBeUndefined();
+      expect(await connections.listConnections('m1')).toEqual([]);
+      expect(await repo.listLiveMeetingIds()).toEqual(['m2']);
+      expect(await left(repo)).toEqual([0, 1, 3]);
+      expect(await repo.listPendingDeletions()).toEqual(['m1']);
+      // No commit gets through to a meeting that is being deleted.
+      expect(await repo.commit(meeting('m1', { writeCount: 3 }), 2, [item('i9', 9)])).toBe(false);
+
+      expect(await repo.deleteMeeting('m1', 3)).toBe(false);
+      expect(await left(repo)).toEqual([0, 0, 1]);
+      expect(await repo.listPendingDeletions()).toEqual(['m1']);
+      expect(await repo.deleteMeeting('m1', 3)).toBe(true);
+      expect(await left(repo)).toEqual([0, 0, 0]);
+      expect(await repo.listPendingDeletions()).toEqual([]);
+      expect(await repo.listItems('m2')).toHaveLength(1);
+    });
+
+    it('finishes in one call when the allowance covers every row exactly, or none is given', async () => {
+      const first = await large();
+      expect(await first.repo.deleteMeeting('m1', 8)).toBe(true);
+      expect(await left(first.repo)).toEqual([0, 0, 0]);
+      const second = await large();
+      expect(await second.repo.deleteMeeting('m1')).toBe(true);
+      expect(await left(second.repo)).toEqual([0, 0, 0]);
+      expect(await second.repo.listPendingDeletions()).toEqual([]);
+    });
+
+    it('removes nothing but the record with an allowance of 0, and notes every unfinished deletion', async () => {
+      const { repo } = await large();
+      expect(await repo.deleteMeeting('m1', 0)).toBe(false);
+      expect(await left(repo)).toEqual([3, 2, 3]);
+      expect(await repo.deleteMeeting('m2', 1)).toBe(false);
+      expect(await repo.listPendingDeletions()).toEqual(['m1', 'm2']);
+    });
+  });
+
+  describe('frame budget (third audit, R1)', () => {
+    it('counts the frames of a registered connection per window and hands the connection back', async () => {
+      const connections = new MemoryConnectionRepository();
+      await connections.addConnection(connection('c1', 'm1'));
+      await connections.addConnection(connection('c2', 'm1'));
+      expect(await connections.countFrame('c1', 1000, 1)).toEqual({ connection: connection('c1', 'm1'), frames: 1 });
+      expect(await connections.countFrame('c1', 1000, 2)).toEqual({ connection: connection('c1', 'm1'), frames: 3 });
+      expect((await connections.countFrame('c2', 1000, 1))?.frames).toBe(1);
+      // Another window starts again, whichever way the clock went.
+      expect((await connections.countFrame('c1', 2000, 2))?.frames).toBe(2);
+      expect((await connections.countFrame('c1', 1000, 1))?.frames).toBe(1);
+    });
+
+    it('knows nothing of a connection that is not registered, and forgets the count of a removed one', async () => {
+      const connections = new MemoryConnectionRepository();
+      expect(await connections.countFrame('c1', 1000, 1)).toBeUndefined();
+      await connections.addConnection(connection('c1', 'm1'));
+      expect((await connections.countFrame('c1', 1000, 5))?.frames).toBe(5);
+      await connections.removeConnection('c1');
+      expect(await connections.countFrame('c1', 1000, 1)).toBeUndefined();
+      await connections.addConnection(connection('c1', 'm1'));
+      expect((await connections.countFrame('c1', 1000, 1))?.frames).toBe(1);
+    });
+
+    it('never shares the connection with its callers', async () => {
+      const connections = new MemoryConnectionRepository();
+      await connections.addConnection(connection('c1', 'm1'));
+      const counted = await connections.countFrame('c1', 1000, 1);
+      (counted as { connection: { name: string } }).connection.name = 'changed';
+      expect(await connections.getConnection('c1')).toEqual(connection('c1', 'm1'));
+    });
+  });
+
   it('works without a connection repository attached', async () => {
     const repo = new MemoryMeetingRepository();
     await repo.createMeeting(meeting('m1'), undefined);

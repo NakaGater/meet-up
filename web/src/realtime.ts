@@ -46,6 +46,8 @@ export interface Realtime {
   send(message: Extract<ClientMessage, { type: 'presence' }>): boolean;
   /** Drops the connection and opens a fresh one right away (e.g. after the display name changed). */
   reconnect(): void;
+  /** Opens a fresh connection after the server refused the handshake (the caller has checked that the link still works). Not after `close()`. */
+  retry(): void;
   close(): void;
 }
 
@@ -89,6 +91,7 @@ export function backoffMs(attempt: number): number {
 export function connectRealtime(options: RealtimeOptions): Realtime {
   let attempt = 0;
   let closed = false;
+  let ended = false;
   let timer: unknown;
   let socket: SocketLike;
   let authed: boolean;
@@ -154,8 +157,17 @@ export function connectRealtime(options: RealtimeOptions): Realtime {
       open();
       old.close();
     },
+    retry() {
+      if (ended || authed) return;
+      closed = false;
+      options.timers.clearTimeout(timer);
+      const old = socket;
+      open();
+      old.close();
+    },
     close() {
       closed = true;
+      ended = true;
       authed = false;
       options.timers.clearTimeout(timer);
       options.timers.clearTimeout(pinger);

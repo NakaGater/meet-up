@@ -2660,15 +2660,15 @@ describe('getEvents', () => {
     const items = await w.meetings.listItems(m.id);
     expect(more).toBe(false);
     expect(events).toEqual([
-      { revision: 1, at: at(1), by: 'Ann', items: [expect.objectContaining({ id: 'i1', updatedBy: 'Ann' })] },
-      { revision: 2, at: at(2), by: 'Bob', items: [], meeting: expect.objectContaining({ summary: '進行中', summaryLocked: true, revision: 2 }) },
-      { revision: 3, at: at(3), by: 'AI', items: [items[1]], meeting: expect.objectContaining({ nextUp: '金額を決める', revision: 3 }) },
+      { revision: 1, at: at(1), by: 'Ann', actor: 'human', items: [expect.objectContaining({ id: 'i1', updatedBy: 'Ann' })] },
+      { revision: 2, at: at(2), by: 'Bob', actor: 'human', items: [], meeting: expect.objectContaining({ summary: '進行中', summaryLocked: true, revision: 2 }) },
+      { revision: 3, at: at(3), by: 'AI', actor: 'ai', items: [items[1]], meeting: expect.objectContaining({ nextUp: '金額を決める', revision: 3 }) },
     ]);
     // The stored events are exactly what was pushed, plus author and time.
     const patches = w.broadcaster.messagesFor('c1');
     expect(patches).toHaveLength(3);
     events.forEach((event, index) => {
-      const { at: _at, by: _by, ...rest } = event;
+      const { at: _at, by: _by, actor: _actor, ...rest } = event;
       expect(patches[index]).toEqual({ type: 'patch', meetingId: m.id, ...rest });
     });
     // Folding them gives the board.
@@ -3435,7 +3435,7 @@ describe('deleteMeeting (SEC-2)', () => {
   it('never touches a store for an id it could not have handed out', async () => {
     const w = setup();
     const touched: string[] = [];
-    w.meetings.deleteMeeting = async (id) => void touched.push(id);
+    w.meetings.deleteMeeting = async (id) => touched.push(id) > 0;
     w.meetings.getMeeting = async (id) => void touched.push(id);
     await w.app.deleteMeeting('M#x', ADMIN);
     expect(touched).toEqual([]);
@@ -3477,8 +3477,9 @@ describe('deleteMeeting (SEC-2)', () => {
     const deleteMeeting = w.meetings.deleteMeeting.bind(w.meetings);
     w.meetings.deleteMeeting = async (id) => {
       const kept = await w.connections.listConnections(id);
-      await deleteMeeting(id);
+      const done = await deleteMeeting(id);
       for (const connection of kept) await w.connections.addConnection(connection);
+      return done;
     };
     await w.app.deleteMeeting(m.id, m.key);
     expect(await w.connections.getConnection('c1')).toBeUndefined();
@@ -3824,9 +3825,11 @@ describe('WebSocket: presence', () => {
       reads.push(id);
       return getConnection(id);
     };
-    for (let n = 0; n < 50; n += 1) await w.app.wsMessage('ann', presence());
-    expect(reads).toEqual(['ann']);
+    for (let n = 0; n < 30; n += 1) await w.app.wsMessage('ann', presence());
+    // (Third audit, R1: the connection comes with the count of the frame; it is never read separately.)
+    expect(reads).toEqual([]);
     expect(w.broadcaster.messagesFor('bob')).toHaveLength(1);
+    expect(w.broadcaster.closed).toEqual([]);
   });
 
   it('closes an unauthenticated connection that sends presence', async () => {

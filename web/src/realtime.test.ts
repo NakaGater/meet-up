@@ -322,4 +322,52 @@ describe('connectRealtime', () => {
     realtime.reconnect();
     expect(sockets).toHaveLength(1);
   });
+
+  describe('retry() after the server refused the handshake', () => {
+    const refused = (): ReturnType<typeof setup> => {
+      const t = setup();
+      t.socket().emit('open');
+      t.socket().emit('message', { type: 'auth_failed', reason: 'invalid' });
+      return t;
+    };
+    it('opens a fresh socket and authenticates again, with the current credentials', () => {
+      const t = refused();
+      expect(t.sockets).toHaveLength(1);
+      expect(t.socket().closed).toBe(true);
+      t.credentials.name = '山田';
+      t.realtime.retry();
+      expect(t.sockets).toHaveLength(2);
+      t.socket().emit('open');
+      expect(t.socket().sent).toEqual([{ type: 'auth', meetingId: 'm1', key: 'k1', name: '山田' }]);
+      t.socket().emit('message', { type: 'auth_ok', peer: 'p1' });
+      expect(t.log).toEqual(['auth_failed:invalid', 'up']);
+    });
+    it('brings back the automatic reconnects', () => {
+      const t = refused();
+      t.realtime.retry();
+      t.auth();
+      t.socket().emit('close');
+      t.timers.advance(1000);
+      expect(t.sockets).toHaveLength(3);
+    });
+    it('does nothing after close(), nor while connected', () => {
+      const closed = refused();
+      closed.realtime.close();
+      closed.realtime.retry();
+      expect(closed.sockets).toHaveLength(1);
+      const up = setup();
+      up.auth();
+      up.realtime.retry();
+      expect(up.sockets).toHaveLength(1);
+    });
+    it('replaces a pending automatic attempt', () => {
+      const t = setup();
+      t.auth();
+      t.socket().emit('close');
+      t.socket().emit('message', { type: 'auth_failed', reason: 'invalid' });
+      t.realtime.retry();
+      t.timers.advance(60000);
+      expect(t.sockets).toHaveLength(2);
+    });
+  });
 });

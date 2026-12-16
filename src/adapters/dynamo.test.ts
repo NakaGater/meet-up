@@ -27,6 +27,7 @@ interface Stub {
   resolves(output: unknown): Stub;
   resolvesOnce(output: unknown): Stub;
   rejects(error: unknown): Stub;
+  rejectsOnce(error: unknown): Stub;
 }
 interface AwsMock {
   reset(): void;
@@ -378,79 +379,127 @@ describe('DynamoMeetingRepository: replay events', () => {
   });
 });
 
-describe('DynamoMeetingRepository: deleting a meeting', () => {
+describe('DynamoMeetingRepository: deleting a meeting (third audit: record first, resumable)', () => {
   const repo = new DynamoMeetingRepository(doc, TABLE, { now: () => '2026-12-15T10:00:00.900Z' }, 0);
   const deletes = (): Array<Array<{ pk: string; sk: string }>> =>
     inputs<{ RequestItems: Record<string, Array<{ DeleteRequest: { Key: { pk: string; sk: string } } }>> }>(BatchWriteCommand).map(
       (input) => (input.RequestItems[TABLE] ?? []).map((request) => request.DeleteRequest.Key),
     );
-  const keysQuery = {
+  const LIMIT = 2_147_483_647;
+  const allKeys = {
     TableName: TABLE,
     KeyConditionExpression: 'pk = :pk',
     ExpressionAttributeValues: { ':pk': 'M#m1' },
     ProjectionExpression: 'pk, sk',
     ConsistentRead: true,
+    Limit: LIMIT,
   };
+  const sourceKeys = {
+    ...allKeys,
+    KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+    ExpressionAttributeValues: { ':pk': 'M#m1', ':prefix': 'SRC#' },
+  };
+  const firstStep = {
+    TransactItems: [
+      { Put: { TableName: TABLE, Item: { pk: 'PURGE', sk: 'm1' } } },
+      { Delete: { TableName: TABLE, Key: { pk: 'M#m1', sk: 'META' } } },
+      { Delete: { TableName: TABLE, Key: { pk: 'LIVE', sk: 'm1' } } },
+    ],
+  };
+  /** The order in which the kinds of request were sent. */
+  const order = (): string[] => ddb.calls().map((call) => (call as { args: [{ constructor: { name: string } }] }).args[0].constructor.name);
 
-  it('deletes every row of the meeting, the rows pointing at it, and the record last', async () => {
+  beforeEach(() => {
+    ddb.on(TransactWriteCommand).resolves({});
+    ddb.on(BatchWriteCommand).resolves({});
+  });
+
+  it('removes the record, the live entry and notes the deletion in one transaction before anything else; then the source binding, then every row and the rows pointing at them; the note last', async () => {
     ddb
       .on(QueryCommand)
+      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'SRC#notion:b1' }] })
       .resolvesOnce({
         Items: [
           { pk: 'M#m1', sk: 'CONN#c1=' },
           { pk: 'M#m1', sk: 'EVT#00000001' },
           { pk: 'M#m1', sk: 'ITEM#i1' },
-          { pk: 'M#m1', sk: 'META' },
         ],
-        LastEvaluatedKey: { pk: 'M#m1', sk: 'META' },
+        LastEvaluatedKey: { pk: 'M#m1', sk: 'ITEM#i1' },
       })
-      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'SEG#00000001' }, { pk: 'M#m1', sk: 'SRC#notion:b1' }] })
-      .resolvesOnce({});
-    ddb.on(BatchWriteCommand).resolves({});
-    await repo.deleteMeeting('m1');
+      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'SEG#00000001' }] });
+    expect(await repo.deleteMeeting('m1')).toBe(true);
+    expect(inputs(TransactWriteCommand)).toEqual([firstStep]);
+    expect(order()).toEqual([
+      'TransactWriteCommand',
+      'QueryCommand',
+      'BatchWriteCommand',
+      'QueryCommand',
+      'BatchWriteCommand',
+      'QueryCommand',
+      'BatchWriteCommand',
+      'BatchWriteCommand',
+    ]);
     expect(deletes()).toEqual([
+      [
+        { pk: 'SRC#notion:b1', sk: 'META' },
+        { pk: 'M#m1', sk: 'SRC#notion:b1' },
+      ],
       [
         { pk: 'CONN#c1=', sk: 'META' },
         { pk: 'M#m1', sk: 'CONN#c1=' },
         { pk: 'M#m1', sk: 'EVT#00000001' },
         { pk: 'M#m1', sk: 'ITEM#i1' },
       ],
-      [
-        { pk: 'SRC#notion:b1', sk: 'META' },
-        { pk: 'M#m1', sk: 'SEG#00000001' },
-        { pk: 'M#m1', sk: 'SRC#notion:b1' },
-      ],
-      [
-        { pk: 'M#m1', sk: 'META' },
-        { pk: 'LIVE', sk: 'm1' },
-      ],
+      [{ pk: 'M#m1', sk: 'SEG#00000001' }],
+      [{ pk: 'PURGE', sk: 'm1' }],
     ]);
     expect(inputs(QueryCommand)).toEqual([
-      { ...keysQuery, ExclusiveStartKey: undefined },
-      { ...keysQuery, ExclusiveStartKey: { pk: 'M#m1', sk: 'META' } },
-      { ...keysQuery, ExclusiveStartKey: undefined },
+      { ...sourceKeys, ExclusiveStartKey: undefined },
+      { ...allKeys, ExclusiveStartKey: undefined },
+      { ...allKeys, ExclusiveStartKey: { pk: 'M#m1', sk: 'ITEM#i1' } },
     ]);
   });
 
-  it('also deletes rows a concurrent writer stored while the meeting was being deleted', async () => {
+  it('stops after about `maxRows` rows, asks for no more than it may delete, and leaves the note for the next call', async () => {
     ddb
       .on(QueryCommand)
-      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'META' }] })
-      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'SEG#00000009' }] });
-    ddb.on(BatchWriteCommand).resolves({});
-    await repo.deleteMeeting('m1');
-    expect(deletes()).toEqual([
-      [
-        { pk: 'M#m1', sk: 'META' },
-        { pk: 'LIVE', sk: 'm1' },
-      ],
-      [{ pk: 'M#m1', sk: 'SEG#00000009' }],
-    ]);
+      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'SRC#notion:b1' }] })
+      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'ITEM#i1' }, { pk: 'M#m1', sk: 'ITEM#i2' }], LastEvaluatedKey: { pk: 'M#m1', sk: 'ITEM#i2' } })
+      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'ITEM#i3' }, { pk: 'M#m1', sk: 'ITEM#i4' }], LastEvaluatedKey: { pk: 'M#m1', sk: 'ITEM#i4' } });
+    expect(await repo.deleteMeeting('m1', 5)).toBe(false);
+    expect(inputs<{ Limit: number }>(QueryCommand).map((input) => input.Limit)).toEqual([5, 4, 2]);
+    expect(deletes().flat()).not.toContainEqual({ pk: 'PURGE', sk: 'm1' });
+    expect(deletes()).toHaveLength(3);
+  });
+
+  it('stops right after the source binding when that used up the allowance', async () => {
+    ddb.on(QueryCommand).resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'SRC#notion:b1' }] });
+    expect(await repo.deleteMeeting('m1', 1)).toBe(false);
+    expect(ddb.commandCalls(QueryCommand)).toHaveLength(1);
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it('stops when the source bindings alone exceed the allowance', async () => {
+    ddb.on(QueryCommand).resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'SRC#notion:b1' }], LastEvaluatedKey: { pk: 'M#m1', sk: 'SRC#notion:b1' } });
+    expect(await repo.deleteMeeting('m1', 1)).toBe(false);
+    expect(ddb.commandCalls(QueryCommand)).toHaveLength(1);
+  });
+
+  it('carries on where an interrupted deletion stopped: the same call again finishes it', async () => {
+    ddb.on(QueryCommand).resolvesOnce({}).resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'SEG#00000009' }] });
+    expect(await repo.deleteMeeting('m1', 4000)).toBe(true);
+    expect(inputs(TransactWriteCommand)).toEqual([firstStep]);
+    expect(deletes()).toEqual([[{ pk: 'M#m1', sk: 'SEG#00000009' }], [{ pk: 'PURGE', sk: 'm1' }]]);
+  });
+
+  it('lists the meetings whose deletion has not finished', async () => {
+    ddb.on(QueryCommand).resolvesOnce({ Items: [{ pk: 'PURGE', sk: 'm1' }], LastEvaluatedKey: { pk: 'PURGE', sk: 'm1' } }).resolvesOnce({ Items: [{ pk: 'PURGE', sk: 'm2' }] });
+    expect(await repo.listPendingDeletions()).toEqual(['m1', 'm2']);
+    expect(inputs<{ ExpressionAttributeValues: unknown }>(QueryCommand)[0]?.ExpressionAttributeValues).toEqual({ ':pk': 'PURGE' });
   });
 
   it('does not mistake a row whose key merely contains CONN# or SRC# for a pointer', async () => {
-    ddb.on(QueryCommand).resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'ITEM#CONN#x' }, { pk: 'M#m1', sk: 'XSRC#y' }] }).resolves({});
-    ddb.on(BatchWriteCommand).resolves({});
+    ddb.on(QueryCommand).resolvesOnce({}).resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'ITEM#CONN#x' }, { pk: 'M#m1', sk: 'XSRC#y' }] });
     await repo.deleteMeeting('m1');
     expect(deletes()[0]).toEqual([
       { pk: 'M#m1', sk: 'ITEM#CONN#x' },
@@ -461,23 +510,22 @@ describe('DynamoMeetingRepository: deleting a meeting', () => {
   it('deletes in batches of 25 and repeats what DynamoDB left unprocessed', async () => {
     const rows = Array.from({ length: 30 }, (_, i) => ({ pk: 'M#m1', sk: `ITEM#i${i}` }));
     const unprocessed = [{ DeleteRequest: { Key: { pk: 'M#m1', sk: 'ITEM#i3' } } }];
-    ddb.on(QueryCommand).resolvesOnce({ Items: rows }).resolves({});
+    ddb.on(QueryCommand).resolvesOnce({}).resolvesOnce({ Items: rows });
     ddb.on(BatchWriteCommand).resolvesOnce({ UnprocessedItems: { [TABLE]: unprocessed } }).resolves({});
     await repo.deleteMeeting('m1');
-    expect(deletes().map((batch) => batch.length)).toEqual([25, 6, 2]);
+    expect(deletes().map((batch) => batch.length)).toEqual([25, 6, 1]);
     expect(deletes()[1]?.[0]).toEqual({ pk: 'M#m1', sk: 'ITEM#i3' });
   });
 
-  it('is idempotent: deleting a meeting that is not there only removes the (absent) record', async () => {
+  it('is idempotent: deleting a meeting that is not there writes and removes the note, nothing else', async () => {
     ddb.on(QueryCommand).resolves({});
-    ddb.on(BatchWriteCommand).resolves({});
-    await expect(repo.deleteMeeting('m1')).resolves.toBeUndefined();
-    expect(deletes()).toEqual([
-      [
-        { pk: 'M#m1', sk: 'META' },
-        { pk: 'LIVE', sk: 'm1' },
-      ],
-    ]);
+    expect(await repo.deleteMeeting('m1')).toBe(true);
+    expect(deletes()).toEqual([[{ pk: 'PURGE', sk: 'm1' }]]);
+  });
+
+  it('refuses a hostile meeting id before any request', async () => {
+    await expect(repo.deleteMeeting('m1#x')).rejects.toBeInstanceOf(InvalidKeyError);
+    expect(ddb.calls()).toHaveLength(0);
   });
 });
 
@@ -720,6 +768,56 @@ describe('DynamoConnectionRepository', () => {
     expect(inputs<{ ExpressionAttributeValues: unknown }>(QueryCommand)[0]?.ExpressionAttributeValues).toEqual({
       ':pk': 'M#m1',
       ':prefix': 'CONN#',
+    });
+  });
+
+  describe('frame budget (third audit, R1)', () => {
+    const row = { pk: 'CONN#c1', sk: 'META', meetingId: 'm1', peer: 'peer-1', name: '田中', ttl };
+    const update = (UpdateExpression: string, ConditionExpression: string) => ({
+      TableName: TABLE,
+      Key: { pk: 'CONN#c1', sk: 'META' },
+      UpdateExpression,
+      ConditionExpression,
+      ExpressionAttributeNames: { '#w': 'frameWindow', '#n': 'frames' },
+      ExpressionAttributeValues: { ':w': 170_000, ':k': 2 },
+      ReturnValues: 'ALL_NEW',
+      ReturnValuesOnConditionCheckFailure: 'ALL_OLD',
+    });
+    const conditionFailed = (Item?: unknown): Error => Object.assign(named('ConditionalCheckFailedException'), Item === undefined ? {} : { Item });
+
+    it('counts a frame of the current window with one conditional update that returns the connection', async () => {
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...row, frameWindow: 170_000, frames: 7 } });
+      expect(await repo.countFrame('c1', 170_000, 2)).toEqual({ connection: c1, frames: 7 });
+      expect(inputs(UpdateCommand)).toEqual([update('ADD #n :k', '#w = :w')]);
+    });
+
+    it('starts a new window with a second update when the stored window is another one', async () => {
+      ddb
+        .on(UpdateCommand)
+        .rejectsOnce(conditionFailed({ pk: { S: 'CONN#c1' } }))
+        .resolvesOnce({ Attributes: { ...row, frameWindow: 170_000, frames: 2 } });
+      expect(await repo.countFrame('c1', 170_000, 2)).toEqual({ connection: c1, frames: 2 });
+      expect(inputs(UpdateCommand)).toEqual([update('ADD #n :k', '#w = :w'), update('SET #w = :w, #n = :k', 'attribute_exists(pk)')]);
+    });
+
+    it('knows nothing of a connection that is not registered, and writes nothing for it', async () => {
+      ddb.on(UpdateCommand).rejects(conditionFailed());
+      expect(await repo.countFrame('c1', 170_000, 2)).toBeUndefined();
+      expect(ddb.commandCalls(UpdateCommand)).toHaveLength(1);
+    });
+
+    it('does not write back a connection that was removed between the two updates', async () => {
+      ddb.on(UpdateCommand).rejectsOnce(conditionFailed({})).rejectsOnce(conditionFailed());
+      expect(await repo.countFrame('c1', 170_000, 2)).toBeUndefined();
+      expect(ddb.commandCalls(UpdateCommand)).toHaveLength(2);
+    });
+
+    it('rethrows any other failure of either update, and refuses a hostile connection id', async () => {
+      ddb.on(UpdateCommand).rejectsOnce(named('ThrottlingException'));
+      await expect(repo.countFrame('c1', 170_000, 1)).rejects.toThrow('ThrottlingException');
+      ddb.on(UpdateCommand).rejectsOnce(conditionFailed({})).rejectsOnce(named('InternalServerError'));
+      await expect(repo.countFrame('c1', 170_000, 1)).rejects.toThrow('InternalServerError');
+      await expect(repo.countFrame('c 1', 170_000, 1)).rejects.toBeInstanceOf(InvalidKeyError);
     });
   });
 

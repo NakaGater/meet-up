@@ -15,9 +15,9 @@ import { ID_FORMAT, MAX_NAME, MAX_PRESENCE_BYTES, MAX_WS_MESSAGE_BYTES, RESERVED
  * Cherokee (upper and lower case), Lisu, Canadian syllabics, Carian, small capitals; for I also the digit
  * one, the lower-case L, bars and strokes of several scripts.
  */
-const LIKE_A = 'aɑᴀαаⲁᎪꭺꓮᗅ\u{102A0}';
+const LIKE_A = 'a\u0251\u1D00\u03B1\u0430\u2C81\u13AA\uAB7A\uA4EE\u15C5\u{102A0}';
 const LIKE_I =
-  'il1|ıɪɩǀιіӏӀⲓᏆꮖꓲᛁ\u{10309}ꙇⵏוןا∣⏐│丨ㅣ';
+  'il1|\u0131\u026A\u0269\u01C0\u03B9\u0456\u04CF\u04C0\u2C93\u13C6\uAB96\uA4F2\u16C1\u{10309}\uA647\u2D4F\u05D5\u05DF\u0627\u2223\u23D0\u2502\u4E28\u3163\u1175';
 const CONFUSABLE = new Map<string, string>([...[...LIKE_A].map((c): [string, string] => [c, 'a']), ...[...LIKE_I].map((c): [string, string] => [c, 'i'])]);
 const MARKS = /\p{M}/gu;
 /**

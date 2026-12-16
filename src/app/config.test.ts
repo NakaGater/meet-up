@@ -23,6 +23,7 @@ describe('defaultConfig', () => {
       maxLlmCallsPerMeeting: 600,
       maxOpsPerSecond: 20,
       maxEventsPerMeeting: 3000,
+      deleteRowsPerCall: 4000,
       presenceEnabled: true,
     });
   });

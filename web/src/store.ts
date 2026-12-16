@@ -117,6 +117,7 @@ export const TEXT = {
   undone: '元に戻しました',
   redone: 'やり直しました',
   full: '参加者が上限に達したため、自動更新なしで表示しています（1 分ごとに更新されます）',
+  unlive: 'リアルタイム接続できないため、自動更新なしで表示しています（1 分ごとに更新されます）',
 } as const;
 
 /** The server stayed rate limited (429) or busy (503) through every attempt. */
@@ -206,6 +207,7 @@ export function createStore(deps: StoreDeps): Store {
   /* ---------- incoming messages: one commit per frame ---------- */
 
   let incomingPatches: BoardPatch[] = [];
+  let batchOverflow = false;
   /** The latest presence message of each peer in this frame. */
   const incomingPresence = new Map<string, PresenceMessage>();
   let flushScheduled = false;
@@ -218,13 +220,22 @@ export function createStore(deps: StoreDeps): Store {
     incomingPresence.clear();
     const patches = incomingPatches;
     incomingPatches = [];
-    if (state.board && patches.length > 0) {
-      let full = patches.length >= MAX_BATCH;
-      for (const patch of patches) full = reorder.add(patch, state.board) === 'full' || full;
-      const ready = reorder.drain(state.board.meeting.revision);
+    if (state.board && (patches.length > 0 || batchOverflow)) {
+      const { id } = state.board.meeting;
+      let revision = state.board.meeting.revision;
+      let full = batchOverflow;
+      batchOverflow = false;
+      const ready: BoardPatch[] = [];
+      // Each patch is put in its place at once, so a long in-order run never fills the window.
+      for (const patch of patches) {
+        full = reorder.add(patch, id, revision) === 'full' || full;
+        const next = reorder.drain(revision);
+        ready.push(...next);
+        revision += next.length;
+      }
       commit(ready.map((patch) => ({ type: 'patch', patch })));
       watchGap(ready.length > 0);
-      if (full) request('gap');
+      if (full) void request('gap');
       followEvents();
     }
     // A newcomer has not heard of us yet: introduce ourselves (once, through the throttle).
@@ -283,13 +294,14 @@ export function createStore(deps: StoreDeps): Store {
       accessFailures = 0;
       // Patches held back that continue from this snapshot are applied with it, in one commit.
       const ready = reorder.drain(Math.max(state.board?.meeting.revision ?? 0, snapshot.meeting.revision));
+      reorder.clear();
       commit([{ type: 'snapshot', snapshot }, ...ready.map((patch): Action => ({ type: 'patch', patch }))]);
-      watchGap(ready.length > 0);
+      watchGap(false);
       goLive();
       followEvents();
       if (reconnectWanted) {
         reconnectWanted = false;
-        live?.reconnect();
+        live?.retry();
       }
     } catch (error) {
       if (stopped) return;
@@ -376,6 +388,7 @@ export function createStore(deps: StoreDeps): Store {
   const onPatch = (patch: BoardPatch): void => {
     // The socket only exists once the first snapshot is in.
     if (incomingPatches.length < MAX_BATCH) incomingPatches.push(patch);
+    else batchOverflow = true;
     enqueue();
   };
 
@@ -394,7 +407,9 @@ export function createStore(deps: StoreDeps): Store {
       dispatch({ type: 'realtime_full' });
       notify(TEXT.full);
     } else if (++authRejections > AUTH_RECONNECTS) {
-      dispatch({ type: 'access', access: 'denied' });
+      // The link works over HTTP but the live connection is refused again and again: carry on with polling.
+      dispatch({ type: 'realtime_full' });
+      notify(TEXT.unlive);
     } else {
       // The handshake may have been refused by something in between: ask over HTTP whether the link still works
       // (404/410 end the session there), and reconnect once it does.

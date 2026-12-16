@@ -1055,13 +1055,13 @@ describe('local server: WebSocket', () => {
     const server = await start();
     const meeting = await pushMeeting(server);
     const client = await openSocket(server);
-    const original = server.world.connections.getConnection.bind(server.world.connections);
-    server.world.connections.getConnection = async () => {
+    const original = server.world.connections.countFrame.bind(server.world.connections);
+    server.world.connections.countFrame = async () => {
       throw new Error('disk on fire');
     };
     client.socket.send(authFrame(meeting));
     await vi.waitFor(() => expect(server.log.entries).toEqual([{ level: 'error', message: expect.any(String), data: { error: 'Error: disk on fire' } }]));
-    server.world.connections.getConnection = original;
+    server.world.connections.countFrame = original;
     client.socket.send(authFrame(meeting));
     await vi.waitFor(() => expect(client.messages).toMatchObject([{ type: 'auth_ok' }]));
   });

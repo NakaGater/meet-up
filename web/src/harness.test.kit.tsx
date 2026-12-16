@@ -77,6 +77,7 @@ export function makeStore(snapshot: BoardSnapshot, options: BoardOptions = {}): 
     },
     connect: (handlers, name) =>
       connectRealtime({ url: 'wss://board.example/ws', WebSocket: backend.WebSocket, timers, credentials: () => ({ meetingId: snapshot.meeting.id, key: 'k1', name: name() }), ...handlers }),
+    random: () => 0,
   });
   return { store, backend, timers };
 }
@@ -149,6 +150,8 @@ export interface AppOptions {
   stored?: Record<string, string>;
   /** Runs before the app is rendered. */
   prepare?: (backend: FakeBackend) => void;
+  /** The map view to inject (default: a stub that shows the title). */
+  MapView?: (props: MapViewProps) => JSX.Element;
 }
 
 export interface AppHarness {
@@ -209,6 +212,7 @@ export async function renderApp(snapshot: BoardSnapshot = makeSnapshot(), option
         },
       },
       now: timers.now,
+      random: () => 0,
       onHashChange(listener) {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -224,7 +228,7 @@ export async function renderApp(snapshot: BoardSnapshot = makeSnapshot(), option
     settle,
     unmount: () => undefined,
   };
-  const view = render(<App env={harness.env} MapView={StubMap} />);
+  const view = render(<App env={harness.env} MapView={options.MapView ?? StubMap} />);
   harness.unmount = () => act(() => view.unmount());
   await settle();
   return harness;

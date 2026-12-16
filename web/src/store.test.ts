@@ -1029,7 +1029,7 @@ function setupWith(backend: ReturnType<typeof createFakeBackend>) {
     name: 'x',
     dismissed: [],
     onDismiss: () => [],
-    connect: () => ({ send: () => false, reconnect: () => undefined, close: () => undefined }),
+    connect: () => ({ send: () => false, reconnect: () => undefined, retry: () => undefined, close: () => undefined }),
   });
 }
 
