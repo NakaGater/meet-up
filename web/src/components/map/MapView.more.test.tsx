@@ -322,9 +322,12 @@ describe('MapView: selection in detail', () => {
   it('adds an issue to the selection with a real shift-click on its header', async () => {
     const h = await full();
     await h.user.click(card('賛成の根拠：露出が大きい'));
-    await h.user.keyboard('{Shift>}');
-    await h.user.click(screen.getByRole('heading', { name: 'いつ出すか' }));
-    await h.user.keyboard('{/Shift}');
+    const heading = screen.getByRole('heading', { name: 'いつ出すか' });
+    const at = inside(h.rect('q1'));
+    h.down(heading, at, { shiftKey: true });
+    h.up(at, { shiftKey: true }, heading);
+    await h.tick();
+    fireEvent.click(screen.getByRole('heading', { name: 'いつ出すか' }), { shiftKey: true });
     expect(selected(h)).toEqual(['p1', 'q1']);
   });
 

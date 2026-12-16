@@ -98,7 +98,7 @@ interface Live {
   primary: string | undefined;
   own: string | undefined;
   /** The card being edited and its height when the camera last made sure it is in view. */
-  edited: string;
+  edited: string | undefined;
   heights: Map<string, number>;
   footers: Map<string, number>;
   /** Replaced whenever a measurement changes. */
@@ -165,7 +165,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     known: undefined,
     primary: undefined,
     own: undefined,
-    edited: '',
+    edited: undefined,
     heights: new Map(),
     footers: new Map(),
     sizes: {},

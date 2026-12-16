@@ -268,7 +268,7 @@ describe('MapView: keyboard', () => {
     const h = await full();
     h.store.select(['p1']);
     await h.tick();
-    for (const control of [screen.getByRole('button', { name: '拡大' }), screen.getByRole('button', { name: /^支持/ })]) {
+    for (const control of [screen.getByRole('button', { name: '拡大' }), screen.getByRole('button', { name: '全体を表示' })]) {
       expect(key(h, ' ', {}, control)).toBe(true);
       expect(key(h, 'Enter', {}, control)).toBe(true);
       expect(key(h, 'Delete', {}, control)).toBe(true);
