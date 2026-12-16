@@ -39,7 +39,7 @@ function shift(start: number, size: number, lo: number, hi: number): number {
 export function followDecision(input: FollowInput): FollowDecision {
   const { view, changed } = input;
   if (!changed || input.busy) return STAY;
-  if (input.lastManualAt !== undefined && input.now - input.lastManualAt < FOLLOW_QUIET_MS) return STAY;
+  if (input.now - (input.lastManualAt ?? -Infinity) < FOLLOW_QUIET_MS) return STAY;
   const margin = COMFORT_MARGIN * Math.min(view.w, view.h);
   const wanted = { x: changed.x - margin, y: changed.y - margin, w: changed.w + 2 * margin, h: changed.h + 2 * margin };
   if (wanted.w > view.w || wanted.h > view.h) return { action: 'fit', target: changed };

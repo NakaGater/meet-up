@@ -92,7 +92,9 @@ export const TOPIC_HEADER_H = 48;
 export const ARC_HEADROOM = 160;
 /** Frame id of "未分類" ('*' can never be an item id). */
 export const UNASSIGNED_ID = '*';
-export const EMPTY_BOUNDS: Rect = { x: 0, y: 0, w: 400, h: 304 };
+/** Size of the bounds of an empty board (at the origin). */
+export const EMPTY_W = 400;
+export const EMPTY_H = 304;
 
 export function snap(value: number): number {
   return Math.ceil(value / GRID) * GRID;
@@ -133,14 +135,13 @@ function collectCards(nodes: TreeNode[], out: BoardItem[] = []): BoardItem[] {
 interface IssuePlan { item: BoardItem; columns: Array<{ flow: BoardItem[]; bracketed: boolean }>; shelf: BoardItem[] }
 
 export function layoutBoard(view: BoardView, sizes: SizeLookup, options: LayoutOptions = {}): Layout {
-  const footerOf = options.footer ?? (() => 0);
   const cards = new Map<string, CardRect>();
   const pinned: BoardItem[] = [];
   const frames: FrameRect[] = [];
   const issues: IssueRect[] = [];
 
-  /** Measurements come from the DOM: anything that is not a positive finite number counts as 0. */
-  const clean = (h: number): number => (Number.isFinite(h) ? Math.max(h, 0) : 0);
+  /** Measurements come from the DOM: anything that is not a positive finite number (or is absent) counts as 0. */
+  const clean = (h: number | undefined): number => (Number.isFinite(h) ? Math.max(h as number, 0) : 0);
   const measure = (id: string, kind: ItemKind, width: number): number => clean(sizes(id, kind, width));
   /** Splits off pinned cards (placed at the very end so they come last) and returns the flow cards. */
   const flowOf = (items: BoardItem[]): BoardItem[] => items.filter((item) => {
@@ -190,7 +191,7 @@ export function layoutBoard(view: BoardView, sizes: SizeLookup, options: LayoutO
       if (column.bracketed) xs.push(cx + CARD_W / 2);
     });
     const shelfBottom = putGrid(plan.shelf, x + ISSUE_PAD, colsBottom);
-    const footer = { x, y: shelfBottom + FOOTER_GAP, w, h: snap(clean(footerOf(id, w))) };
+    const footer = { x, y: shelfBottom + FOOTER_GAP, w, h: snap(clean(options.footer?.(id, w))) };
     const bracket = optionMode !== '' && xs.length >= 2 ? { mode: optionMode, y: colsTop - BRACKET_RISE, xs } : null;
     issues.push({ id, frameId, x, y, w, h: bottom(footer) - y, header, colsTop, bracket, footer });
     return bottom(footer);
@@ -222,6 +223,6 @@ export function layoutBoard(view: BoardView, sizes: SizeLookup, options: LayoutO
   }
 
   const headroom = frames.map((f) => ({ x: f.x, y: f.y - ARC_HEADROOM, w: f.w, h: ARC_HEADROOM }));
-  const bounds = unionRects([...frames, ...headroom, ...cards.values()]) ?? EMPTY_BOUNDS;
+  const bounds = unionRects([...frames, ...headroom, ...cards.values()]) ?? { x: 0, y: 0, w: EMPTY_W, h: EMPTY_H };
   return { frames, issues, cards, bounds };
 }

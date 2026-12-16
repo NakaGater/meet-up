@@ -6,7 +6,9 @@
 import type {
   AiResult,
   BoardItem,
+  BoardEvent,
   BoardPatch,
+  ServerMessage,
   DetectedMeetingBlock,
   Meeting,
   SourceTranscript,
@@ -34,9 +36,17 @@ export interface MeetingRepository {
    * (whole-board optimistic lock). Succeeds only if the stored
    * `Meeting.writeCount` equals `expectedWriteCount`; otherwise writes nothing
    * and returns false. Callers pass `meeting.writeCount = expectedWriteCount + 1`.
-   * At most 90 items per commit.
+   * At most 90 items per commit. When `event` is given (every client-visible
+   * commit) it is stored in the same transaction for replay.
    */
-  commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[]): Promise<boolean>;
+  commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[], event?: BoardEvent): Promise<boolean>;
+  /** Replay events with revision > afterRevision, ascending, at most `limit`. */
+  listEvents(meetingId: string, afterRevision: number, limit: number): Promise<BoardEvent[]>;
+  /**
+   * Hard-deletes everything stored for the meeting (meta, items, segments, events,
+   * connections, source binding, live-index row). Idempotent.
+   */
+  deleteMeeting(meetingId: string): Promise<void>;
 
   /**
    * Ids of the meetings whose stored status is 'live' (in no particular order): a meeting
@@ -50,16 +60,36 @@ export interface MeetingRepository {
   putSegments(meetingId: string, segments: TranscriptSegment[]): Promise<void>;
 }
 
+/** A registered (authenticated) WebSocket connection. */
+export interface Connection {
+  connectionId: string;
+  meetingId: string;
+  /** Opaque id shown to other participants instead of the raw connection id. */
+  peer: string;
+  /** Display name given at auth (validated, max 40 chars). */
+  name: string;
+}
+
 export interface ConnectionRepository {
-  addConnection(meetingId: string, connectionId: string): Promise<void>;
-  removeConnection(connectionId: string): Promise<void>;
-  listConnections(meetingId: string): Promise<string[]>;
+  /** Registers an authenticated connection. */
+  addConnection(connection: Connection): Promise<void>;
+  getConnection(connectionId: string): Promise<Connection | undefined>;
+  /** Removes it and returns what was stored (undefined when unknown). */
+  removeConnection(connectionId: string): Promise<Connection | undefined>;
+  listConnections(meetingId: string): Promise<Connection[]>;
+  /**
+   * Counts a message from a not-yet-authenticated connection and returns the new count
+   * (used to drop connections that never authenticate; entries expire on their own).
+   */
+  countUnauthenticated(connectionId: string): Promise<number>;
 }
 
 /** Pushes messages to connected browsers. */
 export interface Broadcaster {
   /** Returns false when the connection is gone (caller should remove it). */
-  send(connectionId: string, message: BoardPatch): Promise<boolean>;
+  send(connectionId: string, message: ServerMessage): Promise<boolean>;
+  /** Force-closes a connection (no-op when already gone). */
+  close(connectionId: string): Promise<void>;
 }
 
 /** Schedules the next poll tick for a meeting (SQS delay queue in AWS). */
@@ -69,14 +99,6 @@ export interface TickScheduler {
    * `app.tick(meetingId, seq)`. Delivery is at-least-once: duplicates are fine.
    */
   scheduleTick(meetingId: string, delaySeconds: number, seq: number): Promise<void>;
-}
-
-/** The two capability links of a board. */
-export interface BoardLinks {
-  /** Read + write (for the participants). */
-  editUrl: string;
-  /** Read only. */
-  viewUrl: string;
 }
 
 /** Notion (or any other) workspace access. */
@@ -93,12 +115,16 @@ export interface NotionGateway {
   /** Reads the current transcript of a meeting-notes block. */
   fetchTranscript(blockId: string): Promise<SourceTranscript>;
   /**
-   * Posts the live board links (the edit link for participants and the view-only link)
-   * next to the meeting block so participants can open the board: appended to the children of `parentId`, right after block `blockId`. When
+   * Posts the live board link next to the meeting block so participants can open the
+   * board: appended to the children of `parentId`, right after block `blockId`. When
    * `parentId === blockId` (full-page meeting note) it is appended to the page itself.
-   * Rejects when `parentId` is ''.
+   * Rejects when `parentId` is ''. Returns the ids of the blocks it created.
    */
-  postBoardLink(parentId: string, blockId: string, links: BoardLinks): Promise<void>;
+  postBoardLink(parentId: string, blockId: string, url: string): Promise<string[]>;
+  /** Rewrites a previously posted callout to carry a new link (after key rotation). */
+  updateBoardLink(calloutBlockIds: string[], url: string): Promise<void>;
+  /** Removes a previously posted callout (after meeting deletion). Missing blocks are ignored. */
+  removeBoardLink(calloutBlockIds: string[]): Promise<void>;
 }
 
 export interface SummarizerInput {
@@ -123,8 +149,12 @@ export interface Summarizer {
 /** Small key/value config store (webhook verification token etc.). */
 export interface ConfigStore {
   get(key: string): Promise<string | undefined>;
-  /** Sets the value only if absent. Returns true if written. */
-  setIfAbsent(key: string, value: string): Promise<boolean>;
+  /** Sets the value only if absent. Returns true if written. With `ttlSeconds` the entry expires by itself. */
+  setIfAbsent(key: string, value: string, ttlSeconds?: number): Promise<boolean>;
+  /** Sets or replaces the value. With `ttlSeconds` the entry expires by itself. */
+  set(key: string, value: string, ttlSeconds?: number): Promise<void>;
+  /** Keys starting with `prefix` and their values (small sets only, e.g. push tokens). */
+  list(prefix: string): Promise<Array<{ key: string; value: string }>>;
   /** Removes the value (no-op when absent). */
   delete(key: string): Promise<void>;
 }

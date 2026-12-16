@@ -79,10 +79,10 @@ describe('marquee and hit test', () => {
 });
 
 describe('reading order', () => {
-  it('goes column by column, top to bottom, ties by id', () => {
-    const l = cardsAt(['z', 200, 0], ['b', 0, 100], ['a', 0, 0], ['y', 200, 0], ['m', 200, -10]);
-    expect(readingOrder(l)).toEqual(['a', 'b', 'm', 'y', 'z']);
-    expect(readingOrder(cardsAt(['y', 200, 0], ['z', 200, 0]))).toEqual(['y', 'z']);
+  it('goes column by column, top to bottom, ties in layout order', () => {
+    const l = cardsAt(['a', 200, 0], ['y', 0, 100], ['z', 0, 0], ['b', 200, 0], ['m', 200, -10]);
+    expect(readingOrder(l)).toEqual(['z', 'y', 'm', 'a', 'b']);
+    expect(readingOrder(cardsAt(['z', 200, 0], ['y', 200, 0]))).toEqual(['z', 'y']);
   });
 });
 
@@ -138,6 +138,7 @@ describe('keyboard navigation', () => {
   it('resolves equal distances by reading order', () => {
     expect(navigate(cardsAt(['a', 0, 0], ['q', 200, 40], ['p', 200, -40]), 'a', 'right')).toBe('p');
     expect(navigate(cardsAt(['a', 0, 0], ['p', 200, -40], ['q', 200, 40]), 'a', 'right')).toBe('p');
+    expect(navigate(cardsAt(['a', 0, 0], ['q', 200, -40], ['p', 200, 40]), 'a', 'right')).toBe('q');
   });
   it('walks a real layout: down a column, across options, and every card is reachable from the first', () => {
     const items = [t('t1'), c('issue', 'i1', 't1'), c('option', 'o1', 'i1'), c('option', 'o2', 'i1'), c('pro', 'p1', 'o1'), c('con', 'c1', 'o1'), c('fact', 'f1', 't1')];

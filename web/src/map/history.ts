@@ -59,9 +59,8 @@ export function inverseOf(op: HumanOp, before: BoardItem | undefined, created?: 
       return before.pos ? { op: 'move', id: op.id, pos: { x: before.pos.x, y: before.pos.y } } : { op: 'unpin', id: op.id };
     case 'unpin':
       return before?.pos ? { op: 'move', id: op.id, pos: { x: before.pos.x, y: before.pos.y } } : undefined;
-    default:
-      return undefined;
   }
+  return undefined;
 }
 
 /**

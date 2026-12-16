@@ -68,18 +68,18 @@ export function cardAt(layout: Layout, p: Point): string | undefined {
   return hit;
 }
 
-/** Cards in reading order: left to right by column, top to bottom inside a column, ties by id. */
+/** Cards in reading order: left to right by column, top to bottom inside a column (ties keep layout order). */
 export function readingOrder(layout: Layout): string[] {
   return [...layout.cards]
-    .sort(([idA, a], [idB, b]) => a.x - b.x || a.y - b.y || (idA < idB ? -1 : 1))
+    .sort(([, a], [, b]) => a.x - b.x || a.y - b.y)
     .map(([id]) => id);
 }
 
-const AXIS: Record<Direction, { main: 'x' | 'y'; cross: 'x' | 'y'; sign: number }> = {
-  left: { main: 'x', cross: 'y', sign: -1 },
-  right: { main: 'x', cross: 'y', sign: 1 },
-  up: { main: 'y', cross: 'x', sign: -1 },
-  down: { main: 'y', cross: 'x', sign: 1 },
+const AXIS: Record<Direction, { main: 'x' | 'y'; cross: 'x' | 'y'; forward: boolean }> = {
+  left: { main: 'x', cross: 'y', forward: false },
+  right: { main: 'x', cross: 'y', forward: true },
+  up: { main: 'y', cross: 'x', forward: false },
+  down: { main: 'y', cross: 'x', forward: true },
 };
 
 /**
@@ -91,14 +91,14 @@ const AXIS: Record<Direction, { main: 'x' | 'y'; cross: 'x' | 'y'; sign: number 
  */
 export function navigate(layout: Layout, current: string | undefined, direction: Direction): string | undefined {
   const order = readingOrder(layout);
-  const from = layout.cards.get(current ?? '');
+  const from = layout.cards.get(current as string);
   if (!from) return order[0];
-  const { main, cross, sign } = AXIS[direction];
+  const { main, cross, forward } = AXIS[direction];
   const origin = centerOf(from);
   let best: string | undefined, bestDistance = Infinity;
   for (const id of order) {
     const c = centerOf(layout.cards.get(id) as Rect);
-    const along = (c[main] - origin[main]) * sign;
+    const along = forward ? c[main] - origin[main] : origin[main] - c[main];
     const distance = along + CROSS_AXIS_WEIGHT * Math.abs(c[cross] - origin[cross]);
     if (along > 0 && distance < bestDistance) { best = id; bestDistance = distance; }
   }

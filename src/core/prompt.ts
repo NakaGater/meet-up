@@ -84,7 +84,7 @@ The user message consists of tagged sections: <meeting>, <summary>, <next_up>, <
 Every card has a one-line text and an optional detail for nuance. Write texts in the language the meeting is held in, concisely, as the participants would put it themselves; do not translate. Prefer updating an existing card over adding a new one, and never add a rewording of a card that already exists.
 
 # Mutually exclusive or compatible options
-Set optionMode on an issue once it is clear how its options relate: "xor" when choosing one rules out the others (which date, which vendor, do it or not), "any" when several can be adopted together (which channels to use, which measures to take). This drives how a decision is drawn and how many options can be chosen, so leave it unset while you cannot tell. When the options of an issue pull in opposite directions, put the tension into the issue's axis as a short label such as "商機 vs 品質".
+Set optionMode on an issue once it is clear how its options relate: "xor" when choosing one rules out the others (which date, which vendor, do it or not), "any" when several can be adopted together (which channels to use, which measures to take). This drives how a decision is drawn and how many options can be chosen. An issue for which you set nothing is treated as "any", so set "xor" as soon as it is clear that only one option can win. When the options of an issue pull in opposite directions, put the tension into the issue's axis as a short label such as "商機 vs 品質".
 
 # Issue status and tentative decisions
 An issue moves from diverging (options and arguments are still coming in) to converging (the group is narrowing down on a favourite) to tentative.

@@ -1,36 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { accessFor, deriveViewKey, hashKey, safeEqual } from './auth.js';
-import type { Meeting } from './types.js';
+import { describe, expect, it } from 'vitest';
+import { accessFor, hashKey, safeEqual } from './auth.js';
+import { meeting } from './fixture.test.helper.js';
 
-const meeting = (editKeyHash: string, viewKeyHash: string): Meeting => ({
-  id: 'm1',
-  title: 't',
-  status: 'live',
-  source: { type: 'push' },
-  editKeyHash,
-  viewKeyHash,
-  summary: '',
-  summaryLocked: false,
-  nextUp: '',
-  revision: 1,
-  writeCount: 1,
-  summarizedSeq: 0,
-  lastSeq: 0,
-  itemCounter: 0,
-  createdAt: '',
-  updatedAt: '',
-  lastTranscriptAt: '',
-  lastSummarizedAt: '',
-  endedAt: '',
-  tickSeq: 0,
-  tickClaimedAt: '',
-  endRequested: false,
-  summarizeFailures: 0,
-  lastSummarizeAttemptAt: '',
-  sourceEndedAt: '',
-  llmCalls: 0,
-  calloutBlockIds: [],
-});
+const withHash = (editKeyHash: string) => ({ ...meeting, editKeyHash });
 
 describe('hashKey', () => {
   it('is the SHA-256 hex digest of the key', () => {
@@ -40,14 +12,10 @@ describe('hashKey', () => {
 });
 
 describe('accessFor', () => {
-  let m: Meeting;
-  beforeEach(() => {
-    m = meeting(hashKey('edit-key'), hashKey('view-key'));
-  });
+  const m = withHash(hashKey('edit-key'));
 
-  it('grants edit for the edit key and view for the view key', () => {
+  it('grants edit for the edit key', () => {
     expect(accessFor(m, 'edit-key')).toBe('edit');
-    expect(accessFor(m, 'view-key')).toBe('view');
   });
 
   it('grants nothing for a wrong or missing key', () => {
@@ -59,25 +27,13 @@ describe('accessFor', () => {
     expect(accessFor(m, m.editKeyHash)).toBe('none');
   });
 
-  it('never grants access for an empty key, even if a stored hash is the hash of the empty string', () => {
-    expect(accessFor(meeting(hashKey(''), hashKey('')), '')).toBe('none');
+  it('never grants access for an empty key, even if the stored hash is the hash of the empty string', () => {
+    expect(accessFor(withHash(hashKey('')), '')).toBe('none');
   });
 
-  it('prefers edit when both hashes match', () => {
-    expect(accessFor(meeting(hashKey('k'), hashKey('k')), 'k')).toBe('edit');
-  });
-
-  it('treats malformed stored hashes as non-matching instead of failing', () => {
-    expect(accessFor(meeting('', 'short'), 'k')).toBe('none');
-    expect(accessFor(meeting('', hashKey('k')), 'k')).toBe('view');
-    expect(accessFor(meeting(hashKey('k'), ''), 'k')).toBe('edit');
-  });
-});
-
-describe('deriveViewKey', () => {
-  it('is the base64url HMAC-SHA256 of the fixed context string keyed by the edit key', () => {
-    expect(deriveViewKey('edit-key')).toBe('JLEoJgwdqNL_28bcK1TeVKd1804Yq9MsAIgd8ma971g');
-    expect(deriveViewKey('')).toBe('S20W34Ik5HYsTHx6k1YFJwvbI8HOLnqUso9TV8oMG64');
+  it('treats a malformed stored hash as non-matching instead of failing', () => {
+    expect(accessFor(withHash(''), 'k')).toBe('none');
+    expect(accessFor(withHash('short'), 'k')).toBe('none');
   });
 });
 

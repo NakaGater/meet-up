@@ -40,9 +40,9 @@ const cubicAt = (d: string, u: number): Point => {
 describe('constants', () => {
   it('keep the documented relations', () => {
     expect([START_GAP, ARROW_GAP, PARALLEL_GAP, MIN_OVERLAP, ANCHOR_INSET, ZIG_STEP, ZIG_AMPLITUDE, ZIG_MIN_SEGMENTS]).toEqual([4, 6, 12, 24, 28, 7, 3.5, 4]);
-    expect([GUTTER_MIN_GAP, GUTTER_OFFSET, GUTTER_STEP, CORNER_RADIUS, ARC_FROM, ARC_TO, ARC_BASE, ARC_SLOPE, ARC_STEP]).toEqual([48, 12, 6, 6, 0.8, 0.92, 104, 0.08, 24]);
+    expect([GUTTER_MIN_GAP, GUTTER_OFFSET, GUTTER_STEP, CORNER_RADIUS, ARC_FROM, ARC_TO, ARC_BASE, ARC_SLOPE, ARC_STEP]).toEqual([48, 12, 6, 6, 0.8, 0.92, 80, 0.08, 24]);
     expect([BRACKET_DROP, BRACKET_RADIUS, MAX_DEPTH]).toEqual([12, 6, 8]);
-    expect(ARC_MAX * 0.75).toBeCloseTo(ARC_HEADROOM, 9);
+    expect(ARC_MAX * 0.75 + ARROW_GAP).toBeCloseTo(ARC_HEADROOM, 9);
     expect(ZIG_AMPLITUDE).toBeLessThanOrEqual(START_GAP);
   });
   it('spreads parallel relations alternately around the first', () => {
@@ -82,7 +82,7 @@ describe('routeEdges: inside a topic', () => {
     expect(mk(76, 100).d).toBe('M228,50 C311,50 311,126 394,126');
     // large overlap: inset from its top
     expect(mk(10, 200).d).toBe('M228,38 C311,38 311,38 394,38');
-    expect(mk(-150, 200).d).toBe('M228,28 C311,28 311,28 394,28');
+    expect(mk(-150, 200).d).toBe('M228,25 C311,25 311,25 394,25');
   });
 
   it('curves between the facing sides of diagonal cards, centre to centre', () => {
@@ -92,9 +92,14 @@ describe('routeEdges: inside a topic', () => {
     expect(cubicAt(e.d, 0.5)).toEqual(e.labelPoint);
   });
 
+  it('prefers a vertical connector when both gaps are equal', () => {
+    const items = [c('note', 'a', '', { pos: { x: 0, y: 0 } }), c('note', 'b', '', { pos: { x: 274, y: 90 } })];
+    expect(one('leads', 'a', 'b', items).d).toBe('M112,44 C112,64 386,64 386,84');
+  });
+
   it('treats a target exactly level with the source as "after" it', () => {
     const items = [c('note', 'a', '', { pos: { x: 0, y: 0 } }), c('note', 'b', '', { pos: { x: 0, y: 0 } })];
-    expect(one('leads', 'a', 'b', items).d).toBe('M28,24 C28,-1 28,-1 28,-26');
+    expect(one('leads', 'a', 'b', items).d).toBe('M28,44 C28,19 28,19 28,-6');
   });
 
   it('draws 対立 as a zigzag between the same two points', () => {
@@ -207,22 +212,22 @@ describe('routeEdges: across topics', () => {
   it('arcs over the frames from the source topic to the target issue', () => {
     const e = one('leads', 'f1', 'o3');
     expect(e.crossTopic).toBe(true);
-    expect(e.d).toBe('M665.6,0 C665.6,-184 1665.3,-184 1665.3,-6');
+    expect(e.d).toBe('M665.6,0 C665.6,-160 1665.3,-160 1665.3,-6');
     expect(e.labelPoint.x).toBeCloseTo(1165.44, 6);
-    expect(e.labelPoint.y).toBeCloseTo(-138.7308, 6);
+    expect(e.labelPoint.y).toBeCloseTo(-120.7308, 6);
   });
 
   it('starts from the source issue when the source is in one, and arcs backwards as well', () => {
     const e = one('leads', 'o3', 'p1');
     // i2: x 944, w 784 → 0.8 → 1571.2; i1: x 24, w 784 → 0.92 → 745.28
-    expect(e.d).toBe('M1571.2,0 C1571.2,-170.1 745.3,-170.1 745.3,-6');
+    expect(e.d).toBe('M1571.2,0 C1571.2,-146.1 745.3,-146.1 745.3,-6');
     expect(e.crossTopic).toBe(true);
   });
 
   it('arcs between issues and between topics themselves', () => {
-    expect(one('leads', 'i1', 'i2').d).toBe('M651.2,0 C651.2,-185.2 1665.3,-185.2 1665.3,-6');
+    expect(one('leads', 'i1', 'i2').d).toBe('M651.2,0 C651.2,-161.1 1665.3,-161.1 1665.3,-6');
     // frames: t1 (0, 832 wide), t2 (920, 832 wide)
-    expect(one('leads', 't1', 't2').d).toBe('M665.6,0 C665.6,-193.6 1685.4,-193.6 1685.4,-6');
+    expect(one('leads', 't1', 't2').d).toBe('M665.6,0 C665.6,-161.6 1685.4,-161.6 1685.4,-6');
   });
 
   it('puts the label on the arc', () => {
@@ -237,10 +242,10 @@ describe('routeEdges: across topics', () => {
   it('spreads parallel arcs between the same containers and keeps opposite directions apart', () => {
     const { edges } = route([link('l1', 'leads', 'f1', 'o3'), link('l2', 'blocks', 'r1', 'o3'), link('l3', 'leads', 'o3', 'f1'), link('l4', 'leads', 'f1', 'f2')]);
     expect(edges.map((e) => e.d)).toEqual([
-      'M665.6,0 C665.6,-184 1665.3,-184 1665.3,-6',
-      'M653.6,0 C653.6,-208 1653.3,-208 1653.3,-6',
-      'M1571.2,0 C1571.2,-168.5 765.4,-168.5 765.4,-6',
-      'M665.6,0 C665.6,-185.6 1685.4,-185.6 1685.4,-6',
+      'M665.6,0 C665.6,-160 1665.3,-160 1665.3,-6',
+      'M653.6,0 C653.6,-184 1653.3,-184 1653.3,-6',
+      'M1571.2,0 C1571.2,-144.5 765.4,-144.5 765.4,-6',
+      'M665.6,0 C665.6,-161.6 1685.4,-161.6 1685.4,-6',
     ]);
   });
 
@@ -260,8 +265,8 @@ describe('routeEdges: across topics', () => {
     const layout = layoutBoard(view, fixedSizes(40));
     const shifted = { ...layout, frames: layout.frames.map((f) => (f.id === 't2' ? { ...f, y: 50 } : { ...f, y: 10 })) };
     const e = routeEdges(view, shifted)[0] as EdgePath;
-    expect(e.d).toBe('M665.6,10 C665.6,-175.6 1685.4,-135.6 1685.4,44');
-    expect(e.labelPoint.y).toBeCloseTo((10 + 3 * -175.584 + 3 * -135.584 + 44) / 8, 6);
+    expect(e.d).toBe('M665.6,10 C665.6,-151.6 1685.4,-111.6 1685.4,44');
+    expect(e.labelPoint.y).toBeCloseTo((10 + 3 * -151.5872 + 3 * -111.5872 + 44) / 8, 6);
   });
 
   it('finds the topic of deeply nested cards up to the depth limit only', () => {
@@ -329,7 +334,8 @@ describe('routeEdges: what is drawn', () => {
         expect(e.crossTopic).toBe(ta !== tb && ta !== UNASSIGNED_ID && tb !== UNASSIGNED_ID && !a.pinned && !b.pinned);
         if (e.crossTopic) {
           arcs++;
-          for (const p of [...pts, e.labelPoint]) {
+          const curve = Array.from({ length: 21 }, (_, k) => cubicAt(e.d, k / 20));
+          for (const p of [...curve, e.labelPoint]) {
             expect(p.y).toBeGreaterThanOrEqual(layout.bounds.y);
             expect(p.y).toBeLessThanOrEqual(0);
             expect(p.x).toBeGreaterThanOrEqual(layout.bounds.x);

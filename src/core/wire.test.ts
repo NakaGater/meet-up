@@ -16,19 +16,19 @@ const view = {
 };
 
 describe('toSnapshot', () => {
-  it('exposes only client-safe meeting fields, the access level and items in board order', () => {
+  it('exposes only client-safe meeting fields, and items in board order', () => {
     const items = [card({ id: 'i10' }), card({ id: 'i2', deleted: true }), card({ id: 'i3' })];
-    expect(toSnapshot(meeting, items, 'view')).toStrictEqual({ meeting: view, items: [items[1], items[2], items[0]], access: 'view' });
-    expect(toSnapshot(meeting, [], 'edit')).toStrictEqual({ meeting: view, items: [], access: 'edit' });
+    expect(toSnapshot(meeting, items)).toStrictEqual({ meeting: view, items: [items[1], items[2], items[0]] });
+    expect(toSnapshot(meeting, [])).toStrictEqual({ meeting: view, items: [] });
   });
 
   it('reports a paused AI when told so', () => {
-    expect(toSnapshot(meeting, [], 'edit', 'budget').meeting).toStrictEqual({ ...view, aiPaused: 'budget' });
+    expect(toSnapshot(meeting, [], 'budget').meeting).toStrictEqual({ ...view, aiPaused: 'budget' });
   });
 
   it('does not reorder the caller’s array', () => {
     const items = [card({ id: 'i2' }), card({ id: 'i1' })];
-    toSnapshot(meeting, items, 'edit');
+    toSnapshot(meeting, items);
     expect(items.map((i) => i.order)).toEqual([2, 1]);
   });
 });

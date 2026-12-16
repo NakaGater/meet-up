@@ -1,24 +1,12 @@
 /**
- * Capability-key access control. A meeting stores only SHA-256 hashes of its edit and view keys.
+ * Capability-key access control. A meeting stores only the SHA-256 hash of its edit key.
  */
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Meeting } from './types.js';
-
-/** Message of the view-key derivation (SEC-3). */
-const VIEW_KEY_CONTEXT = 'meet-up:view:v1';
 
 /** SHA-256 of `key` as lowercase hex. */
 export function hashKey(key: string): string {
   return createHash('sha256').update(key).digest('hex');
-}
-
-/**
- * View key derived from the edit key: base64url(HMAC-SHA256(key = editKey, msg = 'meet-up:view:v1')).
- * One-way, so a view link never reveals the edit key, and deterministic, so an editor's client can
- * produce the view-only link without the server storing keys.
- */
-export function deriveViewKey(editKey: string): string {
-  return createHmac('sha256', editKey).update(VIEW_KEY_CONTEXT).digest('base64url');
 }
 
 /**
@@ -31,15 +19,11 @@ export function safeEqual(a: string, b: string): boolean {
 }
 
 /**
- * Access granted by `key` on `meeting`. Hashes are compared in constant time and both hashes are
- * always compared. A missing or empty key never grants access (even if a stored hash happens to be
- * the hash of ''); a stored hash of unexpected length simply never matches. Edit wins over view.
+ * Access granted by `key` on `meeting`. The hashes are compared in constant time. A missing or empty
+ * key never grants access (even if the stored hash happens to be the hash of ''); a malformed stored
+ * hash simply never matches.
  */
-export function accessFor(meeting: Meeting, key: string | undefined): 'edit' | 'view' | 'none' {
+export function accessFor(meeting: Meeting, key: string | undefined): 'edit' | 'none' {
   if (!key) return 'none';
-  const hash = hashKey(key);
-  const edit = safeEqual(hash, meeting.editKeyHash);
-  const view = safeEqual(hash, meeting.viewKeyHash);
-  if (edit) return 'edit';
-  return view ? 'view' : 'none';
+  return safeEqual(hashKey(key), meeting.editKeyHash) ? 'edit' : 'none';
 }

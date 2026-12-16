@@ -114,12 +114,12 @@ interface Card {
   parentId: string;
   optionMode: string;
   chosen: string[];
-  /** option: its 「A案」-style label ('' when it has none). */
-  label: string;
+  /** option: its 「A案」-style label, when it has one. */
+  label: string | undefined;
 }
 
-const toCard = (key: string, kind: ItemKind, text: string, status: ItemStatus, parentId: string, optionMode = '', chosen: string[] = []): Card => ({
-  key, kind, text, status, parentId, optionMode, chosen, label: labelsIn(fold(text))[0] ?? '',
+const toCard = (key: string, kind: ItemKind, text: string, status: ItemStatus, parentId: string, optionMode: string, chosen: string[]): Card => ({
+  key, kind, text, status, parentId, optionMode, chosen, label: labelsIn(fold(text))[0],
 });
 
 function topicTitle(text: string): string {
@@ -182,7 +182,8 @@ class Draft {
   }
 
   private named(line: Line): Card[] {
-    return this.options().filter((option) => option.label !== '' && line.folded.includes(option.label));
+    const labels = labelsIn(line.folded);
+    return this.options().filter((option) => labels.some((label) => label === option.label));
   }
 
   /* ----- emitting ops ----- */
@@ -196,7 +197,7 @@ class Draft {
     const key = `new-${this.ops.length + 1}`;
     const status = extra.status ?? DEFAULT_STATUS[kind] ?? '';
     this.ops.push({ op: 'add', ref: key, kind, text, parentId, speaker: line.speaker, ...this.stamp(line), ...extra, status });
-    const card = toCard(key, kind, text, status, parentId, extra.optionMode ?? 'any');
+    const card = toCard(key, kind, text, status, parentId, extra.optionMode ?? 'any', []);
     this.cards.push(card);
     return card;
   }
@@ -209,7 +210,7 @@ class Draft {
     this.ops.push({ op: 'update', id: card.key, fields, ...this.stamp(line), ...extra });
     card.status = (fields.status as ItemStatus | undefined) ?? card.status;
     card.optionMode = fields.optionMode ?? card.optionMode;
-    card.chosen = fields.chosen?.split(',').filter(Boolean) ?? card.chosen;
+    card.chosen = fields.chosen?.split(',') ?? card.chosen;
   }
 
   /* ----- steps every line passes ----- */

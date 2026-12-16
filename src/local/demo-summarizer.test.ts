@@ -75,8 +75,14 @@ describe('DemoSummarizer: topics', () => {
     expect(await ops(['次の議題は採用です'], board)).toEqual([added('topic', '採用', { status: 'active' })]);
   });
 
+  it('takes the last non-empty clause as the title and needs one', async () => {
+    expect(await ops(['次の議題は採用、'])).toEqual([added('topic', '採用', { status: 'active' })]);
+    expect(await ops(['次の議題は、'])).toEqual([]);
+    expect(await ops(['、について話しましょう'])).toEqual([]);
+  });
+
   it('lets a topic change win over every other cue in the line', async () => {
-    expect(await ops(['次の議題は予算の決定です？'])).toEqual([added('topic', '予算の決定', { status: 'active' })]);
+    expect(await ops(['次の議題は未定の予算の決定です'])).toEqual([added('topic', '未定の予算の決定', { status: 'active' })]);
   });
 
   it('files what follows under the new topic and forgets the issue of the previous one', async () => {
@@ -165,6 +171,21 @@ describe('DemoSummarizer: options', () => {
   it('does not add an option whose label the issue already has, whatever the width or case', async () => {
     expect(await ops(['a案もあります', 'Ｂ案ですね', 'A案とB案があります'], BOARD)).toEqual([]);
     expect(await ops(['C案は延期です', 'c案でもいいです'], BOARD)).toHaveLength(1);
+  });
+
+  it('compares whole labels', async () => {
+    const board = [TOPIC, ISSUE, card({ id: 'i3', kind: 'option', text: 'A1案', status: 'open', parentId: 'i2' }), card({ id: 'i4', kind: 'option', text: 'メール案', status: 'open', parentId: 'i2' })];
+    expect(await ops(['B1案は延期です'], board)).toEqual([added('option', 'B1案は延期です', { parentId: 'i2', status: 'open' })]);
+    expect(await ops(['シール案は配布です'], board)).toEqual([added('option', 'シール案は配布です', { parentId: 'i2', status: 'open' })]);
+    expect(await ops(['a1案とメール案があります'], board)).toEqual([]);
+    expect(await ops(['B1案に賛成です'], [TOPIC, ISSUE, card({ id: 'i3', kind: 'option', text: 'B1案', status: 'open', parentId: 'i2' }), card({ id: 'i4', kind: 'option', text: '1案', status: 'open', parentId: 'i2' }), card({ id: 'i5', kind: 'option', text: 'C案', status: 'open', parentId: 'i2' })])).toEqual([
+      added('pro', 'B1案に賛成です', { parentId: 'i3' }),
+    ]);
+  });
+
+  it('never takes an option without a label for the one a line names', async () => {
+    const board = [TOPIC, ISSUE, card({ id: 'i3', kind: 'option', text: '延期する', status: 'open', parentId: 'i2' }), OPT_B];
+    expect(await ops(['返金のリスクがあります'], board)).toEqual([added('risk', '返金のリスクがあります', { parentId: 'i2' })]);
   });
 
   it('adds an option when one of several labels in the line is new', async () => {
@@ -347,6 +368,11 @@ describe('DemoSummarizer: decisions', () => {
     ]);
   });
 
+  it('is the only thing a decision line produces', async () => {
+    expect(await ops(['B案で決まり、賛成です'], BOARD)).toHaveLength(1);
+    expect(await ops(['火曜に決定、ただ未定もある'], [TOPIC])).toHaveLength(1);
+  });
+
   it('counts a decision in the summary and takes the issue off the next-up suggestion', async () => {
     const result = await run(['B案で決まりです'], BOARD);
     expect(result.summary).toContain('決定（仮決定を含む） 1 件、検討中の論点 0 件');
@@ -389,6 +415,15 @@ describe('DemoSummarizer: reversals', () => {
     ]);
   });
 
+  it('is the only thing a reversal line produces', async () => {
+    expect(await ops(['やっぱりA案は反対です'], BOARD)).toEqual([
+      updated('i2', { status: 'converging', chosen: '' }),
+      updated('i3', { status: 'withdrawn', rejectedReason: 'やっぱりA案は反対です' }),
+    ]);
+    const decided = { ...ISSUE, status: 'decided' as const };
+    expect(await ops(['見直すかは未定です、やっぱり'], [TOPIC, decided])).toEqual([updated('i2', {}, 1, { reconsider: '見直すかは未定です、やっぱり' })]);
+  });
+
   it('without an issue reads the line by the later rules', async () => {
     expect(await ops(['やっぱり未定です'], [TOPIC])).toEqual([added('open_question', 'やっぱり未定です', { parentId: 'i1', status: 'open' })]);
   });
@@ -413,6 +448,7 @@ describe('DemoSummarizer: links between options', () => {
 
   it('adds only the link when the line does not say what the conflict is about', async () => {
     expect(await ops(['A案とB案は対立しています'], BOARD)).toEqual([linked('opposes', 'i3', 'i4')]);
+    expect(await ops(['A案とB案は対立、賛成です'], BOARD)).toEqual([linked('opposes', 'i3', 'i4')]);
   });
 
   it('needs two options of the current issue; otherwise the line is read by the later rules', async () => {
@@ -448,6 +484,16 @@ describe('DemoSummarizer: returning to an earlier issue', () => {
     const third = card({ id: 'i7', kind: 'issue', text: '体制', status: 'diverging', parentId: 'i1', updatedAt: '2026-12-15T00:02:00.000Z' });
     expect(await ops(['話を戻します'], [...TWO, third])).toEqual([updated('i5', {}, 1, { revisited: true })]);
     expect(await ops(['リリース 時期の話に戻します'], [...TWO, third])).toEqual([updated('i2', {}, 1, { revisited: true })]);
+  });
+
+  it('matches on pairs of characters, not on single ones', async () => {
+    const board = [
+      TOPIC,
+      card({ id: 'i2', kind: 'issue', text: '時期の件', status: 'diverging', parentId: 'i1' }),
+      card({ id: 'i3', kind: 'issue', text: '件の期時', status: 'diverging', parentId: 'i1' }),
+      card({ id: 'i4', kind: 'issue', text: 'いま', status: 'diverging', parentId: 'i1', updatedAt: T1 }),
+    ];
+    expect(await ops(['時期の件に戻'], board)).toEqual([updated('i2', {}, 1, { revisited: true })]);
   });
 
   it('does nothing without the cue', async () => {
@@ -637,7 +683,7 @@ describe('the scripted demo meeting', () => {
       text: line(2), parentId: by('topic')[0]?.id, optionMode: 'xor', axis: '商機と品質', status: 'tentative',
       chosen: [optionB.id], rationale: line(30), confidence: 'low', revisits: 1, speaker: '佐藤',
     });
-    expect(release.evidence).toEqual(expect.arrayContaining(['s2', 's14', 's29', 's30']));
+    expect(release.evidence).toEqual(expect.arrayContaining(['s14', 's29', 's30']));
     expect(optionA).toMatchObject({ parentId: release.id, status: 'withdrawn', rejectedReason: line(29), speaker: '鈴木' });
     expect(optionB).toMatchObject({ parentId: release.id, status: 'open', speaker: '田中' });
     expect(childrenOf(optionA, 'pro')).toEqual([line(6), line(8)]);
@@ -647,7 +693,7 @@ describe('the scripted demo meeting', () => {
     expect(childrenOf(release, 'fact')).toEqual([line(9)]);
     expect(childrenOf(release, 'risk')).toEqual([line(13)]);
     expect(childrenOf(release, 'open_question')).toEqual([line(31)]);
-    expect(by('link').map((it) => [it.linkType, find(line(0) || items.find((x) => x.id === it.from)?.text || '').text, items.find((x) => x.id === it.to)?.text])).toEqual([
+    expect(by('link').map((it) => [it.linkType, items.find((x) => x.id === it.from)?.text, items.find((x) => x.id === it.to)?.text])).toEqual([
       ['answers', line(8), line(7)],
       ['supports', line(9), line(4)],
       ['opposes', line(4), line(5)],
@@ -675,7 +721,7 @@ describe('the scripted demo meeting', () => {
     expect(nextUp).toBe('');
 
     const nudges = deriveNudges(items, '2026-12-15T02:00:00.000Z').map((nudge) => nudge.kind);
-    expect(nudges).toEqual(expect.arrayContaining(['confirm_decision', 'low_confidence', 'missing_due', 'unanswered_concern']));
+    expect(nudges).toEqual(expect.arrayContaining(['confirm_decision', 'low_confidence', 'missing_due', 'missing_owner']));
   });
 
   it('shows the first decision as tentative before it is reversed', async () => {

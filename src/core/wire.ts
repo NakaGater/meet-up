@@ -25,8 +25,8 @@ function meetingView(meeting: Meeting, aiPaused: AiPaused): BoardSnapshot['meeti
  * Full board for a client. Items are sorted by `order` (creation order) and include tombstones,
  * exactly like patches do, so clients can offer "restore" and treat both sources uniformly.
  */
-export function toSnapshot(meeting: Meeting, items: BoardItem[], access: 'edit' | 'view', aiPaused: AiPaused = ''): BoardSnapshot {
-  return { meeting: meetingView(meeting, aiPaused), items: [...items].sort((a, b) => a.order - b.order), access };
+export function toSnapshot(meeting: Meeting, items: BoardItem[], aiPaused: AiPaused = ''): BoardSnapshot {
+  return { meeting: meetingView(meeting, aiPaused), items: [...items].sort((a, b) => a.order - b.order) };
 }
 
 /**

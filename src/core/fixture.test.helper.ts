@@ -52,7 +52,6 @@ export const meeting: Meeting = {
   status: 'ended',
   source: { type: 'notion', pageId: 'p', blockId: 'b' },
   editKeyHash: 'edit-hash',
-  viewKeyHash: 'view-hash',
   summary: 'まとめ',
   summaryLocked: true,
   nextUp: '次は価格',

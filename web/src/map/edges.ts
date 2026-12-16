@@ -9,7 +9,7 @@
  */
 import type { LinkType } from '../../../src/core/types.js';
 import type { BoardView } from '../../../src/core/view.js';
-import { ARC_HEADROOM, bottom, centerOf, intersects, type IssueRect, type Layout, type Point, type Rect } from './layout.js';
+import { ARC_HEADROOM, bottom, centerOf, intersects, type FrameRect, type IssueRect, type Layout, type Point, type Rect } from './layout.js';
 
 export interface EdgePath {
   id: string;
@@ -55,11 +55,11 @@ export const CORNER_RADIUS = 6;
 export const ARC_FROM = 0.8;
 export const ARC_TO = 0.92;
 /** Height of an arc's control points above the frames: base + slope × horizontal distance + step per parallel. */
-export const ARC_BASE = 104;
+export const ARC_BASE = 80;
 export const ARC_SLOPE = 0.08;
 export const ARC_STEP = 24;
-/** A cubic rises to 3/4 of its control height, so this keeps every arc inside the layout's headroom. */
-export const ARC_MAX = ARC_HEADROOM / 0.75;
+/** A cubic rises to at most 3/4 of its control height (plus the arrow gap), so this keeps every arc inside the layout's headroom. */
+export const ARC_MAX = (ARC_HEADROOM - ARROW_GAP) / 0.75;
 /** Length of a bracket's legs and radius of its corners. */
 export const BRACKET_DROP = 12;
 export const BRACKET_RADIUS = 6;
@@ -71,7 +71,7 @@ const at = (x: number, y: number): string => `${num(x)},${num(y)}`;
 
 /** Offset of the n-th parallel relation: 0, +1, −1, +2, −2, … gaps (earlier relations never move). */
 export function spread(n: number): number {
-  return Math.ceil(n / 2) * (n % 2 === 1 ? 1 : -1) * PARALLEL_GAP;
+  return Math.ceil(n / 2) * (n % 2 === 1 ? PARALLEL_GAP : -PARALLEL_GAP);
 }
 
 interface Endpoint {
@@ -80,12 +80,10 @@ interface Endpoint {
   /** Title strip of a container (undefined for cards). */
   header: Rect | undefined;
   pinned: boolean;
-  /** Issue the endpoint is (in), when it is laid out. */
-  issue: IssueRect | undefined;
   /** Frame of the topic the endpoint is (in), when it is laid out. */
-  frame: Rect | undefined;
-  /** Id of what an arc attaches to (issue, else topic). */
-  arcId: string;
+  frame: FrameRect | undefined;
+  /** What an arc attaches to: the issue the endpoint is (in), else its topic frame. */
+  over: IssueRect | FrameRect | undefined;
 }
 
 function locate(id: string, view: BoardView, layout: Layout): Endpoint | undefined {
@@ -93,16 +91,16 @@ function locate(id: string, view: BoardView, layout: Layout): Endpoint | undefin
   const container = layout.issues.find((i) => i.id === id) ?? layout.frames.find((f) => f.id === id);
   const rect = card ?? container;
   if (!rect) return undefined;
-  let issue: IssueRect | undefined, topicId = '';
+  // nearest laid-out issue and topic frame among the endpoint and its ancestors
+  let issue: IssueRect | undefined, frame: FrameRect | undefined;
   let cur = view.byId.get(id);
   for (let depth = 0; cur && depth < MAX_DEPTH; depth++) {
     const here = cur.id;
-    if (cur.kind === 'issue') issue ??= layout.issues.find((i) => i.id === here);
-    if (cur.kind === 'topic') topicId = here;
+    issue ??= layout.issues.find((i) => i.id === here);
+    frame ??= layout.frames.find((f) => f.id === here);
     cur = view.byId.get(cur.parentId);
   }
-  const frame = layout.frames.find((f) => f.id === topicId);
-  return { rect, header: container?.header, pinned: card?.pinned === true, issue, frame, arcId: issue?.id ?? topicId };
+  return { rect, header: container?.header, pinned: card?.pinned === true, frame, over: issue ?? frame };
 }
 
 /** A container is attached at its title strip when the other end lies within it, else at its outline. */
@@ -157,8 +155,7 @@ function direct(a: Rect, b: Rect, linkType: LinkType, n: number): Geometry {
 }
 
 /** Over the frames, from the source's issue (or topic) to the target's. */
-function arc(a: Endpoint, b: Endpoint, frameA: Rect, frameB: Rect, n: number): Geometry {
-  const ra = a.issue ?? frameA, rb = b.issue ?? frameB;
+function arc(ra: Rect, rb: Rect, frameA: Rect, frameB: Rect, n: number): Geometry {
   const x1 = ra.x + ra.w * ARC_FROM - n * PARALLEL_GAP, x2 = rb.x + rb.w * ARC_TO - n * PARALLEL_GAP;
   const lift = Math.min(ARC_MAX, ARC_BASE + Math.abs(x2 - x1) * ARC_SLOPE + n * ARC_STEP);
   const y1 = frameA.y, y2 = frameB.y - ARROW_GAP, c1 = frameA.y - lift, c2 = frameB.y - lift;
@@ -170,13 +167,17 @@ function arc(a: Endpoint, b: Endpoint, frameA: Rect, frameB: Rect, n: number): G
 
 /** One path per visible relation whose two ends are laid out, in the order of `view.links`. */
 export function routeEdges(view: BoardView, layout: Layout): EdgePath[] {
-  const seen = new Map<string, number>();
-  /** How many relations used this lane before (0 for the first). */
-  const lane = (key: string): number => {
-    const n = seen.get(key) ?? 0;
-    seen.set(key, n + 1);
-    return n;
+  /** How many relations used the lane between these two ids before (0 for the first). */
+  const lanes = (): ((pair: string[]) => number) => {
+    const seen = new Map<string, number>();
+    return (pair) => {
+      const key = JSON.stringify(pair);
+      const n = seen.get(key) ?? 0;
+      seen.set(key, n + 1);
+      return n;
+    };
   };
+  const arcLane = lanes(), directLane = lanes();
   const out: EdgePath[] = [];
   for (const link of view.links) {
     const { id, from, to, linkType } = link;
@@ -185,9 +186,10 @@ export function routeEdges(view: BoardView, layout: Layout): EdgePath[] {
     let geometry: Geometry;
     const crossTopic = a.frame !== undefined && b.frame !== undefined && a.frame !== b.frame && !a.pinned && !b.pinned;
     if (crossTopic) {
-      geometry = arc(a, b, a.frame as Rect, b.frame as Rect, lane(JSON.stringify(['arc', a.arcId, b.arcId])));
+      const ra = a.over as IssueRect | FrameRect, rb = b.over as IssueRect | FrameRect;
+      geometry = arc(ra, rb, a.frame as Rect, b.frame as Rect, arcLane([ra.id, rb.id]));
     } else {
-      const n = lane(JSON.stringify([from, to].sort()));
+      const n = directLane([from, to].sort());
       const ra = anchorRect(a, b), rb = anchorRect(b, a);
       const apart = Math.max(ra.y, rb.y) - Math.min(bottom(ra), bottom(rb));
       geometry = ra.x === rb.x && apart >= GUTTER_MIN_GAP ? gutter(ra, rb, n) : direct(ra, rb, linkType, n);

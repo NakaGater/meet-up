@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BoardItem } from '../../../src/core/types.js';
 import { c, fixedSizes, inside, link, makeView, overlaps, prng, randomBoard, t } from './fixture.test.kit.js';
 import {
-  ARC_HEADROOM, BRACKET_BAND, BRACKET_RISE, CARD_W, COL_GAP, COL_PITCH, EMPTY_BOUNDS, FOOTER_GAP, GRID, GRID_COLUMNS, GRID_GAP, ISSUE_GAP, ISSUE_PAD,
+  ARC_HEADROOM, BRACKET_BAND, BRACKET_RISE, CARD_W, COL_GAP, COL_PITCH, EMPTY_H, EMPTY_W, FOOTER_GAP, GRID, GRID_COLUMNS, GRID_GAP, ISSUE_GAP, ISSUE_PAD,
   MIN_COLUMNS, MIN_COLUMN_AREA_H, OPTION_GAP, STACK_GAP, TOPIC_GAP, TOPIC_HEADER_H, TOPIC_PAD, UNASSIGNED_ID,
   bottom, centerOf, intersects, layoutBoard, right, snap, unionRects,
   type Layout, type Rect,
@@ -81,7 +81,8 @@ describe('layoutBoard: basic geometry', () => {
     expect(l.frames).toEqual([]);
     expect(l.issues).toEqual([]);
     expect(l.cards.size).toBe(0);
-    expect(l.bounds).toEqual(EMPTY_BOUNDS);
+    expect(l.bounds).toEqual({ x: 0, y: 0, w: 400, h: 304 });
+    expect([EMPTY_W, EMPTY_H]).toEqual([400, 304]);
   });
 
   it('places a topic frame, its issue, option columns with stickies beneath, and loose cards in a grid below', () => {
