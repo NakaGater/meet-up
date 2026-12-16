@@ -388,6 +388,9 @@ describe('MapView: sticky notes', () => {
     const added = h.store.getState().board?.items.at(-1);
     expect(selected(h)).toEqual([added?.id]);
     expect(screen.getByRole('form', { name: 'メモを編集' })).toBeTruthy();
+    const words = screen.getByRole('textbox', { name: '内容' }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(words);
+    expect([words.selectionStart, words.selectionEnd]).toEqual([0, 2]);
     expect(tool('付箋').getAttribute('aria-pressed')).toBe('false');
     expect(tool('選択').getAttribute('aria-pressed')).toBe('true');
     expect(h.region.getAttribute('data-tool')).toBe('select');

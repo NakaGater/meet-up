@@ -1,6 +1,7 @@
 /** The timeline's geometry and cursor arithmetic (pure). */
 import { timeline, type TimelineTick } from '../../../../src/core/replay.js';
-import type { BoardEvent } from '../../../../src/core/types.js';
+import type { BoardEvent, BoardSnapshot } from '../../../../src/core/types.js';
+import { formatDateTime } from '../../time.js';
 
 export interface TopicSegment {
   topicId: string;
@@ -58,4 +59,14 @@ export function indexAtTime(events: BoardEvent[], ms: number): number {
 /** The moment under a pointer at horizontal position `x` over a track that spans `left`…`left + width`. */
 export function momentAt(x: number, left: number, width: number, start: number, end: number): number {
   return start + ((x - left) / width) * (end - start);
+}
+
+/** What the stored history does not cover, in words (nothing when it is complete since the meeting began). */
+export function historyNotes(meeting: Pick<BoardSnapshot['meeting'], 'historyTruncated' | 'historyClearedAt'>): string[] {
+  const cleared = meeting.historyClearedAt ?? '';
+  const when = formatDateTime(cleared);
+  return [
+    ...(cleared === '' ? [] : [when === '' ? '履歴は消去されました' : `履歴は ${when} に消去されました`]),
+    ...(meeting.historyTruncated ? ['履歴は上限に達したため以降は記録されていません'] : []),
+  ];
 }

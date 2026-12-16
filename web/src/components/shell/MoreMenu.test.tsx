@@ -6,7 +6,7 @@ import { fakeUi, makeItem, makeSnapshot, renderBoard, type BoardOptions } from '
 import { TEXT } from '../../store.js';
 import { MoreMenu } from './MoreMenu.js';
 
-const note = (): BoardItem => makeItem({ id: 'n1', kind: 'note', text: 'メモ', origin: 'human' });
+const note = (): BoardItem => makeItem({ id: 'i501', kind: 'note', text: 'メモ', origin: 'human' });
 const show = async (snapshot: BoardSnapshot = makeSnapshot([note()]), options: BoardOptions = {}) => {
   const ui = fakeUi();
   const h = await renderBoard(
@@ -26,7 +26,7 @@ const item = (name: string): HTMLButtonElement => screen.getByRole('menuitem', {
 const isOpen = (): boolean => screen.queryByRole('menu') !== null;
 const focused = (): string => (document.activeElement as HTMLElement).textContent ?? '';
 /** One hand-made change, so there is something to undo. */
-const edited: BoardOptions = { prepare: async (store) => void (await store.execute({ op: 'update', id: 'n1', baseVersion: 1, fields: { text: '書き換え' } })) };
+const edited: BoardOptions = { prepare: async (store) => void (await store.execute({ op: 'update', id: 'i501', baseVersion: 1, fields: { text: '書き換え' } })) };
 
 describe('MoreMenu', () => {
   it('is closed at first and says so', async () => {

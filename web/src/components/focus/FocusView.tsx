@@ -12,6 +12,7 @@ import { topicSeconds } from '../../time.js';
 import { Card, KIND_ICON } from '../cards/Card.js';
 import { DecisionFooter, IssueHeader } from '../cards/Issue.js';
 import { TopicTime } from '../cards/Topic.js';
+import { Summary } from '../summary/Summary.js';
 import type { Ctx, ViewProps } from '../ctx.js';
 import { ArrowIcon, ClockIcon, InboxIcon, PinIcon } from '../icons.js';
 import { tally } from '../outline/groups.js';
@@ -108,6 +109,7 @@ export function FocusView({ ctx, ui }: ViewProps): JSX.Element {
         {issue ? <IssuePane issue={issue} ctx={ctx} /> : <p class="fempty">まだ論点が出ていません。話し始めると、ここに「いま決めようとしていること」が出ます。</p>}
       </div>
       <aside class="frail" aria-label="進行の補助">
+        <Summary ctx={ctx} />
         {topic && (
           <section aria-label="議題の時間">
             <h3>

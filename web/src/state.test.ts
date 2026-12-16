@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardSnapshot, PresenceMessage } from '../../src/core/types.js';
 import { makeEvent, makeItem, makePatch, makeSnapshot } from './fakeBackend.kit.js';
-import { initialState, isReplay, lastEventRevision, lastSeq, MAX_NOTICES, MAX_PEERS, mergeItem, patchEffect, reduce, replayEvent, shownBoard, type Action, type AppState } from './state.js';
+import { initialState, isReplay, MAX_PEER_NAME, lastEventRevision, lastSeq, MAX_NOTICES, MAX_PEERS, mergeItem, patchEffect, reduce, replayEvent, shownBoard, type Action, type AppState } from './state.js';
 
 const run = (actions: Action[], from: AppState = initialState('田中', [])): AppState => actions.reduce(reduce, from);
 const board = (state: AppState): BoardSnapshot => state.board as BoardSnapshot;
@@ -17,6 +17,7 @@ describe('initial state', () => {
       connected: false,
       realtime: 'on',
       events: [],
+      eventsThrough: 0,
       eventsStatus: 'idle',
       replayAt: null,
       transcript: [],
@@ -103,6 +104,84 @@ describe('patch', () => {
   it('never lets a revision in the meeting fields override the patch revision', () => {
     const state = run([{ type: 'patch', patch: makePatch(2, [], { revision: 99 }) }], ready());
     expect(board(state).meeting.revision).toBe(2);
+  });
+});
+
+describe('purged items (patch.removed)', () => {
+  const three = (): AppState => ready([issue('i1'), issue('i2'), issue('i3')]);
+  const ids = (state: AppState): string[] => board(state).items.map((item) => item.id);
+  it('drops the removed ids from the board', () => {
+    const patch = { ...makePatch(2, [issue('i1', { version: 2 })]), removed: ['i2', 'i3'] };
+    expect(ids(run([{ type: 'patch', patch }], three()))).toEqual(['i1']);
+  });
+  it('drops an item the same patch also carries', () => {
+    const patch = { ...makePatch(2, [issue('i4')]), removed: ['i4'] };
+    expect(ids(run([{ type: 'patch', patch }], three()))).toEqual(['i1', 'i2', 'i3']);
+  });
+  it('still advances the revision', () => {
+    expect(board(run([{ type: 'patch', patch: { ...makePatch(2), removed: ['i1'] } }], three())).meeting.revision).toBe(2);
+  });
+  it('ignores ids it does not know, an empty list and anything that is not a list of strings', () => {
+    for (const removed of [['i99'], [], 'i1', { length: 1, 0: 'i1' }, null, [1, null, {}], ['__proto__', 'constructor']]) {
+      expect(ids(run([{ type: 'patch', patch: { ...makePatch(2), removed } as never }], three()))).toEqual(['i1', 'i2', 'i3']);
+    }
+  });
+  it('keeps the other ids of a mixed list working', () => {
+    const patch = { ...makePatch(2), removed: [7, 'i2', null] } as never;
+    expect(ids(run([{ type: 'patch', patch }], three()))).toEqual(['i1', 'i3']);
+  });
+  it('is not applied for a stale patch', () => {
+    const state = three();
+    expect(reduce(state, { type: 'patch', patch: { ...makePatch(1), removed: ['i1'] } })).toBe(state);
+  });
+});
+
+describe('the replay history', () => {
+  const loaded = (): AppState => run([{ type: 'events', events: [makeEvent(1, [issue('i1')]), makeEvent(2, [issue('i2')])], through: 2 }, { type: 'replay', revision: 1 }], ready([issue('i1')], { revision: 2 }));
+  it('remembers up to which board revision the events are complete, never going back', () => {
+    const state = run([{ type: 'events', events: [makeEvent(3, [])], through: 9 }, { type: 'events', events: [], through: 5 }, { type: 'events', events: [] }]);
+    expect(state.eventsThrough).toBe(9);
+    expect(state.events.map((event) => event.revision)).toEqual([3]);
+  });
+  it('is emptied, and the replay left, when a patch says the history was cleared', () => {
+    const state = run([{ type: 'patch', patch: makePatch(3, [], { historyClearedAt: '2026-12-15T01:00:00.000Z' }) }], loaded());
+    expect(state.events).toEqual([]);
+    expect(state.eventsThrough).toBe(0);
+    expect(state.eventsStatus).toBe('idle');
+    expect(state.replayAt).toBeNull();
+    expect(board(state).meeting.historyClearedAt).toBe('2026-12-15T01:00:00.000Z');
+  });
+  it('is emptied when a snapshot or the clearing answer brings a new clearing time', () => {
+    const cleared = { revision: 5, historyClearedAt: '2026-12-15T01:00:00.000Z' };
+    expect(run([{ type: 'snapshot', snapshot: makeSnapshot([], cleared) }], loaded()).events).toEqual([]);
+    expect(run([{ type: 'meeting', meeting: { historyClearedAt: '2026-12-15T01:00:00.000Z' } }], loaded()).events).toEqual([]);
+  });
+  it('is kept when the clearing time did not change (also from "unknown" to "never")', () => {
+    expect(run([{ type: 'patch', patch: makePatch(3, [], { title: '題' }) }], loaded()).events).toHaveLength(2);
+    expect(run([{ type: 'patch', patch: makePatch(3, [], { historyClearedAt: '' }) }], loaded()).events).toHaveLength(2);
+    const stamped = run([{ type: 'meeting', meeting: { historyClearedAt: 'T1' } }], loaded());
+    expect(stamped.events).toEqual([]);
+    const again = run([{ type: 'events', events: [makeEvent(4, [])] }, { type: 'patch', patch: makePatch(5, [], { historyClearedAt: 'T1' }) }], stamped);
+    expect(again.events).toHaveLength(1);
+  });
+  it('is not touched by the first snapshot, nor by a meeting update without a board', () => {
+    const first = run([{ type: 'events', events: [makeEvent(1, [])] }, { type: 'snapshot', snapshot: makeSnapshot([], { historyClearedAt: 'T1' }) }]);
+    expect(first.events).toHaveLength(1);
+    const empty = initialState('x', []);
+    expect(reduce(empty, { type: 'meeting', meeting: { historyClearedAt: 'T1' } })).toBe(empty);
+  });
+  it('is not touched by an older snapshot that is ignored', () => {
+    const state = run([{ type: 'snapshot', snapshot: makeSnapshot([], { revision: 1, historyClearedAt: 'T1' }) }], loaded());
+    expect(state.events).toHaveLength(2);
+  });
+  it('replays without the items the events purged, and tolerates gaps in the revisions', () => {
+    const events = [makeEvent(1, [issue('i1'), issue('i2')]), makeEvent(4, [issue('i3')], { removed: ['i1'] }), makeEvent(9, [issue('i4')])];
+    const at = (revision: number): string[] => (shownBoard(run([{ type: 'events', events }, { type: 'replay', revision }], ready([], { revision: 9 }))) as BoardSnapshot).items.map((item) => item.id);
+    expect(at(1)).toEqual(['i1', 'i2']);
+    expect(at(3)).toEqual(['i1', 'i2']);
+    expect(at(4)).toEqual(['i2', 'i3']);
+    expect(at(8)).toEqual(['i2', 'i3']);
+    expect(at(9)).toEqual(['i2', 'i3', 'i4']);
   });
 });
 
@@ -257,6 +336,36 @@ describe('ui state', () => {
     expect([state.canUndo, state.canRedo]).toEqual([true, false]);
     expect(run([{ type: 'history', canUndo: false, canRedo: true }], state).canRedo).toBe(true);
     expect(state.name).toBe('山田');
+  });
+});
+
+describe('presence from other clients is hostile input', () => {
+  const peerOf = (message: PresenceMessage) => run([{ type: 'presence', message, at: 1 }]).peers[0];
+  it.each(['i1', 'i42', 'i999999999'])('keeps a selection that is a card id (%s)', (selection) => {
+    expect(peerOf(presence('p1', { selection }))?.selection).toBe(selection);
+  });
+  it.each(['', 'o7', 'i0', 'i01', 'i1000000000', '__proto__', 'constructor', 'i1 ', ' i1', 'i1\n', '<img src=x onerror=alert(1)>', 'javascript:alert(1)', 'i1;i2', 'I1'])(
+    'drops a selection that is not a card id (%j)',
+    (selection) => {
+      expect(peerOf(presence('p1', { selection }))?.selection).toBe('');
+    },
+  );
+  it('keeps the rest of the message when the selection is dropped', () => {
+    expect(peerOf(presence('p1', { selection: 'zzz', cursor: { x: 3, y: 4 }, name: '佐藤' }))).toEqual({ peer: 'p1', name: '佐藤', cursor: { x: 3, y: 4 }, selection: '', seenAt: 1 });
+  });
+  it('keeps a name as it is when it is short enough, and cuts a longer one by code points', () => {
+    const fits = 'あ'.repeat(MAX_PEER_NAME);
+    expect(peerOf(presence('p1', { name: fits }))?.name).toBe(fits);
+    expect(peerOf(presence('p1', { name: `${fits}あ` }))?.name).toBe(fits);
+    const emoji = '😀'.repeat(MAX_PEER_NAME + 5);
+    expect([...(peerOf(presence('p1', { name: emoji }))?.name as string)]).toHaveLength(MAX_PEER_NAME);
+  });
+  it('keeps markup in a name as plain text (it is only ever rendered as text)', () => {
+    expect(peerOf(presence('p1', { name: '<script>alert(1)</script>' }))?.name).toBe('<script>alert(1)</script>');
+  });
+  it('treats a peer called __proto__ as any other', () => {
+    const state = run([{ type: 'presence', message: presence('__proto__'), at: 1 }, { type: 'presence', message: presence('constructor'), at: 2 }]);
+    expect(state.peers.map((peer) => peer.peer)).toEqual(['__proto__', 'constructor']);
   });
 });
 

@@ -67,6 +67,16 @@ describe('TopBar', () => {
     expect(within(people).getAllByRole('listitem').map((entry) => entry.textContent)).toEqual(['田', '佐', '鈴']);
     expect(within(people).getByTitle('佐藤')).toBeTruthy();
   });
+  it('shows a hostile name as text only', async () => {
+    const h = await show(makeSnapshot(), { name: '田中' });
+    const name = '<img src=x onerror=alert(1)>';
+    h.backend.push({ type: 'presence', peer: '__proto__', name, cursor: null, selection: '__proto__' });
+    await h.settle();
+    const people = screen.getByRole('list', { name: '参加者' });
+    expect(within(people).getAllByRole('listitem').map((entry) => entry.textContent)).toEqual(['田', '<']);
+    expect(within(people).getByTitle(name)).toBeTruthy();
+    expect(document.body.querySelector('img')).toBeNull();
+  });
   it('opens the share and help dialogs', async () => {
     const { user, ui } = await show();
     await user.click(button('共有'));
@@ -88,6 +98,17 @@ describe('TopBar', () => {
   it('shows no count when nothing waits', async () => {
     await show();
     expect(button('要確認 0 件').textContent).toBe('要確認');
+  });
+  it('toggles the catch-up panel', async () => {
+    const { user, store } = await show();
+    const catchup = button('ここまでの要点');
+    expect(catchup.getAttribute('aria-pressed')).toBe('false');
+    await user.click(catchup);
+    expect(store.getState().panel).toBe('catchup');
+    expect(catchup.getAttribute('aria-pressed')).toBe('true');
+    expect(button(/要確認/).getAttribute('aria-pressed')).toBe('false');
+    await user.click(catchup);
+    expect(store.getState().panel).toBe('');
   });
   it('toggles the transcript', async () => {
     const { user, store } = await show();

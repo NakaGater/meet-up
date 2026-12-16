@@ -20,6 +20,7 @@ describe('Panel', () => {
     expect(within(panel).getAllByRole('tab').map((tab) => [tab.textContent, tab.getAttribute('aria-selected')])).toEqual([
       ['要確認', 'true'],
       ['文字起こし', 'false'],
+      ['ここまでの要点', 'false'],
     ]);
     expect(within(panel).getByRole('tabpanel', { name: '要確認' })).toBeTruthy();
     await h.user.click(screen.getByRole('tab', { name: '文字起こし' }));
@@ -38,11 +39,11 @@ describe('Panel', () => {
 
 describe('Inbox', () => {
   const items = [
-    makeItem({ id: 't1', kind: 'topic', text: '料金', status: 'active', plannedMinutes: 1, activeSeconds: 120 }),
-    makeItem({ id: 'i2', kind: 'issue', parentId: 't1', text: '上限をどうするか', status: 'tentative', chosen: ['o3'], updatedAt: iso(3), reconsider: '前提が変わったかもしれません' }),
-    makeItem({ id: 'o3', kind: 'option', parentId: 'i2', text: '月 3 回まで', status: 'open' }),
-    makeItem({ id: 'f4', kind: 'fact', parentId: 't1', text: '転換率は 4%', confidence: 'low', updatedAt: iso(7), version: 2 }),
-    makeItem({ id: 'r5', kind: 'risk', parentId: 't1', text: '解約が増える', confidence: 'low' }),
+    makeItem({ id: 'i1001', kind: 'topic', text: '料金', status: 'active', plannedMinutes: 1, activeSeconds: 120 }),
+    makeItem({ id: 'i2', kind: 'issue', parentId: 'i1001', text: '上限をどうするか', status: 'tentative', chosen: ['i603'], updatedAt: iso(3), reconsider: '前提が変わったかもしれません' }),
+    makeItem({ id: 'i603', kind: 'option', parentId: 'i2', text: '月 3 回まで', status: 'open' }),
+    makeItem({ id: 'i304', kind: 'fact', parentId: 'i1001', text: '転換率は 4%', confidence: 'low', updatedAt: iso(7), version: 2 }),
+    makeItem({ id: 'i905', kind: 'risk', parentId: 'i1001', text: '解約が増える', confidence: 'low' }),
   ];
   it('says so when nothing waits', async () => {
     await show('inbox');
@@ -72,7 +73,7 @@ describe('Inbox', () => {
   it('jumps to the card', async () => {
     const h = await show('inbox', items);
     await h.user.click(screen.getByRole('button', { name: '転換率は 4%' }));
-    expect(h.ui.calls).toEqual(['jump:f4']);
+    expect(h.ui.calls).toEqual(['jump:i304']);
   });
   it('answers checks in place, and only offers that where there is something to confirm', async () => {
     const h = await show('inbox', items);
@@ -81,7 +82,7 @@ describe('Inbox', () => {
     expect(within(screen.getByRole('region', { name: '再検討の提案' })).queryByRole('group')).toBeNull();
     const low = screen.getByRole('region', { name: '聞き取りに自信がない項目' });
     await h.user.click(within(low).getAllByRole('button', { name: '合っている' })[0] as HTMLElement);
-    expect(h.ops()).toEqual([{ op: 'confirm', id: 'f4', baseVersion: 2 }]);
+    expect(h.ops()).toEqual([{ op: 'confirm', id: 'i304', baseVersion: 2 }]);
     await h.settle();
     expect(within(screen.getByRole('region', { name: '聞き取りに自信がない項目' })).getAllByRole('listitem')).toHaveLength(1);
   });
@@ -91,7 +92,7 @@ describe('Inbox', () => {
     expect(within(overtime).getByRole('button', { name: '料金' })).toBeTruthy();
     await h.user.click(within(overtime).getByRole('button', { name: 'このお知らせを閉じる' }));
     expect(screen.queryByRole('region', { name: '予定時間を超過' })).toBeNull();
-    expect(h.store.getState().dismissed).toEqual(['over_time:t1']);
+    expect(h.store.getState().dismissed).toEqual(['over_time:i1001']);
     expect(h.ops()).toEqual([]);
   });
 });
@@ -105,8 +106,8 @@ describe('Transcript', () => {
   ];
   const items = [
     makeItem({ id: 'i1', kind: 'issue', text: '上限', status: 'diverging', evidence: ['s2'] }),
-    makeItem({ id: 'o2', kind: 'option', parentId: 'i1', text: '月 3 回', evidence: ['s3', 's2'] }),
-    makeItem({ id: 'n3', kind: 'note', text: '手書き', origin: 'human' }),
+    makeItem({ id: 'i602', kind: 'option', parentId: 'i1', text: '月 3 回', evidence: ['s3', 's2'] }),
+    makeItem({ id: 'i503', kind: 'note', text: '手書き', origin: 'human' }),
   ];
   const spoken = (options: BoardOptions = {}) => show('transcript', items, { before: (backend) => void (backend.transcript = segments), ...options });
   const line = (text: RegExp): HTMLElement => screen.getByRole('button', { name: text });
@@ -159,12 +160,12 @@ describe('Transcript', () => {
     expect(marks.map((mark) => mark.closest('button')?.textContent)).toEqual(['?話者不明値段の話です', '佐佐藤月 3 回でどうでしょう']);
   });
   it('highlights the evidence of the selected card and scrolls to the first of it', async () => {
-    const h = await spoken({ prepare: (store) => store.select(['o2']) });
+    const h = await spoken({ prepare: (store) => store.select(['i602']) });
     const current = (): string[] => screen.getAllByRole('button', { current: true }).map((entry) => entry.textContent ?? '');
     expect(current()).toEqual(['?話者不明値段の話です', '佐佐藤月 3 回でどうでしょう']);
     expect(revealed.map((entry) => [entry.element.textContent, entry.options])).toEqual([['?話者不明値段の話です', { block: 'nearest' }]]);
     expect(line(/始めます/).getAttribute('aria-current')).toBe('false');
-    h.store.select(['n3']);
+    h.store.select(['i503']);
     await h.settle();
     expect(screen.queryAllByRole('button', { current: true })).toEqual([]);
     expect(revealed).toHaveLength(1);
@@ -172,9 +173,9 @@ describe('Transcript', () => {
   it('selects the cards made from an utterance', async () => {
     const h = await spoken();
     await h.user.click(line(/値段の話です/));
-    expect(h.store.getState().selection).toEqual(['i1', 'o2']);
+    expect(h.store.getState().selection).toEqual(['i1', 'i602']);
     await h.user.click(line(/月 3 回でどうでしょう/));
-    expect(h.store.getState().selection).toEqual(['o2']);
+    expect(h.store.getState().selection).toEqual(['i602']);
     await h.user.click(line(/始めます/));
     expect(h.store.getState().selection).toEqual([]);
   });

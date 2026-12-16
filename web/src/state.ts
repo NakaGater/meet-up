@@ -5,14 +5,18 @@
  *  - patch: ignored when stale (revision <= local) or for another meeting; otherwise merged item by item
  *    (an older item version never replaces a newer one). `patchEffect` tells the store whether revisions
  *    were skipped (gap → re-fetch the snapshot);
- *  - events: kept sorted and unique by revision, for the timeline and replay;
+ *  - `removed` ids (items purged for real by the server) leave the board, in patches and in replays;
+ *  - events: kept sorted and unique by revision, for the timeline and replay. Revisions may have gaps (moves and
+ *    stamps store no event), so "events known up to" is tracked separately (`eventsThrough`); a change of the
+ *    meeting's `historyClearedAt` empties them (the server deleted them);
  *  - replay cursor: `replayAt` null = live; a revision = the board folded from the events up to it
  *    (read-only). `shownBoard` is what every view renders.
  */
+import { ID_PATTERN } from '../../src/core/board.js';
 import { foldEvents } from '../../src/core/replay.js';
 import type { BoardEvent, BoardItem, BoardPatch, BoardSnapshot, PresenceMessage, TranscriptSegment } from '../../src/core/types.js';
 
-export type PanelName = 'inbox' | 'transcript' | '';
+export type PanelName = 'inbox' | 'transcript' | 'catchup' | '';
 export type Phase = 'loading' | 'ready' | 'notfound' | 'error' | 'deleted';
 export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -43,6 +47,8 @@ export interface AppState {
   /** 'full' when the meeting has too many connections: the page works without live updates. */
   realtime: 'on' | 'full';
   events: BoardEvent[];
+  /** Board revision the loaded events are complete up to (0 = unknown); the last event's revision may be lower. */
+  eventsThrough: number;
   eventsStatus: LoadStatus;
   replayAt: number | null;
   transcript: TranscriptSegment[];
@@ -71,7 +77,8 @@ export type Action =
   | { type: 'phase'; phase: Phase }
   | { type: 'connected'; connected: boolean }
   | { type: 'realtime_full' }
-  | { type: 'events'; events: BoardEvent[] }
+  | { type: 'events'; events: BoardEvent[]; through?: number }
+  | { type: 'meeting'; meeting: Partial<BoardSnapshot['meeting']> }
   | { type: 'events_status'; status: LoadStatus }
   | { type: 'transcript'; segments: TranscriptSegment[] }
   | { type: 'transcript_status'; status: LoadStatus }
@@ -92,6 +99,8 @@ export type Action =
 export const MAX_NOTICES = 3;
 /** Participants tracked at once (the server caps connections per meeting at 50). */
 export const MAX_PEERS = 50;
+/** Longest participant name shown (code points); the server's own limit is the same. */
+export const MAX_PEER_NAME = 100;
 
 export function initialState(name: string, dismissed: string[]): AppState {
   return {
@@ -100,6 +109,7 @@ export function initialState(name: string, dismissed: string[]): AppState {
     connected: false,
     realtime: 'on',
     events: [],
+    eventsThrough: 0,
     eventsStatus: 'idle',
     replayAt: null,
     transcript: [],
@@ -134,8 +144,22 @@ export function patchEffect(board: BoardSnapshot, patch: BoardPatch): 'stale' | 
 
 function applyPatch(board: BoardSnapshot, patch: BoardPatch): BoardSnapshot {
   if (patchEffect(board, patch) === 'stale') return board;
-  const merged = patch.items.reduce(mergeItem, board);
+  const merged = dropRemoved(patch.items.reduce(mergeItem, board), patch.removed);
   return { ...merged, meeting: { ...board.meeting, ...patch.meeting, revision: patch.revision } };
+}
+
+/** The board without the items the server purged (`removed` comes off the wire: only strings count). */
+function dropRemoved(board: BoardSnapshot, removed: unknown): BoardSnapshot {
+  if (!Array.isArray(removed)) return board;
+  // Anything in the list that is not a string simply never equals an id.
+  const gone = new Set<unknown>(removed);
+  return { ...board, items: board.items.filter((item) => !gone.has(item.id)) };
+}
+
+/** A new `historyClearedAt` means the server deleted the history: whatever was loaded (or shown by a replay) is obsolete. */
+function followHistory(before: AppState, after: AppState): AppState {
+  if (!before.board || (before.board.meeting.historyClearedAt ?? '') === ((after.board as BoardSnapshot).meeting.historyClearedAt ?? '')) return after;
+  return { ...after, events: [], eventsThrough: 0, eventsStatus: 'idle', replayAt: null };
 }
 
 function mergeEvents(known: BoardEvent[], incoming: BoardEvent[]): BoardEvent[] {
@@ -147,7 +171,10 @@ function mergeEvents(known: BoardEvent[], incoming: BoardEvent[]): BoardEvent[] 
 function applyPresence(peers: Peer[], message: PresenceMessage, at: number): Peer[] {
   const others = peers.filter((peer) => peer.peer !== message.peer);
   if (message.gone) return others;
-  const { peer, name, cursor, selection } = message;
+  const { peer, cursor } = message;
+  // Everything here comes from another client: the name is bounded, the selection must look like a card id.
+  const name = [...message.name].slice(0, MAX_PEER_NAME).join('');
+  const selection = ID_PATTERN.test(message.selection) ? message.selection : '';
   return [...others, { peer, name, cursor, selection, seenAt: at }].slice(-MAX_PEERS);
 }
 
@@ -161,10 +188,12 @@ export function reduce(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'snapshot': {
       const stale = state.board !== undefined && action.snapshot.meeting.revision < state.board.meeting.revision;
-      return { ...state, phase: 'ready', board: stale ? state.board : action.snapshot };
+      return followHistory(state, { ...state, phase: 'ready', board: stale ? state.board : action.snapshot });
     }
     case 'patch':
-      return withBoard(state, (board) => applyPatch(board, action.patch));
+      return followHistory(state, withBoard(state, (board) => applyPatch(board, action.patch)));
+    case 'meeting':
+      return followHistory(state, withBoard(state, (board) => ({ ...board, meeting: { ...board.meeting, ...action.meeting } })));
     case 'item':
       return withBoard(state, (board) => mergeItem(board, action.item));
     case 'phase':
@@ -175,7 +204,7 @@ export function reduce(state: AppState, action: Action): AppState {
     case 'realtime_full':
       return { ...state, connected: false, realtime: 'full' };
     case 'events':
-      return { ...state, events: mergeEvents(state.events, action.events), eventsStatus: 'ready' };
+      return { ...state, events: mergeEvents(state.events, action.events), eventsThrough: Math.max(state.eventsThrough, action.through ?? 0), eventsStatus: 'ready' };
     case 'events_status':
       return { ...state, eventsStatus: action.status };
     case 'transcript':

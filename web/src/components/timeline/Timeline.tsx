@@ -10,7 +10,7 @@ import { TICK_LABEL } from '../../labels.js';
 import { clockAt } from '../../time.js';
 import type { Ctx, ViewProps } from '../ctx.js';
 import { TimelineIcon } from '../icons.js';
-import { buildTimeline, cursorAtIndex, indexAtTime, indexOfCursor, momentAt, percent } from './model.js';
+import { buildTimeline, cursorAtIndex, historyNotes, indexAtTime, indexOfCursor, momentAt, percent } from './model.js';
 
 const NOTE = { idle: '', loading: '履歴を読み込み中…', error: '履歴を読み込めませんでした。', ready: 'まだ記録がありません。' } as const;
 
@@ -38,7 +38,7 @@ function Track({ ctx }: { ctx: Ctx }): JSX.Element {
   const clockOf = (ms: number): string => clockAt(meeting.createdAt, new Date(ms).toISOString());
   const at = (ms: number): number => percent(ms, axis.start, axis.end);
   const go = (next: number): void => store.replayTo(cursorAtIndex(events, next));
-  const seek = (event: MouseEvent): void => {
+  const seek = (event: PointerEvent): void => {
     const box = (event.currentTarget as Element).getBoundingClientRect();
     go(indexAtTime(events, momentAt(event.clientX, box.left, box.width, axis.start, axis.end)));
   };
@@ -61,8 +61,13 @@ function Track({ ctx }: { ctx: Ctx }): JSX.Element {
         aria-valuenow={index}
         aria-valuetext={`${clockOf(shown)}${state.replayAt === null ? '（ライブ）' : ''}`}
         onKeyDown={onKeyDown}
-        onMouseDown={seek}
-        onMouseMove={(event) => event.buttons === 1 && seek(event)}
+        onPointerDown={(event) => {
+          // Mouse, finger and pen alike: the track keeps receiving the pointer while it is dragged outside it.
+          if (event.button !== 0) return;
+          (event.currentTarget as Element).setPointerCapture(event.pointerId);
+          seek(event);
+        }}
+        onPointerMove={(event) => event.buttons === 1 && seek(event)}
       >
         <div class="tl-segs">
           {axis.segments.map((segment) => (
@@ -85,7 +90,7 @@ function Track({ ctx }: { ctx: Ctx }): JSX.Element {
             style={{ left: `${at(Date.parse(mark.at))}%` }}
             aria-label={`${clockOf(Date.parse(mark.at))} ${TICK_LABEL[mark.kind]}：${mark.text}`}
             title={`${clockOf(Date.parse(mark.at))} ${TICK_LABEL[mark.kind]}：${mark.text}`}
-            onMouseDown={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
             onClick={() => go(indexOfCursor(events, mark.revision))}
           />
         ))}
@@ -100,6 +105,7 @@ function Track({ ctx }: { ctx: Ctx }): JSX.Element {
 
 export function Timeline({ ctx, ui }: ViewProps): JSX.Element {
   const { store, model } = ctx;
+  const notes = historyNotes(model.meeting);
   useEffect(() => {
     if (ui.timelineOpen) void store.loadEvents();
   }, [ui.timelineOpen]);
@@ -110,6 +116,15 @@ export function Timeline({ ctx, ui }: ViewProps): JSX.Element {
         タイムライン
       </button>
       {ui.timelineOpen && <Track ctx={ctx} />}
+      {ui.timelineOpen && notes.length > 0 && (
+        <ul class="tl-notes" aria-label="履歴についての注記">
+          {notes.map((note) => (
+            <li class="tl-note" key={note}>
+              {note}
+            </li>
+          ))}
+        </ul>
+      )}
       {model.replaying && (
         <button type="button" class="btn livebtn" title="最新の状態に戻る" onClick={() => store.replayTo(null)}>
           ライブに戻る

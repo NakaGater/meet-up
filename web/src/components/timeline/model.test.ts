@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardEvent } from '../../../../src/core/types.js';
 import { makeEvent, makeItem, T0, T0_MS } from '../../fakeBackend.kit.js';
-import { buildTimeline, cursorAtIndex, indexAtTime, indexOfCursor, momentAt, percent } from './model.js';
+import { buildTimeline, cursorAtIndex, historyNotes, indexAtTime, indexOfCursor, momentAt, percent } from './model.js';
 
 const MIN = 60000;
 const iso = (minute: number): string => new Date(T0_MS + minute * MIN).toISOString();
@@ -81,5 +81,35 @@ describe('cursor arithmetic', () => {
     expect(momentAt(150, 100, 200, 1000, 2000)).toBe(1250);
     expect(momentAt(100, 100, 200, 1000, 2000)).toBe(1000);
     expect(momentAt(300, 100, 200, 1000, 2000)).toBe(2000);
+  });
+});
+
+describe('revisions with gaps (moves and stamps store no event)', () => {
+  it('places a cursor between two events on the earlier one', () => {
+    expect(indexOfCursor(events, 3)).toBe(1);
+    expect(indexOfCursor(events, 6)).toBe(3);
+    expect(indexOfCursor(events, 0)).toBe(0);
+  });
+  it('turns a slider position into the revision of the event there, not into a position-based revision', () => {
+    expect(cursorAtIndex(events, 2)).toBe(4);
+    expect(cursorAtIndex(events, 4)).toBe(7);
+  });
+});
+
+describe('historyNotes', () => {
+  it('has nothing to say about a complete history', () => {
+    expect(historyNotes({})).toEqual([]);
+    expect(historyNotes({ historyTruncated: false, historyClearedAt: '' })).toEqual([]);
+  });
+  it('says recording stopped at the cap', () => {
+    expect(historyNotes({ historyTruncated: true })).toEqual(['履歴は上限に達したため以降は記録されていません']);
+  });
+  it('says when the history was cleared', () => {
+    const at = new Date(2026, 10, 5, 9, 5).toISOString();
+    expect(historyNotes({ historyClearedAt: at })).toEqual(['履歴は 11月5日（木） 9:05 に消去されました']);
+  });
+  it('says what it can when the time is unreadable, and both when both apply (cleared first)', () => {
+    expect(historyNotes({ historyClearedAt: 'garbage' })).toEqual(['履歴は消去されました']);
+    expect(historyNotes({ historyClearedAt: 'garbage', historyTruncated: true })).toEqual(['履歴は消去されました', '履歴は上限に達したため以降は記録されていません']);
   });
 });

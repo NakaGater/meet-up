@@ -27,6 +27,13 @@ const show = async (open: boolean, options: BoardOptions = withHistory(), meetin
 };
 const slider = (): HTMLElement => screen.getByRole('slider');
 const value = (): Array<string | null> => ['aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext'].map((name) => slider().getAttribute(name));
+/** jsdom has no active pointers to capture: the track gets a recording stand-in. */
+const capturing = (): number[] => {
+  const captured: number[] = [];
+  slider().setPointerCapture = (id: number) => void captured.push(id);
+  slider().getBoundingClientRect = () => ({ left: 100, width: 800, top: 0, height: 50, right: 900, bottom: 50, x: 100, y: 0, toJSON: () => ({}) });
+  return captured;
+};
 const toggle = (): HTMLElement => screen.getByRole('button', { name: 'タイムライン' });
 
 describe('Timeline', () => {
@@ -112,21 +119,39 @@ describe('Timeline', () => {
   });
   it('seeks to the change at the pointer, also while dragging', async () => {
     const h = await show(true);
-    slider().getBoundingClientRect = () => ({ left: 100, width: 800, top: 0, height: 50, right: 900, bottom: 50, x: 100, y: 0, toJSON: () => ({}) });
-    fireEvent.mouseDown(slider(), { clientX: 500 });
+    capturing();
+    fireEvent.pointerDown(slider(), { clientX: 500, button: 0 });
     expect(h.store.getState().replayAt).toBe(4);
-    fireEvent.mouseMove(slider(), { clientX: 310, buttons: 1 });
+    fireEvent.pointerMove(slider(), { clientX: 310, buttons: 1 });
     expect(h.store.getState().replayAt).toBe(2);
-    fireEvent.mouseMove(slider(), { clientX: 700, buttons: 0 });
+    fireEvent.pointerMove(slider(), { clientX: 700, buttons: 0 });
     expect(h.store.getState().replayAt).toBe(2);
-    fireEvent.mouseDown(slider(), { clientX: 900 });
+    fireEvent.pointerDown(slider(), { clientX: 900, button: 0 });
     expect(h.store.getState().replayAt).toBeNull();
+  });
+  it('is a touch scrubber too: the pointer is captured, so a drag may leave the track', async () => {
+    const h = await show(true);
+    const captured = capturing();
+    fireEvent.pointerDown(slider(), { clientX: 500, button: 0, pointerId: 7, pointerType: 'touch' });
+    expect(captured).toEqual([7]);
+    expect(h.store.getState().replayAt).toBe(4);
+    fireEvent.pointerMove(slider(), { clientX: 310, buttons: 1, pointerId: 7, pointerType: 'touch' });
+    expect(h.store.getState().replayAt).toBe(2);
+  });
+  it('ignores other mouse buttons', async () => {
+    const h = await show(true);
+    const captured = capturing();
+    fireEvent.pointerDown(slider(), { clientX: 500, button: 2, pointerId: 3 });
+    expect(h.store.getState().replayAt).toBeNull();
+    expect(captured).toEqual([]);
+    fireEvent.pointerDown(slider(), { clientX: 500, button: 0 });
+    expect(h.store.getState().replayAt).toBe(4);
   });
   it('jumps to a mark, without the press also seeking by position', async () => {
     const h = await show(true);
     slider().getBoundingClientRect = () => ({ left: 100, width: 800, top: 0, height: 50, right: 900, bottom: 50, x: 100, y: 0, toJSON: () => ({}) });
     const mark = screen.getByRole('button', { name: '4:00 仮決定：上限' });
-    fireEvent.mouseDown(mark, { clientX: 200 });
+    fireEvent.pointerDown(mark, { clientX: 200, button: 0 });
     expect(h.store.getState().replayAt).toBeNull();
     await h.user.click(screen.getByRole('button', { name: '7:00 決定：上限' }));
     expect(h.store.getState().replayAt).toBe(7);
@@ -188,5 +213,26 @@ describe('Timeline', () => {
     release();
     await h.settle();
     expect(screen.getByText('まだ記録がありません。')).toBeTruthy();
+  });
+  describe('notes on what the history does not cover', () => {
+    const notes = (): string[] => screen.queryAllByRole('listitem').map((entry) => entry.textContent as string);
+    it('says nothing while the history is complete', async () => {
+      await show(true);
+      expect(screen.queryByRole('list', { name: '履歴についての注記' })).toBeNull();
+    });
+    it('says that recording stopped at the cap', async () => {
+      await show(true, withHistory(), { historyTruncated: true });
+      expect(notes()).toEqual(['履歴は上限に達したため以降は記録されていません']);
+    });
+    it('says when the history was cleared, also while no event has been recorded since', async () => {
+      await show(true, withHistory([]), { historyClearedAt: '2026-12-15T09:05:00.000Z' });
+      expect(notes()).toHaveLength(1);
+      expect(notes()[0]).toMatch(/^履歴は .+ に消去されました$/);
+      expect(screen.getByText('まだ記録がありません。')).toBeTruthy();
+    });
+    it('shows nothing while the timeline is folded away', async () => {
+      await show(false, withHistory(), { historyTruncated: true });
+      expect(notes()).toEqual([]);
+    });
   });
 });

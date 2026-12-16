@@ -5,6 +5,7 @@ import type { PanelName } from '../../state.js';
 import { Avatar } from '../cards/parts.js';
 import type { ViewProps } from '../ctx.js';
 import { CheckIcon, XIcon } from '../icons.js';
+import { CatchUp } from '../catchup/CatchUp.js';
 import { cardsCiting, citedSegments, selectedEvidence } from './evidence.js';
 import { NudgeList } from './NudgeList.js';
 
@@ -74,7 +75,7 @@ export function Transcript({ ctx }: ViewProps): JSX.Element {
   );
 }
 
-const BODY = { inbox: Inbox, transcript: Transcript } as const;
+const BODY = { inbox: Inbox, transcript: Transcript, catchup: CatchUp } as const;
 const TABS = Object.keys(PANEL_LABEL) as Array<keyof typeof PANEL_LABEL>;
 
 export function Panel({ ctx, ui, panel }: ViewProps & { panel: Exclude<PanelName, ''> }): JSX.Element {

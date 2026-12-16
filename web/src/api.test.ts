@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, createApi, type FetchLike } from './api.js';
+import { FakeTimers } from './fakeBackend.kit.js';
+import { ApiError, createApi, MAX_ATTEMPTS, MAX_RETRY_SECONDS, sleepOn, type FetchLike, type FetchResponse } from './api.js';
 
 interface Call {
   url: string;
@@ -14,7 +15,7 @@ function setup(status: number, body: unknown, baseUrl = '') {
     calls.push({ url, ...init });
     return { status, json: async () => body };
   };
-  return { calls, api: createApi(fetchFn, baseUrl, 'm 1', 'secret') };
+  return { calls, api: createApi(fetchFn, baseUrl, 'm 1', 'secret', async () => {}) };
 }
 const failure = async (promise: Promise<unknown>): Promise<unknown> => promise.then(() => 'resolved', (error: unknown) => error);
 
@@ -101,6 +102,7 @@ describe('api', () => {
       '',
       'm1',
       'k',
+      async () => {},
     );
     await api.deleteMeeting();
     expect(calls[0]).toMatchObject({ url: '/api/meetings/m1', method: 'DELETE' });
@@ -119,6 +121,7 @@ describe('api', () => {
         '',
         'm1',
         'old',
+        async () => {},
       );
       return { calls, result: api.rotateKeys() };
     };
@@ -136,5 +139,135 @@ describe('api', () => {
     it('rejects on an error status', async () => {
       expect(((await failure(rotate('https://board.example/#/m/m1/k2', 403).result)) as ApiError).status).toBe(403);
     });
+  });
+
+  describe('clearHistory', () => {
+    it('deletes the events and resolves with the time of clearing', async () => {
+      const { api, calls } = setup(200, { historyClearedAt: '2026-12-15T01:00:00.000Z' });
+      expect(await api.clearHistory()).toBe('2026-12-15T01:00:00.000Z');
+      expect(calls[0]).toMatchObject({ url: '/api/meetings/m%201/events', method: 'DELETE' });
+    });
+    it.each([{}, { historyClearedAt: 5 }, null])('rejects an answer without the time (%j) as a protocol error', async (body) => {
+      expect(((await failure(setup(200, body).api.clearHistory())) as ApiError).status).toBe(0);
+    });
+    it('rejects on an error status', async () => {
+      expect(((await failure(setup(403, {}).api.clearHistory())) as ApiError).status).toBe(403);
+    });
+  });
+
+  describe('a busy server (429 rate_limited, 503 busy)', () => {
+    /** Answers with `statuses` in turn (the last one repeats); records the pauses taken. */
+    function script(statuses: number[], retryAfter: string | null = '1') {
+      const pauses: number[] = [];
+      let sent = 0;
+      const headers = { get: (name: string) => (name.toLowerCase() === 'retry-after' ? retryAfter : null) };
+      const fetchFn: FetchLike = async () => {
+        const status = statuses[Math.min(sent, statuses.length - 1)] as number;
+        sent += 1;
+        return { status, headers, json: async () => ({ outcome: { ok: true, item: { id: 'i1' } } }) } satisfies FetchResponse;
+      };
+      const api = createApi(fetchFn, '', 'm1', 'k', async (ms) => void pauses.push(ms));
+      return { api, pauses, sent: () => sent };
+    }
+    const op = { op: 'unlock_summary' } as const;
+
+    it.each([429, 503])('tries again after the pause the server asks for (%i) and then succeeds', async (status) => {
+      const t = script([status, 200]);
+      await expect(t.api.sendOp('田中', op)).resolves.toEqual({ ok: true, item: { id: 'i1' } });
+      expect(t.pauses).toEqual([1000]);
+      expect(t.sent()).toBe(2);
+    });
+    it('gives up after three attempts in all and reports the status', async () => {
+      expect(MAX_ATTEMPTS).toBe(3);
+      const t = script([429]);
+      const error = (await failure(t.api.sendOp('田中', op))) as ApiError;
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error.status).toBe(429);
+      expect(t.sent()).toBe(3);
+      expect(t.pauses).toEqual([1000, 1000]);
+    });
+    it('can mix the two statuses and still succeed on the last attempt', async () => {
+      const t = script([429, 503, 200]);
+      await t.api.sendOp('田中', op);
+      expect(t.sent()).toBe(3);
+    });
+    it('honours Retry-After seconds, never longer than the cap', async () => {
+      const calm = script([503, 200], '2');
+      await calm.api.sendOp('田中', op);
+      expect(calm.pauses).toEqual([2000]);
+      const hostile = script([503, 200], '9'.repeat(400));
+      await hostile.api.sendOp('田中', op);
+      expect(hostile.pauses).toEqual([MAX_RETRY_SECONDS * 1000]);
+      const zero = script([503, 200], '0');
+      await zero.api.sendOp('田中', op);
+      expect(zero.pauses).toEqual([0]);
+    });
+    it.each([null, '', 'soon', '-1', '1.5', '1e3', '１'])('waits one second when Retry-After is %j', async (value) => {
+      const t = script([503, 200], value);
+      await t.api.sendOp('田中', op);
+      expect(t.pauses).toEqual([1000]);
+    });
+    it('waits one second when the response has no headers at all', async () => {
+      const pauses: number[] = [];
+      let sent = 0;
+      const api = createApi(async () => ({ status: ++sent === 1 ? 503 : 200, json: async () => ({ outcome: { ok: true } }) }), '', 'm1', 'k', async (ms) => void pauses.push(ms));
+      await api.sendOp('田中', op);
+      expect(pauses).toEqual([1000]);
+    });
+    it('does not retry other failures, nor a network error', async () => {
+      for (const status of [500, 400, 401, 403, 404]) {
+        const t = script([status]);
+        expect(((await failure(t.api.sendOp('田中', op))) as ApiError).status).toBe(status);
+        expect(t.sent()).toBe(1);
+      }
+      let tries = 0;
+      const down = createApi(async () => {
+        tries += 1;
+        throw new TypeError('offline');
+      }, '', 'm1', 'k', async () => {});
+      expect(await failure(down.sendOp('田中', op))).toBeInstanceOf(TypeError);
+      expect(tries).toBe(1);
+    });
+    it('resends the very same request, key included', async () => {
+      const seen: Call[] = [];
+      let sent = 0;
+      const api = createApi(
+        async (url, init) => {
+          seen.push({ url, ...init });
+          return { status: ++sent === 1 ? 429 : 200, json: async () => ({ historyClearedAt: 'x' }) };
+        },
+        '',
+        'm1',
+        'k',
+        async () => {},
+      );
+      await api.clearHistory();
+      expect(seen).toHaveLength(2);
+      expect(seen[1]).toEqual(seen[0]);
+    });
+    it('also covers ending, re-issuing and deleting', async () => {
+      const t = script([503, 200]);
+      await t.api.endMeeting();
+      expect(t.sent()).toBe(2);
+    });
+    it('accepts a 409 conflict without retrying', async () => {
+      const t = script([409]);
+      await t.api.sendOp('田中', op);
+      expect(t.sent()).toBe(1);
+    });
+  });
+});
+
+describe('sleepOn', () => {
+  it('resolves once the timers have run for that long, not before', async () => {
+    const timers = new FakeTimers();
+    let done = false;
+    void sleepOn(timers)(1000).then(() => (done = true));
+    timers.advance(999);
+    await Promise.resolve();
+    expect(done).toBe(false);
+    timers.advance(1);
+    await Promise.resolve();
+    expect(done).toBe(true);
   });
 });

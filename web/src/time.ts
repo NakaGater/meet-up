@@ -22,6 +22,13 @@ export function formatDate(iso: string): string {
   return `${date.getMonth() + 1}月${date.getDate()}日（${WEEKDAYS.charAt(date.getDay())}）`;
 }
 
+/** `11月5日（木）9:05` in the device's time zone; '' when the time is unparsable. */
+export function formatDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return `${formatDate(iso)} ${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
 /** Seconds a topic has been active so far, including the running stretch. */
 export function topicSeconds(topic: BoardItem, nowIso: string): number {
   return topic.activeSeconds + elapsedSeconds(topic.activeSince, nowIso);

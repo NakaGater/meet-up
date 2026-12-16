@@ -75,6 +75,8 @@ export interface Store {
   /** Resolves with the new link's hash route, or undefined when it failed. */
   rotateKeys(): Promise<string | undefined>;
   deleteMeeting(): Promise<boolean>;
+  /** Deletes the stored replay history (the board stays); true when it worked. */
+  clearHistory(): Promise<boolean>;
 }
 
 export const POLL_MS = 60000;
@@ -98,11 +100,23 @@ export const TEXT = {
   failed: '保存できませんでした。通信状況を確認して、もう一度お試しください',
   not_found: 'この項目は見つかりません。削除された可能性があります',
   rejected: 'この操作は受け付けられませんでした',
+  board_full: 'ボードが上限に達しました。不要なカードを削除してから、もう一度お試しください',
+  busy: '操作が集中しています。少し待ってから、もう一度お試しください',
   duplicate: '同じ内容がすでにあります',
   undone: '元に戻しました',
   redone: 'やり直しました',
   full: '参加者が上限に達したため、自動更新なしで表示しています（1 分ごとに更新されます）',
 } as const;
+
+/** The server stayed rate limited (429) or busy (503) through every attempt. */
+const BUSY = [429, 503];
+
+/** The message for a refusal the user can do something about (anything else reads 「受け付けられませんでした」). */
+const REFUSAL = new Map<string, string>([
+  ['not_found', TEXT.not_found],
+  ['duplicate', TEXT.duplicate],
+  ['full', TEXT.board_full],
+]);
 
 /** Statuses that mean "this link no longer opens a meeting". */
 const GONE = [401, 403, 404];
@@ -240,11 +254,14 @@ export function createStore(deps: StoreDeps): Store {
 
   const fetchEvents = async (): Promise<void> => {
     if (state.eventsStatus === 'idle') dispatch({ type: 'events_status', status: 'loading' });
+    // What is read now is complete up to the revision the board had when reading began.
+    const through = state.board?.meeting.revision ?? 0;
     try {
       for (let page = 0; page < MAX_EVENT_PAGES; page++) {
         const { events, more } = await api.getEvents(lastEventRevision(state));
-        dispatch({ type: 'events', events });
-        if (!more || events.length === 0) break;
+        const last = events.length === 0 || !more;
+        dispatch({ type: 'events', events, ...(last ? { through } : {}) });
+        if (last) break;
       }
     } catch {
       if (state.eventsStatus === 'loading') dispatch({ type: 'events_status', status: 'error' });
@@ -253,17 +270,18 @@ export function createStore(deps: StoreDeps): Store {
   const loadEvents = (): Promise<void> => {
     eventsWanted = true;
     eventsLoading ??= (async () => {
-      const before = lastEventRevision(state);
+      const before = state.board?.meeting.revision ?? 0;
       await fetchEvents();
       eventsLoading = undefined;
-      // A revision that arrived while this was under way: fetch again, but only while fetching makes progress.
-      if (lastEventRevision(state) > before) followEvents();
+      // A revision that arrived while this was under way may have brought an event the fetch missed.
+      if ((state.board?.meeting.revision ?? 0) > before) followEvents();
     })();
     return eventsLoading;
   };
   /** Once the timeline is in use, new revisions pull their events. */
   const followEvents = (): void => {
-    if (eventsWanted && state.board && state.board.meeting.revision > lastEventRevision(state)) void loadEvents();
+    // Revisions have gaps (moves and stamps store no event): only a revision beyond what a fetch already covered can bring one.
+    if (eventsWanted && state.board && state.board.meeting.revision > Math.max(lastEventRevision(state), state.eventsThrough)) void loadEvents();
   };
 
   const fetchTranscript = async (): Promise<void> => {
@@ -311,10 +329,10 @@ export function createStore(deps: StoreDeps): Store {
         notify(TEXT.conflict, 'alert');
         return { status: 'conflict', current: outcome.current };
       }
-      notify(outcome.reason === 'not_found' ? TEXT.not_found : outcome.reason === 'duplicate' ? TEXT.duplicate : TEXT.rejected, 'alert');
+      notify(REFUSAL.get(outcome.reason) ?? TEXT.rejected, 'alert');
       return { status: 'rejected', reason: outcome.reason };
-    } catch {
-      notify(TEXT.failed, 'alert');
+    } catch (error) {
+      notify(error instanceof ApiError && BUSY.includes(error.status) ? TEXT.busy : TEXT.failed, 'alert');
       return { status: 'failed' };
     }
   };
@@ -332,8 +350,8 @@ export function createStore(deps: StoreDeps): Store {
     try {
       await call();
       return true;
-    } catch {
-      notify(TEXT.failed, 'alert');
+    } catch (error) {
+      notify(error instanceof ApiError && BUSY.includes(error.status) ? TEXT.busy : TEXT.failed, 'alert');
       return false;
     }
   };
@@ -391,6 +409,15 @@ export function createStore(deps: StoreDeps): Store {
         hash = await api.rotateKeys();
       });
       return hash;
+    },
+    async clearHistory() {
+      let clearedAt: string | undefined;
+      await attempt(async () => {
+        clearedAt = await api.clearHistory();
+      });
+      if (clearedAt === undefined) return false;
+      dispatch({ type: 'meeting', meeting: { historyClearedAt: clearedAt } });
+      return true;
     },
     async deleteMeeting() {
       const ok = await attempt(() => api.deleteMeeting());

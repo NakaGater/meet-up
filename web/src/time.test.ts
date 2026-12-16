@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeItem, T0 } from './fakeBackend.kit.js';
-import { clockAt, formatClock, formatDate, isOverTime, topicSeconds } from './time.js';
+import { clockAt, formatClock, formatDate, formatDateTime, isOverTime, topicSeconds } from './time.js';
 
 describe('formatClock', () => {
   it.each([
@@ -53,5 +53,17 @@ describe('topic time', () => {
     expect(isOverTime(topic(601, 10), now)).toBe(true);
     expect(isOverTime(topic(600, 10), now)).toBe(false);
     expect(isOverTime(topic(5000, 0), now)).toBe(false);
+  });
+});
+
+describe('formatDateTime', () => {
+  it('writes the date and the clock time in the device time zone, minutes padded and hours not', () => {
+    expect(formatDateTime(new Date(2026, 10, 5, 9, 5).toISOString())).toBe('11月5日（木） 9:05');
+    expect(formatDateTime(new Date(2026, 10, 5, 23, 40).toISOString())).toBe('11月5日（木） 23:40');
+    expect(formatDateTime(new Date(2026, 10, 5, 0, 0).toISOString())).toBe('11月5日（木） 0:00');
+  });
+  it('is empty for what is not a time', () => {
+    expect(formatDateTime('')).toBe('');
+    expect(formatDateTime('soon')).toBe('');
   });
 });

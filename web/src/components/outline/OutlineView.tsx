@@ -10,6 +10,7 @@ import { useReveal } from '../../hooks.js';
 import { KIND_LABEL } from '../../labels.js';
 import { formatDate } from '../../time.js';
 import { Card } from '../cards/Card.js';
+import { Summary } from '../summary/Summary.js';
 import { DecisionFooter, IssueHeader } from '../cards/Issue.js';
 import { TopicHeader } from '../cards/Topic.js';
 import type { Ctx, ViewProps } from '../ctx.js';
@@ -113,7 +114,7 @@ export function OutlineView({ ctx, ui }: ViewProps): JSX.Element {
             Markdown をコピー
           </button>
         </header>
-        <p class="gist">{meeting.summary}</p>
+        <Summary ctx={ctx} />
         <p class="fempty">{view.topics.length + view.unassigned.length === 0 ? 'まだ内容がありません。会議が始まると、ここに論点や決定が並びます。' : null}</p>
         {view.topics.map((topic) => (
           <section class="otopic" key={topic.item.id} data-id={topic.item.id} aria-label={`議題 ${model.numberOf(topic.item.id)}：${topic.item.text}`}>

@@ -141,7 +141,7 @@ export interface FakeBackend {
   events: BoardEvent[];
   /** Events served per page. */
   pageSize: number;
-  /** Forced HTTP status per endpoint name ('snapshot' | 'transcript' | 'events' | 'ops' | 'end' | 'rotate' | 'delete'); 0 = network failure. */
+  /** Forced HTTP status per endpoint name ('snapshot' | 'transcript' | 'events' | 'ops' | 'end' | 'rotate' | 'delete' | 'clear'); 0 = network failure. */
   fail: Partial<Record<string, number>>;
   /** Overrides the answer to POST /ops. */
   onOp?: (request: OpRequest) => { status: number; outcome?: OpOutcome } | undefined;
@@ -162,7 +162,7 @@ export interface FakeBackend {
   /** Completes the handshake of a socket by hand (autoOpen = false). */
   open(socket?: FakeSocket): void;
   /** Server-side change (e.g. the AI): bumps the revision, stores the event, pushes the patch. */
-  change(items: BoardItem[], meeting?: BoardPatch['meeting'], by?: string): BoardPatch;
+  change(items: BoardItem[], meeting?: BoardPatch['meeting'], by?: string, removed?: string[]): BoardPatch;
   /** Same, but nothing is pushed (a lost patch). */
   changeSilently(items: BoardItem[], meeting?: BoardPatch['meeting']): BoardPatch;
   push(message: BoardPatch | PresenceMessage | Record<string, unknown>): void;
@@ -176,13 +176,14 @@ export function createFakeBackend(initial: BoardSnapshot = makeSnapshot(), now: 
     if (status === 0) throw new TypeError('network down');
     return { status: status ?? fallback, json: async () => (status === undefined || status === fallback ? body : {}) };
   };
-  const apply = (items: BoardItem[], meeting: BoardPatch['meeting'] | undefined, by: string, silent: boolean): BoardPatch => {
+  const apply = (items: BoardItem[], meeting: BoardPatch['meeting'] | undefined, by: string, silent: boolean, removed?: string[]): BoardPatch => {
     const byId = new Map(backend.snapshot.items.map((item) => [item.id, item]));
     for (const item of items) byId.set(item.id, item);
+    for (const id of removed ?? []) byId.delete(id);
     const revision = backend.snapshot.meeting.revision + 1;
     backend.snapshot = { meeting: { ...backend.snapshot.meeting, ...meeting, revision }, items: [...byId.values()] };
-    const patch: BoardPatch = { type: 'patch', meetingId: initial.meeting.id, revision, items, ...(meeting ? { meeting } : {}) };
-    backend.events.push({ revision, at: new Date(now()).toISOString(), by, items, ...(meeting ? { meeting } : {}) });
+    const patch: BoardPatch = { type: 'patch', meetingId: initial.meeting.id, revision, items, ...(meeting ? { meeting } : {}), ...(removed ? { removed } : {}) };
+    backend.events.push({ revision, at: new Date(now()).toISOString(), by, items, ...(meeting ? { meeting } : {}), ...(removed ? { removed } : {}) });
     if (!silent) backend.push(patch);
     return patch;
   };
@@ -222,7 +223,7 @@ export function createFakeBackend(initial: BoardSnapshot = makeSnapshot(), now: 
       socket.emit('open');
       handshake(socket);
     },
-    change: (items, meeting, by = 'AI') => apply(items, meeting, by, false),
+    change: (items, meeting, by = 'AI', removed) => apply(items, meeting, by, false, removed),
     changeSilently: (items, meeting) => apply(items, meeting, 'AI', true),
     push(message) {
       for (const socket of backend.sockets) if (!socket.closed) socket.emit('message', message);
@@ -268,6 +269,15 @@ export function createFakeBackend(initial: BoardSnapshot = makeSnapshot(), now: 
         return answer;
       }
       if (route === 'DELETE ') return respond(backend.fail.delete, 204, {});
+      if (route === 'DELETE /events') {
+        if (backend.fail.clear !== undefined) return respond(backend.fail.clear, 200, {});
+        const historyClearedAt = new Date(now()).toISOString();
+        backend.events = [];
+        const revision = backend.snapshot.meeting.revision + 1;
+        backend.snapshot = { ...backend.snapshot, meeting: { ...backend.snapshot.meeting, historyClearedAt, historyTruncated: false, revision } };
+        backend.push({ type: 'patch', meetingId: initial.meeting.id, revision, items: [], meeting: { historyClearedAt, historyTruncated: false } });
+        return respond(undefined, 200, { historyClearedAt });
+      }
       return respond(undefined, 404, {});
     },
   };

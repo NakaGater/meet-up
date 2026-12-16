@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { screen, within } from '@testing-library/preact';
 import { describe, expect, it } from 'vitest';
-import { fakeUi, makeSnapshot, renderBoard, type BoardOptions } from '../../harness.test.kit.js';
+import { fakeUi, makeEvent, makeSnapshot, renderBoard, type BoardOptions } from '../../harness.test.kit.js';
 import { TEXT } from '../../store.js';
 import { HelpDialog, NameDialog, ShareDialog } from './dialogs.js';
 
@@ -72,6 +72,48 @@ describe('ShareDialog', () => {
     expect(backend.count('DELETE ')).toBe(1);
     expect(store.getState().phase).toBe('deleted');
   });
+  describe('clearing the history', () => {
+    const danger = (): HTMLElement => screen.getByRole('region', { name: '危険な操作' });
+    it('sits in the danger zone, before the deletion of the whole meeting', async () => {
+      await share();
+      const headings = within(danger()).getAllByRole('heading').map((heading) => heading.textContent);
+      expect(headings).toEqual(['履歴を消去', '会議データを完全に削除']);
+      expect(within(danger()).getByText(/ボードと文字起こしはそのまま残ります/)).toBeTruthy();
+    });
+    it('asks first, and can be backed out of', async () => {
+      const { user, backend } = await share();
+      expect(screen.queryByRole('group', { name: '履歴の消去の確認' })).toBeNull();
+      await user.click(within(danger()).getByRole('button', { name: '履歴を消去' }));
+      const confirm = screen.getByRole('group', { name: '履歴の消去の確認' });
+      expect(within(confirm).getByText(/さかのぼれなくなります/)).toBeTruthy();
+      expect(within(danger()).queryByRole('button', { name: '履歴を消去' })).toBeNull();
+      await user.click(within(confirm).getByRole('button', { name: 'やめる' }));
+      expect(screen.queryByRole('group', { name: '履歴の消去の確認' })).toBeNull();
+      expect(within(danger()).getByRole('button', { name: '履歴を消去' })).toBeTruthy();
+      expect(backend.count('DELETE /events')).toBe(0);
+    });
+    it('clears it on confirmation, says so, and the board stays', async () => {
+      const { user, backend, store, settle } = await share({ before: (fake) => void (fake.events = [makeEvent(1, [])]) });
+      await store.loadEvents();
+      await user.click(within(danger()).getByRole('button', { name: '履歴を消去' }));
+      await user.click(button('消去する'));
+      await settle();
+      expect(backend.count('DELETE /events')).toBe(1);
+      expect(backend.count('DELETE ')).toBe(0);
+      expect(store.getState().events).toEqual([]);
+      expect(store.getState().phase).toBe('ready');
+      expect(store.getState().notices.map((notice) => notice.text)).toEqual(['履歴を消去しました']);
+      expect(screen.queryByRole('group', { name: '履歴の消去の確認' })).toBeNull();
+    });
+    it('reports a failure and stays quiet about success', async () => {
+      const { user, store, settle } = await share({ before: (fake) => void (fake.fail.clear = 500) });
+      await user.click(within(danger()).getByRole('button', { name: '履歴を消去' }));
+      await user.click(button('消去する'));
+      await settle();
+      expect(store.getState().notices.map((notice) => notice.text)).toEqual([TEXT.failed]);
+      expect(screen.queryByRole('group', { name: '履歴の消去の確認' })).toBeNull();
+    });
+  });
   it('closes', async () => {
     const { user, ui } = await share();
     await user.click(button('閉じる'));
@@ -103,6 +145,7 @@ describe('HelpDialog', () => {
     const dialog = screen.getByRole('dialog', { name: 'キーボードショートカット' });
     expect(within(dialog).getByText('マップ / フォーカス / アウトライン')).toBeTruthy();
     expect(within(dialog).getByText('元に戻す / やり直す')).toBeTruthy();
+    expect(within(dialog).getByText('ここまでの要点パネル')).toBeTruthy();
     await user.keyboard('{Escape}');
     expect(ui.calls).toEqual(['openDialog:']);
   });

@@ -7,13 +7,13 @@ import { makeEvent, makeItem, makeSnapshot, renderApp, revealed, type AppOptions
 import { viewOf } from '../model.js';
 
 const items: BoardItem[] = [
-  makeItem({ id: 't1', kind: 'topic', text: '料金', status: 'active' }),
-  makeItem({ id: 'i2', kind: 'issue', parentId: 't1', text: '上限をどうするか', status: 'diverging' }),
-  makeItem({ id: 'o3', kind: 'option', parentId: 'i2', text: '月 3 回まで', status: 'open' }),
-  makeItem({ id: 'p4', kind: 'pro', parentId: 'o3', text: '説明しやすい', confidence: 'low' }),
-  makeItem({ id: 'i5', kind: 'issue', parentId: 't1', text: '年額割引', status: 'diverging', updatedAt: '2026-12-15T00:30:00.000Z' }),
-  makeItem({ id: 'n6', kind: 'note', text: '学割は来期', origin: 'human', confidence: 'low' }),
-  makeItem({ id: 'f7', kind: 'fact', text: '転換率は 4%', confidence: 'low' }),
+  makeItem({ id: 'i1001', kind: 'topic', text: '料金', status: 'active' }),
+  makeItem({ id: 'i2', kind: 'issue', parentId: 'i1001', text: '上限をどうするか', status: 'diverging' }),
+  makeItem({ id: 'i603', kind: 'option', parentId: 'i2', text: '月 3 回まで', status: 'open' }),
+  makeItem({ id: 'i704', kind: 'pro', parentId: 'i603', text: '説明しやすい', confidence: 'low' }),
+  makeItem({ id: 'i5', kind: 'issue', parentId: 'i1001', text: '年額割引', status: 'diverging', updatedAt: '2026-12-15T00:30:00.000Z' }),
+  makeItem({ id: 'i506', kind: 'note', text: '学割は来期', origin: 'human', confidence: 'low' }),
+  makeItem({ id: 'i307', kind: 'fact', text: '転換率は 4%', confidence: 'low' }),
 ];
 const snapshot = (): BoardSnapshot => makeSnapshot(structuredClone(items), { title: '週次定例' });
 const app = (options: AppOptions = {}, board: BoardSnapshot = snapshot()) => renderApp(board, options);
@@ -83,12 +83,12 @@ describe('App: getting in', () => {
     expect(h.backend.authHeaders[0]).toBe('Bearer k1');
   });
   it('restores what this device dismissed, and remembers new dismissals', async () => {
-    const h = await app({ hash: '#/m/m1/k1/outline', stored: { 'meetup.dismissed.m1': JSON.stringify(['low_confidence:f7']) } });
+    const h = await app({ hash: '#/m/m1/k1/outline', stored: { 'meetup.dismissed.m1': JSON.stringify(['low_confidence:i307']) } });
     expect(button('要確認 1 件')).toBeTruthy();
     key('i');
     await h.settle();
     await h.user.click(button('このお知らせを閉じる'));
-    expect(JSON.parse(h.storage.get('meetup.dismissed.m1') as string)).toEqual(['low_confidence:f7', 'low_confidence:p4']);
+    expect(JSON.parse(h.storage.get('meetup.dismissed.m1') as string)).toEqual(['low_confidence:i307', 'low_confidence:i704']);
   });
   it('stops everything when it is closed', async () => {
     const h = await app();
@@ -173,6 +173,21 @@ describe('App: keyboard shortcuts', () => {
     await h.settle();
     expect(screen.queryByRole('complementary', { name: 'サイドパネル' })).toBeNull();
   });
+  it('C toggles the catch-up panel, also from the header button, and the digest is there for a late joiner', async () => {
+    const h = await app();
+    key('c');
+    await h.settle();
+    const panel = screen.getByRole('tabpanel', { name: 'ここまでの要点' });
+    expect(within(panel).getByRole('region', { name: 'いまの議題' }).textContent).toContain('料金');
+    key('c');
+    await h.settle();
+    expect(screen.queryByRole('complementary', { name: 'サイドパネル' })).toBeNull();
+    await h.user.click(button('ここまでの要点'));
+    expect(screen.getByRole('tabpanel', { name: 'ここまでの要点' })).toBeTruthy();
+    key('c', { ctrlKey: true });
+    await h.settle();
+    expect(screen.getByRole('tabpanel', { name: 'ここまでの要点' })).toBeTruthy();
+  });
   it('D cycles the colour scheme and remembers it', async () => {
     const h = await app({ dark: true });
     expect(theme()).toBe('dark');
@@ -226,7 +241,7 @@ describe('App: keyboard shortcuts', () => {
   });
   it('Ctrl/⌘+Z undoes my last change and Shift redoes it', async () => {
     const h = await app({ hash: '#/m/m1/k1/outline' });
-    const text = (): string | undefined => h.backend.snapshot.items.find((item) => item.id === 'n6')?.text;
+    const text = (): string | undefined => h.backend.snapshot.items.find((item) => item.id === 'i506')?.text;
     await h.user.dblClick(screen.getByRole('article', { name: 'メモ：学割は来期' }));
     await h.user.clear(screen.getByLabelText('内容'));
     await h.user.type(screen.getByLabelText('内容'), '書き換え');

@@ -66,7 +66,7 @@ export function makeStore(snapshot: BoardSnapshot, options: BoardOptions = {}): 
   options.before?.(backend);
   const dismissed = [...(options.dismissed ?? [])];
   const store = createStore({
-    api: createApi((url, init) => backend.fetch(url, init), '', snapshot.meeting.id, 'k1'),
+    api: createApi((url, init) => backend.fetch(url, init), '', snapshot.meeting.id, 'k1', async () => {}),
     timers,
     now: timers.now,
     name: options.name ?? '田中',

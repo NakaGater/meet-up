@@ -74,7 +74,7 @@ describe('labels', () => {
     expect(VIEW_LABEL).toEqual({ map: 'マップ', focus: 'フォーカス', outline: 'アウトライン' });
     expect(VIEW_HINT).toEqual({ map: 'マップ：議論の全体像（M）', focus: 'フォーカス：いま決めること（F）', outline: 'アウトライン：決定と宿題の一覧（O）' });
     expect(THEME_LABEL).toEqual({ system: 'システムに合わせる', light: 'ライト', dark: 'ダーク' });
-    expect(PANEL_LABEL).toEqual({ inbox: '要確認', transcript: '文字起こし' });
+    expect(PANEL_LABEL).toEqual({ inbox: '要確認', transcript: '文字起こし', catchup: 'ここまでの要点' });
     expect(TICK_LABEL).toEqual({ tentative: '仮決定', decided: '決定', reverted: '撤回', topic: '議題' });
   });
   it('knows which kinds have a done checkbox', () => {

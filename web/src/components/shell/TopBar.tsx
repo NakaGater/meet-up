@@ -4,7 +4,7 @@ import { VIEWS } from '../../route.js';
 import { clockAt } from '../../time.js';
 import { Avatar } from '../cards/parts.js';
 import type { ViewProps } from '../ctx.js';
-import { BrandIcon, ClockIcon, FocusIcon, HelpIcon, InboxIcon, ListIcon, MapIcon, MoonIcon, ShareIcon, SunIcon, SystemIcon, TextIcon } from '../icons.js';
+import { BrandIcon, ClockIcon, FocusIcon, HelpIcon, InboxIcon, ListIcon, MapIcon, MoonIcon, ShareIcon, SparkIcon, SunIcon, SystemIcon, TextIcon } from '../icons.js';
 import { MoreMenu } from './MoreMenu.js';
 
 // Stryker disable next-line ObjectLiteral: decorative, aria-hidden icons — every button also carries its name in words.
@@ -62,6 +62,10 @@ export function TopBar({ ctx, ui }: ViewProps): JSX.Element {
         <button type="button" class="tbtn" title="共有リンク" aria-label="共有" onClick={() => ui.openDialog('share')}>
           {ShareIcon}
           <span>共有</span>
+        </button>
+        <button type="button" class="tbtn" title="ここまでの要点（C）" aria-label={PANEL_LABEL.catchup} aria-pressed={state.panel === 'catchup'} onClick={() => store.togglePanel('catchup')}>
+          {SparkIcon}
+          <span>要点</span>
         </button>
         <button type="button" class="tbtn" title="要確認（I）" aria-label={`${PANEL_LABEL.inbox} ${model.nudges.length} 件`} aria-pressed={state.panel === 'inbox'} onClick={() => store.togglePanel('inbox')}>
           {InboxIcon}

@@ -14,7 +14,7 @@ const field = (name: string): HTMLInputElement => screen.getByLabelText(name) as
 describe('EditForm', () => {
   it('still opens for a card that just left the board (no options to offer)', async () => {
     const gone = makeItem({ id: 'gone', kind: 'issue', status: 'diverging', text: '消えた論点' });
-    await renderBoard((ctx) => <EditForm item={gone} ctx={ctx} />, makeSnapshot([makeItem({ id: 'c1', kind: 'fact' })]));
+    await renderBoard((ctx) => <EditForm item={gone} ctx={ctx} />, makeSnapshot([makeItem({ id: 'i201', kind: 'fact' })]));
     expect(field('内容').value).toBe('消えた論点');
   });
   it('gives an unknown speaker a labelled placeholder, and each person their own colour', async () => {
@@ -32,8 +32,29 @@ describe('EditForm', () => {
     expect(hue('佐藤')).not.toBe(hue('鈴木'));
   });
 
+  it('opens on the words of the card, with the caret in them', async () => {
+    await edit([makeItem({ id: 'i101', kind: 'fact', text: '転換率は 4%' })], 'i101');
+    expect(document.activeElement).toBe(field('内容'));
+    expect(field('内容').selectionStart).toBe(field('内容').selectionEnd);
+  });
+  it('selects the placeholder of a fresh note, so typing replaces it', async () => {
+    const { user } = await edit([makeItem({ id: 'i101', kind: 'note', text: 'メモ', origin: 'human' })], 'i101');
+    const box = field('内容');
+    expect(document.activeElement).toBe(box);
+    expect([box.selectionStart, box.selectionEnd]).toEqual([0, 2]);
+    await user.keyboard('決まったこと');
+    expect(box.value).toBe('決まったこと');
+  });
+  it('selects nothing in a note that already says something else, or in another kind that says メモ', async () => {
+    await edit([makeItem({ id: 'i101', kind: 'note', text: '議事の補足', origin: 'human' })], 'i101');
+    expect(field('内容').selectionStart).toBe(field('内容').selectionEnd);
+  });
+  it('does not select メモ on a card that is not a note', async () => {
+    await edit([makeItem({ id: 'i101', kind: 'fact', text: 'メモ' })], 'i101');
+    expect(field('内容').selectionStart).toBe(field('内容').selectionEnd);
+  });
   it('offers the fields of the kind, filled in', async () => {
-    await edit([makeItem({ id: 'a1', kind: 'action_item', status: 'todo', text: '見積もりを依頼', detail: '2 社', owner: '高橋', due: '11/6' })], 'a1');
+    await edit([makeItem({ id: 'i101', kind: 'action_item', status: 'todo', text: '見積もりを依頼', detail: '2 社', owner: '高橋', due: '11/6' })], 'i101');
     const form = screen.getByRole('form', { name: 'アクションを編集' });
     expect(within(form).getAllByRole('textbox').map((box) => (box as HTMLInputElement).value)).toEqual(['見積もりを依頼', '2 社', '高橋', '11/6']);
     expect(field('内容').value).toBe('見積もりを依頼');
@@ -45,46 +66,46 @@ describe('EditForm', () => {
   });
 
   it('saves only what changed as one update and closes', async () => {
-    const h = await edit([makeItem({ id: 'a1', kind: 'action_item', status: 'todo', text: '旧', version: 3 })], 'a1');
+    const h = await edit([makeItem({ id: 'i101', kind: 'action_item', status: 'todo', text: '旧', version: 3 })], 'i101');
     await h.user.clear(field('内容'));
     await h.user.type(field('内容'), '新しい内容');
     await h.user.type(field('担当'), '鈴木');
     await h.user.selectOptions(field('状態'), '完了');
     await h.user.click(screen.getByRole('button', { name: '保存' }));
-    expect(h.ops()).toEqual([{ op: 'update', id: 'a1', baseVersion: 3, fields: { text: '新しい内容', status: 'done', owner: '鈴木' } }]);
+    expect(h.ops()).toEqual([{ op: 'update', id: 'i101', baseVersion: 3, fields: { text: '新しい内容', status: 'done', owner: '鈴木' } }]);
     await h.settle();
     expect(screen.queryByRole('form')).toBeNull();
     expect(screen.getByText('新しい内容')).toBeTruthy();
   });
 
   it('submits with Enter in a single-line field and does not reload the page', async () => {
-    const h = await edit([makeItem({ id: 'a1', kind: 'action_item', status: 'todo' })], 'a1');
+    const h = await edit([makeItem({ id: 'i101', kind: 'action_item', status: 'todo' })], 'i101');
     const submits: boolean[] = [];
     h.container.addEventListener('submit', (event) => submits.push(event.defaultPrevented));
     await h.user.type(field('担当'), '鈴木{Enter}');
-    expect(h.ops()).toEqual([{ op: 'update', id: 'a1', baseVersion: 1, fields: { owner: '鈴木' } }]);
+    expect(h.ops()).toEqual([{ op: 'update', id: 'i101', baseVersion: 1, fields: { owner: '鈴木' } }]);
     expect(submits).toEqual([true]);
   });
 
   it('closes without a request when nothing changed', async () => {
-    const h = await edit([makeItem({ id: 'f1', kind: 'fact' })], 'f1');
+    const h = await edit([makeItem({ id: 'i301', kind: 'fact' })], 'i301');
     await h.user.click(screen.getByRole('button', { name: '保存' }));
     expect(h.ops()).toEqual([]);
     expect(screen.queryByRole('form')).toBeNull();
   });
 
   it('cancels with the button and with Escape, sending nothing', async () => {
-    const h = await edit([makeItem({ id: 'f1', kind: 'fact' })], 'f1');
+    const h = await edit([makeItem({ id: 'i301', kind: 'fact' })], 'i301');
     await h.user.type(field('内容'), '書きかけ');
     await h.user.keyboard('a{Escape}');
     expect(screen.queryByRole('form')).toBeNull();
     expect(h.ops()).toEqual([]);
-    expect(screen.getByText('item f1')).toBeTruthy();
+    expect(screen.getByText('item i301')).toBeTruthy();
   });
 
   it('stays open with my words after a conflict, and saving again overwrites knowingly', async () => {
-    const item = makeItem({ id: 'f1', kind: 'fact', text: '元の文言' });
-    const h = await edit([item], 'f1');
+    const item = makeItem({ id: 'i301', kind: 'fact', text: '元の文言' });
+    const h = await edit([item], 'i301');
     h.backend.changeSilently([{ ...item, text: '他の人の文言', version: 2 }]);
     await h.user.clear(field('内容'));
     await h.user.type(field('内容'), '私の文言');
@@ -94,13 +115,13 @@ describe('EditForm', () => {
     expect(field('内容').value).toBe('私の文言');
     await h.user.click(screen.getByRole('button', { name: '保存' }));
     await h.settle();
-    expect(h.ops()[1]).toEqual({ op: 'update', id: 'f1', baseVersion: 2, fields: { text: '私の文言' } });
+    expect(h.ops()[1]).toEqual({ op: 'update', id: 'i301', baseVersion: 2, fields: { text: '私の文言' } });
     expect(screen.queryByRole('form')).toBeNull();
     expect(screen.getByText('私の文言')).toBeTruthy();
   });
 
   it('cannot be saved twice while the request is under way', async () => {
-    const h = await edit([makeItem({ id: 'f1', kind: 'fact' })], 'f1');
+    const h = await edit([makeItem({ id: 'i301', kind: 'fact' })], 'i301');
     await h.user.type(field('補足'), 'x');
     let release: () => void = () => undefined;
     const original = h.backend.fetch;
@@ -119,7 +140,7 @@ describe('EditForm', () => {
   });
 
   it('re-enables saving after a failure', async () => {
-    const h = await edit([makeItem({ id: 'f1', kind: 'fact' })], 'f1');
+    const h = await edit([makeItem({ id: 'i301', kind: 'fact' })], 'i301');
     h.backend.fail.ops = 500;
     await h.user.type(field('補足'), 'x');
     await h.user.click(screen.getByRole('button', { name: '保存' }));
@@ -129,7 +150,7 @@ describe('EditForm', () => {
   });
 
   it('edits a topic: status and time-box', async () => {
-    const h = await edit([makeItem({ id: 't1', kind: 'topic', status: 'pending', plannedMinutes: 10 })], 't1');
+    const h = await edit([makeItem({ id: 'i1001', kind: 'topic', status: 'pending', plannedMinutes: 10 })], 'i1001');
     expect(within(field('状態')).getAllByRole('option').map((option) => option.textContent)).toEqual(['これから', '議論中', '済']);
     const minutes = field('予定時間（分）');
     expect(minutes.type).toBe('number');
@@ -138,15 +159,15 @@ describe('EditForm', () => {
     await h.user.type(minutes, '25');
     await h.user.selectOptions(field('状態'), '議論中');
     await h.user.click(screen.getByRole('button', { name: '保存' }));
-    expect(h.ops()).toEqual([{ op: 'update', id: 't1', baseVersion: 1, fields: { status: 'active', plannedMinutes: '25' } }]);
+    expect(h.ops()).toEqual([{ op: 'update', id: 'i1001', baseVersion: 1, fields: { status: 'active', plannedMinutes: '25' } }]);
   });
 
   it('edits an issue: relation of the options, axis, decision and reason', async () => {
     const items = [
       makeItem({ id: 'i1', kind: 'issue', status: 'converging', optionMode: 'any', text: 'いつ出すか' }),
-      makeItem({ id: 'o2', kind: 'option', parentId: 'i1', text: '案A' }),
-      makeItem({ id: 'o3', kind: 'option', parentId: 'i1', text: '案B' }),
-      makeItem({ id: 'p4', kind: 'pro', parentId: 'i1', text: '根拠' }),
+      makeItem({ id: 'i602', kind: 'option', parentId: 'i1', text: '案A' }),
+      makeItem({ id: 'i603', kind: 'option', parentId: 'i1', text: '案B' }),
+      makeItem({ id: 'i704', kind: 'pro', parentId: 'i1', text: '根拠' }),
     ];
     const h = await renderBoard((ctx) => <EditForm item={ctx.model.items[0] as BoardItem} ctx={ctx} />, makeSnapshot(items));
     expect(screen.getByRole('form', { name: '論点を編集' })).toBeTruthy();
@@ -164,28 +185,28 @@ describe('EditForm', () => {
     await h.user.type(field('決定の理由'), '品質を優先');
     await h.user.click(screen.getByRole('button', { name: '保存' }));
     expect(h.ops()).toEqual([
-      { op: 'update', id: 'i1', baseVersion: 1, fields: { status: 'decided', optionMode: 'xor', axis: '速さ vs 質', chosen: 'o2', rationale: '品質を優先' } },
+      { op: 'update', id: 'i1', baseVersion: 1, fields: { status: 'decided', optionMode: 'xor', axis: '速さ vs 質', chosen: 'i602', rationale: '品質を優先' } },
     ]);
   });
 
   it('shows the options already chosen as checked', async () => {
-    const items = [makeItem({ id: 'i1', kind: 'issue', status: 'decided', chosen: ['o3'] }), makeItem({ id: 'o2', kind: 'option', parentId: 'i1' }), makeItem({ id: 'o3', kind: 'option', parentId: 'i1' })];
+    const items = [makeItem({ id: 'i1', kind: 'issue', status: 'decided', chosen: ['i603'] }), makeItem({ id: 'i602', kind: 'option', parentId: 'i1' }), makeItem({ id: 'i603', kind: 'option', parentId: 'i1' })];
     await edit(items, 'i1');
     expect(screen.getAllByRole('checkbox').map((box) => (box as HTMLInputElement).checked)).toEqual([false, true]);
   });
 
   it('edits an option: why it was dropped, and who proposed it', async () => {
-    const h = await edit([makeItem({ id: 'i1', kind: 'issue' }), makeItem({ id: 'o2', kind: 'option', parentId: 'i1', status: 'open' })], 'o2');
+    const h = await edit([makeItem({ id: 'i1', kind: 'issue' }), makeItem({ id: 'i602', kind: 'option', parentId: 'i1', status: 'open' })], 'i602');
     expect(within(field('状態')).getAllByRole('option').map((option) => option.textContent)).toEqual(['検討中', '不採用', '撤回']);
     await h.user.selectOptions(field('状態'), '不採用');
     await h.user.type(field('不採用・撤回の理由'), '高い');
     await h.user.type(field('発言者'), '伊藤');
     await h.user.click(screen.getByRole('button', { name: '保存' }));
-    expect(h.ops()).toEqual([{ op: 'update', id: 'o2', baseVersion: 1, fields: { status: 'rejected', rejectedReason: '高い', speaker: '伊藤' } }]);
+    expect(h.ops()).toEqual([{ op: 'update', id: 'i602', baseVersion: 1, fields: { status: 'rejected', rejectedReason: '高い', speaker: '伊藤' } }]);
   });
 
   it('bounds the input lengths like the server does', async () => {
-    await edit([makeItem({ id: 'i1', kind: 'issue' }), makeItem({ id: 'o2', kind: 'option', parentId: 'i1' })], 'o2');
+    await edit([makeItem({ id: 'i1', kind: 'issue' }), makeItem({ id: 'i602', kind: 'option', parentId: 'i1' })], 'i602');
     expect(field('内容').maxLength).toBe(500);
     expect(field('補足').maxLength).toBe(2000);
     expect(field('不採用・撤回の理由').maxLength).toBe(500);

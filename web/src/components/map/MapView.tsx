@@ -17,6 +17,7 @@ import { routeEdges, xorBrackets } from '../../map/edges.js';
 import { CARD_W, centerOf, layoutBoard, type Point, type Rect, type Size } from '../../map/layout.js';
 import { marquee, navigate, press, rectFromPoints, selectAll, type Direction } from '../../map/selection.js';
 import { applyWheel, centerOn, fit, IDENTITY, levelOfDetail, panBy, pinchMove, pinchStart, screenToWorld, worldToScreen, zoomStep, zoomTo, type Pinch, type Viewport } from '../../map/viewport.js';
+import { NOTE_PLACEHOLDER } from '../cards/edit.js';
 import { Card } from '../cards/Card.js';
 import type { MapViewProps } from '../ctx.js';
 import { cached, type Cached } from './cache.js';
@@ -40,7 +41,7 @@ export const NUDGE = 16;
 /** How long a card that was just added or changed by someone else stays highlighted. */
 export const PULSE_MS = 2400;
 /** A new sticky note starts with this text (the editor opens on it) and hangs this far below the pointer's top. */
-export const NOTE_TEXT = 'メモ';
+export const NOTE_TEXT = NOTE_PLACEHOLDER;
 export const NOTE_GRIP = 28;
 
 export interface MapProps extends MapViewProps {

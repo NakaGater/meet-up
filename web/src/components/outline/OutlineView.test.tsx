@@ -9,19 +9,19 @@ import { formatDate } from '../../time.js';
 import { OutlineView } from './OutlineView.js';
 
 const board: BoardItem[] = [
-  makeItem({ id: 't1', kind: 'topic', text: '料金', status: 'active' }),
-  makeItem({ id: 'i2', kind: 'issue', parentId: 't1', text: '上限をどうするか', status: 'decided', chosen: ['o3'], optionMode: 'xor' }),
-  makeItem({ id: 'o3', kind: 'option', parentId: 'i2', text: '月 3 回まで', status: 'open' }),
-  makeItem({ id: 'p4', kind: 'pro', parentId: 'o3', text: '説明しやすい' }),
-  makeItem({ id: 'c5', kind: 'con', parentId: 'o3', text: '足りない部署がある' }),
-  makeItem({ id: 'i6', kind: 'issue', parentId: 't1', text: '年額割引を付けるか', status: 'diverging' }),
-  makeItem({ id: 'o7', kind: 'option', parentId: 'i6', text: '2 か月分無料', status: 'open' }),
-  makeItem({ id: 'q8', kind: 'open_question', parentId: 't1', text: '手数料は同じか', status: 'open' }),
-  makeItem({ id: 'a9', kind: 'action_item', parentId: 't1', text: '料金表をまとめる', status: 'todo', owner: '高橋', due: '11/9' }),
-  makeItem({ id: 'f10', kind: 'fact', parentId: 't1', text: '転換率は 4%' }),
-  makeItem({ id: 'r11', kind: 'risk', parentId: 't1', text: '解約が増える' }),
-  makeItem({ id: 't12', kind: 'topic', text: '体制', status: 'pending' }),
-  makeItem({ id: 'i13', kind: 'issue', parentId: 't12', text: '誰が担当するか', status: 'tentative', chosen: [] }),
+  makeItem({ id: 'i1001', kind: 'topic', text: '料金', status: 'active' }),
+  makeItem({ id: 'i2', kind: 'issue', parentId: 'i1001', text: '上限をどうするか', status: 'decided', chosen: ['i603'], optionMode: 'xor' }),
+  makeItem({ id: 'i603', kind: 'option', parentId: 'i2', text: '月 3 回まで', status: 'open' }),
+  makeItem({ id: 'i704', kind: 'pro', parentId: 'i603', text: '説明しやすい' }),
+  makeItem({ id: 'i705', kind: 'con', parentId: 'i603', text: '足りない部署がある' }),
+  makeItem({ id: 'i6', kind: 'issue', parentId: 'i1001', text: '年額割引を付けるか', status: 'diverging' }),
+  makeItem({ id: 'i607', kind: 'option', parentId: 'i6', text: '2 か月分無料', status: 'open' }),
+  makeItem({ id: 'i808', kind: 'open_question', parentId: 'i1001', text: '手数料は同じか', status: 'open' }),
+  makeItem({ id: 'i109', kind: 'action_item', parentId: 'i1001', text: '料金表をまとめる', status: 'todo', owner: '高橋', due: '11/9' }),
+  makeItem({ id: 'i310', kind: 'fact', parentId: 'i1001', text: '転換率は 4%' }),
+  makeItem({ id: 'i911', kind: 'risk', parentId: 'i1001', text: '解約が増える' }),
+  makeItem({ id: 'i1012', kind: 'topic', text: '体制', status: 'pending' }),
+  makeItem({ id: 'i13', kind: 'issue', parentId: 'i1012', text: '誰が担当するか', status: 'tentative', chosen: [] }),
 ];
 const show = async (items: BoardItem[] = board, options: BoardOptions = {}, meeting = {}) => {
   const ui = fakeUi();
@@ -54,7 +54,7 @@ describe('OutlineView', () => {
     screen.getByRole('button', { name: '議題やカードを追加' });
   });
   it('does not say so with only a loose card', async () => {
-    await show([makeItem({ id: 'n1', kind: 'note', text: 'メモ' })]);
+    await show([makeItem({ id: 'i501', kind: 'note', text: 'メモ' })]);
     expect(screen.queryByText(/まだ内容がありません/)).toBeNull();
   });
 
@@ -91,7 +91,7 @@ describe('OutlineView', () => {
     expect(h.ops()).toEqual([{ op: 'confirm', id: 'i13', baseVersion: 1 }]);
   });
   it('collects what belongs to no topic in a section of its own, only when there is something', async () => {
-    await show([...board, makeItem({ id: 'k20', kind: 'parking', text: 'デザイン刷新' }), makeItem({ id: 'n21', kind: 'note', text: '学割' })]);
+    await show([...board, makeItem({ id: 'k20', kind: 'parking', text: 'デザイン刷新' }), makeItem({ id: 'i521', kind: 'note', text: '学割' })]);
     const loose = region('議題に属さない項目');
     expect(within(loose).getByRole('heading', { level: 2, name: '議題に属さない項目' })).toBeTruthy();
     expect(names(within(loose).getAllByRole('group'))).toEqual(['パーキングロット', 'メモ']);
@@ -146,7 +146,7 @@ describe('OutlineView', () => {
       await user.selectOptions(kind, 'リスク');
       await user.type(text, '  競合が値下げする {Enter}');
       await settle();
-      expect(ops()).toEqual([{ op: 'add', kind: 'risk', text: '競合が値下げする', parentId: 't1' }]);
+      expect(ops()).toEqual([{ op: 'add', kind: 'risk', text: '競合が値下げする', parentId: 'i1001' }]);
       expect(screen.queryByRole('form', { name: '「料金」に追加' })).toBeNull();
       const added = within(region('議題 1：料金')).getByRole('article', { name: 'リスク：競合が値下げする' });
       expect(store.getState().selection).toEqual([added.getAttribute('data-id')]);
@@ -183,15 +183,15 @@ describe('OutlineView', () => {
   describe('deleted cards', () => {
     const withDeleted = [
       ...board,
-      makeItem({ id: 'f30', kind: 'fact', parentId: 't1', text: '誤りのカード', deleted: true, version: 4 }),
-      makeItem({ id: 'l31', kind: 'link', from: 'f10', to: 'r11', linkType: 'supports', deleted: true }),
+      makeItem({ id: 'i330', kind: 'fact', parentId: 'i1001', text: '誤りのカード', deleted: true, version: 4 }),
+      makeItem({ id: 'i431', kind: 'link', from: 'i310', to: 'i911', linkType: 'supports', deleted: true }),
     ];
     it('are listed (links aside) and can be restored', async () => {
       const h = await show(withDeleted);
       const list = within(screen.getByText('削除済み（1）').parentElement as HTMLElement).getAllByRole('listitem');
       expect(list.map((entry) => entry.textContent)).toEqual(['前提・事実誤りのカード復元']);
       await h.user.click(screen.getByRole('button', { name: '復元' }));
-      expect(h.ops()).toEqual([{ op: 'restore', id: 'f30', baseVersion: 4 }]);
+      expect(h.ops()).toEqual([{ op: 'restore', id: 'i330', baseVersion: 4 }]);
       await h.settle();
       expect(screen.queryByText(/削除済み/)).toBeNull();
       expect(screen.getByRole('article', { name: '前提・事実：誤りのカード' })).toBeTruthy();
@@ -201,7 +201,7 @@ describe('OutlineView', () => {
       expect(screen.queryByText(/削除済み/)).toBeNull();
     });
     it('are listed right after one is deleted', async () => {
-      const h = await show(board, { prepare: (store) => store.select(['f10']) });
+      const h = await show(board, { prepare: (store) => store.select(['i310']) });
       await h.user.click(screen.getByRole('button', { name: '削除' }));
       await h.settle();
       expect(screen.getByText('削除済み（1）')).toBeTruthy();
@@ -210,7 +210,7 @@ describe('OutlineView', () => {
 
   describe('while the past is shown', () => {
     const past: BoardOptions = {
-      before: (backend) => void (backend.events = [makeEvent(1, [...board, makeItem({ id: 'f30', kind: 'fact', text: '消えた', deleted: true })]), makeEvent(2, [])]),
+      before: (backend) => void (backend.events = [makeEvent(1, [...board, makeItem({ id: 'i330', kind: 'fact', text: '消えた', deleted: true })]), makeEvent(2, [])]),
       prepare: async (store) => {
         await store.loadEvents();
         store.replayTo(1);
@@ -223,7 +223,7 @@ describe('OutlineView', () => {
       expect((screen.getByRole('button', { name: '復元' }) as HTMLButtonElement).disabled).toBe(true);
     });
     it('and on the live board it can', async () => {
-      await show([...board, makeItem({ id: 'f30', kind: 'fact', text: '消えた', deleted: true })]);
+      await show([...board, makeItem({ id: 'i330', kind: 'fact', text: '消えた', deleted: true })]);
       expect((screen.getByRole('button', { name: '復元' }) as HTMLButtonElement).disabled).toBe(false);
     });
   });
@@ -231,13 +231,13 @@ describe('OutlineView', () => {
   it('scrolls a card into view when it is selected from elsewhere (inbox, transcript)', async () => {
     const h = await show();
     expect(revealed).toEqual([]);
-    h.store.select(['a9', 'f10']);
+    h.store.select(['i109', 'i310']);
     await h.settle();
     expect(revealed.map((entry) => entry.element.getAttribute('aria-label'))).toEqual(['アクション：料金表をまとめる']);
     h.store.select(['i6']);
     await h.settle();
     expect(revealed.at(-1)?.element.getAttribute('aria-label')).toBe('論点 2：年額割引を付けるか');
-    h.store.select(['t12']);
+    h.store.select(['i1012']);
     await h.settle();
     expect(revealed.at(-1)?.element.getAttribute('aria-label')).toBe('議題 2：体制');
     fireEvent.scroll(window);

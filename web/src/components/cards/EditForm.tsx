@@ -1,10 +1,11 @@
 /** Inline editor of one card: the fields of its kind, saved as a single `update` op with only what changed. */
 import type { JSX } from 'preact';
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
+import { useMount } from '../../hooks.js';
 import { MAX_DETAIL, MAX_PLANNED_MINUTES, MAX_SHORT, MAX_TEXT } from '../../../../src/core/board.js';
 import type { EditableField } from '../../../../src/core/types.js';
 import { FIELD_LABEL, KIND_LABEL, OPTION_MODE_LABEL, STATUS_LABELS } from '../../labels.js';
-import { changedFields, draftOf, EDIT_FIELDS, toggleId, type Draft } from './edit.js';
+import { changedFields, draftOf, EDIT_FIELDS, NOTE_PLACEHOLDER, toggleId, type Draft } from './edit.js';
 import type { ItemProps } from './parts.js';
 
 const LONG: Partial<Record<EditableField, number>> = { text: MAX_TEXT, detail: MAX_DETAIL, rationale: MAX_DETAIL, rejectedReason: MAX_TEXT };
@@ -13,6 +14,12 @@ export function EditForm({ item, ctx }: ItemProps): JSX.Element {
   const { model, store } = ctx;
   const [draft, setDraft] = useState<Draft>(() => draftOf(item));
   const [busy, setBusy] = useState(false);
+  const text = useRef<HTMLTextAreaElement>(null);
+  // The editor opens on the card's words; a note that still says its placeholder has it selected, so typing replaces it.
+  useMount(() => {
+    (text.current as HTMLTextAreaElement).focus();
+    if (item.kind === 'note' && item.text === NOTE_PLACEHOLDER) (text.current as HTMLTextAreaElement).select();
+  });
   const set = (field: EditableField, value: string): void => setDraft((current) => ({ ...current, [field]: value }));
   const options = (model.node(item.id)?.children ?? []).filter((child) => child.item.kind === 'option').map((child) => child.item);
 
@@ -51,7 +58,7 @@ export function EditForm({ item, ctx }: ItemProps): JSX.Element {
     }
     if (field === 'plannedMinutes') return <input id={id} type="number" min="0" max={MAX_PLANNED_MINUTES} step="1" value={value} onInput={onInput} />;
     const long = LONG[field];
-    if (long) return <textarea id={id} rows={2} maxLength={long} value={value} onInput={onInput} />;
+    if (long) return <textarea id={id} ref={field === 'text' ? text : undefined} rows={2} maxLength={long} value={value} onInput={onInput} />;
     return <input id={id} type="text" maxLength={MAX_SHORT} value={value} onInput={onInput} />;
   };
 

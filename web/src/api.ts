@@ -15,6 +15,8 @@ export class ApiError extends Error {
 export interface FetchResponse {
   status: number;
   json(): Promise<unknown>;
+  /** Only `Retry-After` is read. */
+  headers?: { get(name: string): string | null };
 }
 export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<FetchResponse>;
 
@@ -41,6 +43,26 @@ export interface Api {
   rotateKeys(): Promise<string>;
   /** Erases the meeting for good. */
   deleteMeeting(): Promise<void>;
+  /** Deletes the stored replay history (the board stays); resolves with the time it was cleared. */
+  clearHistory(): Promise<string>;
+}
+
+/** A write the server answered with 429 `rate_limited` or 503 `busy` is tried again, at most this often in all. */
+export const MAX_ATTEMPTS = 3;
+/** Longest pause honoured between two attempts (the server asks for 1 s; a hostile header must not stall the page). */
+export const MAX_RETRY_SECONDS = 5;
+const RETRYABLE = [429, 503];
+
+/** Milliseconds to wait before the next attempt: the `Retry-After` seconds (default 1, at most MAX_RETRY_SECONDS). */
+function retryDelayMs(res: FetchResponse): number {
+  const raw = String(res.headers?.get('retry-after'));
+  const seconds = /^[0-9]+$/.test(raw) ? Number(raw) : 1;
+  return Math.min(seconds, MAX_RETRY_SECONDS) * 1000;
+}
+
+/** A pause of `ms` on the given timers (what the api waits with between two attempts). */
+export function sleepOn(timers: { setTimeout(fn: () => void, ms: number): unknown }): (ms: number) => Promise<void> {
+  return (ms) => new Promise((resolve) => void timers.setTimeout(resolve, ms));
 }
 
 type Shape = Record<string, unknown>;
@@ -52,16 +74,19 @@ function shaped(body: unknown, list: string): Shape {
   return value;
 }
 
-export function createApi(fetchFn: FetchLike, baseUrl: string, meetingId: string, key: string): Api {
+export function createApi(fetchFn: FetchLike, baseUrl: string, meetingId: string, key: string, sleep: (ms: number) => Promise<void>): Api {
   const base = `${baseUrl}/api/meetings/${encodeURIComponent(meetingId)}`;
   const send = async (method: string, path: string, accepted: number[], payload?: unknown): Promise<FetchResponse> => {
-    const res = await fetchFn(base + path, {
-      method,
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!accepted.includes(res.status)) throw new ApiError(res.status);
-    return res;
+    for (let attempt = 1; ; attempt++) {
+      const res = await fetchFn(base + path, {
+        method,
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (accepted.includes(res.status)) return res;
+      if (!RETRYABLE.includes(res.status) || attempt >= MAX_ATTEMPTS) throw new ApiError(res.status);
+      await sleep(retryDelayMs(res));
+    }
   };
   const call = async (method: string, path: string, accepted: number[], payload?: unknown): Promise<unknown> =>
     (await send(method, path, accepted, payload)).json();
@@ -98,6 +123,11 @@ export function createApi(fetchFn: FetchLike, baseUrl: string, meetingId: string
     },
     async deleteMeeting() {
       await send('DELETE', '', [204]);
+    },
+    async clearHistory() {
+      const { historyClearedAt } = ((await call('DELETE', '/events', [200])) ?? {}) as Shape;
+      if (typeof historyClearedAt !== 'string') throw new ApiError(0);
+      return historyClearedAt;
     },
   };
 }

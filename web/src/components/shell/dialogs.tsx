@@ -10,11 +10,17 @@ export function ShareDialog({ ctx, ui }: ViewProps): JSX.Element {
   const { store, model } = ctx;
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState('');
+  const [clearing, setClearing] = useState(false);
   const close = (): void => ui.openDialog('');
   const reissue = async (): Promise<void> => {
     const hash = await store.rotateKeys();
     setConfirming(false);
     if (hash) ui.navigate(hash);
+  };
+  const clearHistory = async (): Promise<void> => {
+    const ok = await store.clearHistory();
+    setClearing(false);
+    if (ok) store.notify('履歴を消去しました');
   };
   return (
     <Dialog title="共有" onClose={close}>
@@ -48,6 +54,26 @@ export function ShareDialog({ ctx, ui }: ViewProps): JSX.Element {
         </div>
       )}
       <section class="danger" aria-label="危険な操作">
+        <h3>履歴を消去</h3>
+        <p>議論の流れ（タイムラインでさかのぼれる記録）だけを消去します。ボードと文字起こしはそのまま残ります。元に戻せません。</p>
+        {!clearing && (
+          <button type="button" class="btn" data-tone="danger" onClick={() => setClearing(true)}>
+            履歴を消去
+          </button>
+        )}
+        {clearing && (
+          <div role="group" aria-label="履歴の消去の確認">
+            <p>タイムラインでさかのぼれなくなります。消去しますか？</p>
+            <div class="row">
+              <button type="button" class="btn" data-tone="danger-solid" onClick={() => void clearHistory()}>
+                消去する
+              </button>
+              <button type="button" class="btn" onClick={() => setClearing(false)}>
+                やめる
+              </button>
+            </div>
+          </div>
+        )}
         <h3>会議データを完全に削除</h3>
         <p>ボード・文字起こし・履歴をすべて消去します。元に戻せません。</p>
         <div class="field">
@@ -85,6 +111,10 @@ export function HelpDialog({ ui }: ViewProps): JSX.Element {
               <kbd>I</kbd> <kbd>T</kbd>
             </dt>
             <dd>要確認 / 文字起こしパネル</dd>
+            <dt>
+              <kbd>C</kbd>
+            </dt>
+            <dd>ここまでの要点パネル</dd>
             <dt>
               <kbd>D</kbd>
             </dt>

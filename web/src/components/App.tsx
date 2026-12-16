@@ -5,7 +5,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { toMarkdown } from '../../../src/core/view.js';
-import { createApi } from '../api.js';
+import { createApi, sleepOn } from '../api.js';
 import type { Env } from '../env.js';
 import { useKeyDown, useMount, useStoreState } from '../hooks.js';
 import { hasModifier, isTyping } from '../keys.js';
@@ -109,6 +109,7 @@ function Shell({ env, MapView, route, prefs, store, ctx }: SessionProps & { stor
     ['f', () => ui.setView('focus')],
     ['o', () => ui.setView('outline')],
     ['i', () => store.togglePanel('inbox')],
+    ['c', () => store.togglePanel('catchup')],
     ['t', () => store.togglePanel('transcript')],
     ['d', ui.cycleTheme],
     ['?', () => setDialog('help')],
@@ -149,7 +150,7 @@ function Session(props: SessionProps & { name: string }): JSX.Element {
   const { env, route, prefs } = props;
   const [store] = useState(() =>
     createStore({
-      api: createApi(env.fetch, env.config.apiBaseUrl, route.meetingId, route.key),
+      api: createApi(env.fetch, env.config.apiBaseUrl, route.meetingId, route.key, sleepOn(env.timers)),
       connect: (handlers, name) =>
         connectRealtime({
           url: env.config.wsUrl,

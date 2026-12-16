@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardItem, BoardSnapshot } from '../../src/core/types.js';
 import { createApi } from './api.js';
-import { createFakeBackend, FakeTimers, makeEvent, makeItem, makePatch, makeSnapshot } from './fakeBackend.kit.js';
+import { createFakeBackend, FakeTimers, makeEvent, makeItem, makePatch, makeSnapshot, T0_MS } from './fakeBackend.kit.js';
 import { connectRealtime } from './realtime.js';
 import {
   ALERT_MS,
@@ -28,7 +28,7 @@ function setup(snapshot: BoardSnapshot = makeSnapshot([action('i1')]), dismissed
   const backend = createFakeBackend(snapshot, timers.now);
   const dismissedLog: string[] = [];
   const store = createStore({
-    api: createApi(backend.fetch, '', 'm1', 'k1'),
+    api: createApi(backend.fetch, '', 'm1', 'k1', async () => {}),
     timers,
     now: timers.now,
     name: '田中',
@@ -667,6 +667,214 @@ describe('notices', () => {
   });
 });
 
+describe('hostile presence from another client', () => {
+  it('keeps only a selection that looks like a card id, and a bounded name', async () => {
+    const { store, backend, start } = setup();
+    await start();
+    backend.push({ type: 'presence', peer: 'a', name: 'x'.repeat(5000), cursor: null, selection: '<script>' });
+    backend.push({ type: 'presence', peer: 'b', name: '佐藤', cursor: { x: 1, y: 2 }, selection: 'i7' });
+    backend.push({ type: 'presence', peer: '__proto__', name: 'c', cursor: null, selection: '__proto__' });
+    await settle();
+    expect(store.getState().peers.map((peer) => [peer.peer, [...peer.name].length, peer.selection])).toEqual([
+      ['a', 100, ''],
+      ['b', 2, 'i7'],
+      ['__proto__', 1, ''],
+    ]);
+  });
+});
+
+describe('refusals the user can act on', () => {
+  const edit = { op: 'update', id: 'i1', baseVersion: 1, fields: { text: 'x' } } as const;
+  it.each([429, 503])('says the server is busy after %i answered every attempt, and reports a failure', async (status) => {
+    const { store, backend, start, notices } = setup();
+    await start();
+    backend.fail.ops = status;
+    expect(await store.execute(edit)).toEqual({ status: 'failed' });
+    expect(backend.count('POST /ops')).toBe(3);
+    expect(notices()).toEqual([`alert:${TEXT.busy}`]);
+    expect(TEXT.busy).toContain('少し待って');
+  });
+  it('still calls any other failure a failure', async () => {
+    const { store, backend, start, notices } = setup();
+    await start();
+    backend.fail.ops = 500;
+    await store.execute(edit);
+    expect(backend.count('POST /ops')).toBe(1);
+    expect(notices()).toEqual([`alert:${TEXT.failed}`]);
+  });
+  it('recovers when a retry gets through', async () => {
+    const { store, backend, start, item } = setup();
+    await start();
+    let answers = 0;
+    const real = backend.fetch;
+    backend.fetch = async (url, init) => (init.method === 'POST' && url.endsWith('/ops') && ++answers === 1 ? { status: 429, json: async () => ({}) } : real(url, init));
+    expect(await store.execute(edit)).toMatchObject({ status: 'ok' });
+    expect(item('i1').text).toBe('x');
+  });
+  it('tells that the board is full (409 full), keeping the refusal reason for callers', async () => {
+    const { store, backend, start, notices } = setup();
+    await start();
+    backend.onOp = () => ({ status: 409, outcome: { ok: false, reason: 'full' } });
+    expect(await store.execute({ op: 'add', kind: 'note', text: 'あ' })).toEqual({ status: 'rejected', reason: 'full' });
+    expect(notices()).toEqual([`alert:${TEXT.board_full}`]);
+    expect(TEXT.board_full).toContain('ボードが上限に達しました');
+  });
+  it.each([
+    ['not_found', TEXT.not_found],
+    ['duplicate', TEXT.duplicate],
+    ['invalid', TEXT.rejected],
+    ['locked', TEXT.rejected],
+  ])('words the refusal %s', async (reason, text) => {
+    const { store, backend, start, notices } = setup();
+    await start();
+    backend.onOp = () => ({ status: 200, outcome: { ok: false, reason } as never });
+    await store.execute(edit);
+    expect(notices()).toEqual([`alert:${text}`]);
+  });
+  it('words a refusal of the server with a name of Object.prototype as the generic one', async () => {
+    const { store, backend, start, notices } = setup();
+    await start();
+    backend.onOp = () => ({ status: 200, outcome: { ok: false, reason: 'constructor' } as never });
+    await store.execute(edit);
+    expect(notices()).toEqual([`alert:${TEXT.rejected}`]);
+  });
+});
+
+describe('summary ops', () => {
+  it('edits the summary, which locks it, and hands it back', async () => {
+    const { store, backend, start, board } = setup();
+    await start();
+    expect(await store.execute({ op: 'set_summary', summary: '人が書いた要約' })).toEqual({ status: 'ok' });
+    expect(backend.ops.at(-1)).toEqual({ editor: '田中', op: { op: 'set_summary', summary: '人が書いた要約' } });
+    expect(board().meeting).toMatchObject({ summary: '人が書いた要約', summaryLocked: true });
+    expect(await store.execute({ op: 'unlock_summary' })).toEqual({ status: 'ok' });
+    expect(board().meeting.summaryLocked).toBe(false);
+    expect(board().meeting.summary).toBe('人が書いた要約');
+  });
+  it('is not undoable (summary ops record no history)', async () => {
+    const { store, start } = setup();
+    await start();
+    await store.execute({ op: 'set_summary', summary: 'x' });
+    expect(store.getState().canUndo).toBe(false);
+  });
+});
+
+describe('purged items', () => {
+  it('drops the ids a patch lists as removed', async () => {
+    const { backend, start, board } = setup(makeSnapshot([action('i1'), action('i2')]));
+    await start();
+    backend.change([], undefined, 'AI', ['i2']);
+    await settle();
+    expect(board().items.map((item) => item.id)).toEqual(['i1']);
+  });
+});
+
+describe('clearing the history', () => {
+  it('deletes it on the server, empties the loaded events and says when', async () => {
+    const { store, backend, start, board, notices } = setup();
+    backend.events = [makeEvent(1, []), makeEvent(2, [])];
+    await start();
+    await store.loadEvents();
+    expect(store.getState().events).toHaveLength(2);
+    expect(await store.clearHistory()).toBe(true);
+    expect(backend.count('DELETE /events')).toBe(1);
+    expect(store.getState().events).toEqual([]);
+    expect(board().meeting.historyClearedAt).toBe(new Date(T0_MS).toISOString());
+    expect(notices()).toEqual([]);
+  });
+  it('takes the answer in by itself, even where no live push arrives', async () => {
+    const { store, backend, start, board } = setup();
+    backend.autoOpen = false;
+    backend.events = [makeEvent(1, [])];
+    await start();
+    await store.loadEvents();
+    await store.clearHistory();
+    expect(board().meeting.historyClearedAt).toBe(new Date(T0_MS).toISOString());
+    expect(store.getState().events).toEqual([]);
+  });
+  it('shows the board of the present again when a past was on screen', async () => {
+    const { store, backend, start } = setup();
+    backend.events = [makeEvent(1, []), makeEvent(2, [])];
+    await start();
+    await store.loadEvents();
+    store.replayTo(1);
+    await store.clearHistory();
+    expect(store.getState().replayAt).toBeNull();
+  });
+  it('keeps everything and says so when it fails', async () => {
+    const { store, backend, start, board, notices } = setup();
+    backend.events = [makeEvent(1, [])];
+    await start();
+    await store.loadEvents();
+    backend.fail.clear = 500;
+    expect(await store.clearHistory()).toBe(false);
+    expect(store.getState().events).toHaveLength(1);
+    expect(board().meeting.historyClearedAt).toBeUndefined();
+    expect(notices()).toEqual([`alert:${TEXT.failed}`]);
+  });
+  it('says the server is busy when it stays rate limited', async () => {
+    const { store, backend, start, notices } = setup();
+    await start();
+    backend.fail.clear = 429;
+    expect(await store.clearHistory()).toBe(false);
+    expect(notices()).toEqual([`alert:${TEXT.busy}`]);
+  });
+  it('is heard by the others through the patch, which empties their history and loads it afresh', async () => {
+    const { store, backend, start } = setup();
+    backend.events = [makeEvent(1, [])];
+    await start();
+    await store.loadEvents();
+    expect(store.getState().events).toHaveLength(1);
+    backend.events = [];
+    backend.change([action('i2')], { historyClearedAt: 'T9' });
+    await settle();
+    expect(store.getState().events.map((event) => event.revision)).toEqual([2]);
+  });
+});
+
+describe('events and revision gaps', () => {
+  const fetches = (backend: { requests: string[] }): number => backend.requests.filter((request) => request.startsWith('GET /events')).length;
+  it('asks once for a revision that stores no event (a move, a stamp), not again on every poll', async () => {
+    const { store, backend, start, advance } = setup();
+    await start();
+    await store.loadEvents();
+    expect(fetches(backend)).toBe(1);
+    // A layout-only commit bumps the revision but stores no event.
+    backend.changeSilently([action('i1', { pos: { x: 1, y: 1 }, version: 2 })]);
+    backend.events.pop();
+    await advance(POLL_MS);
+    expect(fetches(backend)).toBe(2);
+    await advance(POLL_MS * 3);
+    expect(fetches(backend)).toBe(2);
+  });
+  it('fetches for a revision beyond what the last fetch covered', async () => {
+    const { store, backend, start } = setup();
+    await start();
+    await store.loadEvents();
+    backend.change([action('i2')]);
+    await settle();
+    expect(store.getState().events.map((event) => event.revision)).toEqual([2]);
+    expect(fetches(backend)).toBe(2);
+  });
+  it('fetches again when a revision arrived while a fetch was under way', async () => {
+    const { store, backend, start } = setup();
+    await start();
+    const loading = store.loadEvents();
+    backend.change([action('i2')]);
+    backend.change([action('i3')]);
+    await loading;
+    await settle();
+    expect(store.getState().events.map((event) => event.revision)).toEqual([2, 3]);
+  });
+  it('keeps events with gaps as they are', async () => {
+    const { store, backend, start } = setup();
+    backend.events = [makeEvent(1, []), makeEvent(4, []), makeEvent(9, [])];
+    await start();
+    await store.loadEvents();
+    expect(store.getState().events.map((event) => event.revision)).toEqual([1, 4, 9]);
+  });
+});
+
 describe('events', () => {
   it('does not load events until asked', async () => {
     const { backend, start } = setup();
@@ -797,7 +1005,7 @@ describe('events', () => {
 function setupWith(backend: ReturnType<typeof createFakeBackend>) {
   const timers = new FakeTimers();
   return createStore({
-    api: createApi((url, init) => backend.fetch(url, init), '', 'm1', 'k1'),
+    api: createApi((url, init) => backend.fetch(url, init), '', 'm1', 'k1', async () => {}),
     timers,
     now: timers.now,
     name: 'x',
