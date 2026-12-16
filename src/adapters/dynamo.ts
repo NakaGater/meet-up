@@ -1,17 +1,29 @@
 /**
  * DynamoDB single-table adapters (layout also documented in docs/architecture.html).
  *
- *  M#<id>      / META            { writeCount, data: Meeting, ttl? }
- *  M#<id>      / ITEM#<itemId>   { data: BoardItem, ttl? }
- *  M#<id>      / SEG#<seq, 8 digits> { data: TranscriptSegment, ttl? }
- *  M#<id>      / CONN#<connId>   { connectionId, ttl }
- *  CONN#<id>   / META            { meetingId, ttl }
- *  SRC#<key>   / META            { meetingId, ttl? }
- *  LIVE        / <meetingId>     { ttl? }   index of the live meetings (present while status is 'live')
- *  CFG#<key>   / META            { value }
+ *  M#<id>         / META                 { writeCount, data: Meeting, ttl? }
+ *  M#<id>         / ITEM#<itemId>        { data: BoardItem, ttl? }
+ *  M#<id>         / SEG#<seq, 8 digits>  { data: TranscriptSegment, ttl? }
+ *  M#<id>         / EVT#<revision, 8 digits> { data: BoardEvent, ttl? }   replay log, written by the commit
+ *  M#<id>         / CONN#<connId>        { connectionId, peer, name, ttl }
+ *  M#<id>         / SRC#<sourceKey>      { ttl? }   back-pointer to the source binding (for deletion)
+ *  CONN#<connId>  / META                 { meetingId, peer, name, ttl }
+ *  UNAUTH#<connId>/ META                 { n, ttl }  messages received before authentication
+ *  SRC#<sourceKey>/ META                 { meetingId, ttl? }
+ *  LIVE           / <meetingId>          { ttl? }   index of the live meetings (present while status is 'live')
+ *  CFG            / <key>                { value, ttl? }
  *
  * `ttl` (epoch seconds) is the table's time-to-live attribute: DynamoDB deletes the row
  * some time after it. Connections live 24 h; meeting data lives for the retention period.
+ *
+ * Keys: every key is built from a value that matched a strict pattern (`InvalidKeyError`
+ * otherwise, before any request is made), so a hostile id can neither reach another
+ * partition nor another kind of row.
+ *
+ * Deletion: every row that belongs to a meeting but lives outside its partition (the
+ * `CONN#` and `SRC#` pointer rows) has a back-pointer row inside the partition whose sort
+ * key equals the pointer's partition key. Deleting a meeting therefore needs nothing but
+ * the rows of its partition.
  */
 import {
   BatchWriteCommand,
@@ -20,17 +32,24 @@ import {
   PutCommand,
   QueryCommand,
   TransactWriteCommand,
+  UpdateCommand,
   type DynamoDBDocumentClient,
 } from '@aws-sdk/lib-dynamodb';
-import type { Clock, ConfigStore, ConnectionRepository, MeetingRepository } from '../core/ports.js';
-import type { BoardItem, Meeting, TranscriptSegment } from '../core/types.js';
+import type { Clock, ConfigStore, Connection, ConnectionRepository, MeetingRepository } from '../core/ports.js';
+import type { BoardEvent, BoardItem, Meeting, TranscriptSegment } from '../core/types.js';
 
 const META = 'META';
 const BATCH_SIZE = 25;
 const CONNECTION_TTL_SECONDS = 24 * 60 * 60;
+/** Longer than the longest WebSocket connection (API Gateway closes one after 2 h). */
+const UNAUTHENTICATED_TTL_SECONDS = 3 * 60 * 60;
 const LIVE = 'LIVE';
+const CONFIG = 'CFG';
 const NOT_EXISTS = 'attribute_not_exists(pk)';
 const SECONDS_PER_DAY = 24 * 60 * 60;
+/** Sequence numbers and revisions are stored as 8 digits so that they sort as numbers. */
+const SEQ_DIGITS = 8;
+const MAX_SEQ = 99_999_999;
 export const DEFAULT_RETENTION_DAYS = 90;
 
 /**
@@ -42,9 +61,48 @@ export function retentionSeconds(retentionDays: string | undefined): number {
   return (days >= 0 ? days : DEFAULT_RETENTION_DAYS) * SECONDS_PER_DAY;
 }
 
-type Row = Record<string, unknown>;
+/** A value that must not become part of a table key. The value itself is never put in the message. */
+export class InvalidKeyError extends Error {
+  constructor(readonly kind: string) {
+    super(`Invalid ${kind}`);
+    this.name = 'InvalidKeyError';
+  }
+}
 
-const meetingPk = (meetingId: string): string => `M#${meetingId}`;
+/** What may become part of a key, per kind of value: allowed characters (whole string) and longest length. */
+const KEY_PARTS = {
+  'meeting id': { pattern: /^[A-Za-z0-9_-]+$/, max: 64 },
+  'item id': { pattern: /^[A-Za-z0-9_-]+$/, max: 40 },
+  // API Gateway connection ids are base64 text.
+  'connection id': { pattern: /^[A-Za-z0-9_=+/-]+$/, max: 128 },
+  // `<source type>:<id in the source>`, e.g. `notion:<block uuid>`.
+  'source key': { pattern: /^[a-z]+:[A-Za-z0-9_-]+$/, max: 80 },
+  'config key': { pattern: /^[A-Za-z0-9._:-]+$/, max: 200 },
+  // A prefix may be empty (everything) and need not be a complete key.
+  'config key prefix': { pattern: /^[A-Za-z0-9._:-]*$/, max: 200 },
+} as const;
+
+function keyPart(kind: keyof typeof KEY_PARTS, value: string): string {
+  const { pattern, max } = KEY_PARTS[kind];
+  if (typeof value !== 'string' || value.length > max || !pattern.test(value)) throw new InvalidKeyError(kind);
+  return value;
+}
+
+/** A sequence number / revision as a fixed-width sort-key part. */
+function seqPart(kind: string, value: number): string {
+  if (!Number.isInteger(value) || value < 0 || value > MAX_SEQ) throw new InvalidKeyError(kind);
+  return String(value).padStart(SEQ_DIGITS, '0');
+}
+
+type Row = Record<string, unknown>;
+type Key = { pk: string; sk: string };
+
+const meetingPk = (meetingId: string): string => `M#${keyPart('meeting id', meetingId)}`;
+const connectionPk = (connectionId: string): string => `CONN#${keyPart('connection id', connectionId)}`;
+const sourcePk = (sourceKey: string): string => `SRC#${keyPart('source key', sourceKey)}`;
+
+/** Whole seconds since the epoch at ISO time `iso`. */
+const epochSeconds = (iso: string): number => Math.floor(Date.parse(iso) / 1000);
 
 /** True when a write was rejected because one of its conditions did not hold. */
 function isConditionFailure(error: unknown): boolean {
@@ -63,8 +121,8 @@ async function conditional(write: () => Promise<unknown>): Promise<boolean> {
   }
 }
 
-async function getRow(doc: DynamoDBDocumentClient, table: string, pk: string): Promise<Row | undefined> {
-  const out = await doc.send(new GetCommand({ TableName: table, Key: { pk, sk: META }, ConsistentRead: true }));
+async function getRow(doc: DynamoDBDocumentClient, table: string, pk: string, sk: string = META): Promise<Row | undefined> {
+  const out = await doc.send(new GetCommand({ TableName: table, Key: { pk, sk }, ConsistentRead: true }));
   return out.Item;
 }
 
@@ -94,16 +152,39 @@ async function queryAll(doc: DynamoDBDocumentClient, table: string, pk: string, 
   return rows;
 }
 
+/** Sends put/delete requests in batches of 25, repeating whatever DynamoDB leaves unprocessed. */
+async function batchWrite(doc: DynamoDBDocumentClient, table: string, requests: Row[]): Promise<void> {
+  let queue = requests;
+  while (queue.length) {
+    const out = await doc.send(new BatchWriteCommand({ RequestItems: { [table]: queue.slice(0, BATCH_SIZE) } }));
+    queue = [...(out.UnprocessedItems?.[table] ?? []), ...queue.slice(BATCH_SIZE)];
+  }
+}
+
+const batchDelete = (doc: DynamoDBDocumentClient, table: string, keys: Key[]): Promise<void> =>
+  batchWrite(
+    doc,
+    table,
+    keys.map((Key) => ({ DeleteRequest: { Key } })),
+  );
+
+/** Sort keys of the back-pointer rows: each equals the partition key of a pointer row outside the partition. */
+const BACK_POINTER = /^(CONN|SRC)#/;
+
 /**
  * Data retention: every row of a meeting carries `ttl`, unless `retentionSeconds` is 0
  * (keep forever).
  *
- * Decision: the meeting record, its board items, its source binding and its entry in the
- * index of live meetings expire
+ * Decision: the meeting record, its board items, its replay events, its source binding and
+ * its entry in the index of live meetings expire
  * `retentionSeconds` after the meeting was CREATED (not after the write), so they all
  * disappear together however late the board was last edited; a board can never lose
  * only its older items. Transcript segments are written without the meeting at hand
  * and expire `retentionSeconds` after the write, i.e. at most one meeting length later.
+ *
+ * Limit: one replay event is one row, and DynamoDB stores at most 400 KB per row. A commit
+ * whose changed items exceed that together is rejected by DynamoDB as a whole (nothing is
+ * written, the error is rethrown).
  */
 export class DynamoMeetingRepository implements MeetingRepository {
   constructor(
@@ -118,54 +199,113 @@ export class DynamoMeetingRepository implements MeetingRepository {
     return row?.data as Meeting | undefined;
   }
 
-  createMeeting(meeting: Meeting, sourceKey: string | undefined): Promise<boolean> {
+  async createMeeting(meeting: Meeting, sourceKey: string | undefined): Promise<boolean> {
     const expiry = this.expiry(meeting.createdAt);
     const puts: Array<{ Put: { TableName: string; Item: Row; ConditionExpression?: string } }> = [
       { Put: { TableName: this.table, Item: this.metaRow(meeting), ConditionExpression: NOT_EXISTS } },
       { Put: { TableName: this.table, Item: { pk: LIVE, sk: meeting.id, ...expiry } } },
     ];
     if (sourceKey !== undefined) {
-      puts.push({
-        Put: {
-          TableName: this.table,
-          Item: { pk: `SRC#${sourceKey}`, sk: META, meetingId: meeting.id, ...expiry },
-          ConditionExpression: NOT_EXISTS,
-        },
-      });
+      const pk = sourcePk(sourceKey);
+      puts.push(
+        { Put: { TableName: this.table, Item: { pk, sk: META, meetingId: meeting.id, ...expiry }, ConditionExpression: NOT_EXISTS } },
+        { Put: { TableName: this.table, Item: { pk: meetingPk(meeting.id), sk: pk, ...expiry } } },
+      );
     }
     return conditional(() => this.doc.send(new TransactWriteCommand({ TransactItems: puts })));
   }
 
   async findMeetingIdBySource(sourceKey: string): Promise<string | undefined> {
-    const row = await getRow(this.doc, this.table, `SRC#${sourceKey}`);
+    const row = await getRow(this.doc, this.table, sourcePk(sourceKey));
     return row?.meetingId as string | undefined;
   }
 
-  commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[]): Promise<boolean> {
+  async commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[], event?: BoardEvent): Promise<boolean> {
     const pk = meetingPk(meeting.id);
     const expiry = this.expiry(meeting.createdAt);
-    return conditional(() =>
-      this.doc.send(
-        new TransactWriteCommand({
-          TransactItems: [
-            {
-              Put: {
-                TableName: this.table,
-                Item: this.metaRow(meeting),
-                ConditionExpression: 'writeCount = :expected',
-                ExpressionAttributeValues: { ':expected': expectedWriteCount },
-              },
-            },
-            ...items.map((item) => ({
-              Put: { TableName: this.table, Item: { pk, sk: `ITEM#${item.id}`, data: item, ...expiry } },
-            })),
-            // An ended meeting leaves the index of live meetings with the very write that ends it
-            // (repeated, harmlessly, by later writes to the ended meeting).
-            ...(meeting.status === 'ended' ? [{ Delete: { TableName: this.table, Key: { pk: LIVE, sk: meeting.id } } }] : []),
-          ],
+    const put = (sk: string, data: unknown): { Put: { TableName: string; Item: Row } } => ({
+      Put: { TableName: this.table, Item: { pk, sk, data, ...expiry } },
+    });
+    const TransactItems = [
+      {
+        Put: {
+          TableName: this.table,
+          Item: this.metaRow(meeting),
+          ConditionExpression: 'writeCount = :expected',
+          ExpressionAttributeValues: { ':expected': expectedWriteCount },
+        },
+      },
+      ...items.map((item) => put(`ITEM#${keyPart('item id', item.id)}`, item)),
+      ...(event ? [put(`EVT#${seqPart('revision', event.revision)}`, event)] : []),
+      // An ended meeting leaves the index of live meetings with the very write that ends it
+      // (repeated, harmlessly, by later writes to the ended meeting).
+      ...(meeting.status === 'ended' ? [{ Delete: { TableName: this.table, Key: { pk: LIVE, sk: meeting.id } } }] : []),
+    ];
+    return conditional(() => this.doc.send(new TransactWriteCommand({ TransactItems })));
+  }
+
+  async listEvents(meetingId: string, afterRevision: number, limit: number): Promise<BoardEvent[]> {
+    const pk = meetingPk(meetingId);
+    // "After the last possible revision" is a valid question with an empty answer.
+    if (afterRevision === MAX_SEQ) return [];
+    const from = `EVT#${seqPart('revision', afterRevision + 1)}`;
+    const events: BoardEvent[] = [];
+    let startKey: Row | undefined;
+    do {
+      const out = await this.doc.send(
+        new QueryCommand({
+          TableName: this.table,
+          KeyConditionExpression: 'pk = :pk AND sk BETWEEN :from AND :to',
+          ExpressionAttributeValues: { ':pk': pk, ':from': from, ':to': `EVT#${MAX_SEQ}` },
+          ConsistentRead: true,
+          Limit: limit - events.length,
+          ExclusiveStartKey: startKey,
         }),
-      ),
-    );
+      );
+      events.push(...(out.Items ?? []).map((row) => row.data as BoardEvent));
+      startKey = out.LastEvaluatedKey;
+    } while (startKey && events.length < limit);
+    return events;
+  }
+
+  /**
+   * Three steps, so that the deletion can be repeated after an interruption and leaves nothing behind:
+   *  1. every row of the partition except the meeting record, and the pointer rows they stand for
+   *     (while the record exists the meeting can still be found, and deleted again);
+   *  2. the meeting record and its live-index entry (from here on every commit fails);
+   *  3. step 1 again, for rows a writer stored in the meantime.
+   */
+  async deleteMeeting(meetingId: string): Promise<void> {
+    const pk = meetingPk(meetingId);
+    await this.purge(pk);
+    await batchDelete(this.doc, this.table, [
+      { pk, sk: META },
+      { pk: LIVE, sk: meetingId },
+    ]);
+    await this.purge(pk);
+  }
+
+  /** Deletes, page by page, every row of the partition except the meeting record; pointer rows go first. */
+  private async purge(pk: string): Promise<void> {
+    let startKey: Row | undefined;
+    do {
+      const out = await this.doc.send(
+        new QueryCommand({
+          TableName: this.table,
+          KeyConditionExpression: 'pk = :pk',
+          ExpressionAttributeValues: { ':pk': pk },
+          ProjectionExpression: 'pk, sk',
+          ConsistentRead: true,
+          ExclusiveStartKey: startKey,
+        }),
+      );
+      const sortKeys = (out.Items ?? []).map((row) => row.sk as string).filter((sk) => sk !== META);
+      await batchDelete(this.doc, this.table, [
+        ...sortKeys.filter((sk) => BACK_POINTER.test(sk)).map((sk) => ({ pk: sk, sk: META })),
+        ...sortKeys.map((sk) => ({ pk, sk })),
+      ]);
+      startKey = out.LastEvaluatedKey;
+    } while (startKey);
   }
 
   async listLiveMeetingIds(): Promise<string[]> {
@@ -187,15 +327,9 @@ export class DynamoMeetingRepository implements MeetingRepository {
     const pk = meetingPk(meetingId);
     const expiry = this.expiry(this.clock.now());
     const requests = segments.map((segment) => ({
-      PutRequest: { Item: { pk, sk: `SEG#${String(segment.seq).padStart(8, '0')}`, data: segment, ...expiry } },
+      PutRequest: { Item: { pk, sk: `SEG#${seqPart('segment sequence', segment.seq)}`, data: segment, ...expiry } },
     }));
-    let queue: Row[] = requests;
-    while (queue.length) {
-      const out = await this.doc.send(
-        new BatchWriteCommand({ RequestItems: { [this.table]: queue.slice(0, BATCH_SIZE) } }),
-      );
-      queue = [...(out.UnprocessedItems?.[this.table] ?? []), ...queue.slice(BATCH_SIZE)];
-    }
+    await batchWrite(this.doc, this.table, requests);
   }
 
   private metaRow(meeting: Meeting): Row {
@@ -217,62 +351,119 @@ export class DynamoConnectionRepository implements ConnectionRepository {
     private readonly clock: Clock,
   ) {}
 
-  async addConnection(meetingId: string, connectionId: string): Promise<void> {
-    const ttl = Math.floor(Date.parse(this.clock.now()) / 1000) + CONNECTION_TTL_SECONDS;
+  async addConnection(connection: Connection): Promise<void> {
+    const { connectionId, meetingId, peer, name } = connection;
+    const pointer = connectionPk(connectionId);
+    const ttl = epochSeconds(this.clock.now()) + CONNECTION_TTL_SECONDS;
     await this.doc.send(
       new TransactWriteCommand({
         TransactItems: [
-          { Put: { TableName: this.table, Item: { pk: meetingPk(meetingId), sk: `CONN#${connectionId}`, connectionId, ttl } } },
-          { Put: { TableName: this.table, Item: { pk: `CONN#${connectionId}`, sk: META, meetingId, ttl } } },
+          { Put: { TableName: this.table, Item: { pk: meetingPk(meetingId), sk: pointer, connectionId, peer, name, ttl } } },
+          { Put: { TableName: this.table, Item: { pk: pointer, sk: META, meetingId, peer, name, ttl } } },
         ],
       }),
     );
   }
 
-  async removeConnection(connectionId: string): Promise<void> {
-    const pk = `CONN#${connectionId}`;
-    const row = await getRow(this.doc, this.table, pk);
-    if (!row) return;
-    await this.doc.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          { Delete: { TableName: this.table, Key: { pk: meetingPk(row.meetingId as string), sk: pk } } },
-          { Delete: { TableName: this.table, Key: { pk, sk: META } } },
-        ],
-      }),
-    );
+  async getConnection(connectionId: string): Promise<Connection | undefined> {
+    const row = await getRow(this.doc, this.table, connectionPk(connectionId));
+    return row && { connectionId, meetingId: row.meetingId as string, peer: row.peer as string, name: row.name as string };
   }
 
-  async listConnections(meetingId: string): Promise<string[]> {
+  /** The pointer row is deleted first and returned by that very delete, so only one caller gets the connection. */
+  async removeConnection(connectionId: string): Promise<Connection | undefined> {
+    const pk = connectionPk(connectionId);
+    const out = await this.doc.send(
+      new DeleteCommand({ TableName: this.table, Key: { pk, sk: META }, ReturnValues: 'ALL_OLD' }),
+    );
+    const row = out.Attributes;
+    if (!row) return undefined;
+    const meetingId = row.meetingId as string;
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: meetingPk(meetingId), sk: pk } }));
+    return { connectionId, meetingId, peer: row.peer as string, name: row.name as string };
+  }
+
+  async listConnections(meetingId: string): Promise<Connection[]> {
     const rows = await queryAll(this.doc, this.table, meetingPk(meetingId), 'CONN#');
-    return rows.map((row) => row.connectionId as string);
+    return rows.map((row) => ({
+      connectionId: row.connectionId as string,
+      meetingId,
+      peer: row.peer as string,
+      name: row.name as string,
+    }));
+  }
+
+  /** One atomic counter per connection; its expiry is set by the first message and never moved. */
+  async countUnauthenticated(connectionId: string): Promise<number> {
+    const out = await this.doc.send(
+      new UpdateCommand({
+        TableName: this.table,
+        Key: { pk: `UNAUTH#${keyPart('connection id', connectionId)}`, sk: META },
+        UpdateExpression: 'ADD #n :one SET #ttl = if_not_exists(#ttl, :ttl)',
+        ExpressionAttributeNames: { '#n': 'n', '#ttl': 'ttl' },
+        ExpressionAttributeValues: { ':one': 1, ':ttl': epochSeconds(this.clock.now()) + UNAUTHENTICATED_TTL_SECONDS },
+        ReturnValues: 'UPDATED_NEW',
+      }),
+    );
+    return out.Attributes?.n as number;
   }
 }
 
+/**
+ * Entries with `ttlSeconds` expire by themselves. DynamoDB removes an expired row only some
+ * time (up to days) after its `ttl`, so expiry is also checked here: an entry whose `ttl`
+ * has passed is absent for `get` / `list`, and `setIfAbsent` may take its place.
+ */
 export class DynamoConfigStore implements ConfigStore {
   constructor(
     private readonly doc: DynamoDBDocumentClient,
     private readonly table: string,
+    private readonly clock: Clock,
   ) {}
 
   async get(key: string): Promise<string | undefined> {
-    const row = await getRow(this.doc, this.table, `CFG#${key}`);
-    return row?.value as string | undefined;
+    const row = await getRow(this.doc, this.table, CONFIG, keyPart('config key', key));
+    return row && this.isCurrent(row) ? (row.value as string) : undefined;
   }
 
-  setIfAbsent(key: string, value: string): Promise<boolean> {
+  setIfAbsent(key: string, value: string, ttlSeconds?: number): Promise<boolean> {
+    const Item = this.row(key, value, ttlSeconds);
     return conditional(() =>
       this.doc.send(
         new PutCommand({
           TableName: this.table,
-          Item: { pk: `CFG#${key}`, sk: META, value },
-          ConditionExpression: NOT_EXISTS,
+          Item,
+          ConditionExpression: `${NOT_EXISTS} OR #ttl <= :now`,
+          ExpressionAttributeNames: { '#ttl': 'ttl' },
+          ExpressionAttributeValues: { ':now': this.now() },
         }),
       ),
     );
   }
 
+  async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
+    await this.doc.send(new PutCommand({ TableName: this.table, Item: this.row(key, value, ttlSeconds) }));
+  }
+
+  async list(prefix: string): Promise<Array<{ key: string; value: string }>> {
+    const rows = await queryAll(this.doc, this.table, CONFIG, keyPart('config key prefix', prefix));
+    return rows.filter((row) => this.isCurrent(row)).map((row) => ({ key: row.sk as string, value: row.value as string }));
+  }
+
   async delete(key: string): Promise<void> {
-    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: `CFG#${key}`, sk: META } }));
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: CONFIG, sk: keyPart('config key', key) } }));
+  }
+
+  private now(): number {
+    return epochSeconds(this.clock.now());
+  }
+
+  private row(key: string, value: string, ttlSeconds: number | undefined): Row {
+    const row = { pk: CONFIG, sk: keyPart('config key', key), value };
+    return ttlSeconds === undefined ? row : { ...row, ttl: this.now() + ttlSeconds };
+  }
+
+  private isCurrent(row: Row): boolean {
+    return row.ttl === undefined || (row.ttl as number) > this.now();
   }
 }
