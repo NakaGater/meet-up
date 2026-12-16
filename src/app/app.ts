@@ -452,15 +452,17 @@ export function createApp(deps: Deps, config: AppConfig): App {
   async function tryTransact<T>(
     meetingId: string,
     step: (meeting: Meeting) => Promise<Step<T>>,
-    writer: Writer = 'human',
+    writer: Writer,
   ): Promise<{ value: T; meeting: Meeting } | undefined> {
-    const attempts = writer === 'ai' ? aiAttempts : MAX_COMMIT_ATTEMPTS;
+    // (Whoever is not the AI is treated as a person: limited and made to wait.)
+    const ai = writer === 'ai';
+    const attempts = ai ? aiAttempts : MAX_COMMIT_ATTEMPTS;
     let waitedMs = 0;
     let attempt = 0;
     while (attempt < attempts) {
       const current = await meetings.getMeeting(meetingId);
       if (!current) return undefined;
-      if (writer === 'human' && leaseActive(current)) {
+      if (!ai && leaseActive(current)) {
         // The AI is about to store its result: stand back for a moment instead of racing it.
         if (waitedMs >= LEASE_WAIT_MS) break;
         await deps.sleep(LEASE_POLL_MS);
@@ -470,14 +472,14 @@ export function createApp(deps: Deps, config: AppConfig): App {
       const { value, change: wanted } = await step(current);
       if (!wanted) return { value, meeting: current };
       const now = clock.now();
-      const change = writer === 'human' ? { ...wanted, set: { ...wanted.set, ...countWrite(current, now) } } : wanted;
+      const change = ai ? wanted : { ...wanted, set: { ...wanted.set, ...countWrite(current, now) } };
       const { next, patch, event, visible } = prepare(current, change, now);
-      if (await meetings.commit(next, current.writeCount, change.items, event, change.removed ?? [])) {
+      if (await meetings.commit(next, current.writeCount, change.items, event, change.removed)) {
         if (visible) await deliver(await connections.listConnections(meetingId), patch);
         return { value, meeting: next };
       }
       attempt += 1;
-      if (writer === 'ai') await deps.sleep(Math.ceil(aiBackoffMs * (0.5 + deps.random() / 2)));
+      if (ai) await deps.sleep(Math.ceil(aiBackoffMs * (0.5 + deps.random() / 2)));
     }
     throw new AppError('busy');
   }
@@ -486,6 +488,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
   async function transact<T>(
     meetingId: string,
     step: (meeting: Meeting) => Promise<Step<T>>,
+    // Stryker disable next-line StringLiteral: equivalent, every writer but 'ai' is treated as a person
     writer: Writer = 'human',
   ): Promise<{ value: T; meeting: Meeting }> {
     const done = await tryTransact(meetingId, step, writer);
@@ -747,9 +750,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * says the call has become pointless. Rejects (`busy`) when the reservation could not be stored.
    */
   async function reserveCall(meetingId: string, wanted: (current: Meeting) => boolean): Promise<Meeting | undefined> {
-    const { value, meeting } = await transact<boolean>(
+    const { value, meeting } = await transact<true | undefined>(
       meetingId,
-      async (current) => (hasBudget(current) && wanted(current) ? { value: true, change: quietly({ llmCalls: current.llmCalls + 1 }) } : { value: false }),
+      async (current) => (hasBudget(current) && wanted(current) ? { value: true, change: quietly({ llmCalls: current.llmCalls + 1 }) } : UNCHANGED),
       'ai',
     );
     return value ? meeting : undefined;
@@ -800,10 +803,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
     } catch (error) {
       // Stryker disable next-line StringLiteral: log text
       log.error('summarizer failed', { meetingId, error: errorName(error) });
-      const { value: skipped } = await transact<boolean>(
+      const { value: skipped } = await transact<boolean | undefined>(
         meetingId,
         async (current) => {
-          if (current.summarizedSeq >= toSeq) return { value: false };
+          if (current.summarizedSeq >= toSeq) return UNCHANGED;
           const failures = current.summarizeFailures + 1;
           const skip = failures >= config.maxSummarizeFailures;
           const set: Partial<Meeting> = { summarizeFailures: skip ? 0 : failures, lastSummarizeAttemptAt: clock.now() };
@@ -1222,7 +1225,13 @@ export function createApp(deps: Deps, config: AppConfig): App {
       if (!segments.every(isIngestSegment)) throw new AppError('invalid');
       if (meeting.source.type !== 'push') throw new AppError('invalid', 'not a push-source meeting');
       if (meeting.status === 'ended') throw new AppError('conflict', 'meeting ended');
-      const { stored, refused } = await recordTranscript(meetingId, segments, '', 'human');
+      const { stored, refused } = await recordTranscript(
+        meetingId,
+        segments,
+        '',
+        // Stryker disable next-line StringLiteral: equivalent, every writer but 'ai' is treated as a person
+        'human',
+      );
       if (refused > 0) throw new AppError('full', 'transcript limit reached');
       return { accepted: stored };
     },

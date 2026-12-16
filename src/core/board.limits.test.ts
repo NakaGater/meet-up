@@ -188,6 +188,19 @@ describe('byte budget (N1)', () => {
     expect(r.purged).toEqual([]);
   });
 
+  it('binds the ref of an AI addition that did not fit to nothing: a later op cannot hit another card through it', () => {
+    const state = board(...filled(MAX_BOARD_BYTES - 12), card({ id: 'i900', text: 'abc', updatedBy: 'AI' }));
+    const r = ai(state, [
+      { op: 'add', kind: 'fact', text: 'あああ', ref: 'N' },
+      { op: 'add', kind: 'fact', text: 'a' },
+      // (The card that did fit got the id the refused one would have had.)
+      { op: 'update', id: 'N', fields: { text: 'b' } },
+      { op: 'remove', id: 'N' },
+    ]);
+    expect(reasons(r)).toEqual(['full', 'not_found', 'not_found']);
+    expect(r.changed).toMatchObject([{ id: 'i5001', text: 'a', deleted: false }]);
+  });
+
   it('makes room by purging the oldest tombstones, only as many as needed', () => {
     const tombstones = [card({ id: 'i801', text: 'x'.repeat(40), updatedBy: '', deleted: true, updatedAt: at(3) }), card({ id: 'i802', text: 'y'.repeat(40), updatedBy: '', deleted: true, updatedAt: at(2) }), card({ id: 'i803', text: 'z'.repeat(40), updatedBy: '', deleted: true, updatedAt: at(4) })];
     const state = board(...filled(MAX_BOARD_BYTES - 120), ...tombstones);
@@ -337,6 +350,21 @@ describe('tombstone cap (N1)', () => {
     expect(r.outcome).toMatchObject({ ok: true, item: { id: 'i900', deleted: true } });
     const again = human({ ...r.state }, { op: 'add', kind: 'fact', text: 'x' });
     expect(again.purged).toEqual([]);
+  });
+
+  it('goes by order among tombstones of the same time, wherever they stand in the list', () => {
+    const state = board(...tombstones(MAX_TOMBSTONES).reverse(), card({ id: 'i900' }));
+    expect(human(state, { op: 'delete', id: 'i900', baseVersion: 1 }).purged).toEqual(['i1']);
+    const [first, ...rest] = tombstones(MAX_TOMBSTONES);
+    const shuffled = board(...rest.slice(0, 100), first as BoardItem, ...rest.slice(100), card({ id: 'i900' }));
+    expect(human(shuffled, { op: 'delete', id: 'i900', baseVersion: 1 }).purged).toEqual(['i1']);
+  });
+
+  it('takes the first in the list among tombstones that tie in both', () => {
+    const [first, ...rest] = tombstones(MAX_TOMBSTONES);
+    const twin = { ...(first as BoardItem), id: 'i800' };
+    expect(human(board(twin, first as BoardItem, ...rest, card({ id: 'i900' })), { op: 'delete', id: 'i900', baseVersion: 1 }).purged).toEqual(['i800', 'i1']);
+    expect(human(board(first as BoardItem, twin, ...rest, card({ id: 'i900' })), { op: 'delete', id: 'i900', baseVersion: 1 }).purged).toEqual(['i1', 'i800']);
   });
 
   it('goes by time before order', () => {

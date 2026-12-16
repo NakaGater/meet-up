@@ -27,7 +27,7 @@ import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { NOTION_VERSION } from '../adapters/notion-http.js';
-import { randomIds, systemClock } from '../adapters/system.js';
+import { randomIds, sleep, systemClock } from '../adapters/system.js';
 import { createApp } from '../app/app.js';
 import type { App } from '../app/app.js';
 import { defaultConfig, MAX_BODY_BYTES, VERIFICATION_TOKEN_KEY } from '../app/config.js';
@@ -277,7 +277,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
         clock: systemClock,
         ids: randomIds,
         log,
-        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        sleep,
         random: Math.random,
         broadcaster: {
           async send(connectionId, message) {
@@ -305,6 +305,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
   }
 
   /** Path of the webhook URL the simulated Notion posts to; a URL someone else made is unknown to it (its events are answered 404). */
+  // Stryker disable next-line StringLiteral: equivalent, every path without the secret token is answered 404
   let webhookPath = '/webhooks/notion/unknown';
 
   const onRouteError = (error: unknown): void => {

@@ -766,6 +766,62 @@ describe('buildUserMessage', () => {
       expect(size(raw.slice(0, -1)) + JSON.stringify(next).length / 2).toBeGreaterThan(MAX_BOARD_PROMPT_CHARS - 1000);
     });
 
+    it('goes by age (order), not by where a card stands on the board', () => {
+      // The first topic holds the newer cards.
+      const items = [item('i1', 'topic', 'first', 'active'), item('i2', 'topic', 'second', 'active'), ...facts(100, 40, 'i1'), ...facts(10, 40, 'i2')];
+      const raw = board(items);
+      const shown = raw.slice(0, -1).map((line) => (JSON.parse(line) as Node).id as string);
+      const gone = items.map((i) => i.id).filter((id) => !shown.includes(id));
+      expect(gone.length).toBeGreaterThan(10);
+      expect(gone.length).toBeLessThan(40);
+      expect(gone).toEqual(Array.from({ length: gone.length }, (_, n) => `i${10 + n}`));
+    });
+
+    describe('at the very limit', () => {
+      /** A board of exactly `target` characters (line breaks included) while nothing is collapsed or omitted. */
+      const sized = (target: number, topicStatus: ItemStatus): BoardItem[] => {
+        const build = (pads: number[]): BoardItem[] => [
+          item('i1', 'topic', 'topic', topicStatus, { evidence: ['s1'] }),
+          ...facts(10, 66, 'i1'),
+          ...pads.map((pad, n) => item(`i${500 + n}`, 'fact', 'p'.repeat(pad), '', { parentId: 'i1' })),
+        ];
+        const full = (items: BoardItem[]): number => size(board(items, over));
+        let missing = target - full(build([1, 1, 1, 1, 1, 1, 1, 1, 1, 1]));
+        expect(missing).toBeGreaterThan(0);
+        expect(missing).toBeLessThan(1990);
+        const pads = Array.from({ length: 10 }, () => {
+          const pad = Math.min(199, missing);
+          missing -= pad;
+          return 1 + pad;
+        });
+        return build(pads);
+      };
+      const over = { newSegments: [seg(1, 'A', 'x')] };
+
+      it('leaves a board of exactly the budget alone: nothing collapsed, nothing omitted', () => {
+        for (const status of ['done', 'active'] as const) {
+          const items = sized(MAX_BOARD_PROMPT_CHARS, status);
+          const raw = board(items, over);
+          expect(size(raw)).toBe(MAX_BOARD_PROMPT_CHARS);
+          expect(raw).toHaveLength(items.length);
+        }
+      });
+
+      it('collapses a done topic for a single character too many', () => {
+        const raw = board(sized(MAX_BOARD_PROMPT_CHARS + 1, 'done'), over);
+        expect(raw).toHaveLength(1);
+        expect(JSON.parse(raw[0] as string)).toMatchObject({ id: 'i1', collapsed: true });
+      });
+
+      it('omits exactly the oldest card for a single character too many', () => {
+        const items = sized(MAX_BOARD_PROMPT_CHARS + 1, 'active');
+        const raw = board(items, over);
+        expect(raw).toHaveLength(items.length);
+        expect(raw.at(-1)).toBe('(… 1 items omitted)');
+        expect(raw.slice(0, -1).map((line) => (JSON.parse(line) as Node).id)).toEqual(items.map((i) => i.id).filter((id) => id !== 'i10'));
+      });
+    });
+
     it('omits topics, oldest first, once only topics are left', () => {
       const items = Array.from({ length: 400 }, (_, n) => item(`i${n + 1}`, 'topic', 't'.repeat(200), 'pending', { detail: 'd'.repeat(300) }));
       const raw = board([...items, item('i900', 'fact', 'the only card')]);

@@ -43,7 +43,7 @@ export function foldEvents(events: BoardEvent[], upToRevision = Infinity): Repla
   for (const event of inOrder(events)) {
     if (event.revision > upToRevision) break;
     for (const item of event.items) byId.set(item.id, item);
-    for (const id of event.removed ?? []) byId.delete(id);
+    if (event.removed) for (const id of event.removed) byId.delete(id);
     meeting = { ...meeting, ...event.meeting, revision: event.revision };
   }
   return { items: [...byId.values()].sort((a, b) => a.order - b.order), meeting };
@@ -69,7 +69,7 @@ export function timeline(events: BoardEvent[]): TimelineTick[] {
       if (kind) ticks.push({ at: event.at, revision: event.revision, kind, itemId: item.id, text: item.text, by: event.by });
       byId.set(item.id, item);
     }
-    for (const id of event.removed ?? []) byId.delete(id);
+    if (event.removed) for (const id of event.removed) byId.delete(id);
   }
   return ticks;
 }

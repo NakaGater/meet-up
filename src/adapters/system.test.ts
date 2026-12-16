@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { jsonLogger, memoizeAsync, randomIds, requireEnv, systemClock } from './system.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { jsonLogger, memoizeAsync, randomIds, requireEnv, sleep, systemClock } from './system.js';
 
 describe('systemClock', () => {
   it('reports the current time as an ISO-8601 UTC string', () => {
@@ -68,5 +68,22 @@ describe('memoizeAsync', () => {
     expect(await get()).toBe('ready');
     expect(await get()).toBe('ready');
     expect(attempts).toBe(2);
+  });
+});
+
+describe('sleep', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('resolves once the given time has passed, not before', async () => {
+    vi.useFakeTimers();
+    let done = false;
+    const sleeping = sleep(250).then(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(249);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await sleeping;
+    expect(done).toBe(true);
   });
 });

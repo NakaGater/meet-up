@@ -441,7 +441,7 @@ function settle(board: Sized, capacity: number, extra = 0): Settled {
     const tombstones = items.filter((i) => i.deleted);
     if (tombstones.length <= MAX_TOMBSTONES && bytes + extra <= MAX_BOARD_BYTES) break;
     const oldest = tombstones.reduce<BoardItem | undefined>(
-      (first, i) => (first && (first.updatedAt < i.updatedAt || (first.updatedAt === i.updatedAt && first.order < i.order)) ? first : i),
+      (first, i) => (first && (first.updatedAt < i.updatedAt || (first.updatedAt === i.updatedAt && first.order <= i.order)) ? first : i),
       undefined,
     );
     if (!oldest) break;

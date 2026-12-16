@@ -131,6 +131,28 @@ describe('N1: the board stays bounded in bytes', () => {
     expect(foldEvents(events).items).toEqual(items);
   });
 
+  it('stores an event for a stamp or a move that purged something, although layout alone is not replayed', async () => {
+    const w = setup({ maxOpsPerSecond: 1_000_000 });
+    const m = await pushMeeting(w);
+    const base = await template(w, m);
+    // A backlog of tombstones (purging lags behind by design: at most 25 per op).
+    const backlog = MAX_TOMBSTONES + 2 * MAX_PURGE_PER_OP;
+    const tombstones = Array.from({ length: backlog }, (_, n) => ({ ...base, id: `i${n + 2}`, order: n + 2, text: `gone ${n}`, deleted: true }));
+    await seed(w, m.id, tombstones);
+    const eventsBefore = (await allEvents(w, m)).length;
+
+    await op(w, m, { op: 'react', id: 'i1', stamp: 'like', on: true });
+    await op(w, m, { op: 'move', id: 'i1', pos: { x: 1, y: 2 } });
+    const events = await allEvents(w, m);
+    expect(events).toHaveLength(eventsBefore + 2);
+    expect(events.slice(-2).map((event) => event.removed?.length)).toEqual([MAX_PURGE_PER_OP, MAX_PURGE_PER_OP]);
+    expect(await w.meetings.listItems(m.id)).toHaveLength(1 + MAX_TOMBSTONES);
+
+    // Nothing left to purge: layout is not replayed again.
+    await op(w, m, { op: 'move', id: 'i1', pos: { x: 3, y: 4 } });
+    expect(await allEvents(w, m)).toHaveLength(eventsBefore + 2);
+  });
+
   it('stores the purge of an op it refuses as full, so that the next one gets further', async () => {
     const w = setup();
     const m = await pushMeeting(w);
@@ -351,6 +373,30 @@ describe('N2: the per-meeting rate limit of key holders', () => {
     expect(await stored(w, m.id)).toMatchObject({ opWindowStart: at(1000), opWindowCount: 1, llmCalls: 1 });
   });
 
+  it('neither limits nor counts anything a tick writes, even while people have used up the second', async () => {
+    const w = setup({ maxOpsPerSecond: 1, summarize: EAGER });
+    const m = await notionMeeting(w);
+    w.clock.advanceMs(5000);
+    await op(w, m, note('a'));
+    const full = { opWindowStart: at(5000), opWindowCount: 1 };
+    expect(await stored(w, m.id)).toMatchObject(full);
+
+    // Transcript from the source, claim, reservation, lease and result: all within that used-up second.
+    w.notion.appendTranscript('blk', 'はい');
+    w.summarizer.enqueue({ ops: [{ op: 'add', kind: 'fact', text: 'AI' }] });
+    await tick(w, m.id);
+    expect(await w.meetings.listSegments(m.id)).toHaveLength(1);
+    expect(await w.meetings.listItems(m.id)).toHaveLength(2);
+    expect(await stored(w, m.id)).toMatchObject({ ...full, llmCalls: 1, summarizedSeq: 1 });
+
+    // A failed call and its bookkeeping, too.
+    w.notion.appendTranscript('blk', 'ええ');
+    w.summarizer.enqueue(new Error('model down'));
+    await tick(w, m.id);
+    expect(await stored(w, m.id)).toMatchObject({ ...full, llmCalls: 2, summarizeFailures: 1, summarizedSeq: 1 });
+    expect(w.clock.now()).toBe(at(5000));
+  });
+
   it('takes a window start it cannot read for no window at all', async () => {
     const w = setup({ maxOpsPerSecond: 1 });
     const m = await pushMeeting(w);
@@ -545,6 +591,29 @@ describe('N2: the LLM budget cannot be bypassed', () => {
     expect(w.summarizer.inputs.length).toBeGreaterThanOrEqual(5);
     expect((await stored(w, m.id)).llmCalls).toBe(w.summarizer.inputs.length);
     expect(await w.meetings.listItems(m.id)).toEqual([]);
+  });
+
+  it('makes no call, and counts none, for a batch that someone else digested in the meantime', async () => {
+    for (const digestedUpTo of [1, 2]) {
+      const { w, m } = await talking();
+      const listSegments = w.meetings.listSegments.bind(w.meetings);
+      let raced = false;
+      // Right after the tick has read the transcript, an overlapping tick finishes the same batch (seq 1).
+      w.meetings.listSegments = async (id) => {
+        const segments = await listSegments(id);
+        if (!raced) {
+          raced = true;
+          const meeting = await stored(w, m.id);
+          expect(meeting.tickClaimedAt).toBe(w.clock.now());
+          expect(await w.meetings.commit({ ...meeting, writeCount: meeting.writeCount + 1, summarizedSeq: digestedUpTo }, meeting.writeCount, [])).toBe(true);
+        }
+        return segments;
+      };
+      await tick(w, m.id);
+      expect(raced).toBe(true);
+      expect(w.summarizer.inputs).toEqual([]);
+      expect(await stored(w, m.id)).toMatchObject({ llmCalls: 0, summarizedSeq: digestedUpTo });
+    }
   });
 
   it('counts a failed call once, and the failure bookkeeping adds nothing', async () => {

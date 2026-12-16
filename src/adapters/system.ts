@@ -3,6 +3,9 @@ import type { Clock, IdGenerator, Logger } from '../core/ports.js';
 
 export const systemClock: Clock = { now: () => new Date().toISOString() };
 
+/** Resolves after `ms` milliseconds of real time. */
+export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 /** 192 bits of entropy, URL-safe. */
 export const randomIds: IdGenerator = { randomId: () => randomBytes(24).toString('base64url') };
 
