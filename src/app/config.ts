@@ -145,6 +145,17 @@ export const MAX_PUSH_TOKENS = 50;
 export const MAX_TOKEN_LABEL = 100;
 /** Replay events per page of `GET /api/meetings/{id}/events`. */
 export const EVENTS_PAGE_SIZE = 200;
+/** Transcript segments per page of `GET /api/meetings/{id}/transcript`: the default and the most a client can ask for. */
+export const TRANSCRIPT_PAGE_SIZE = 500;
+export const TRANSCRIPT_MAX_PAGE_SIZE = 1000;
+/**
+ * A transcript page is cut once its segments hold this many characters of text (the segment that
+ * crosses the line is still included), so that a response stays far below Lambda's 6 MB limit
+ * whatever the segments look like: at most 504,000 characters, each at most 6 bytes of JSON.
+ */
+export const TRANSCRIPT_PAGE_CHARS = 500_000;
+/** Config-store key prefix: source keys of deleted meetings that detection must not pick up again. */
+export const DELETED_SOURCE_PREFIX = 'deleted-source:';
 /** Notion callout block ids remembered per meeting. */
 export const MAX_CALLOUT_BLOCKS = 10;
 /** Ids we hand out (meetings, push tokens) and therefore the only ones ever looked up. */

@@ -931,6 +931,7 @@ describe('tick: transcript', () => {
         { seq: 1, sourceId: 'blk-s1', speaker: '田中', text: 'おはようございます' },
         { seq: 2, sourceId: 'blk-s2', speaker: '', text: '始めましょう' },
       ],
+      more: false,
     });
     const now = '2026-01-01T00:00:10.000Z';
     expect(await stored(w, m.id)).toMatchObject({ lastSeq: 2, lastTranscriptAt: now, updatedAt: now, revision: 0, writeCount: 3 });
@@ -959,6 +960,7 @@ describe('tick: transcript', () => {
         { seq: 2, sourceId: 'blk-s2', speaker: '', text: '進捗です' },
         { seq: 3, sourceId: 'blk-s1', speaker: '', text: '今日は' },
       ],
+      more: false,
     });
     expect(await w.meetings.listSegments(m.id)).toHaveLength(3);
     expect((await stored(w, m.id)).lastSeq).toBe(3);
@@ -2629,7 +2631,7 @@ describe('getTranscript', () => {
     const m = await pushMeeting(w);
     await expectAppError(w.app.getTranscript(m.id, 'wrong'), 'not_found');
     await expectAppError(w.app.getTranscript('ghost', m.key), 'not_found');
-    expect(await w.app.getTranscript(m.id, m.key)).toEqual({ segments: [] });
+    expect(await w.app.getTranscript(m.id, m.key)).toEqual({ segments: [], more: false });
   });
 });
 
@@ -2649,6 +2651,7 @@ describe('ingestSegments', () => {
         { seq: 1, sourceId: 'a', speaker: '佐藤', text: 'こんにちは' },
         { seq: 2, sourceId: 'b', speaker: '', text: 'はい' },
       ],
+      more: false,
     });
     expect(await stored(w, m.id)).toMatchObject({ lastSeq: 2, lastTranscriptAt: '2026-01-01T00:00:12.000Z', revision: 0 });
     expect(w.broadcaster.sent).toEqual([]);
@@ -3773,5 +3776,234 @@ describe('logs', () => {
     expect(w.log.entries.length).toBeGreaterThan(8);
     const logged = JSON.stringify(w.log.entries);
     for (const secret of secrets) expect(logged).not.toContain(secret);
+  });
+});
+
+describe('WebSocket: keepalive ping', () => {
+  const PING = '{"type":"ping"}';
+
+  it('is a no-op for an authenticated connection: nothing is answered, nothing is relayed, as often as it comes', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    await connect(w, m, 'c1', 'Ann');
+    await connect(w, m, 'c2', 'Bob');
+    const before = await w.connections.listConnections(m.id);
+    for (let i = 0; i < 10; i += 1) await w.app.wsMessage('c1', PING);
+    expect(w.broadcaster.sent).toEqual([]);
+    expect(w.broadcaster.closed).toEqual([]);
+    expect(await w.connections.listConnections(m.id)).toEqual(before);
+    expect(w.log.entries).toEqual([]);
+    // The connection still takes part afterwards.
+    w.clock.advance(1);
+    await w.app.wsMessage('c1', JSON.stringify({ type: 'presence', cursor: null, selection: '' }));
+    expect(w.broadcaster.sent.map((s) => s.connectionId)).toEqual(['c2']);
+  });
+
+  it('does not keep an unauthenticated connection alive: it counts as a frame that is not auth', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    await w.app.wsMessage('lurker', PING);
+    expect(w.broadcaster.sent).toEqual([]);
+    expect(w.broadcaster.closed).toEqual(['lurker']);
+    expect(await w.connections.listConnections(m.id)).toEqual([]);
+    // Each one is counted like any other frame: the connection cannot authenticate after its allowance.
+    w.broadcaster.gone.clear();
+    await w.app.wsMessage('lurker', PING);
+    await w.app.wsMessage('lurker', PING);
+    await w.app.wsMessage('lurker', JSON.stringify({ type: 'auth', meetingId: m.id, key: m.key, name: 'Ann' }));
+    expect(w.broadcaster.sent).toEqual([]);
+    expect(await w.connections.getConnection('lurker')).toBeUndefined();
+  });
+});
+
+describe('getTranscript: pages', () => {
+  const segment = (n: number, text = `line ${n}`) => ({ sourceId: `s${n}`, speaker: '', text });
+
+  async function withSegments(w: World, count: number, text?: string): Promise<Handle> {
+    const m = await pushMeeting(w);
+    for (let from = 1; from <= count; from += 100) {
+      const batch = [];
+      for (let n = from; n < from + 100 && n <= count; n += 1) batch.push(segment(n, text));
+      await w.app.ingestSegments(m.id, m.key, batch);
+    }
+    return m;
+  }
+  const seqs = (page: { segments: Array<{ seq: number }> }): number[] => page.segments.map((s) => s.seq);
+  const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+  it('returns everything and no more-flag while the transcript fits one page', async () => {
+    const w = setup();
+    const m = await withSegments(w, 500);
+    const page = await w.app.getTranscript(m.id, m.key);
+    expect(seqs(page)).toEqual(range(1, 500));
+    expect(page.more).toBe(false);
+    expect(await w.app.getTranscript(m.id, m.key, 500)).toEqual({ segments: [], more: false });
+  });
+
+  it('returns 500 segments per page by default and says that there are more', async () => {
+    const w = setup();
+    const m = await withSegments(w, 501);
+    const first = await w.app.getTranscript(m.id, m.key);
+    expect(seqs(first)).toEqual(range(1, 500));
+    expect(first.more).toBe(true);
+    expect(await w.app.getTranscript(m.id, m.key, 500)).toEqual({ segments: [{ seq: 501, sourceId: 's501', speaker: '', text: 'line 501' }], more: false });
+  });
+
+  it('continues after the given seq with as many segments as asked for', async () => {
+    const w = setup();
+    const m = await withSegments(w, 10);
+    expect(await w.app.getTranscript(m.id, m.key, 3, 2)).toMatchObject({ segments: [{ seq: 4 }, { seq: 5 }], more: true });
+    expect(await w.app.getTranscript(m.id, m.key, 8, 2)).toMatchObject({ segments: [{ seq: 9 }, { seq: 10 }], more: false });
+    expect(await w.app.getTranscript(m.id, m.key, 0, 10)).toMatchObject({ more: false });
+    expect(await w.app.getTranscript(m.id, m.key, 0, 9)).toMatchObject({ more: true });
+    expect(await w.app.getTranscript(m.id, m.key, 99, 2)).toEqual({ segments: [], more: false });
+  });
+
+  it('never returns more than 1000 segments, whatever is asked for', async () => {
+    const w = setup();
+    const m = await withSegments(w, 1001);
+    const page = await w.app.getTranscript(m.id, m.key, 0, 5000);
+    expect(seqs(page)).toEqual(range(1, 1000));
+    expect(page.more).toBe(true);
+    expect(seqs(await w.app.getTranscript(m.id, m.key, 1, 1000))).toEqual(range(2, 1001));
+  });
+
+  it('cuts a page once it holds 500,000 characters of text, keeping the segment that crosses the line', async () => {
+    const w = setup();
+    // 126 segments of 4,000 characters: the 125th reaches the limit exactly.
+    const m = await withSegments(w, 126, chars(MAX_SEGMENT_TEXT));
+    const first = await w.app.getTranscript(m.id, m.key);
+    expect(seqs(first)).toEqual(range(1, 125));
+    expect(first.more).toBe(true);
+    expect(await w.app.getTranscript(m.id, m.key, 125)).toMatchObject({ segments: [{ seq: 126 }], more: false });
+  });
+
+  it('still adds a segment to a page that is one character short of the limit', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    await w.app.ingestSegments(m.id, m.key, [segment(0, chars(MAX_SEGMENT_TEXT - 1))]);
+    for (const from of [1, 101]) {
+      await w.app.ingestSegments(m.id, m.key, range(from, from + 99).map((n) => segment(n, chars(MAX_SEGMENT_TEXT))));
+    }
+    const first = await w.app.getTranscript(m.id, m.key);
+    expect(seqs(first)).toEqual(range(1, 126));
+    expect(first.more).toBe(true);
+  });
+
+  it('pages over the transcript as it reads now: an edited segment appears once, at its new place', async () => {
+    const w = setup();
+    const m = await withSegments(w, 4);
+    await w.app.ingestSegments(m.id, m.key, [segment(2, 'edited')]);
+    expect(await w.app.getTranscript(m.id, m.key, 0, 2)).toMatchObject({ segments: [{ seq: 1 }, { seq: 3 }], more: true });
+    expect(await w.app.getTranscript(m.id, m.key, 3, 2)).toEqual({
+      segments: [
+        { seq: 4, sourceId: 's4', speaker: '', text: 'line 4' },
+        { seq: 5, sourceId: 's2', speaker: '', text: 'edited' },
+      ],
+      more: false,
+    });
+  });
+});
+
+describe('deleteMeeting: the Notion block is not picked up again', () => {
+  const TOMBSTONE = 'deleted-source:notion:blk';
+  // recentlyEndedWindowSeconds + lifecycle.maxDurationSeconds of the default configuration.
+  const TTL = 1800 + 14400;
+
+  it('leaves a tombstone for the block that detection respects, by webhook, sweep and direct call', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    w.clock.advance(5);
+    await w.app.deleteMeeting(m.id, m.key);
+    expect(await w.config.get(TOMBSTONE)).toBe(at(5));
+
+    expect(await w.app.detectPage(PAGE)).toEqual([]);
+    expect(await w.app.sweep()).toEqual([]);
+    const [block] = await w.notion.findMeetingBlocks(PAGE);
+    expect(await w.app.ensureMeetingForBlock(block as never)).toBeUndefined();
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+    expect(w.scheduler.ticks).toEqual([]);
+    expect(w.notion.boardLinks).toEqual([]);
+  });
+
+  it('only shields the deleted block: other blocks of the page are detected as usual', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    await w.app.deleteMeeting(m.id, ADMIN);
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk2', title: 'Next' });
+    const created = await w.app.detectPage(PAGE);
+    expect(created).toHaveLength(1);
+    expect(await w.meetings.findMeetingIdBySource('notion:blk2')).toBe(created[0]?.meetingId);
+    expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBeUndefined();
+  });
+
+  it('keeps the tombstone for as long as the block could still be picked up, and no longer', async () => {
+    const w = setup({ recentlyEndedWindowSeconds: 100, lifecycle: lifecycle({ maxDurationSeconds: 1000 }) });
+    const m = await notionMeeting(w);
+    await w.app.deleteMeeting(m.id, m.key);
+    w.clock.advance(1099);
+    expect(await w.app.detectPage(PAGE)).toEqual([]);
+    w.clock.advance(1);
+    expect(await w.config.get(TOMBSTONE)).toBeUndefined();
+    expect(await w.app.detectPage(PAGE)).toHaveLength(1);
+  });
+
+  it('uses the sum of the detection window and the longest meeting duration by default', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    await w.app.deleteMeeting(m.id, m.key);
+    w.clock.advance(TTL - 1);
+    expect(await w.config.get(TOMBSTONE)).toBeDefined();
+    w.clock.advance(1);
+    expect(await w.config.get(TOMBSTONE)).toBeUndefined();
+  });
+
+  it('is written before the meeting is erased, so that no detection can slip in between', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    const erase = w.meetings.deleteMeeting.bind(w.meetings);
+    let seen: string | undefined;
+    w.meetings.deleteMeeting = async (id) => {
+      seen = await w.config.get(TOMBSTONE);
+      return erase(id);
+    };
+    await w.app.deleteMeeting(m.id, m.key);
+    expect(seen).toBe(T0);
+  });
+
+  it('lets the admin create a board for the block again, which also lifts the tombstone', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    await w.app.deleteMeeting(m.id, m.key);
+
+    const again = handle(await w.app.createMeetingManually(ADMIN, { notionPage: PAGE }));
+    expect(again.id).not.toBe(m.id);
+    expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBe(again.id);
+    expect(await w.config.get(TOMBSTONE)).toBeUndefined();
+    expect(await w.config.list('deleted-source:')).toEqual([]);
+
+    // From here on the block is an ordinary one again: when this board ends up unbound without a
+    // deletion, detection may pick the block up.
+    await w.meetings.deleteMeeting(again.id);
+    expect(await w.app.detectPage(PAGE)).toHaveLength(1);
+  });
+
+  it('keeps the tombstone when the manual creation fails', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    await w.app.deleteMeeting(m.id, m.key);
+    w.notion.updateBlock('blk', { state: 'not_started' });
+    await expectAppError(w.app.createMeetingManually(ADMIN, { notionPage: PAGE }), 'conflict');
+    expect(await w.config.get(TOMBSTONE)).toBe(T0);
+  });
+
+  it('leaves no tombstone for a push meeting, nor for a deletion that was refused or found nothing', async () => {
+    const w = setup();
+    const push = await pushMeeting(w);
+    const m = await notionMeeting(w);
+    await w.app.deleteMeeting(push.id, push.key);
+    await expectAppError(w.app.deleteMeeting(m.id, 'wrong'), 'not_found');
+    await w.app.deleteMeeting('ghost', ADMIN);
+    expect(await w.config.list('')).toEqual([]);
   });
 });

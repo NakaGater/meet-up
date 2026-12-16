@@ -39,6 +39,7 @@ function parseCursor(value: unknown): { x: number; y: number } | null | undefine
 export type ParsedFrame = ClientMessage | { type: 'too_large' } | { type: 'malformed' };
 const TOO_LARGE: ParsedFrame = { type: 'too_large' };
 const MALFORMED: ParsedFrame = { type: 'malformed' };
+const PING: ParsedFrame = { type: 'ping' };
 
 /**
  * Strict validation of one raw client frame (never throws). Unknown properties are not carried over.
@@ -47,7 +48,9 @@ const MALFORMED: ParsedFrame = { type: 'malformed' };
  *  - auth: `meetingId` in the id format we hand out, `key` a non-empty string, `name` a string
  *    (returned as `displayName`);
  *  - presence: at most MAX_PRESENCE_BYTES bytes, `cursor` null or finite `{x, y}` within ±MAX_COORD,
- *    `selection` '' or a card id.
+ *    `selection` '' or a card id;
+ *  - ping: the keepalive a client sends every 4 minutes (the gateway drops a connection that was
+ *    idle for 10 minutes); it carries nothing.
  */
 export function parseClientMessage(raw: unknown): ParsedFrame {
   if (typeof raw !== 'string') return TOO_LARGE;
@@ -75,7 +78,7 @@ export function parseClientMessage(raw: unknown): ParsedFrame {
     const valid = point !== undefined && typeof selection === 'string' && (selection === '' || ID_PATTERN.test(selection));
     return valid ? { type, cursor: point, selection } : MALFORMED;
   }
-  return MALFORMED;
+  return type === 'ping' ? PING : MALFORMED;
 }
 
 /**

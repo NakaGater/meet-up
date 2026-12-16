@@ -51,6 +51,11 @@ function flatten(nodes: TreeNode[]): TreeNode[] {
   return nodes.flatMap((node) => [node, ...flatten(node.children)]);
 }
 
+/** Every visible card (no links), topics first to last, each followed by what hangs below it. */
+export function visibleCards(view: BoardView): BoardItem[] {
+  return flatten([...view.topics, ...view.unassigned]).map((node) => node.item);
+}
+
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 /** A, B … Z, then 27, 28 … */

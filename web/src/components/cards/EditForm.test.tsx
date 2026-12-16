@@ -12,6 +12,26 @@ const edit = (items: BoardItem[], id: string) =>
 const field = (name: string): HTMLInputElement => screen.getByLabelText(name) as HTMLInputElement;
 
 describe('EditForm', () => {
+  it('still opens for a card that just left the board (no options to offer)', async () => {
+    const gone = makeItem({ id: 'gone', kind: 'issue', status: 'diverging', text: '消えた論点' });
+    await renderBoard((ctx) => <EditForm item={gone} ctx={ctx} />, makeSnapshot([makeItem({ id: 'c1', kind: 'fact' })]));
+    expect(field('内容').value).toBe('消えた論点');
+  });
+  it('gives an unknown speaker a labelled placeholder, and each person their own colour', async () => {
+    const { Avatar } = await import('./parts.js');
+    await renderBoard(() => (
+      <p>
+        <Avatar name="" />
+        <Avatar name="佐藤" />
+        <Avatar name="鈴木" />
+      </p>
+    ));
+    expect(screen.getByTitle('話者不明').textContent).toBe('?');
+    const hue = (name: string): string => screen.getByTitle(name).style.getPropertyValue('--h');
+    expect(hue('佐藤')).not.toBe('');
+    expect(hue('佐藤')).not.toBe(hue('鈴木'));
+  });
+
   it('offers the fields of the kind, filled in', async () => {
     await edit([makeItem({ id: 'a1', kind: 'action_item', status: 'todo', text: '見積もりを依頼', detail: '2 社', owner: '高橋', due: '11/6' })], 'a1');
     const form = screen.getByRole('form', { name: 'アクションを編集' });

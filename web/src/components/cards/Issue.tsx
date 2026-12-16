@@ -76,6 +76,8 @@ export function IssueHeader({ item, ctx, onSelect }: IssueHeaderProps): JSX.Elem
 }
 
 const DECISION = { decided: '決定', tentative: '仮決定' } as const;
+// Stryker disable next-line ObjectLiteral: decorative, aria-hidden icons — the word next to them carries the meaning.
+const DECISION_ICON = { decided: CheckIcon, tentative: SparkIcon } as const;
 
 /** Nothing for an issue that is neither decided nor tentative. */
 export function DecisionFooter({ item, ctx }: ItemProps): JSX.Element | null {
@@ -84,7 +86,7 @@ export function DecisionFooter({ item, ctx }: ItemProps): JSX.Element | null {
     <div class="ifoot" data-status={item.status}>
       <div class="dl">
         <span class="dk">
-          {item.status === 'decided' ? CheckIcon : SparkIcon}
+          {DECISION_ICON[item.status]}
           {DECISION[item.status]}
         </span>
         <b>{decisionText(ctx.model, item)}</b>

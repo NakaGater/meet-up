@@ -1,4 +1,5 @@
 /** Preact hooks shared by the components. */
+import type { RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Timers } from './store.js';
 
@@ -49,4 +50,17 @@ export function useNow(clock: Clock, periodMs: number): string {
     return () => clock.timers.clearInterval(handle);
   });
   return new Date(clock.now()).toISOString();
+}
+
+/**
+ * Returns a ref for a scrolling container: whenever `id` changes, the element inside it marked
+ * `data-id={id}` is scrolled into view (only as far as needed).
+ */
+export function useReveal<T extends HTMLElement>(id: string): RefObject<T> {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const marked = [...(ref.current as T).querySelectorAll('[data-id]')];
+    marked.find((element) => element.getAttribute('data-id') === id)?.scrollIntoView({ block: 'nearest' });
+  }, [id]);
+  return ref;
 }

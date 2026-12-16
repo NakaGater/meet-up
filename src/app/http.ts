@@ -4,7 +4,7 @@
  */
 import { validateHumanOp } from '../core/board.js';
 import type { App, IngestSegment } from './app.js';
-import { MAX_BODY_BYTES, MAX_TOKEN_LABEL } from './config.js';
+import { MAX_BODY_BYTES, MAX_TOKEN_LABEL, TRANSCRIPT_MAX_PAGE_SIZE } from './config.js';
 import { AppError, STATUS_BY_CODE } from './errors.js';
 
 export interface HttpRequest {
@@ -66,11 +66,19 @@ const ok = (data: unknown): Reply => ({ status: 200, data });
 
 const REVISION = /^\d{1,15}$/;
 
-/** The `after` query parameter of the events route: a revision (absent = 0, from the start). */
+/** The `after` query parameter of the events and transcript routes: a revision / seq (absent = 0, from the start). */
 function afterRevision(raw: string | undefined): number {
   if (raw === undefined) return 0;
   if (!REVISION.test(raw)) throw new AppError('invalid', 'invalid after');
   return Number(raw);
+}
+
+/** The `limit` query parameter of the transcript route: 1..TRANSCRIPT_MAX_PAGE_SIZE (absent = the default page size). */
+function pageLimit(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const limit = Number(raw);
+  if (!REVISION.test(raw) || limit < 1 || limit > TRANSCRIPT_MAX_PAGE_SIZE) throw new AppError('invalid', 'invalid limit');
+  return limit;
 }
 
 /** `id` is the `:id` path segment (only meaningful for patterns that have one). */
@@ -84,7 +92,12 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
       ok({ ok: true, result: await app.handleWebhook(request.body, request.headers['x-notion-signature']) }),
   ],
   ['GET', '/api/meetings/:id', async (app, id, key) => ok(await app.getSnapshot(id, key))],
-  ['GET', '/api/meetings/:id/transcript', async (app, id, key) => ok(await app.getTranscript(id, key))],
+  [
+    'GET',
+    '/api/meetings/:id/transcript',
+    async (app, id, key, request) =>
+      ok(await app.getTranscript(id, key, afterRevision(request.query.after), pageLimit(request.query.limit))),
+  ],
   [
     'GET',
     '/api/meetings/:id/events',

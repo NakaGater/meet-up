@@ -616,8 +616,52 @@ describe('GET /api/meetings/{id}/transcript', () => {
     await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.key, body: { segments: [{ sourceId: 'a', speaker: '', text: 'hello' }] } });
     const response = await w.call('GET', `/api/meetings/${m.id}/transcript`, { key: m.key });
     expect(response.status).toBe(200);
-    expect(json(response)).toEqual({ segments: [{ seq: 1, sourceId: 'a', speaker: '', text: 'hello' }] });
+    expect(json(response)).toEqual({ segments: [{ seq: 1, sourceId: 'a', speaker: '', text: 'hello' }], more: false });
     expect((await w.call('GET', `/api/meetings/${m.id}/transcript`, { key: 'wrong' })).status).toBe(404);
+  });
+});
+
+describe('GET /api/meetings/{id}/transcript: pages', () => {
+  async function meetingWithLines(w: World, count: number): Promise<{ id: string; key: string }> {
+    const m = await pushMeeting(w);
+    const segments = Array.from({ length: count }, (_, i) => ({ sourceId: `s${i + 1}`, speaker: '', text: `line ${i + 1}` }));
+    await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.key, body: { segments } });
+    return m;
+  }
+  const page = async (w: World, m: { id: string; key: string }, query: Record<string, string | undefined>) => {
+    const response = await w.call('GET', `/api/meetings/${m.id}/transcript`, { key: m.key, query });
+    const body = json(response) as { segments?: Array<{ seq: number }>; more?: boolean; error?: string; message?: string };
+    return { status: response.status, seqs: body.segments?.map((s) => s.seq), more: body.more, error: body.message };
+  };
+
+  it('says whether there is more, and continues after a seq with the given page size', async () => {
+    const w = setup();
+    const m = await meetingWithLines(w, 5);
+    expect(await page(w, m, {})).toEqual({ status: 200, seqs: [1, 2, 3, 4, 5], more: false, error: undefined });
+    expect(await page(w, m, { limit: '2' })).toMatchObject({ seqs: [1, 2], more: true });
+    expect(await page(w, m, { after: '2', limit: '2' })).toMatchObject({ seqs: [3, 4], more: true });
+    expect(await page(w, m, { after: '4', limit: '1' })).toMatchObject({ seqs: [5], more: false });
+    expect(await page(w, m, { after: '4' })).toMatchObject({ seqs: [5], more: false });
+    expect(await page(w, m, { limit: '1' })).toMatchObject({ seqs: [1], more: true });
+    expect(await page(w, m, { limit: '1000' })).toMatchObject({ status: 200, seqs: [1, 2, 3, 4, 5] });
+  });
+
+  it.each([['0'], ['1001'], ['-1'], ['1.5'], ['abc'], [''], ['1e2'], [' 5'], ['9999999999999999']])('answers 400 for limit=%j', async (limit) => {
+    const w = setup();
+    const m = await meetingWithLines(w, 2);
+    expect(await page(w, m, { limit })).toMatchObject({ status: 400, error: 'invalid limit' });
+  });
+
+  it.each([['-1'], ['abc'], [''], ['1.5']])('answers 400 for after=%j', async (after) => {
+    const w = setup();
+    const m = await meetingWithLines(w, 2);
+    expect(await page(w, m, { after })).toMatchObject({ status: 400, error: 'invalid after' });
+  });
+
+  it('requires the meeting key', async () => {
+    const w = setup();
+    const m = await meetingWithLines(w, 2);
+    expect((await w.call('GET', `/api/meetings/${m.id}/transcript`, { key: 'wrong', query: { limit: '1' } })).status).toBe(404);
   });
 });
 

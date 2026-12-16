@@ -70,6 +70,12 @@ describe('Card', () => {
     expect(screen.queryByRole('group')).toBeNull();
   });
 
+  it('does not ask about the content for other kinds of hints on the card', async () => {
+    await show([makeItem({ id: 'a1', kind: 'action_item', status: 'todo' })], 'a1');
+    expect(screen.getByText('担当未定')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: '内容の確認' })).toBeNull();
+  });
+
   it('marks an unanswered concern', async () => {
     const items = [makeItem({ id: 'i1', kind: 'issue', status: 'diverging' }), makeItem({ id: 'c2', kind: 'con', parentId: 'i1' }), makeItem({ id: 'c3', kind: 'pro', parentId: 'i1' })];
     const h = await show(items, 'c2');

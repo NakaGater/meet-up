@@ -16,6 +16,7 @@ import { ActionIcon, ClockIcon, FactIcon, IssueIcon, LinkIcon, MinusIcon, NoteIc
 import { EditForm } from './EditForm.js';
 import { Avatar, Badges, CardToolbar, ConfirmChip, Evidence, Stamps, type ItemProps } from './parts.js';
 
+// Stryker disable next-line ObjectLiteral: decorative, aria-hidden icons — the kind is always given in words next to them.
 export const KIND_ICON: Record<ItemKind, JSX.Element> = {
   topic: TextIcon,
   issue: IssueIcon,
@@ -36,7 +37,7 @@ const SEAL = { chosen: '決定', tentative: '仮決定', rejected: '不採用', 
 export interface CardProps {
   item: BoardItem;
   ctx: Ctx;
-  /** 'card' (default) = sticky note, 'row' = outline row. */
+  /** 'row' = flat outline row; otherwise the sticky-note look. */
   layout?: 'card' | 'row';
   /** Replaces the default click behaviour (select only this card), e.g. for shift-click multi-selection on the map. */
   onSelect?: (event: MouseEvent) => void;
@@ -57,19 +58,21 @@ function Task({ item, ctx, toggle }: ItemProps & { toggle: NonNullable<(typeof D
         />
         {label}
       </label>
-      <span class="meta" data-missing={item.owner === ''}>
+      <span class="meta">
         {UserIcon}
-        {item.owner || '担当未定'}
+        {item.owner}
+        <em>{item.owner ? '' : '担当未定'}</em>
       </span>
-      <span class="meta" data-missing={item.due === ''}>
+      <span class="meta">
         {ClockIcon}
-        {item.due || '期限なし'}
+        {item.due}
+        <em>{item.due ? '' : '期限なし'}</em>
       </span>
     </>
   );
 }
 
-export function Card({ item, ctx, layout = 'card', onSelect }: CardProps): JSX.Element {
+export function Card({ item, ctx, layout, onSelect }: CardProps): JSX.Element {
   const { model, store } = ctx;
   const select = (): void => store.select([item.id]);
   const toggle = DONE_TOGGLE[item.kind];

@@ -95,7 +95,7 @@ ul, ol { list-style: none; }
 button.tm { padding: 2px 4px; border-radius: 6px; } button.tm:hover { color: var(--ink); background: var(--canvas); }
 .meta { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
 .meta .ic { width: 12px; height: 12px; }
-.meta[data-missing="true"] { color: var(--open); font-weight: 700; }
+.meta em { font-style: normal; color: var(--open); font-weight: 700; } .meta em:empty { display: none; }
 .check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .check input { width: 15px; height: 15px; margin: 0; accent-color: var(--act); }
 
@@ -155,8 +155,8 @@ button.tm { padding: 2px 4px; border-radius: 6px; } button.tm:hover { color: var
 .card[data-kind="open_question"] > .cb { border-left: 3px solid var(--open); }
 .card[data-kind="action_item"] > .cb { border-left: 3px solid var(--act); }
 .card[data-kind="parking"] > .cb { border-style: dashed; border-color: color-mix(in srgb, var(--park) 55%, var(--surface)); }
-.card[data-layout="card"][data-kind="note"] > .cb, .card[data-layout="card"][data-origin="human"] > .cb { background: var(--note-bg); border-color: var(--note-line); box-shadow: var(--sh2); border-left-width: 1px; }
-.card[data-layout="card"][data-origin="human"]:not([data-kind="note"]) > .cb { background: color-mix(in srgb, var(--k) 14%, var(--note-bg)); }
+.card:not([data-layout="row"])[data-kind="note"] > .cb, .card:not([data-layout="row"])[data-origin="human"] > .cb { background: var(--note-bg); border-color: var(--note-line); box-shadow: var(--sh2); border-left-width: 1px; }
+.card:not([data-layout="row"])[data-origin="human"]:not([data-kind="note"]) > .cb { background: color-mix(in srgb, var(--k) 14%, var(--note-bg)); }
 .card[data-kind="option"] > .cb { background: var(--surface); border: 1.5px solid var(--ink); padding: 10px 12px 9px; border-radius: 12px; }
 .card[data-kind="option"] .kh { color: var(--ink2); gap: 6px; } .card[data-kind="option"] .kh > .ic { display: none; }
 .card[data-kind="option"] .tx { font-size: 15px; font-weight: 800; line-height: 1.35; margin-top: 6px; }

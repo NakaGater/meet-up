@@ -45,7 +45,7 @@ export function changedFields(item: BoardItem, draft: Draft): FieldChanges {
 
 /** Adds or removes one id in a comma-separated id list, keeping the order of `all`. */
 export function toggleId(list: string, id: string, on: boolean, all: string[]): string {
-  const current = new Set(list.split(',').filter(Boolean));
+  const current = new Set(list.split(','));
   if (on) current.add(id);
   else current.delete(id);
   return all.filter((candidate) => current.has(candidate)).join(',');

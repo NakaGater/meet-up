@@ -7,7 +7,7 @@ import { SQSClient } from '@aws-sdk/client-sqs';
 import { SSMClient } from '@aws-sdk/client-ssm';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { ApiGatewayBroadcaster, managementEndpoint } from '../adapters/apigw.js';
-import { ClaudeSummarizer, createLlmClient } from '../adapters/claude.js';
+import { createClaudeSummarizer } from '../adapters/claude.js';
 import {
   DynamoConfigStore,
   DynamoConnectionRepository,
@@ -49,8 +49,8 @@ async function build(env: NodeJS.ProcessEnv): Promise<Runtime> {
   let summarizer: Summarizer | undefined;
   const getSummarizer = (): Summarizer => {
     if (!summarizer) {
-      const llm = createLlmClient({ ...env, ANTHROPIC_API_KEY: secrets['anthropic-api-key'] });
-      summarizer = new ClaudeSummarizer(llm.client, llm.model);
+      // Reads LLM_PROVIDER, LLM_MODEL, LLM_TOOL_CHOICE, LLM_FINAL_MODEL, BEDROCK_REGION.
+      summarizer = createClaudeSummarizer({ ...env, ANTHROPIC_API_KEY: secrets['anthropic-api-key'] });
     }
     return summarizer;
   };

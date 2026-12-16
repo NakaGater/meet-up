@@ -391,7 +391,12 @@ export interface PresenceMessage {
 export type ClientMessage =
   /** Must be the first message on a connection; nothing is delivered before it succeeds. */
   | { type: 'auth'; meetingId: string; key: string; name: string }
-  | { type: 'presence'; cursor: { x: number; y: number } | null; selection: string };
+  | { type: 'presence'; cursor: { x: number; y: number } | null; selection: string }
+  /**
+   * Keepalive: the client sends one every 4 minutes so that the connection survives the gateway's
+   * 10-minute idle timeout. Never answered and never relayed.
+   */
+  | { type: 'ping' };
 
 /** Server -> client WebSocket messages. */
 export type ServerMessage = BoardPatch | PresenceMessage | { type: 'auth_ok'; peer: string } | { type: 'auth_failed'; reason: 'invalid' | 'full' };

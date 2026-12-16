@@ -1,6 +1,7 @@
 // Stryker disable all: logic-free browser bootstrap (wires real browser globals into <App>); exercised by the E2E suite.
 import { render } from 'preact';
 import { App } from './components/App.js';
+import { MapPlaceholder as MapView } from './components/MapPlaceholder.js';
 import { loadConfig } from './config.js';
 
 const root = document.getElementById('app') as HTMLElement;
@@ -8,6 +9,7 @@ const root = document.getElementById('app') as HTMLElement;
 void loadConfig((url) => fetch(url), location).then((config) => {
   render(
     <App
+      MapView={MapView}
       env={{
         config,
         fetch: (url, init) => fetch(url, init),
@@ -16,11 +18,15 @@ void loadConfig((url) => fetch(url), location).then((config) => {
         storage: localStorage,
         clipboard: { writeText: async (text) => navigator.clipboard.writeText(text) },
         location,
+        now: () => Date.now(),
+        onHashChange: (listener) => {
+          window.addEventListener('hashchange', listener);
+          return () => window.removeEventListener('hashchange', listener);
+        },
+        prefersDark: () => matchMedia('(prefers-color-scheme: dark)').matches,
+        isPhone: () => matchMedia('(max-width: 720px)').matches,
       }}
     />,
     root,
   );
 });
-
-// A different meeting link pasted into the same tab: start over with a clean state.
-window.addEventListener('hashchange', () => location.reload());

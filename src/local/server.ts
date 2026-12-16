@@ -1,14 +1,22 @@
 /**
- * Local runtime: the whole system in one node:http server, offline.
+ * Local runtime (v2): the whole system in one node:http server on 127.0.0.1, offline.
  *
  *   GET  /*            the built web board (dist/web) + a generated /config.json (same-origin endpoints)
  *   *    /api/*        the production HTTP router (`route`)
  *   POST /webhooks/*   the production HTTP router (`route`)
- *   WS   /ws           the production WebSocket lifecycle (`wsConnect` / `wsDisconnect`)
+ *   WS   /ws           WebSocket protocol v2: every frame goes to `app.wsMessage`, a closed socket to `app.disconnect`
  *   *    /dev/*        dev-only controls driving the Notion simulator, the tick queue and the sweep (see `devRoutes`)
  *
  * Ticks run on real timers (`msPerSecond` scales the delays; a failed tick is redelivered like a
  * queue message would be), time and ids are the system's.
+ *
+ * Security (SEC-7): the server listens on the loopback interface only, answers only requests whose
+ * `Host` is this server under a loopback name (anything else: 421, which defeats DNS rebinding),
+ * sends no CORS header, protects the admin API with a key that is random per run unless one is
+ * configured, and serves `/dev/*` only outside production, to loopback peers, and never to a
+ * request another web origin made. A WebSocket handshake carrying an `Origin` must come from the
+ * board itself. Every response carries the security headers of production (SEC-6), so that a
+ * Content-Security-Policy violation shows up here first.
  */
 import { createHmac, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -22,24 +30,26 @@ import { NOTION_VERSION } from '../adapters/notion-http.js';
 import { randomIds, systemClock } from '../adapters/system.js';
 import { createApp } from '../app/app.js';
 import type { App } from '../app/app.js';
-import { defaultConfig } from '../app/config.js';
+import { defaultConfig, MAX_BODY_BYTES, VERIFICATION_TOKEN_KEY } from '../app/config.js';
 import type { AppConfig } from '../app/config.js';
 import { route } from '../app/http.js';
-import { wsConnect, wsDisconnect } from '../app/ws.js';
+import { parseNotionPageId } from '../core/notion.js';
 import type { Logger, NotionGateway, Summarizer } from '../core/ports.js';
 import { DemoSummarizer } from './demo-summarizer.js';
 import { FakeNotion, MemoryConfigStore, MemoryConnectionRepository, MemoryMeetingRepository, silentLogger } from './memory.js';
 
 export interface LocalServerOptions {
-  /** TCP port; 0 (default) picks a free one. */
+  /** TCP port on 127.0.0.1; 0 (default) picks a free one. */
   port?: number;
-  /** Interface to bind (default 127.0.0.1). */
-  host?: string;
   /** Directory of the built web board (dist/web). */
   webRoot: string;
   /** Real milliseconds per scheduled "second" (default 1000 = real time; smaller = faster ticks). */
   msPerSecond?: number;
-  /** App configuration overrides; `publicBaseUrl` defaults to the server's own URL. */
+  /**
+   * App configuration overrides. `publicBaseUrl` defaults to the server's own URL; `adminKey`
+   * defaults to a random key per run (`LocalServer.adminKey`), and a given one must have at least
+   * 32 characters ('' turns the admin API off).
+   */
   config?: Partial<AppConfig>;
   /** Default: the offline rule-based `DemoSummarizer`. */
   summarizer?: Summarizer;
@@ -47,6 +57,13 @@ export interface LocalServerOptions {
   notion?: NotionGateway;
   /** Default: silent. */
   log?: Logger;
+  /** Whether `/dev/*` is served. Default: unless `NODE_ENV` is `production`. */
+  dev?: boolean;
+  /**
+   * A WebSocket that sent nothing for this long is dropped, like the gateway in production does
+   * after 10 minutes (the default; real milliseconds). The board's keepalive ping prevents it.
+   */
+  wsIdleMs?: number;
 }
 
 /** The in-memory state behind a local server. */
@@ -64,10 +81,30 @@ export interface LocalServer {
   url: string;
   /** e.g. `ws://127.0.0.1:8787/ws` */
   wsUrl: string;
+  /** Bearer key of the admin API: the configured one, or the random key of this run. */
+  adminKey: string;
   world: LocalWorld;
   app: App;
   close(): Promise<void>;
 }
+
+/** The response headers of production (SEC-6), minus HSTS, which means nothing on plain-HTTP loopback. */
+export const SECURITY_HEADERS: Record<string, string> = {
+  'content-security-policy':
+    "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'x-frame-options': 'DENY',
+  'permissions-policy':
+    'accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), ' +
+    'microphone=(), midi=(), payment=(), usb=(), browsing-topics=()',
+};
+
+/** Largest WebSocket frame accepted, as at the gateway in production (32 KiB); a larger one ends the connection. */
+export const MAX_WS_FRAME_BYTES = 32 * 1024;
+/** Idle time after which the gateway in production drops a WebSocket. */
+const WS_IDLE_MS = 600_000;
 
 interface Reply {
   status: number;
@@ -75,20 +112,28 @@ interface Reply {
   body: string | Buffer;
 }
 
-const CONTENT_TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.map': 'application/json; charset=utf-8',
-};
-const JSON_TYPE = CONTENT_TYPES['.json'] as string;
+const CONTENT_TYPES = new Map([
+  ['.html', 'text/html; charset=utf-8'],
+  ['.js', 'text/javascript; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.json', 'application/json; charset=utf-8'],
+  ['.map', 'application/json; charset=utf-8'],
+  ['.svg', 'image/svg+xml'],
+  ['.png', 'image/png'],
+  ['.ico', 'image/x-icon'],
+]);
+const JSON_TYPE = 'application/json; charset=utf-8';
 
 const json = (status: number, data: unknown): Reply => ({
   status,
   headers: { 'content-type': JSON_TYPE, 'cache-control': 'no-store' },
   body: JSON.stringify(data),
 });
+
+/** Whether a peer address is this machine: IPv4 127.0.0.0/8 (also IPv4-mapped) or IPv6 ::1. */
+export function isLoopback(address: string | undefined): boolean {
+  return address === '::1' || /^(::ffff:)?127\./.test(String(address));
+}
 
 /** A dev request the caller got wrong (400). */
 class DevError extends Error {}
@@ -105,6 +150,15 @@ function required(body: Record<string, unknown>, name: string): string {
   return value;
 }
 
+/** A Notion id for the simulator: the given one as a dashed UUID (the app accepts nothing else, SEC-5), or a fresh one. */
+function notionId(body: Record<string, unknown>, name: string): string {
+  const value = field(body, name);
+  if (!value) return randomUUID();
+  const id = parseNotionPageId(value);
+  if (id === undefined) throw new DevError(`${name} must be a UUID`);
+  return id;
+}
+
 function devBody(raw: string): Record<string, unknown> {
   let parsed: unknown;
   try {
@@ -116,21 +170,32 @@ function devBody(raw: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-async function readBody(request: IncomingMessage): Promise<string> {
+/** The request body, or undefined when it is larger than `maxBytes` (the excess is read and thrown away). */
+async function readBody(request: IncomingMessage, maxBytes: number): Promise<string | undefined> {
   const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString('utf8');
+  let bytes = 0;
+  for await (const chunk of request) {
+    bytes += (chunk as Buffer).length;
+    if (bytes <= maxBytes) chunks.push(chunk as Buffer);
+  }
+  return bytes > maxBytes ? undefined : Buffer.concat(chunks).toString('utf8');
+}
+
+/** Path and query string of a request target (never throws, whatever the client sent). */
+function target(request: IncomingMessage): { pathname: string; search: string } {
+  const [, pathname, search] = /^([^?]*)\??(.*)$/s.exec(request.url as string) as RegExpExecArray;
+  return { pathname: pathname as string, search: search as string };
 }
 
 async function staticFile(webRoot: string, pathname: string): Promise<Reply> {
   try {
     const decoded = decodeURIComponent(pathname.endsWith('/') ? `${pathname}index.html` : pathname);
     // The path is absolute, so normalizing it first keeps any '..' inside the web root.
-    const file = path.join(webRoot, path.normalize(decoded));
+    const file = path.join(webRoot, path.normalize(`/${decoded}`));
     return {
       status: 200,
       headers: {
-        'content-type': CONTENT_TYPES[path.extname(file)] ?? 'application/octet-stream',
+        'content-type': CONTENT_TYPES.get(path.extname(file)) ?? 'application/octet-stream',
         'cache-control': 'no-store',
       },
       body: await readFile(file),
@@ -141,7 +206,8 @@ async function staticFile(webRoot: string, pathname: string): Promise<Reply> {
 }
 
 export async function startLocalServer(options: LocalServerOptions): Promise<LocalServer> {
-  const { host = '127.0.0.1', webRoot, msPerSecond = 1000, log = silentLogger } = options;
+  const { webRoot, msPerSecond = 1000, log = silentLogger, wsIdleMs = WS_IDLE_MS } = options;
+  const devEnabled = options.dev ?? process.env.NODE_ENV !== 'production';
   const world: LocalWorld = {
     meetings: new MemoryMeetingRepository(),
     connections: new MemoryConnectionRepository(),
@@ -156,33 +222,35 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
   let closed = false;
 
   const server = createServer((request, response) => {
-    handle(request).then(
-      (reply) => response.writeHead(reply.status, reply.headers).end(reply.body),
-      (error: unknown) => {
+    handle(request)
+      .catch((error: unknown) => {
         // Stryker disable next-line StringLiteral: log text
         log.error('request failed', { error: String(error) });
-        const reply = json(500, { error: 'internal' });
-        response.writeHead(reply.status, reply.headers).end(reply.body);
-      },
-    );
+        return json(500, { error: 'internal' });
+      })
+      .then((reply) => response.writeHead(reply.status, { ...reply.headers, ...SECURITY_HEADERS }).end(reply.body));
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(options.port ?? 0, host, resolve);
+    // Loopback only (SEC-7): the dev server is never reachable from another machine.
+    server.listen(options.port ?? 0, '127.0.0.1', resolve);
   });
-  const origin = `${host}:${(server.address() as AddressInfo).port}`;
-  const url = `http://${origin}`;
+  const { port } = server.address() as AddressInfo;
+  const url = `http://127.0.0.1:${port}`;
+  /** The names a browser on this machine can reach the server by; any other `Host` is not us. */
+  const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
 
-  const config = defaultConfig({ publicBaseUrl: url, ...options.config });
+  // A key per run: nothing a web page or another local user could know in advance.
+  const config = defaultConfig({ publicBaseUrl: url, adminKey: randomIds.randomId(), ...options.config });
 
   /** The tick messages waiting in the queue. */
   const queued = new Set<{ meetingId: string; timer: ReturnType<typeof setTimeout> }>();
 
   /** The tick queue: delivers a tick message after `delayMs`, and again whenever handling it failed. */
   function deliverTick(meetingId: string, seq: number, delayMs: number): void {
+    if (closed) return;
     const timer = setTimeout(() => {
       queued.delete(message);
-      if (closed) return;
       app.tick(meetingId, seq).catch((error: unknown) => {
         // Stryker disable next-line StringLiteral: log text
         log.error('tick failed', { meetingId, seq, error: String(error) });
@@ -195,44 +263,61 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     queued.add(message);
   }
 
-  const app = createApp(
-    {
-      meetings: world.meetings,
-      connections: world.connections,
-      config: world.config,
-      notion: options.notion ?? simulator,
-      summarizer: options.summarizer ?? new DemoSummarizer(),
-      clock: systemClock,
-      ids: randomIds,
-      log,
-      broadcaster: {
-        async send(connectionId, message) {
-          const socket = sockets.get(connectionId);
-          if (socket?.readyState !== WebSocket.OPEN) return false;
-          socket.send(JSON.stringify(message));
-          return true;
+  let app: App;
+  try {
+    app = createApp(
+      {
+        meetings: world.meetings,
+        connections: world.connections,
+        config: world.config,
+        notion: options.notion ?? simulator,
+        summarizer: options.summarizer ?? new DemoSummarizer(),
+        clock: systemClock,
+        ids: randomIds,
+        log,
+        broadcaster: {
+          async send(connectionId, message) {
+            const socket = sockets.get(connectionId);
+            if (socket?.readyState !== WebSocket.OPEN) return false;
+            socket.send(JSON.stringify(message));
+            return true;
+          },
+          async close(connectionId) {
+            sockets.get(connectionId)?.close();
+          },
+        },
+        scheduler: {
+          async scheduleTick(meetingId, delaySeconds, seq) {
+            deliverTick(meetingId, seq, delaySeconds * msPerSecond);
+          },
         },
       },
-      scheduler: {
-        async scheduleTick(meetingId, delaySeconds, seq) {
-          deliverTick(meetingId, seq, delaySeconds * msPerSecond);
-        },
-      },
-    },
-    config,
-  );
+      config,
+    );
+  } catch (error) {
+    // E.g. an admin key that is too short: nothing keeps listening.
+    await new Promise((resolve) => server.close(resolve));
+    throw error;
+  }
 
   const onRouteError = (error: unknown): void => {
     // Stryker disable next-line StringLiteral: log text
     log.error('route failed', { error: String(error) });
   };
 
-  /** Plays Notion: the one-time verification handshake, then a signed `page.content_updated` event. */
+  /**
+   * Plays Notion: a signed `page.content_updated` event through the real webhook route. While the
+   * app trusts no webhook secret yet, the handshake comes first; as in production (SEC-5) that
+   * takes an admin who arms the handshake window through the admin route. A secret the app got
+   * from someone else is left alone (the event is then refused, and reported as such).
+   */
   async function deliverWebhook(pageId: string): Promise<unknown> {
-    const post = (body: string, headers: Record<string, string>) =>
-      route(app, { method: 'POST', path: '/webhooks/notion', query: {}, headers, body }, onRouteError);
-    // Repeating the handshake is harmless: the app keeps the first token it was given.
-    await post(JSON.stringify({ verification_token: webhookSecret }), {});
+    const post = (pathname: string, headers: Record<string, string>, body: string) =>
+      route(app, { method: 'POST', path: pathname, query: {}, headers, body }, onRouteError);
+    if ((await world.config.get(VERIFICATION_TOKEN_KEY)) === undefined) {
+      await post('/api/admin/webhook-arm', { authorization: `Bearer ${config.adminKey}` }, '');
+      await post('/webhooks/notion', {}, JSON.stringify({ verification_token: webhookSecret }));
+    }
     const event = {
       id: randomUUID(),
       timestamp: systemClock.now(),
@@ -249,60 +334,78 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     };
     const body = JSON.stringify(event);
     const signature = `sha256=${createHmac('sha256', webhookSecret).update(body).digest('hex')}`;
-    const delivered = await post(body, { 'x-notion-signature': signature });
+    const delivered = await post('/webhooks/notion', { 'x-notion-signature': signature }, body);
     return { event, signature, status: delivered.status, response: JSON.parse(delivered.body) as unknown };
   }
 
-  const devRoutes: Record<string, (body: Record<string, unknown>) => unknown> = {
-    /** Creates a page holding a meeting-notes block that is being transcribed. */
-    'POST /dev/meetings': (body) => {
-      const pageId = field(body, 'pageId') || randomUUID();
-      const blockId = field(body, 'blockId') || randomUUID();
-      const title = field(body, 'title') || 'ミーティング';
-      simulator.addMeetingBlock({ pageId, blockId, title, state: 'in_progress', lastActivityAt: systemClock.now() });
-      return { pageId, blockId };
-    },
+  const devRoutes = new Map<string, (body: Record<string, unknown>) => unknown>([
+    /** Creates a page holding a meeting-notes block that is being transcribed. Ids are UUIDs, as in Notion. */
+    [
+      'POST /dev/meetings',
+      (body) => {
+        const pageId = notionId(body, 'pageId');
+        const blockId = notionId(body, 'blockId');
+        const title = field(body, 'title') || 'ミーティング';
+        simulator.addMeetingBlock({ pageId, blockId, title, state: 'in_progress', lastActivityAt: systemClock.now() });
+        return { pageId, blockId };
+      },
+    ],
     /** Appends one transcript line. */
-    'POST /dev/transcript': (body) => ({
-      sourceId: simulator.appendTranscript(required(body, 'blockId'), required(body, 'text'), field(body, 'speaker')),
-    }),
+    [
+      'POST /dev/transcript',
+      (body) => ({
+        sourceId: simulator.appendTranscript(required(body, 'blockId'), required(body, 'text'), field(body, 'speaker')),
+      }),
+    ],
     /** Rewrites a transcript line (Notion refines text while recording). */
-    'POST /dev/transcript/edit': (body) => {
-      simulator.editTranscript(required(body, 'blockId'), required(body, 'sourceId'), required(body, 'text'));
-      return { ok: true };
-    },
+    [
+      'POST /dev/transcript/edit',
+      (body) => {
+        simulator.editTranscript(required(body, 'blockId'), required(body, 'sourceId'), required(body, 'text'));
+        return { ok: true };
+      },
+    ],
     /** Stops the recording: the block reports its notes as ready. */
-    'POST /dev/end': (body) => {
-      simulator.updateBlock(required(body, 'blockId'), { state: 'ended', lastActivityAt: systemClock.now() });
-      return { ok: true };
-    },
+    [
+      'POST /dev/end',
+      (body) => {
+        simulator.updateBlock(required(body, 'blockId'), { state: 'ended', lastActivityAt: systemClock.now() });
+        return { ok: true };
+      },
+    ],
     /** Notion notifies the app that the page changed (through the real webhook route). */
-    'POST /dev/webhook': (body) => deliverWebhook(required(body, 'pageId')),
+    ['POST /dev/webhook', (body) => deliverWebhook(required(body, 'pageId'))],
     /** Drops every live WebSocket, as a network blip would. */
-    'POST /dev/disconnect': () => {
-      const closing = [...sockets.values()];
-      for (const socket of closing) socket.terminate();
-      return { closed: closing.length };
-    },
+    [
+      'POST /dev/disconnect',
+      () => {
+        const closing = [...sockets.values()];
+        for (const socket of closing) socket.terminate();
+        return { closed: closing.length };
+      },
+    ],
     /** Loses the queued tick message(s) of a meeting, as if they had died in a dead-letter queue: its tick chain stops. */
-    'POST /dev/chain/kill': (body) => {
-      const meetingId = required(body, 'meetingId');
-      const lost = [...queued].filter((message) => message.meetingId === meetingId);
-      for (const message of lost) {
-        clearTimeout(message.timer);
-        queued.delete(message);
-      }
-      return { dropped: lost.length };
-    },
+    [
+      'POST /dev/chain/kill',
+      (body) => {
+        const meetingId = required(body, 'meetingId');
+        const lost = [...queued].filter((message) => message.meetingId === meetingId);
+        for (const message of lost) {
+          clearTimeout(message.timer);
+          queued.delete(message);
+        }
+        return { dropped: lost.length };
+      },
+    ],
     /** Runs the periodic sweep once (production: every minute): repairs tick chains, detects missed meetings. */
-    'POST /dev/sweep': async () => ({ created: (await app.sweep()).length }),
-    /** What the simulated Notion pages received. */
-    'GET /dev/state': () => ({ boardLinks: simulator.boardLinks }),
-  };
+    ['POST /dev/sweep', async () => ({ created: (await app.sweep()).length })],
+    /** The board-link callouts the simulated Notion pages hold right now. */
+    ['GET /dev/state', () => ({ boardLinks: simulator.boardLinks })],
+  ]);
 
   async function dev(method: string, pathname: string, raw: string): Promise<Reply> {
     try {
-      const handler = devRoutes[`${method} ${pathname}`];
+      const handler = devRoutes.get(`${method} ${pathname}`);
       if (!handler) throw new Error('unknown dev endpoint');
       return json(200, await handler(devBody(raw)));
     } catch (error) {
@@ -311,54 +414,94 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     }
   }
 
+  /** The `Host` the request was sent to, when it is one of ours. */
+  function ownHost(request: IncomingMessage): string | undefined {
+    const host = String(request.headers.host).toLowerCase();
+    return hosts.has(host) ? host : undefined;
+  }
+
+  /** Browsers name the page that made a request in `Origin`; other clients send none. */
+  const fromElsewhere = (request: IncomingMessage, host: string): boolean =>
+    request.headers.origin !== undefined && request.headers.origin !== `http://${host}`;
+
   async function handle(request: IncomingMessage): Promise<Reply> {
-    const { pathname, searchParams } = new URL(request.url as string, url);
+    const host = ownHost(request);
+    if (host === undefined) return json(421, { error: 'misdirected_request' });
+    const { pathname, search } = target(request);
     const method = request.method as string;
-    const body = await readBody(request);
+    const body = await readBody(request, MAX_BODY_BYTES);
+    if (body === undefined) return json(413, { error: 'too_large' });
     if (method === 'OPTIONS' || pathname.startsWith('/api/') || pathname.startsWith('/webhooks/')) {
       const headers = request.headers as Record<string, string | undefined>;
-      return route(app, { method, path: pathname, query: Object.fromEntries(searchParams), headers, body }, onRouteError);
+      const query = Object.fromEntries(new URLSearchParams(search));
+      return route(app, { method, path: pathname, query, headers, body }, onRouteError);
     }
-    if (pathname.startsWith('/dev/')) return dev(method, pathname, body);
+    if (pathname.startsWith('/dev/')) {
+      // Stryker disable next-line all: equivalent, the server listens on 127.0.0.1 only, so every peer is a loopback address (defence in depth, SEC-7)
+      const local = isLoopback(request.socket.remoteAddress);
+      if (!devEnabled || !local) return json(404, { error: 'not_found' });
+      // No web page of another origin drives the simulator (such requests need no preflight).
+      if (fromElsewhere(request, host)) return json(403, { error: 'forbidden' });
+      return dev(method, pathname, body);
+    }
     if (method !== 'GET') return json(405, { error: 'method_not_allowed' });
     // Empty values make the board use this very origin for the API and the WebSocket.
     if (pathname === '/config.json') return json(200, { apiBaseUrl: '', wsUrl: '' });
     return staticFile(webRoot, pathname);
   }
 
-  const upgrades = new WebSocketServer({ noServer: true });
+  const upgrades = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_FRAME_BYTES });
 
-  async function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
-    const { pathname, searchParams } = new URL(request.url as string, url);
+  /** A new WebSocket: nothing is registered for it until it authenticates (protocol v2). */
+  function accept(webSocket: WebSocket): void {
     const connectionId = randomUUID();
-    const status = pathname === '/ws' ? (await wsConnect(app, connectionId, Object.fromEntries(searchParams))).status : 404;
-    if (status !== 200) {
-      socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`);
-      return;
-    }
-    // No await between registering the connection and holding its socket: a patch can never fall in between.
-    upgrades.handleUpgrade(request, socket, head, (webSocket) => {
-      sockets.set(connectionId, webSocket);
-      // A broken client connection must not take the server down.
-      webSocket.on('error', () => {});
-      webSocket.on('close', () => {
-        sockets.delete(connectionId);
-        void wsDisconnect(app, connectionId);
+    sockets.set(connectionId, webSocket);
+    // One frame at a time per connection, in order: a frame sent right after `auth` finds the connection registered.
+    let work = Promise.resolve();
+    const enqueue = (job: () => Promise<void>): void => {
+      work = work.then(job).catch((error: unknown) => {
+        // Stryker disable next-line StringLiteral: log text
+        log.error('websocket handling failed', { error: String(error) });
       });
+    };
+    let idle = setTimeout(() => webSocket.terminate(), wsIdleMs);
+    // A broken client connection must not take the server down.
+    webSocket.on('error', () => {});
+    webSocket.on('message', (data) => {
+      clearTimeout(idle);
+      idle = setTimeout(() => webSocket.terminate(), wsIdleMs);
+      enqueue(() => app.wsMessage(connectionId, String(data)));
+    });
+    webSocket.on('close', () => {
+      clearTimeout(idle);
+      sockets.delete(connectionId);
+      enqueue(() => app.disconnect(connectionId));
     });
   }
 
-  server.on('upgrade', (request, socket, head) => {
-    upgrade(request, socket, head).catch(() => socket.destroy());
+  server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const host = ownHost(request);
+    let status = 101;
+    if (host === undefined) status = 421;
+    else if (target(request).pathname !== '/ws') status = 404;
+    // A page of another origin must not open a socket to us (cross-site WebSocket hijacking).
+    else if (fromElsewhere(request, host)) status = 403;
+    if (status !== 101) {
+      socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`);
+      return;
+    }
+    upgrades.handleUpgrade(request, socket, head, accept);
   });
 
   return {
     url,
-    wsUrl: `ws://${origin}/ws`,
+    wsUrl: `ws://127.0.0.1:${port}/ws`,
+    adminKey: config.adminKey,
     world,
     app,
     async close() {
       closed = true;
+      for (const message of queued) clearTimeout(message.timer);
       for (const socket of sockets.values()) socket.terminate();
       await new Promise((resolve) => server.close(resolve));
     },

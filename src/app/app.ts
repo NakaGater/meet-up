@@ -45,6 +45,7 @@ import type {
 } from '../core/types.js';
 import { toEvent, toPatch, toSnapshot } from '../core/wire.js';
 import {
+  DELETED_SOURCE_PREFIX,
   EVENTS_PAGE_SIZE,
   HANDSHAKE_ARMED_KEY,
   HANDSHAKE_WINDOW_SECONDS,
@@ -67,6 +68,9 @@ import {
   PUSH_TOKEN_PREFIX,
   PUSH_USAGE_PREFIX,
   SWEEP_LIMIT,
+  TRANSCRIPT_MAX_PAGE_SIZE,
+  TRANSCRIPT_PAGE_CHARS,
+  TRANSCRIPT_PAGE_SIZE,
   VERIFICATION_TOKEN_KEY,
   WEBHOOK_REPLAY_SECONDS,
   WEBHOOK_SEEN_PREFIX,
@@ -150,7 +154,19 @@ export interface App {
    */
   tick(meetingId: string, seq: number): Promise<void>;
   getSnapshot(meetingId: string, key: string | undefined): Promise<BoardSnapshot>;
-  getTranscript(meetingId: string, key: string | undefined): Promise<{ segments: TranscriptSegment[] }>;
+  /**
+   * One page of the transcript as it reads now (the latest version of every segment), ordered by
+   * `seq`: the segments with `seq > after` (default 0: from the start), at most `limit` of them
+   * (default TRANSCRIPT_PAGE_SIZE, never more than TRANSCRIPT_MAX_PAGE_SIZE) and cut after
+   * TRANSCRIPT_PAGE_CHARS characters of text. `more` when further segments exist: ask again with
+   * `after` = the `seq` of the last segment received.
+   */
+  getTranscript(
+    meetingId: string,
+    key: string | undefined,
+    after?: number,
+    limit?: number,
+  ): Promise<{ segments: TranscriptSegment[]; more: boolean }>;
   /** Replay events with revision > `after`, oldest first, at most EVENTS_PAGE_SIZE; `more` when further ones exist. */
   getEvents(meetingId: string, key: string | undefined, after: number): Promise<{ events: BoardEvent[]; more: boolean }>;
   applyOp(meetingId: string, key: string | undefined, editor: string, op: HumanOp): Promise<{ outcome: OpOutcome }>;
@@ -170,13 +186,19 @@ export interface App {
   rotateKeys(meetingId: string, credential: string | undefined): Promise<{ url: string }>;
   /**
    * Erasure (SEC-2), with the meeting key or the admin key: everything stored for the meeting is
-   * deleted, its connections are closed and the Notion callout is removed (best effort).
+   * deleted, its connections are closed and the Notion callout is removed (best effort). For a
+   * Notion meeting a tombstone (`deleted-source:<sourceKey>`, no content) keeps detection from
+   * creating a new board for the same block while it could still be picked up
+   * (`recentlyEndedWindowSeconds + maxDurationSeconds`); `createMeetingManually` with the page overrides it.
    * Idempotent for the admin (an unknown meeting is fine); `not_found` for anyone else.
    */
   deleteMeeting(meetingId: string, credential: string | undefined): Promise<void>;
   /**
    * One WebSocket frame from a client (protocol v2). Never rejects because of what the client
    * sent: malformed frames are dropped, connections that do not authenticate are closed.
+   * A `ping` (keepalive, sent by the client every 4 minutes) from an authenticated connection is
+   * a no-op: nothing is answered, nothing is relayed. Before authentication it is a frame like
+   * any other that is not `auth`.
    */
   wsMessage(connectionId: string, raw: string): Promise<void>;
   disconnect(connectionId: string): Promise<void>;
@@ -468,7 +490,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
     return created;
   }
 
-  const sourceKeyOf = (block: DetectedMeetingBlock): string => `notion:${block.blockId}`;
+  const notionSourceKey = (blockId: string): string => `notion:${blockId}`;
+  const sourceKeyOf = (block: DetectedMeetingBlock): string => notionSourceKey(block.blockId);
 
   async function createForBlock(block: DetectedMeetingBlock, title: string): Promise<CreatedMeeting | undefined> {
     const { pageId, blockId } = block;
@@ -486,7 +509,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
   async function ensureMeetingForBlock(block: DetectedMeetingBlock): Promise<CreatedMeeting | undefined> {
     if (!isWorthTracking(block)) return undefined;
-    if ((await meetings.findMeetingIdBySource(sourceKeyOf(block))) !== undefined) return undefined;
+    const sourceKey = sourceKeyOf(block);
+    if ((await meetings.findMeetingIdBySource(sourceKey)) !== undefined) return undefined;
+    // The board of this block was deleted: detection leaves it alone (only an admin brings it back).
+    if ((await deps.config.get(DELETED_SOURCE_PREFIX + sourceKey)) !== undefined) return undefined;
     return createForBlock(block, block.title);
   }
 
@@ -900,6 +926,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
       const created = block && (await createForBlock(block, title || block.title));
       // The key of an existing board is not recoverable (only its hash is stored): rotate it instead.
       if (!created) throw new AppError('conflict');
+      // The admin wants a board for this block (again): detection may track it like any other from now on.
+      // (A meeting was created, so there is a block.)
+      await deps.config.delete(DELETED_SOURCE_PREFIX + sourceKeyOf(block as DetectedMeetingBlock));
       return created;
     },
 
@@ -922,9 +951,18 @@ export function createApp(deps: Deps, config: AppConfig): App {
       return toSnapshot(meeting, await meetings.listItems(meetingId), aiPausedOf(meeting));
     },
 
-    async getTranscript(meetingId, key) {
+    async getTranscript(meetingId, key, after = 0, limit = TRANSCRIPT_PAGE_SIZE) {
       await authorize(meetingId, key);
-      return { segments: currentSegments(await meetings.listSegments(meetingId)) };
+      const size = Math.min(limit, TRANSCRIPT_MAX_PAGE_SIZE);
+      const rest = currentSegments(await meetings.listSegments(meetingId)).filter((segment) => segment.seq > after);
+      const segments: TranscriptSegment[] = [];
+      let chars = 0;
+      for (const segment of rest) {
+        if (segments.length >= size || chars >= TRANSCRIPT_PAGE_CHARS) break;
+        segments.push(segment);
+        chars += segment.text.length;
+      }
+      return { segments, more: segments.length < rest.length };
     },
 
     async getEvents(meetingId, key, after) {
@@ -998,6 +1036,13 @@ export function createApp(deps: Deps, config: AppConfig): App {
       const meeting = await authorizeOwner(meetingId, credential);
       if (!meeting) return;
       const connected = await connections.listConnections(meetingId);
+      if (meeting.source.type === 'notion') {
+        // A block that is still recording (or ended a moment ago) would be detected again and get a
+        // new board. The tombstone outlives the longest time the block can stay worth tracking; it
+        // is written first, so that no detection can slip in between. It holds no meeting content.
+        const ttlSeconds = config.recentlyEndedWindowSeconds + config.lifecycle.maxDurationSeconds;
+        await deps.config.set(DELETED_SOURCE_PREFIX + notionSourceKey(meeting.source.blockId), clock.now(), ttlSeconds);
+      }
       await meetings.deleteMeeting(meetingId);
       await drop(connected);
       if (meeting.calloutBlockIds.length > 0) {
@@ -1020,7 +1065,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
       if (message.type === 'presence' && !presenceLimiter.allow(connectionId, nowMs())) return;
       const connection = await connections.getConnection(connectionId);
       if (!connection) return authenticate(connectionId, message);
-      // From an authenticated connection only presence means anything; the rest is dropped.
+      // From an authenticated connection only presence means anything; the rest is dropped. That
+      // includes the keepalive `ping`: receiving it is all it is for, it is neither answered nor relayed.
       if (message.type === 'presence' && config.presenceEnabled) {
         await relay(connection, { cursor: message.cursor, selection: message.selection });
       }

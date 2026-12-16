@@ -54,6 +54,13 @@ describe('parseClientMessage', () => {
     expect(parse({ ...auth, meetingId: 'A_b-9'.padEnd(64, 'x') })).toMatchObject({ type: 'auth' });
   });
 
+  it('accepts the keepalive ping, which carries nothing', () => {
+    expect(parseClientMessage('{"type":"ping"}')).toStrictEqual({ type: 'ping' });
+    expect(parse({ type: 'ping', meetingId: 'm-1', key: 'k', cursor: null, selection: '' })).toStrictEqual({ type: 'ping' });
+    expect(parse({ type: 'pings' })).toEqual({ type: 'malformed' });
+    expect(parse({ type: 'ping', pad: 'x'.repeat(1100) })).toEqual({ type: 'too_large' });
+  });
+
   it('carries no unknown property over', () => {
     expect(parse({ ...auth, admin: true, cursor: null })).toStrictEqual(auth);
     expect(parse({ ...presence, name: 'AI', peer: 'p', gone: true })).toStrictEqual(presence);
