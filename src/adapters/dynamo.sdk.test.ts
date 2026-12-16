@@ -205,3 +205,23 @@ describe('failures that are not a lost race are not swallowed', () => {
     expect(await config.increment('k', 60)).toBe(1);
   });
 });
+
+describe('a query that reports no rows at all (the field is optional in the SDK)', () => {
+  it('reads as an empty result everywhere, instead of failing', async () => {
+    ddb.on(QueryCommand).resolves({});
+    ddb.on(TransactWriteCommand).resolves({});
+    ddb.on(BatchWriteCommand).resolves({});
+    expect(await meetings.listItems('m1')).toEqual([]);
+    expect(await meetings.listEvents('m1', 0, 10)).toEqual([]);
+    await expect(meetings.deleteEvents('m1')).resolves.toBeUndefined();
+    expect(calls(BatchWriteCommand)).toEqual([]);
+    expect(await meetings.deleteMeeting('m1')).toBe(true);
+    // Only the note that the deletion is complete is removed: no row was invented.
+    const deleted = calls(BatchWriteCommand).flatMap((batch) =>
+      Object.values((batch as { RequestItems: Record<string, Array<{ DeleteRequest?: { Key: unknown } }>> }).RequestItems).flat().map((request) => request.DeleteRequest?.Key),
+    );
+    expect(deleted).toEqual([{ pk: 'PURGE', sk: 'm1' }]);
+    expect(await meetings.listPendingDeletions()).toEqual([]);
+    expect(await connections.listConnections('m1')).toEqual([]);
+  });
+});

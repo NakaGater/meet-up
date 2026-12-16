@@ -4,16 +4,18 @@
  * is a button named by what it says (「対立：A ⇄ B」); the 排反 / 両立可 brackets above option groups are decoration
  * (the issue header says the same in words; `BracketLabels` puts the words on the bracket).
  */
-import type { JSX } from 'preact';
+import type { JSX, VNode } from 'preact';
+import { useState } from 'preact/hooks';
 import type { BoardView } from '../../../../src/core/view.js';
 import { OPTION_MODE_LABEL } from '../../labels.js';
 import type { BracketPath, EdgePath } from '../../map/edges.js';
 import type { Point, Rect } from '../../map/layout.js';
+import { cached, type Cached } from './cache.js';
 import { C } from './cls.js';
 import { LINK_TYPES, linkLabel, linkSentence } from './links.js';
 
+/** The arrowhead of a relation type is a marker in `<defs>`; web/styles.css puts it on the line (`.map-edge[data-type]`). */
 export const arrowId = (type: string): string => `map-arrow-${type}`;
-const arrow = (type: string): string => `url(#${arrowId(type)})`;
 
 export interface EdgesProps {
   view: BoardView;
@@ -43,12 +45,70 @@ export function BracketLabels({ brackets }: { brackets: BracketPath[] }): JSX.El
   );
 }
 
+/** The words and the picture of one relation; a button named by what it says. */
+interface EdgeViewProps {
+  edge: EdgePath;
+  name: string;
+  sentence: string;
+  emphasised: boolean;
+  pressed: boolean;
+  onPick: (id: string) => void;
+}
+
+function EdgeView({ edge, name, sentence, emphasised, pressed, onPick }: EdgeViewProps): JSX.Element {
+  return (
+    <g
+      class={C.edge}
+      role="button"
+      tabindex={0}
+      aria-label={`${name}：${sentence}`}
+      aria-pressed={pressed}
+      data-type={edge.linkType}
+      data-arc={edge.crossTopic}
+      data-emphasis={emphasised}
+      onClick={() => onPick(edge.id)}
+      /* The details take the focus: the key that opened them must not go on to press the button it lands on. */
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        onPick(edge.id);
+      }}
+    >
+      <path class={C.hit} d={edge.d} />
+      <path class={C.line} d={edge.d} />
+      <g transform={`translate(${edge.labelPoint.x},${edge.labelPoint.y})`}>
+        {edge.linkType === 'opposes' && !emphasised ? (
+          <g class={C.bolt} role="img" aria-label="対立の印">
+            <circle r="11" />
+            <path d="M1,-7 L-4,1 H0 L-1,7 L4,-1 H0z" />
+          </g>
+        ) : (
+          (edge.crossTopic || emphasised) && (
+            <text class={C.label} text-anchor="middle" dominant-baseline="central">
+              {name}
+            </text>
+          )
+        )}
+      </g>
+    </g>
+  );
+}
+
 export function Edges({ view, routes, brackets, selection, picked, rubber, marquee, onPick }: EdgesProps): JSX.Element {
-  /** The details take the focus: the key that opened them must not go on to press the button it lands on. */
-  const open = (event: KeyboardEvent, id: string): void => {
-    event.preventDefault();
-    onPick(id);
-  };
+  // A relation is drawn again only when something it shows changed: moving one card redraws the relations of that card.
+  const [drawn] = useState(() => new Map<string, Cached<VNode>>());
+  const live = new Set<string>();
+  const lines = routes.map((edge) => {
+    live.add(edge.id);
+    const name = linkLabel(edge.linkType);
+    const sentence = linkSentence(view, edge);
+    const emphasised = picked === edge.id || selection.has(edge.from) || selection.has(edge.to);
+    const pressed = picked === edge.id;
+    return cached(drawn, edge.id, [edge.d, edge.labelPoint.x, edge.labelPoint.y, edge.linkType, edge.crossTopic, name, sentence, emphasised, pressed], () => (
+      <EdgeView key={edge.id} edge={edge} name={name} sentence={sentence} emphasised={emphasised} pressed={pressed} onPick={onPick} />
+    ));
+  });
+  for (const id of drawn.keys()) if (!live.has(id)) drawn.delete(id);
   return (
     <svg class={C.edges} width="1" height="1">
       <defs>
@@ -66,44 +126,9 @@ export function Edges({ view, routes, brackets, selection, picked, rubber, marqu
           ))}
         </g>
       ))}
-      {routes.map((edge) => {
-        const name = linkLabel(edge.linkType);
-        const emphasised = picked === edge.id || selection.has(edge.from) || selection.has(edge.to);
-        return (
-          <g
-            key={edge.id}
-            class={C.edge}
-            role="button"
-            tabindex={0}
-            aria-label={`${name}：${linkSentence(view, edge)}`}
-            aria-pressed={picked === edge.id}
-            data-type={edge.linkType}
-            data-arc={edge.crossTopic}
-            data-emphasis={emphasised}
-            onClick={() => onPick(edge.id)}
-            onKeyDown={(event) => (event.key === 'Enter' || event.key === ' ') && open(event, edge.id)}
-          >
-            <path class={C.hit} d={edge.d} />
-            <path class={C.line} d={edge.d} marker-end={arrow(edge.linkType)} marker-start={edge.linkType === 'opposes' ? arrow(edge.linkType) : undefined} />
-            <g transform={`translate(${edge.labelPoint.x},${edge.labelPoint.y})`}>
-              {edge.linkType === 'opposes' && !emphasised ? (
-                <g class={C.bolt}>
-                  <circle r="11" />
-                  <path d="M1,-7 L-4,1 H0 L-1,7 L4,-1 H0z" />
-                </g>
-              ) : (
-                (edge.crossTopic || emphasised) && (
-                  <text class={C.label} text-anchor="middle" dominant-baseline="central">
-                    {name}
-                  </text>
-                )
-              )}
-            </g>
-          </g>
-        );
-      })}
-      {rubber && <path class={C.rubber} data-part="rubber" d={`M${rubber[0].x},${rubber[0].y} L${rubber[1].x},${rubber[1].y}`} />}
-      {marquee && <rect class={C.marquee} data-part="marquee" x={marquee.x} y={marquee.y} width={marquee.w} height={marquee.h} />}
+      {lines}
+      {rubber && <line class={C.rubber} role="img" aria-label="接続中の線" x1={rubber[0].x} y1={rubber[0].y} x2={rubber[1].x} y2={rubber[1].y} />}
+      {marquee && <rect class={C.marquee} role="img" aria-label="選択範囲" x={marquee.x} y={marquee.y} width={marquee.w} height={marquee.h} />}
     </svg>
   );
 }

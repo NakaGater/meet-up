@@ -32,7 +32,7 @@ export function Plate({ item, ctx }: { item: BoardItem; ctx: Ctx }): JSX.Element
   const options = (ctx.model.node(item.id) as TreeNode).children.filter((child) => child.item.kind === 'option').length;
   return (
     <div class={C.plate}>
-      <div>
+      <div role="group" aria-label="論点の要約">
         <span class={C.status} data-status={item.status}>
           {statusLabel('issue', item.status)}
         </span>

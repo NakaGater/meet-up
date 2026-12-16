@@ -66,7 +66,6 @@ export class MemoryConnectionRepository implements ConnectionRepository {
     this.operations += 1;
     const stored = this.connections.get(connectionId);
     this.connections.delete(connectionId);
-    this.frames.delete(connectionId);
     return stored;
   }
 
@@ -479,10 +478,9 @@ export class MemoryConfigStore implements ConfigStore {
 
   async increment(key: string, ttlSeconds: number): Promise<number> {
     const current = this.live(key);
-    const next =
-      current && current.value === undefined
-        ? { ...current, count: current.count + 1 }
-        : { value: undefined, count: 1, expiresAtMs: Date.parse(this.clock.now()) + ttlSeconds * 1000 };
+    const next = current
+      ? { ...current, count: current.count + 1 }
+      : { value: undefined, count: 1, expiresAtMs: Date.parse(this.clock.now()) + ttlSeconds * 1000 };
     this.entries.set(key, next);
     return next.count;
   }

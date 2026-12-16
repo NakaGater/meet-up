@@ -35,7 +35,8 @@ describe('OutlineView', () => {
   it('heads the page with the title, the date, the tallies and the summary', async () => {
     await show(board, {}, { summary: '料金の上限が決まった。' });
     const title = screen.getByRole('heading', { level: 1, name: '週次定例' });
-    expect((title.nextElementSibling as HTMLElement).textContent).toBe(`${formatDate(T0)} ・ 決定 1 / 仮決定 1 / 未決 2 / アクション 1`);
+    expect(screen.getByText(`${formatDate(T0)} ・ 決定 1 / 仮決定 1 / 未決 2 / アクション 1`)).toBeTruthy();
+    expect(title).toBeTruthy();
     expect(screen.getByText('料金の上限が決まった。')).toBeTruthy();
   });
   it('copies the minutes as Markdown', async () => {
@@ -62,9 +63,8 @@ describe('OutlineView', () => {
     await show();
     const topic = region('議題 1：料金');
     expect(within(topic).getByRole('heading', { level: 2, name: '料金' })).toBeTruthy();
-    const groups = within(topic).getAllByRole('group').filter((group) => group.querySelector(':scope > h3') !== null);
-    expect(names(groups)).toEqual(['決定', '論点', '未決', 'アクション', '前提・リスク']);
-    expect(groups.map((group) => (group.firstElementChild as HTMLElement).textContent)).toEqual(['決定1', '論点1', '未決1', 'アクション1', '前提・リスク2']);
+    const groups = ['決定', '論点', '未決', 'アクション', '前提・リスク'].map((name) => within(topic).getByRole('group', { name }));
+    expect(groups.map((group) => within(group).getAllByRole('heading', { level: 3 })[0]?.textContent)).toEqual(['決定1', '論点1', '未決1', 'アクション1', '前提・リスク2']);
     expect(names(within(groups[4] as HTMLElement).getAllByRole('article'))).toEqual(['前提・事実：転換率は 4%', 'リスク：解約が増える']);
     expect(within(region('議題 2：体制')).getByRole('group', { name: '決定' })).toBeTruthy();
   });
@@ -76,11 +76,13 @@ describe('OutlineView', () => {
     expect(within(issue).getByText('選択肢と根拠（1）')).toBeTruthy();
     expect(names(within(issue).getAllByRole('article'))).toEqual(['選択肢：月 3 回まで', '賛成の根拠：説明しやすい', '懸念・反対：足りない部署がある']);
     const option = within(issue).getByRole('article', { name: '選択肢：月 3 回まで' });
-    expect(within((option.parentElement as HTMLElement).querySelector('ul') as HTMLElement).getAllByRole('article')).toHaveLength(2);
+    // the reasons stand under their option: the innermost list item that holds the option holds exactly its two arguments besides
+    const holder = within(issue).getAllByRole('listitem').filter((entry) => entry.contains(option)).at(-1) as HTMLElement;
+    expect(names(within(holder).getAllByRole('article'))).toEqual(['選択肢：月 3 回まで', '賛成の根拠：説明しやすい', '懸念・反対：足りない部署がある']);
   });
   it('folds the options of a settled issue away, and leaves the others open', async () => {
     await show();
-    const folded = (name: string): boolean => !(within(region(name)).getByText(/^選択肢と根拠/).parentElement as HTMLDetailsElement).open;
+    const folded = (name: string): boolean => !(within(region(name)).getByText(/^選択肢と根拠/).closest('details') as HTMLDetailsElement).open;
     expect(folded('論点 1：上限をどうするか')).toBe(true);
     expect(folded('論点 2：年額割引を付けるか')).toBe(false);
     expect(folded('論点 3：誰が担当するか')).toBe(false);
@@ -188,7 +190,7 @@ describe('OutlineView', () => {
     ];
     it('are listed (links aside) and can be restored', async () => {
       const h = await show(withDeleted);
-      const list = within(screen.getByText('削除済み（1）').parentElement as HTMLElement).getAllByRole('listitem');
+      const list = within(screen.getByText('削除済み（1）').closest('details') as HTMLElement).getAllByRole('listitem');
       expect(list.map((entry) => entry.textContent)).toEqual(['前提・事実誤りのカード復元']);
       await h.user.click(screen.getByRole('button', { name: '復元' }));
       expect(h.ops()).toEqual([{ op: 'restore', id: 'i330', baseVersion: 4 }]);

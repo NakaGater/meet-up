@@ -426,7 +426,7 @@ button.tick:hover, button.tick:focus-visible { transform: rotate(45deg) scale(1.
 
 /* ===== map ===== */
 /* The whiteboard canvas (web/src/components/map). State comes from data-* attributes set by MapView:
-   data-lod (plate | compact | full), data-tool, data-grab, data-panning, data-glide, data-settled, data-replaying. */
+   data-lod (plate | compact | full), data-tool, data-grab, data-panning, data-glide, data-settled. */
 .map-root { position: absolute; inset: 0; overflow: hidden; background-color: var(--canvas); background-image: radial-gradient(circle, var(--dotc) 1.1px, transparent 1.3px); touch-action: none; cursor: default; user-select: none; -webkit-user-select: none; }
 .map-root:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 0; }
 .map-root[data-grab="true"] { cursor: grab; } .map-root[data-panning="true"] { cursor: grabbing; }
@@ -502,6 +502,9 @@ button.tick:hover, button.tick:focus-visible { transform: rotate(45deg) scale(1.
 .map-hit { fill: none; stroke: transparent; stroke-width: 14; stroke-linecap: round; }
 .map-line { fill: none; stroke: var(--e); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .map-edge:hover .map-line { stroke-width: 2.5; } .map-edge[data-emphasis="true"] .map-line { stroke-width: 2.75; }
+.map-edge[data-type="opposes"] .map-line { marker-start: url(#map-arrow-opposes); marker-end: url(#map-arrow-opposes); }
+.map-edge[data-type="supports"] .map-line { marker-end: url(#map-arrow-supports); } .map-edge[data-type="blocks"] .map-line { marker-end: url(#map-arrow-blocks); }
+.map-edge[data-type="leads"] .map-line { marker-end: url(#map-arrow-leads); } .map-edge[data-type="answers"] .map-line { marker-end: url(#map-arrow-answers); }
 .map-edge[data-type="blocks"] .map-line { stroke-dasharray: 6 5; }
 .map-edge[data-type="leads"] .map-line { stroke-dasharray: 1.5 5; stroke-width: 2.2; }
 .map-edge[data-type="answers"] .map-line { stroke-width: 1.25; }

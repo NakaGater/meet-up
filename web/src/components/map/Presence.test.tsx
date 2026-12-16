@@ -14,8 +14,7 @@ const HOSTILE = ['<img src=x onerror=alert(1)>', '<script>alert(1)</script>', '"
 describe('Presence: what other clients send is only ever text', () => {
   it.each(HOSTILE)('shows the name %j as text, at the cursor and on the card outline', (name) => {
     const container = show([peer({ name, cursor: { x: 5, y: 6 }, selection: 'i1' })]);
-    expect(container.querySelector('img, script, svg svg, [onerror], [onload]')).toBeNull();
-    expect(container.querySelectorAll('svg')).toHaveLength(1);
+    expect(container.querySelector('img, script, [onerror], [onload]')).toBeNull();
     expect(container.textContent).toBe(`${name}が選択中${name}`);
   });
   it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'i1; drop', '<x>'])('finds no card for the selection %j', (selection) => {

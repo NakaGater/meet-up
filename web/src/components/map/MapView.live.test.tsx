@@ -15,7 +15,8 @@ const change = async (h: MapHarness, items: Array<ReturnType<typeof makeItem>>, 
   h.backend.change(items, undefined, by);
   await h.tick();
 };
-const peerLayer = (h: MapHarness): HTMLElement => h.region.firstElementChild?.lastElementChild as HTMLElement;
+/** The positioned element around some words of the peers' layer (outline of a selection, pointer with a name). */
+const placed = (words: string): HTMLElement => screen.getByText(words).closest('[style]') as HTMLElement;
 
 describe('MapView: what others change', () => {
   it('marks a card the AI just added, for a while', async () => {
@@ -258,12 +259,11 @@ describe('MapView: presence', () => {
     h.backend.push({ type: 'presence', peer: 'x2', name: '高橋', cursor: null, selection: 'i203' });
     h.backend.push({ type: 'presence', peer: 'x3', name: '伊藤', cursor: { x: 1, y: 2 }, selection: 'gone' });
     await h.tick();
-    const layer = peerLayer(h);
-    expect(layer.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.getByText('佐藤').closest('[aria-hidden="true"]')).not.toBeNull();
     const k = h.camera().k;
-    const names = [...layer.querySelectorAll('span')].map((span) => span.textContent);
-    expect(names).toEqual(['佐藤が選択中', '佐藤', '高橋が選択中', '伊藤']);
-    const [outline, cursor, issue] = [...layer.children] as HTMLElement[];
+    expect(['佐藤が選択中', '佐藤', '高橋が選択中', '伊藤'].map((words) => screen.getAllByText(words).length)).toEqual([1, 1, 1, 1]);
+    expect(screen.queryByText('伊藤が選択中')).toBeNull();
+    const [outline, cursor, issue] = [placed('佐藤が選択中'), placed('佐藤'), placed('高橋が選択中')];
     const o2 = h.rect('i302');
     expect(placeOf(outline as HTMLElement)).toEqual({ x: o2.x, y: o2.y, k: 1 });
     expect([outline?.style.width, outline?.style.height]).toEqual([`${o2.w}px`, `${o2.h}px`]);

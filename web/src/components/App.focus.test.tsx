@@ -47,7 +47,7 @@ describe('after an editor closes, the keyboard stays where the user was', () => 
     await tabTo(h, '編集');
     await h.user.keyboard('{Enter}');
     expect(screen.getByRole('form', { name: `${kind}を編集` })).toBeTruthy();
-    expect(active()?.tagName).toBe('TEXTAREA');
+    expect(active()).toBe(screen.getByRole('textbox', { name: '内容' }));
     await h.user.keyboard('{Escape}');
     await h.settle();
     expect(screen.queryByRole('form')).toBeNull();
@@ -76,7 +76,7 @@ describe('after an editor closes, the keyboard stays where the user was', () => 
 
   it.each(['outline', 'focus'])('%s view: cancelling an issue editor returns to the issue', async (view) => {
     const h = await app(view);
-    const header = document.querySelector('header[data-id="i201"]') as HTMLElement;
+    const header = screen.getByRole('group', { name: '論点の見出し：上限をどうするか' });
     header.focus();
     fireEvent.dblClick(header);
     await h.settle();
@@ -84,7 +84,7 @@ describe('after an editor closes, the keyboard stays where the user was', () => 
     await tabTo(h, 'キャンセル');
     await h.user.keyboard('{Enter}');
     await h.settle();
-    expect(active()).toBe(document.querySelector('header[data-id="i201"]'));
+    expect(active()).toBe(screen.getByRole('group', { name: '論点の見出し：上限をどうするか' }));
   });
 
   it('map view: F2 edits the selected card, Esc brings the keyboard back to it', async () => {
@@ -134,9 +134,8 @@ describe('no key is bound twice in the same view', () => {
   const KEYS = [...'abcdefghijklmnopqrstuvwxyz0123456789', '?', '+', '-', '=', ';', ' ', 'Enter', 'F2', 'Delete', 'Backspace', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
   /** What the page looks like outside the view: header, panels, dialogs. */
   const chrome = (): string => {
-    const app = (document.querySelector('.app') as HTMLElement).cloneNode(true) as HTMLElement;
-    app.querySelector('main')?.replaceChildren();
-    return `${document.documentElement.dataset.theme}|${app.innerHTML}`;
+    const page = document.body.innerHTML.replace(screen.getByRole('main').innerHTML, '');
+    return `${document.documentElement.dataset.theme}|${page}`;
   };
 
   it.each(['map', 'focus', 'outline'])('%s view: a key either does something in the view or in the page around it, never both', async (view) => {
@@ -144,15 +143,15 @@ describe('no key is bound twice in the same view', () => {
     for (const key of KEYS) {
       const h = await app(view);
       await h.settle();
-      const target = document.querySelector('article') as HTMLElement;
+      const target = screen.getAllByRole('article')[0] as HTMLElement;
       target.focus();
       const hash = h.env.location.hash;
-      const view0 = (document.querySelector('main') as HTMLElement).innerHTML;
+      const view0 = screen.getByRole('main').innerHTML;
       const chrome0 = chrome();
       fireEvent.keyDown(target, { key, bubbles: true });
       await h.settle();
       const switched = h.env.location.hash !== hash;
-      const inView = !switched && (document.querySelector('main') as HTMLElement).innerHTML !== view0;
+      const inView = !switched && screen.getByRole('main').innerHTML !== view0;
       const around = switched || chrome() !== chrome0;
       if (inView && around) clashes.push(key);
       h.unmount();
@@ -165,7 +164,7 @@ describe('no key is bound twice in the same view', () => {
     const h = await app('map');
     await h.settle();
     const tool = (name: string): string | null => screen.getByRole('button', { name }).getAttribute('aria-pressed');
-    const target = document.querySelector('article') as HTMLElement;
+    const target = screen.getAllByRole('article')[0] as HTMLElement;
     target.focus();
     await h.user.keyboard('c');
     await h.settle();

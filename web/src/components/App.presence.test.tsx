@@ -45,7 +45,7 @@ describe('presence messages do not re-render the board', () => {
   it.each(['outline', 'focus'])('%s view: not a single DOM change inside the view while people move around', async (view) => {
     const h = await renderApp(makeSnapshot(structuredClone(items)), { hash: `#/m/m1/k1/${view}` });
     const main = screen.getByRole('main');
-    const card = main.querySelector('article, header[data-id]') as HTMLElement;
+    const card = (within(main).queryAllByRole('article')[0] ?? within(main).getAllByRole('group')[0]) as HTMLElement;
     const changes: MutationRecord[] = [];
     const watcher = new MutationObserver((records) => changes.push(...records));
     watcher.observe(main, { subtree: true, childList: true, attributes: true, characterData: true });

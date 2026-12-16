@@ -211,8 +211,7 @@ describe('EditForm', () => {
     expect(field('補足').maxLength).toBe(2000);
     expect(field('不採用・撤回の理由').maxLength).toBe(500);
     expect(field('発言者').maxLength).toBe(100);
-    expect(field('内容').tagName).toBe('TEXTAREA');
-    expect(field('発言者').tagName).toBe('INPUT');
+    expect(field('内容').type).toBe('textarea');
     expect(field('発言者').type).toBe('text');
   });
   it('bounds the decision reason', async () => {

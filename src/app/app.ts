@@ -654,6 +654,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
   async function ensureMeetingForBlock(block: DetectedMeetingBlock): Promise<CreatedMeeting | undefined> {
     if (!isWorthTracking(block)) return undefined;
     const sourceKey = sourceKeyOf(block);
+    // Stryker disable next-line ConditionalExpression: equivalent for the outcome - createMeeting refuses a source that is already bound; this only saves the failed write (the mutant that always returns is killed by the detection tests, but Stryker cannot disable one replacement)
     if ((await meetings.findMeetingIdBySource(sourceKey)) !== undefined) return undefined;
     // The board of this block was deleted: detection leaves it alone (only an admin brings it back).
     if ((await deps.config.get(DELETED_SOURCE_PREFIX + sourceKey)) !== undefined) return undefined;
@@ -1096,6 +1097,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
       }
       const token = await deps.config.get(VERIFICATION_TOKEN_KEY);
       if (token === undefined || !verifySignature(rawBody, signatureHeader, token)) throw new AppError('unauthorized');
+      // Stryker disable next-line ConditionalExpression: equivalent, any other action has no timestamp and is therefore ignored by the age check below
+      // Stryker disable next-line ConditionalExpression: the replacement `false` is equivalent (an ignored action has no timestamp, so its age is NaN and it is ignored below); the replacement `true` is killed by the webhook tests, but Stryker cannot disable one replacement only
       if (action.kind !== 'page_changed') return action.kind;
       // Replay protection: old events and events seen before are acknowledged and ignored.
       // N10a: nor is an event from the future accepted, which would otherwise stay replayable for as long as it is "young".
@@ -1257,8 +1260,16 @@ export function createApp(deps: Deps, config: AppConfig): App {
       if (!Array.isArray(segments)) throw new AppError('invalid');
       if (segments.length > MAX_SEGMENTS_PER_INGEST) throw new AppError('too_large');
       if (!segments.every(isIngestSegment)) throw new AppError('invalid');
-      if (meeting.source.type !== 'push') throw new AppError('invalid', 'not a push-source meeting');
-      if (meeting.status === 'ended') throw new AppError('conflict', 'meeting ended');
+      if (meeting.source.type !== 'push') throw new AppError(
+        'invalid',
+        // Stryker disable next-line StringLiteral: user-facing prose; clients act on the error code
+        'not a push-source meeting',
+      );
+      if (meeting.status === 'ended') throw new AppError(
+        'conflict',
+        // Stryker disable next-line StringLiteral: user-facing prose; clients act on the error code
+        'meeting ended',
+      );
       const { stored, refused } = await recordTranscript(
         meetingId,
         segments,
@@ -1266,7 +1277,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
         // Stryker disable next-line StringLiteral: equivalent, every writer but 'ai' is treated as a person
         'human',
       );
-      if (refused > 0) throw new AppError('full', 'transcript limit reached');
+      if (refused > 0) throw new AppError(
+        'full',
+        // Stryker disable next-line StringLiteral: user-facing prose; clients act on the error code
+        'transcript limit reached',
+      );
       return { accepted: stored };
     },
 
@@ -1387,7 +1402,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
     async createPushToken(adminKey, label) {
       requireAdmin(adminKey);
-      if ((await deps.config.list(PUSH_TOKEN_PREFIX)).length >= MAX_PUSH_TOKENS) throw new AppError('full', 'too many push tokens');
+      if ((await deps.config.list(PUSH_TOKEN_PREFIX)).length >= MAX_PUSH_TOKENS) throw new AppError(
+        'full',
+        // Stryker disable next-line StringLiteral: user-facing prose; clients act on the error code
+        'too many push tokens',
+      );
       const id = ids.randomId();
       const token = `${id}.${ids.randomId()}`;
       const record: PushTokenRecord = { hash: hashKey(token), label: label.trim().slice(0, MAX_TOKEN_LABEL), createdAt: clock.now() };

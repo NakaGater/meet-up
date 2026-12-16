@@ -62,7 +62,8 @@ describe('Dialog', () => {
     fireEvent.mouseDown(dialog);
     fireEvent.mouseDown(screen.getByRole('button', { name: '一つ目' }));
     expect(closed()).toBe(false);
-    fireEvent.mouseDown(dialog.parentElement as HTMLElement);
+    // whatever surrounds the dialog on the screen: a press on any of it is a press outside the dialog
+    for (let outside = dialog.parentElement; outside && outside !== document.body; outside = outside.parentElement) fireEvent.mouseDown(outside);
     expect(closed()).toBe(true);
   });
   it('keeps Tab inside', async () => {

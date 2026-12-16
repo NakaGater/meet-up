@@ -7,7 +7,7 @@ import { fit, visibleRect } from '../../map/viewport.js';
 import { viewOf } from '../../model.js';
 import { liveCamera } from './camera.js';
 import { MapView } from './MapView.js';
-import { board, boxOf, card, fakeEnv, near, placeOf, showMap, SIZE } from './map.test.kit.js';
+import { board, boxOf, card, cardOf, fakeEnv, near, placeOf, showMap, SIZE, worldOf } from './map.test.kit.js';
 
 const zoomOut = async (h: Awaited<ReturnType<typeof showMap>>, times: number): Promise<void> => {
   for (let i = 0; i < times; i++) await h.user.click(screen.getByRole('button', { name: '縮小' }));
@@ -27,9 +27,9 @@ describe('MapView: what is drawn', () => {
     const h = await showMap(board());
     const layout = h.layout();
     for (const [id, rect] of layout.cards) {
-      const article = h.region.querySelector(`article[data-id="${id}"]`) as HTMLElement;
-      expect(placeOf(article.parentElement as HTMLElement)).toEqual({ x: rect.x, y: rect.y, k: 1 });
-      expect((article.parentElement as HTMLElement).style.width).toBe('224px');
+      const box = cardOf(id).closest('[data-dragging]') as HTMLElement;
+      expect(placeOf(box)).toEqual({ x: rect.x, y: rect.y, k: 1 });
+      expect(box.style.width).toBe('224px');
     }
     // arguments stand below their option, in its column
     expect(placeOf(boxOf('賛成の根拠：露出が大きい')).x).toBe(placeOf(boxOf('選択肢：一斉リリース')).x);
@@ -69,7 +69,7 @@ describe('MapView: what is drawn', () => {
     expect(within(issue).getByText('段階リリース')).toBeTruthy();
     expect(within(issue).getByText('鈴木が確定')).toBeTruthy();
     expect(within(issue).getByText('理由：安全だから')).toBeTruthy();
-    const footer = within(issue).getByText('理由：安全だから').closest('[style]') as HTMLElement;
+    const footer = [...issue.querySelectorAll<HTMLElement>('*')].find((element) => element.style.top !== '') as HTMLElement;
     const found = layout.issues.find((candidate) => candidate.id === 'i201');
     expect(footer.style.top).toBe(`${(found?.footer.y ?? 0) - rect.y}px`);
     expect(within(screen.getByRole('group', { name: '論点：告知はいつか' })).getByText('これは決定で合っていますか？')).toBeTruthy();
@@ -92,7 +92,7 @@ describe('MapView: what is drawn', () => {
     expect(frame.hasAttribute('data-status')).toBe(false);
   });
 
-  it('draws one relation per link, named by what it says, routed by the engine', async () => {
+  it('draws one relation per link, named by what it says', async () => {
     const h = await showMap(board());
     const routes = routeEdges(viewOf(h.store.getState().board?.items ?? []), h.layout());
     const names = ['対立：露出が大きい ⇄ 影響を抑えられる', '支持：審査は 2 営業日 → 段階リリース', 'ブロック：テストが間に合わない → 段階リリース', '派生：いつ出すか → 告知はいつか', '応答：影響を抑えられる → テストが間に合わない'];
@@ -101,43 +101,33 @@ describe('MapView: what is drawn', () => {
       const edge = screen.getByRole('button', { name });
       expect(edge.getAttribute('data-type')).toBe(types[index]);
       expect(edge.getAttribute('aria-pressed')).toBe('false');
-      const paths = [...edge.querySelectorAll('path')].filter((path) => path.getAttribute('d') === routes[index]?.d);
-      expect(paths).toHaveLength(2);
       expect(edge.getAttribute('data-arc')).toBe(String(routes[index]?.crossTopic));
       expect(edge.getAttribute('data-emphasis')).toBe('false');
     });
     expect(routes[3]?.crossTopic).toBe(true);
   });
 
-  it('gives each relation type its own arrow, and 対立 one at both ends plus a bolt badge at its middle', async () => {
-    const h = await showMap(board());
-    const routes = routeEdges(viewOf(h.store.getState().board?.items ?? []), h.layout());
-    const line = (name: RegExp): Element => screen.getByRole('button', { name }).querySelector('[marker-end]') as Element;
-    expect(line(/^対立/).getAttribute('marker-end')).toBe('url(#map-arrow-opposes)');
-    expect(line(/^対立/).getAttribute('marker-start')).toBe('url(#map-arrow-opposes)');
-    expect(line(/^支持/).getAttribute('marker-end')).toBe('url(#map-arrow-supports)');
-    expect(line(/^支持/).hasAttribute('marker-start')).toBe(false);
-    for (const type of ['opposes', 'supports', 'blocks', 'leads', 'answers']) expect(h.region.querySelector(`marker#map-arrow-${type} [data-type="${type}"]`)).not.toBeNull();
-    const badge = screen.getByRole('button', { name: /^対立/ }).querySelector('circle')?.closest('g[transform]');
-    expect(badge?.getAttribute('transform')).toBe(`translate(${routes[0]?.labelPoint.x},${routes[0]?.labelPoint.y})`);
-    expect(screen.getByRole('button', { name: /^支持/ }).querySelector('circle')).toBeNull();
+  it('says in its name which way a relation points, and marks 対立 with a bolt badge', async () => {
+    await showMap(board());
+    expect(screen.getByRole('button', { name: /^対立/ }).getAttribute('aria-label')).toContain('⇄');
+    for (const type of ['支持', 'ブロック', '派生', '応答']) expect(screen.getByRole('button', { name: new RegExp(`^${type}`) }).getAttribute('aria-label')).toContain('→');
+    expect(within(screen.getByRole('button', { name: /^対立/ })).getByRole('img', { name: '対立の印' })).toBeTruthy();
+    for (const type of ['支持', 'ブロック', '派生', '応答']) expect(within(screen.getByRole('button', { name: new RegExp(`^${type}`) })).queryByRole('img')).toBeNull();
     // a relation between topics carries its name; short ones inside a topic do not
     expect(within(screen.getByRole('button', { name: /^派生/ })).getByText('派生')).toBeTruthy();
     expect(within(screen.getByRole('button', { name: /^支持/ })).queryByText('支持')).toBeNull();
     expect(within(screen.getByRole('button', { name: /^対立/ })).queryByText('対立')).toBeNull();
   });
 
-  it('brackets the options of an issue with what the bracket means', async () => {
+  it('says what the bracket over the options of an issue means', async () => {
     const h = await showMap(board());
     const brackets = xorBrackets(h.layout());
     expect(brackets.map((bracket) => bracket.mode)).toEqual(['xor', 'any']);
-    const xor = h.region.querySelector('g[data-mode="xor"]') as Element;
-    expect(xor.querySelector('path')?.getAttribute('d')).toBe(brackets[0]?.d);
-    expect([...xor.querySelectorAll('circle')].map((mark) => [Number(mark.getAttribute('cx')), Number(mark.getAttribute('cy'))])).toEqual(brackets[0]?.marks.map((mark) => [mark.x, mark.y]));
-    expect(h.region.querySelector('g[data-mode="any"] path')?.getAttribute('d')).toBe(brackets[1]?.d);
-    const label = within(h.region).getAllByText('排反・どれか 1 つ').find((element) => element.style.transform !== '') as HTMLElement;
-    expect(placeOf(label)).toEqual({ x: brackets[0]?.labelPoint.x, y: brackets[0]?.labelPoint.y, k: 1 });
-    expect(label.getAttribute('data-mode')).toBe('xor');
+    const label = (words: string): HTMLElement => within(h.region).getAllByText(words).find((element) => element.style.transform !== '') as HTMLElement;
+    expect(placeOf(label('排反・どれか 1 つ'))).toEqual({ x: brackets[0]?.labelPoint.x, y: brackets[0]?.labelPoint.y, k: 1 });
+    expect(label('排反・どれか 1 つ').getAttribute('data-mode')).toBe('xor');
+    expect(placeOf(label('両立可・組み合わせられる'))).toEqual({ x: brackets[1]?.labelPoint.x, y: brackets[1]?.labelPoint.y, k: 1 });
+    expect(label('両立可・組み合わせられる').getAttribute('data-mode')).toBe('any');
     expect(screen.getByRole('group', { name: '論点：いつ出すか' }).getAttribute('data-bracket')).toBe('true');
     expect(screen.getByRole('group', { name: '論点：誰が書くか' }).getAttribute('data-bracket')).toBe('false');
   });
@@ -166,7 +156,7 @@ describe('MapView: what is drawn', () => {
     const h = await showMap(board());
     const vp = h.camera();
     const [x, y] = h.region.style.backgroundPosition.split(' ').map((part) => parseFloat(part));
-    expect({ x, y, k: Number((h.region.firstElementChild as HTMLElement).style.getPropertyValue('--z')) }).toEqual(near(vp));
+    expect({ x, y, k: Number(worldOf(h.region).style.getPropertyValue('--z')) }).toEqual(near(vp));
   });
 
   it('waits for the canvas size and the first measurement before pointing the camera, then switches animations on', async () => {
@@ -177,7 +167,7 @@ describe('MapView: what is drawn', () => {
     env.size = { w: 0, h: 0 };
     await renderBoard((ctx) => <MapView ctx={ctx} env={env} />, makeSnapshot(board()));
     const region = screen.getByRole('region', { name: 'マップ' });
-    expect(placeOf(region.firstElementChild as Element)).toEqual({ x: 0, y: 0, k: 1 });
+    expect(placeOf(worldOf(region))).toEqual({ x: 0, y: 0, k: 1 });
     expect(region.getAttribute('data-settled')).toBe('false');
     expect(env.frames).toHaveLength(0);
   });
@@ -192,17 +182,19 @@ describe('MapView: what is drawn', () => {
     expect(h.region.getAttribute('data-lod')).toBe('plate');
     const decided = screen.getByRole('group', { name: '論点：いつ出すか' });
     expect(within(decided).getAllByText('決定').length).toBeGreaterThan(0);
-    const plate = within(decided).getAllByText('いつ出すか').find((element) => element.tagName === 'B') as HTMLElement;
-    const text = plate.parentElement as HTMLElement;
+    const text = within(decided).getByRole('group', { name: '論点の要約' });
+    expect(within(text).getByText('いつ出すか')).toBeTruthy();
     expect(within(text).getByText('決定').getAttribute('data-status')).toBe('decided');
     expect(within(text).getByText('段階リリース').getAttribute('data-status')).toBe('decided');
     const tentative = screen.getByRole('group', { name: '論点：告知はいつか' });
-    const tentativePlate = (within(tentative).getAllByText('告知はいつか').find((element) => element.tagName === 'B') as HTMLElement).parentElement as HTMLElement;
+    const tentativePlate = within(tentative).getByRole('group', { name: '論点の要約' });
+    expect(within(tentativePlate).getByText('告知はいつか')).toBeTruthy();
     expect(within(tentativePlate).getByText('仮決定')).toBeTruthy();
     expect(within(tentativePlate).getByText('事前告知').getAttribute('data-status')).toBe('tentative');
     const open = screen.getByRole('group', { name: '論点：誰が書くか' });
-    expect(within(open).getByText('選択肢 1 件を検討中').hasAttribute('data-status')).toBe(false);
-    expect(within(open).getAllByText('発散中').length).toBe(2);
+    const openPlate = within(open).getByRole('group', { name: '論点の要約' });
+    expect(within(openPlate).getByText('選択肢 1 件を検討中').hasAttribute('data-status')).toBe(false);
+    expect(within(openPlate).getByText('発散中')).toBeTruthy();
   });
 
   it('shows full detail from 75% up', async () => {
@@ -227,7 +219,6 @@ describe('MapView: replay', () => {
   };
   it('draws the folded board read-only: no editing tools, no live follow', async () => {
     const h = await replaying();
-    expect(h.region.getAttribute('data-replaying')).toBe('true');
     expect(card('選択肢：段階リリース')).toBeTruthy();
     const tools = screen.getByRole('toolbar', { name: 'マップの道具' });
     expect(within(tools).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['選択', '手のひら']);

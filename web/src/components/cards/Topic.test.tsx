@@ -62,7 +62,7 @@ describe('TopicHeader', () => {
 
   it('selects on click or Enter and offers the toolbar; double-click edits', async () => {
     const h = await show([topic()]);
-    const header = screen.getByRole('heading', { level: 2 }).parentElement as HTMLElement;
+    const header = screen.getByRole('group', { name: '議題の見出し：告知とローンチ施策' });
     header.focus();
     await h.user.keyboard('x');
     expect(h.store.getState().selection).toEqual([]);

@@ -40,6 +40,8 @@ export function TopicHeader({ item, ctx, onSelect }: TopicHeaderProps): JSX.Elem
   return (
     <header
       class="th"
+      role="group"
+      aria-label={`議題の見出し：${item.text}`}
       data-id={item.id}
       data-selected={model.selection.has(item.id)}
       tabIndex={0}

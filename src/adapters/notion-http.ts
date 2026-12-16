@@ -16,6 +16,7 @@ export class NotionHttpError extends Error {
     readonly status: number,
     request: string,
   ) {
+    // Stryker disable next-line StringLiteral: diagnostic text for logs; callers act on `status`
     super(`Notion API ${request} failed with HTTP ${status}`);
     this.name = 'NotionHttpError';
   }
@@ -34,6 +35,7 @@ export interface HttpNotionGatewayOptions {
 /** A value that is not a Notion id and therefore must not become part of a request path. The value is not repeated. */
 export class InvalidNotionIdError extends Error {
   constructor() {
+    // Stryker disable next-line StringLiteral: diagnostic text for logs; callers match on the class
     super('Not a Notion id: refusing to build a request path from it');
     this.name = 'InvalidNotionIdError';
   }
@@ -192,6 +194,7 @@ export class HttpNotionGateway implements NotionGateway {
 
   /** Every child block of `blockId`, following pagination from `cursor` on. */
   private async listChildren(blockId: string, cursor?: string): Promise<unknown[]> {
+    // Stryker disable next-line ObjectLiteral: equivalent - 100 is also the page size Notion uses when none is asked for
     const query = new URLSearchParams({ page_size: String(PAGE_SIZE) });
     if (cursor) query.set('start_cursor', cursor);
     const page = (await this.request('GET', blockPath(blockId, `/children?${query}`))) as {
@@ -221,6 +224,7 @@ export class HttpNotionGateway implements NotionGateway {
         await this.options.sleep(seconds > 0 ? Math.min(seconds * 1000, MAX_RETRY_MS) : DEFAULT_RETRY_MS);
         continue;
       }
+      // Stryker disable next-line StringLiteral: diagnostic text for logs (the request line inside the message)
       if (!response.ok) throw new NotionHttpError(response.status, `${method} ${path}`);
       return response.json();
     }

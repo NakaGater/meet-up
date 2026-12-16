@@ -68,10 +68,11 @@ export function fakeEnv(): FakeEnv {
   const watched = new Map<HTMLElement, (size: Size) => void>();
   const measure = (element: HTMLElement): Size => {
     if (element.getAttribute('role') === 'region') return env.size;
+    // A card carries `data-id` and `data-kind` (the contract shared with the styles); issue / topic headers carry only `data-id`.
     const inner = element.querySelector('[data-id]');
-    if (inner?.tagName === 'ARTICLE') return { w: 224, h: env.heights.get(inner.getAttribute('data-id') as string) ?? CARD_H };
+    if (inner?.hasAttribute('data-kind')) return { w: 224, h: env.heights.get(inner.getAttribute('data-id') as string) ?? CARD_H };
     if (inner) return { w: 0, h: HEAD_H };
-    return { w: 0, h: element.childElementCount > 0 ? FOOT_H : 0 };
+    return { w: 0, h: element.textContent !== '' ? FOOT_H : 0 };
   };
   const env: FakeEnv = {
     heights: new Map(),
@@ -146,9 +147,13 @@ export function near(vp: Viewport): unknown {
   return { x: expect.closeTo(vp.x, 2), y: expect.closeTo(vp.y, 2), k: expect.closeTo(vp.k, 4) };
 }
 
+/** The layer that carries the camera: the element that tells CSS the zoom (`--z`) and is moved and scaled with it. */
+export const worldOf = (region: Element): HTMLElement => [...region.querySelectorAll<HTMLElement>('*')].find((element) => element.style.getPropertyValue('--z') !== '') as HTMLElement;
 export const card = (name: string): HTMLElement => screen.getByRole('article', { name });
-/** The positioned box around a card. */
-export const boxOf = (name: string): HTMLElement => card(name).parentElement as HTMLElement;
+/** The positioned box that holds a card: the element around it that carries the card's drag / drop / offer state (`data-dragging`). */
+export const boxOf = (name: string): HTMLElement => card(name).closest('[data-dragging]') as HTMLElement;
+/** The card of an item (the element that carries `data-id` and `data-kind`, which styles and hit-testing rely on). */
+export const cardOf = (id: string): HTMLElement => screen.getByRole('article', { name: (_, element) => element.getAttribute('data-id') === id });
 
 export interface MapOptions extends BoardOptions {
   meeting?: Partial<BoardSnapshot['meeting']>;
@@ -159,7 +164,7 @@ export async function showMap(items: BoardItem[], options: MapOptions = {}): Pro
   const env = options.env ?? fakeEnv();
   const harness = await renderBoard((ctx) => <MapView ctx={ctx} env={env} />, makeSnapshot(items, options.meeting), options);
   const region = screen.getByRole('region', { name: 'マップ' });
-  const camera = (): Viewport => placeOf(region.firstElementChild as Element);
+  const camera = (): Viewport => placeOf(worldOf(region));
   const client = (world: Point): { clientX: number; clientY: number } => {
     const vp = camera();
     return { clientX: world.x * vp.k + vp.x + ORIGIN.x, clientY: world.y * vp.k + vp.y + ORIGIN.y };

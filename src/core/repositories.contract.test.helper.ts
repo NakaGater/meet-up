@@ -476,6 +476,14 @@ export function repositoryContract(label: string, make: () => Promise<ContractWo
         expect(await w.connections.listConnections('m1')).toEqual([conn('c2')]);
       });
 
+      it('lists only connections, however much else is stored for the meeting', async () => {
+        await w.meetings.createMeeting(newMeeting('m1'), 'notion:b1');
+        await write(w.meetings, 'm1', { items: [item('i1', 1)], event: event(1) });
+        await w.meetings.putSegments('m1', [segment(1)]);
+        await w.connections.addConnection(conn('c1'));
+        expect(await w.connections.listConnections('m1')).toEqual([conn('c1')]);
+      });
+
       it('accepts the characters of API Gateway connection ids', async () => {
         await w.connections.addConnection(conn('Zm9v+Ba/r=='));
         expect(await w.connections.getConnection('Zm9v+Ba/r==')).toEqual(conn('Zm9v+Ba/r=='));

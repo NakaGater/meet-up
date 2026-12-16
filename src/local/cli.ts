@@ -137,14 +137,15 @@ Try it (each command prints JSON; copy pageId/blockId from the first one):
 async function playDemo(server: LocalServer, deps: CliDeps, lineDelayMs: number): Promise<void> {
   const script = deps.script ?? DEMO_SCRIPT;
   async function dev(method: string, pathname: string, body?: unknown): Promise<Record<string, unknown>> {
-    const response = await deps.fetch(`${server.url}${pathname}`, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+    const response = await deps.fetch(`${server.url}${pathname}`, { method, body: JSON.stringify(body) }); // no body stays no body
     return (await response.json()) as Record<string, unknown>;
   }
   const { pageId, blockId } = await dev('POST', '/dev/meetings', { title: script.title });
   await dev('POST', '/dev/webhook', { pageId });
   const { boardLinks } = (await dev('GET', '/dev/state')) as { boardLinks: Array<{ blockId: string; url: string }> };
   const link = boardLinks.find((posted) => posted.blockId === blockId);
-  deps.print(`Demo meeting "${script.title}" detected. Open the board:\n\n  ${link?.url}\n`);
+  if (link === undefined) throw new Error('The demo meeting was not detected: no board link was posted for it');
+  deps.print(`Demo meeting "${script.title}" detected. Open the board:\n\n  ${link.url}\n`);
   await deps.sleep(lineDelayMs * 2);
   for (const line of script.lines) {
     deps.print(`  ${line.speaker}: ${line.text}`);

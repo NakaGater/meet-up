@@ -33,7 +33,7 @@ describe('MapView: keyboard', () => {
     expect(next).not.toBeUndefined();
     expect(selected(h)).toEqual([next]);
     expect((document.activeElement as HTMLElement).dataset.id).toBe(next);
-    expect(document.activeElement?.tagName).toBe('ARTICLE');
+    expect(screen.getAllByRole('article')).toContain(document.activeElement);
     expect(h.ops()).toEqual([]);
   });
 

@@ -281,6 +281,8 @@ describe('the start-up banner', () => {
     expect(banner(facts)).toContain('http://localhost:1/dev/state');
     expect(banner(facts)).toContain('ADMIN-KEY-1');
     expect(banner({ ...facts, randomKey: false })).not.toMatch(/random/);
+    expect(banner({ ...facts, randomKey: false })).toMatch(/admin key:\s+ADMIN-KEY-1\s*$/m);
+    expect(banner(facts)).toMatch(/admin key:\s+ADMIN-KEY-1\s+\(random/);
   });
 });
 
@@ -321,7 +323,39 @@ describe('--demo', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     expect((await server.world.meetings.getMeeting(meetingId))?.status).toBe('ended');
+    expect((await server.world.meetings.getMeeting(meetingId))?.title).toBe('Demo title');
+    expect(shown).toMatch(/Demo meeting ended/);
     expect((await server.world.meetings.listSegments(meetingId)).map((segment) => segment.text)).toEqual(['Let us begin', 'Agreed']);
+  });
+
+  it('opens the link of its own meeting, whatever else the simulator holds', async () => {
+    const h = await harness({}, { script, argv: ['node', 'main.ts', '--demo'] });
+    const realFetch = h.deps.fetch;
+    h.deps.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const response = await realFetch(url, init);
+      if (!String(url).endsWith('/dev/state')) return response;
+      const state = (await response.json()) as { boardLinks: unknown[] };
+      return Response.json({ boardLinks: [{ blockId: 'someone-else', url: 'https://other.example/board' }, ...state.boardLinks] });
+    }) as typeof fetch;
+    const server = await run(h);
+    expect(text(h)).not.toContain('other.example');
+    expect(text(h)).toContain(server.world.notion.boardLinks[0]?.url as string);
+  });
+
+  it('stops with an error when the simulator shows no board link for the demo meeting', async () => {
+    const h = await harness({}, { script, argv: ['node', 'main.ts', '--demo'] });
+    const realFetch = h.deps.fetch;
+    const start = h.deps.startServer as NonNullable<CliDeps['startServer']>;
+    h.deps.startServer = async (options) => {
+      const server = await start(options);
+      running.push(server);
+      return server;
+    };
+    h.deps.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith('/dev/state')) return Response.json({ boardLinks: [] });
+      return realFetch(url, init);
+    }) as typeof fetch;
+    await expect(runLocal(h.deps)).rejects.toThrow(/not detected/);
   });
 
   it('paces the demo by 2.5 seconds a line unless told otherwise', async () => {

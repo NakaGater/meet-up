@@ -105,6 +105,8 @@ interface Live {
   /** Replaced whenever a measurement changes. */
   sizes: object;
   cards: Map<string, Cached<VNode>>;
+  /** The content of each card, apart from the box that places it. */
+  bodies: Map<string, Cached<VNode>>;
   cancelFrame: (() => void) | undefined;
 }
 
@@ -171,6 +173,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     footers: new Map(),
     sizes: {},
     cards: new Map(),
+    bodies: new Map(),
     cancelFrame: undefined,
   }));
   const [reports] = useState(() => {
@@ -492,7 +495,8 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
   /* ---------- keyboard ---------- */
 
   const focusCard = (id: string): void => {
-    for (const card of (world.current as HTMLDivElement).querySelectorAll('article')) if (card.dataset.id === id) card.focus({ preventScroll: true });
+    // Cards are the elements that carry both `data-id` and `data-kind` (the contract shared with the styles and `idAt`).
+    for (const card of (world.current as HTMLDivElement).querySelectorAll<HTMLElement>('[data-id][data-kind]')) if (card.dataset.id === id) card.focus({ preventScroll: true });
   };
   const onArrow = (direction: Direction, dx: number, dy: number, shift: boolean): void => {
     const cards = cardsOf(selection);
@@ -578,10 +582,13 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     const item = view.byId.get(id) as BoardItem;
     const offered = source === '' ? undefined : source === id || availableLinkTypes(view, source, id).length > 0;
     const state = [dragged?.has(id) === true, live.pulses.get(id), live.drop === id, offered] as const;
-    const inputs = [item, view.byId.get(item.parentId), rect.x, rect.y, selection.has(id), Object.is(model.editing, id), editable, model.letterOf(id), model.me, model.meeting.createdAt, low.has(id), model.unanswered.has(id), ...state];
-    return cached(live.cards, id, inputs, () => (
+    // The content of a card does not depend on where it is: moving a card (or the cards a pin reflows) only updates the box.
+    const body = cached(live.bodies, id, [item, view.byId.get(item.parentId), selection.has(id), Object.is(model.editing, id), editable, model.letterOf(id), model.me, model.meeting.createdAt, low.has(id), model.unanswered.has(id)], () => (
+      <Card item={item} ctx={ctx} onSelect={NOOP} />
+    ));
+    return cached(live.cards, id, [body, rect.x, rect.y, ...state], () => (
       <Measured key={id} env={env} id={id} report={reports.header} class={C.card} style={{ transform: translate(rect), width: `${CARD_W}px` }} data-dragging={state[0]} data-pulse={state[1]} data-drop={state[2]} data-offered={state[3]}>
-        <Card item={item} ctx={ctx} onSelect={NOOP} />
+        {body}
       </Measured>
     ));
   });
@@ -619,7 +626,6 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
       data-panning={live.gesture?.type === 'pan' && live.gesture.moved}
       data-glide={live.glide}
       data-settled={live.settled}
-      data-replaying={model.replaying}
       style={gridStyle(vp)}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

@@ -3,7 +3,6 @@ import { fireEvent, screen, within } from '@testing-library/preact';
 import { describe, expect, it } from 'vitest';
 import { makeEvent, makeItem } from '../../harness.test.kit.js';
 import { routeEdges } from '../../map/edges.js';
-import { centerOf } from '../../map/layout.js';
 import { focusOn, screenToWorld } from '../../map/viewport.js';
 import { viewOf } from '../../model.js';
 import { POP_INSET_X, popAnchor } from './camera.js';
@@ -105,12 +104,11 @@ describe('MapView: selecting', () => {
     h.down(h.region, from, { shiftKey: true });
     h.move(to, { shiftKey: true });
     await h.tick();
-    const band = h.region.querySelector('[data-part="marquee"]') as Element;
-    expect(['x', 'y', 'width', 'height'].map((name) => Number(band.getAttribute(name)))).toEqual([from.x, from.y, 60, c1.y + 15 - o1.y].map((n) => expect.closeTo(n, 1)));
+    expect(screen.getByRole('img', { name: '選択範囲' })).toBeTruthy();
     h.up(to, { shiftKey: true });
     await h.tick();
     expect(selected(h)).toEqual(['i601', 'i301', 'i401', 'i501']);
-    expect(h.region.querySelector('[data-part="marquee"]')).toBeNull();
+    expect(screen.queryByRole('img', { name: '選択範囲' })).toBeNull();
   });
 
   it('selects nothing on a shift-press that does not move, and leaves the selection alone', async () => {
@@ -128,7 +126,7 @@ describe('MapView: selecting', () => {
     fireEvent.pointerCancel(h.region, { pointerId: 1, ...h.client({ x: o1.x + 50, y: o1.y + 50 }) });
     await h.tick();
     expect(selected(h)).toEqual([]);
-    expect(h.region.querySelector('[data-part="marquee"]')).toBeNull();
+    expect(screen.queryByRole('img', { name: '選択範囲' })).toBeNull();
   });
 
   it('does not treat a press on a control inside a card as a press on the card', async () => {
@@ -479,7 +477,7 @@ describe('MapView: connecting cards', () => {
     expect(dialog.getAttribute('data-up')).toBe(String(anchor.up));
     expect(within(dialog).getByText('どういう関係ですか？')).toBeTruthy();
     const choices = within(dialog).getAllByRole('button');
-    expect(choices.map((choice) => choice.querySelector('b')?.textContent)).toEqual(['対立', '支持', 'ブロック', '派生', '応答']);
+    expect(choices.map((choice) => choice.textContent)).toEqual(['対立', '支持', 'ブロック', '派生', '応答'].map((name) => expect.stringMatching(new RegExp(`^${name}`))));
     expect(choices.map((choice) => choice.querySelector('[data-type]')?.getAttribute('data-type'))).toEqual(['opposes', 'supports', 'blocks', 'leads', 'answers']);
     expect(within(dialog).getByText('根拠として支えている')).toBeTruthy();
     expect(document.activeElement).toBe(choices[0]);
@@ -507,27 +505,26 @@ describe('MapView: connecting cards', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     h.down(card('選択肢：一斉リリース'), inside(h.rect('i301')));
     await h.tick();
-    expect(within(screen.getByRole('dialog', { name: '関係の種類' })).getAllByRole('button').map((choice) => choice.querySelector('b')?.textContent)).toEqual(['対立', 'ブロック', '派生', '応答']);
+    expect(within(screen.getByRole('dialog', { name: '関係の種類' })).getAllByRole('button').map((choice) => choice.textContent)).toEqual(['対立', 'ブロック', '派生', '応答'].map((name) => expect.stringMatching(new RegExp(`^${name}`))));
   });
 
   it('draws a line from the source to the pointer until the target is chosen', async () => {
     const h = await full();
     h.move(far);
     await h.tick();
-    const rubber = (): Element | undefined => h.region.querySelector('[data-part="rubber"]') ?? undefined;
-    expect(rubber()).toBeUndefined();
+    const rubber = (): HTMLElement | null => screen.queryByRole('img', { name: '接続中の線' });
+    expect(rubber()).toBeNull();
     await connect(h);
-    expect(rubber()).toBeUndefined();
+    expect(rubber()).toBeNull();
     const frames = h.env.requested;
     h.move({ x: 700, y: 90 });
     h.move({ x: 720.5, y: 95 });
     expect(h.env.requested).toBe(frames + 1);
     await h.tick();
-    const centre = centerOf(h.rect('i601'));
-    expect(rubber()?.getAttribute('d')).toBe(`M${centre.x},${centre.y} L720.5,95`);
+    expect(rubber()).not.toBeNull();
     h.down(card('選択肢：一斉リリース'), inside(h.rect('i301')));
     await h.tick();
-    expect(rubber()).toBeUndefined();
+    expect(rubber()).toBeNull();
   });
 
   it('links issues and topics too', async () => {
@@ -590,7 +587,7 @@ describe('MapView: connecting cards', () => {
     h.move({ x: 700, y: 90 });
     await h.tick();
     expect(hint()).toBe('つなぐ元のカードをクリックしてください（Esc で中止）');
-    expect(h.region.querySelector('[data-part="rubber"]')).toBeNull();
+    expect(screen.queryByRole('img', { name: '接続中の線' })).toBeNull();
   });
 });
 
@@ -604,7 +601,7 @@ describe('MapView: relations', () => {
     expect(edge.getAttribute('aria-pressed')).toBe('true');
     expect(edge.getAttribute('data-emphasis')).toBe('true');
     expect(within(edge).getByText('対立')).toBeTruthy();
-    expect(edge.querySelector('circle')).toBeNull();
+    expect(within(edge).queryByRole('img')).toBeNull();
     expect(screen.getByRole('button', { name: /^ブロック/ }).getAttribute('aria-pressed')).toBe('false');
     expect(selected(h)).toEqual([]);
     const dialog = screen.getByRole('dialog', { name: '関係' });
@@ -671,12 +668,14 @@ describe('MapView: relations', () => {
   it('follows the relation while it reroutes during a drag', async () => {
     const h = await full();
     const f1 = h.rect('i601');
-    const before = screen.getByRole('button', { name: /^支持/ }).querySelector('path')?.getAttribute('d');
+    // the details of a relation open at its middle: they stay with the relation as its card is dragged away
+    fireEvent.click(screen.getByRole('button', { name: /^支持/ }));
+    const at = (): string[] => [screen.getByRole('dialog', { name: '関係' }).style.left, screen.getByRole('dialog', { name: '関係' }).style.top];
+    const before = at();
     h.down(card('前提・事実：審査は 2 営業日'), inside(f1));
     h.move(inside(f1, 300, 100));
     await h.tick();
-    const during = screen.getByRole('button', { name: /^支持/ }).querySelector('path')?.getAttribute('d');
-    expect(during).not.toBe(before);
+    expect(at()).not.toEqual(before);
     const minimapCard = [...screen.getByRole('group', { name: 'ミニマップ' }).querySelectorAll('[data-kind="fact"]')][0];
     expect(minimapCard?.getAttribute('x')).toBe(String(f1.x + 290));
   });

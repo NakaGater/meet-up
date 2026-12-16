@@ -164,10 +164,10 @@ describe('Timeline', () => {
     await h.settle();
     expect(value()).toEqual(['0', '5', '2', '4:00']);
     const head = screen.getByText('4:00');
-    expect((head.parentElement as HTMLElement).style.left).toBe('50%');
+    expect((head.closest('[style]') as HTMLElement).style.left).toBe('50%');
     await h.user.click(screen.getByRole('button', { name: 'ライブに戻る' }));
     expect(h.store.getState().replayAt).toBeNull();
-    expect((screen.getAllByText('8:00')[0]?.parentElement as HTMLElement).style.left).toBe('100%');
+    expect((screen.getAllByText('8:00')[0]?.closest('[style]') as HTMLElement).style.left).toBe('100%');
   });
   it('offers the way back to live even when folded', async () => {
     const h = await show(false, {

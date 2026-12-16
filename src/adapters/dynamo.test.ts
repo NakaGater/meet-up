@@ -11,13 +11,7 @@ import { card, meeting as fixtureMeeting } from '../core/fixture.test.helper.js'
 import type { BoardEvent, BoardItem, Meeting, TranscriptSegment } from '../core/types.js';
 import { FixedClock } from '../local/memory.js';
 import { startEngine, type TestEngine } from './dynalite.test.helper.js';
-import {
-  DynamoConfigStore,
-  DynamoConnectionRepository,
-  DynamoMeetingRepository,
-  InvalidKeyError,
-  retentionSeconds,
-} from './dynamo.js';
+import { DynamoConfigStore, DynamoConnectionRepository, DynamoMeetingRepository, InvalidKeyError, retentionSeconds } from './dynamo.js';
 
 const DAY = 86_400;
 let engine: TestEngine;
@@ -28,10 +22,27 @@ afterAll(async () => {
   await engine.close();
 });
 
-const meeting = (over: Partial<Meeting> = {}): Meeting => ({ ...fixtureMeeting, id: 'm1', status: 'live', writeCount: 0, createdAt: '2026-11-01T08:30:00.700Z', ...over });
+const meeting = (over: Partial<Meeting> = {}): Meeting => ({
+  ...fixtureMeeting,
+  id: 'm1',
+  status: 'live',
+  writeCount: 0,
+  createdAt: '2026-11-01T08:30:00.700Z',
+  ...over,
+});
 const item = (id: string, order: number): BoardItem => card({ id, order });
-const event = (revision: number): BoardEvent => ({ revision, at: '2026-12-15T00:00:05.000Z', by: 'AI', items: [] });
-const segment = (seq: number): TranscriptSegment => ({ seq, sourceId: `s${seq}`, speaker: '', text: `t${seq}` });
+const event = (revision: number): BoardEvent => ({
+  revision,
+  at: '2026-12-15T00:00:05.000Z',
+  by: 'AI',
+  items: [],
+});
+const segment = (seq: number): TranscriptSegment => ({
+  seq,
+  sourceId: `s${seq}`,
+  speaker: '',
+  text: `t${seq}`,
+});
 
 interface Setup {
   doc: DynamoDBDocumentClient;
@@ -54,7 +65,16 @@ async function setup(): Promise<Setup> {
     meetings: (retention) => new DynamoMeetingRepository(doc, table, clock, retention),
     connections: new DynamoConnectionRepository(doc, table, clock),
     config: new DynamoConfigStore(doc, table, clock),
-    raw: async (pk, sk) => (await doc.send(new GetCommand({ TableName: table, Key: { pk, sk }, ConsistentRead: true }))).Item,
+    raw: async (pk, sk) =>
+      (
+        await doc.send(
+          new GetCommand({
+            TableName: table,
+            Key: { pk, sk },
+            ConsistentRead: true,
+          }),
+        )
+      ).Item,
   };
 }
 
@@ -64,15 +84,79 @@ describe('the engine behind the contract suite', () => {
     const repo = s.meetings(0);
     await repo.createMeeting(meeting(), undefined);
     for (let start = 0; start < 20; start += 10) {
-      const items = Array.from({ length: 10 }, (_, n) => ({ ...item(`i${start + n}`, start + n), detail: 'x'.repeat(100_000) }));
+      const items = Array.from({ length: 10 }, (_, n) => ({
+        ...item(`i${start + n}`, start + n),
+        detail: 'x'.repeat(100_000),
+      }));
       await repo.commit(meeting({ writeCount: start / 10 + 1 }), start / 10, items);
     }
     const page = await s.doc.send(
-      new QueryCommand({ TableName: s.table, KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': 'M#m1' }, ConsistentRead: true }),
+      new QueryCommand({
+        TableName: s.table,
+        KeyConditionExpression: 'pk = :pk',
+        ExpressionAttributeValues: { ':pk': 'M#m1' },
+        ConsistentRead: true,
+      }),
     );
     expect(page.LastEvaluatedKey).toBeDefined();
     expect(page.Items?.length).toBeLessThan(21);
     expect(await repo.listItems('m1')).toHaveLength(20);
+  });
+});
+
+const BULK = 'x'.repeat(100_000);
+/** A meeting with `count` items of ~100 kB each, written in batches of ten (a query page of the engine holds about nine). */
+async function bigMeeting(s: Setup, count: number, sourceKey?: string): Promise<DynamoMeetingRepository> {
+  const repo = s.meetings(0);
+  await repo.createMeeting(meeting(), sourceKey);
+  for (let start = 0; start < count; start += 10) {
+    const items = Array.from({ length: Math.min(10, count - start) }, (_, n) => ({
+      ...item(`i${String(start + n).padStart(2, '0')}`, start + n),
+      detail: BULK,
+    }));
+    await repo.commit(meeting({ writeCount: start / 10 + 1 }), start / 10, items);
+  }
+  return repo;
+}
+
+describe('work that spans several pages of the engine', () => {
+  it('deleteEvents removes the replay log of a meeting whose events do not fit into one page', async () => {
+    const s = await setup();
+    const repo = s.meetings(0);
+    await repo.createMeeting(meeting(), undefined);
+    for (let n = 0; n < 20; n++) {
+      await repo.commit(meeting({ writeCount: n + 1 }), n, [], {
+        ...event(n),
+        items: [{ ...item(`i${n}`, 1), detail: BULK }],
+      });
+    }
+    expect(await repo.listEvents('m1', -1, 100)).toHaveLength(20);
+    await repo.deleteEvents('m1');
+    expect(await repo.listEvents('m1', -1, 100)).toEqual([]);
+  });
+
+  it('deleteMeeting deletes no more rows than its budget in one call, however many pages that takes', async () => {
+    const s = await setup();
+    const repo = await bigMeeting(s, 20);
+    expect(await repo.deleteMeeting('m1', 14)).toBe(false);
+    expect(await repo.listItems('m1')).toHaveLength(6);
+    expect(await repo.listPendingDeletions()).toEqual(['m1']);
+    expect(await repo.deleteMeeting('m1')).toBe(true);
+    expect(await repo.listItems('m1')).toEqual([]);
+  });
+
+  it('deleteMeeting counts the freed source pointer against its budget', async () => {
+    const s = await setup();
+    const repo = s.meetings(0);
+    await repo.createMeeting(meeting(), 'notion:b1');
+    await repo.commit(
+      meeting({ writeCount: 1 }),
+      0,
+      Array.from({ length: 6 }, (_, n) => item(`i${n}`, n)),
+    );
+    expect(await repo.deleteMeeting('m1', 3)).toBe(false);
+    expect(await repo.findMeetingIdBySource('notion:b1')).toBeUndefined();
+    expect(await repo.listItems('m1')).toHaveLength(4);
   });
 });
 
@@ -82,10 +166,27 @@ describe('storage that older versions wrote', () => {
     const repo = s.meetings(0);
     const { aiLockUntil, opWindowStart, opWindowCount, eventCount, historyClearedAt, ...old } = meeting();
     expect([aiLockUntil, opWindowStart, opWindowCount, eventCount, historyClearedAt]).toEqual(['', '', 0, 0, '']);
-    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m1', sk: 'META', writeCount: 0, data: old } }));
+    await s.doc.send(
+      new PutCommand({
+        TableName: s.table,
+        Item: { pk: 'M#m1', sk: 'META', writeCount: 0, data: old },
+      }),
+    );
     expect(await repo.getMeeting('m1')).toEqual(meeting());
-    const current = { ...meeting(), aiLockUntil: '2026-12-15T10:00:03.000Z', opWindowStart: '2026-12-15T10:00:00.000Z', opWindowCount: 3, eventCount: 9, historyClearedAt: '2026-12-01T00:00:00.000Z' };
-    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m1', sk: 'META', writeCount: 0, data: current } }));
+    const current = {
+      ...meeting(),
+      aiLockUntil: '2026-12-15T10:00:03.000Z',
+      opWindowStart: '2026-12-15T10:00:00.000Z',
+      opWindowCount: 3,
+      eventCount: 9,
+      historyClearedAt: '2026-12-01T00:00:00.000Z',
+    };
+    await s.doc.send(
+      new PutCommand({
+        TableName: s.table,
+        Item: { pk: 'M#m1', sk: 'META', writeCount: 0, data: current },
+      }),
+    );
     expect(await repo.getMeeting('m1')).toEqual(current);
   });
 });
@@ -95,11 +196,31 @@ describe('deleting a meeting only touches what belongs to it', () => {
     const s = await setup();
     const repo = s.meetings(0);
     await repo.createMeeting(meeting(), undefined);
-    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m1', sk: 'ITEM#CONN#x', data: item('x', 1) } }));
-    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m1', sk: 'XSRC#y' } }));
+    await s.doc.send(
+      new PutCommand({
+        TableName: s.table,
+        Item: { pk: 'M#m1', sk: 'ITEM#CONN#x', data: item('x', 1) },
+      }),
+    );
+    await s.doc.send(
+      new PutCommand({
+        TableName: s.table,
+        Item: { pk: 'M#m1', sk: 'XSRC#y' },
+      }),
+    );
     // Rows that would be deleted if the two above were taken for back-pointers.
-    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'CONN#x', sk: 'META', keep: true } }));
-    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'XSRC#y', sk: 'META', keep: true } }));
+    await s.doc.send(
+      new PutCommand({
+        TableName: s.table,
+        Item: { pk: 'CONN#x', sk: 'META', keep: true },
+      }),
+    );
+    await s.doc.send(
+      new PutCommand({
+        TableName: s.table,
+        Item: { pk: 'XSRC#y', sk: 'META', keep: true },
+      }),
+    );
     expect(await repo.deleteMeeting('m1')).toBe(true);
     expect(await s.raw('M#m1', 'ITEM#CONN#x')).toBeUndefined();
     expect(await s.raw('M#m1', 'XSRC#y')).toBeUndefined();
@@ -107,11 +228,16 @@ describe('deleting a meeting only touches what belongs to it', () => {
     expect(await s.raw('XSRC#y', 'META')).toBeDefined();
   });
 
-  it('deletes the pointer rows of the meeting\'s connections and source along with it', async () => {
+  it("deletes the pointer rows of the meeting's connections and source along with it", async () => {
     const s = await setup();
     const repo = s.meetings(0);
     await repo.createMeeting(meeting(), 'notion:b1');
-    await s.connections.addConnection({ connectionId: 'c1', meetingId: 'm1', peer: 'p', name: 'n' });
+    await s.connections.addConnection({
+      connectionId: 'c1',
+      meetingId: 'm1',
+      peer: 'p',
+      name: 'n',
+    });
     await repo.deleteMeeting('m1');
     expect(await s.raw('CONN#c1', 'META')).toBeUndefined();
     expect(await s.raw('SRC#notion:b1', 'META')).toBeUndefined();
@@ -120,7 +246,13 @@ describe('deleting a meeting only touches what belongs to it', () => {
 });
 
 describe('key safety: nothing hostile becomes part of a key', () => {
-  const conn = (over: Partial<{ connectionId: string; meetingId: string }>) => ({ connectionId: 'c1', meetingId: 'm1', peer: 'p1', name: 'n', ...over });
+  const conn = (over: Partial<{ connectionId: string; meetingId: string }>) => ({
+    connectionId: 'c1',
+    meetingId: 'm1',
+    peer: 'p1',
+    name: 'n',
+    ...over,
+  });
 
   /** Runs `run` and checks that it was refused for `kind` without a single request reaching the engine. */
   async function refused(s: Setup, kind: string, run: () => Promise<unknown>): Promise<void> {
@@ -130,7 +262,8 @@ describe('key safety: nothing hostile becomes part of a key', () => {
       (e: unknown) => e,
     );
     expect(error).toBeInstanceOf(InvalidKeyError);
-    expect(error).toMatchObject({ kind });
+    expect(error).toMatchObject({ kind, name: 'InvalidKeyError' });
+    expect((error as Error).message).toContain(kind);
     expect(sent).not.toHaveBeenCalled();
     sent.mockRestore();
   }
@@ -140,20 +273,23 @@ describe('key safety: nothing hostile becomes part of a key', () => {
     s = await setup();
   });
 
-  it.each(['', 'm#1', 'm1#META', '#m1', 'a b', 'é', 'm1\n', 'x'.repeat(65), ['m1'] as unknown as string])('refuses the meeting id %j everywhere', async (id) => {
-    const repo = s.meetings(0);
-    await refused(s, 'meeting id', () => repo.getMeeting(id));
-    await refused(s, 'meeting id', () => repo.createMeeting(meeting({ id }), undefined));
-    await refused(s, 'meeting id', () => repo.commit(meeting({ id }), 0, []));
-    await refused(s, 'meeting id', () => repo.listEvents(id, 0, 10));
-    await refused(s, 'meeting id', () => repo.deleteEvents(id));
-    await refused(s, 'meeting id', () => repo.deleteMeeting(id));
-    await refused(s, 'meeting id', () => repo.listItems(id));
-    await refused(s, 'meeting id', () => repo.listSegments(id));
-    await refused(s, 'meeting id', () => repo.putSegments(id, [segment(1)]));
-    await refused(s, 'meeting id', () => s.connections.addConnection(conn({ meetingId: id })));
-    await refused(s, 'meeting id', () => s.connections.listConnections(id));
-  });
+  it.each(['', 'm#1', 'm1#META', '#m1', 'a b', 'é', 'm1\n', 'x'.repeat(65), ['m1'] as unknown as string])(
+    'refuses the meeting id %j everywhere',
+    async (id) => {
+      const repo = s.meetings(0);
+      await refused(s, 'meeting id', () => repo.getMeeting(id));
+      await refused(s, 'meeting id', () => repo.createMeeting(meeting({ id }), undefined));
+      await refused(s, 'meeting id', () => repo.commit(meeting({ id }), 0, []));
+      await refused(s, 'meeting id', () => repo.listEvents(id, 0, 10));
+      await refused(s, 'meeting id', () => repo.deleteEvents(id));
+      await refused(s, 'meeting id', () => repo.deleteMeeting(id));
+      await refused(s, 'meeting id', () => repo.listItems(id));
+      await refused(s, 'meeting id', () => repo.listSegments(id));
+      await refused(s, 'meeting id', () => repo.putSegments(id, [segment(1)]));
+      await refused(s, 'meeting id', () => s.connections.addConnection(conn({ meetingId: id })));
+      await refused(s, 'meeting id', () => s.connections.listConnections(id));
+    },
+  );
 
   it.each(['', 'i#1', 'i 1', '#i1', 'i1#', 'x'.repeat(41)])('refuses an item with the id %j, in a commit and as a removal', async (id) => {
     const repo = s.meetings(0);
@@ -277,7 +413,14 @@ describe('data retention: when rows are marked to expire (the table deletes them
     await repo.createMeeting(meeting(), 'notion:b1');
     await repo.commit(meeting({ writeCount: 1 }), 0, [item('i1', 1)], event(1));
     await repo.putSegments('m1', [segment(1)]);
-    for (const [pk, sk] of [['M#m1', 'META'], ['LIVE', 'm1'], ['SRC#notion:b1', 'META'], ['M#m1', 'ITEM#i1'], ['M#m1', 'EVT#00000001'], ['M#m1', 'SEG#00000001']] as const) {
+    for (const [pk, sk] of [
+      ['M#m1', 'META'],
+      ['LIVE', 'm1'],
+      ['SRC#notion:b1', 'META'],
+      ['M#m1', 'ITEM#i1'],
+      ['M#m1', 'EVT#00000001'],
+      ['M#m1', 'SEG#00000001'],
+    ] as const) {
       const row = await s.raw(pk, sk);
       expect(row, `${pk} ${sk}`).toBeDefined();
       expect(row).not.toHaveProperty('ttl');
@@ -286,7 +429,12 @@ describe('data retention: when rows are marked to expire (the table deletes them
 
   it('lets a connection expire after 24 hours, in both of its rows', async () => {
     const s = await setup();
-    await s.connections.addConnection({ connectionId: 'c1', meetingId: 'm1', peer: 'p', name: 'n' });
+    await s.connections.addConnection({
+      connectionId: 'c1',
+      meetingId: 'm1',
+      peer: 'p',
+      name: 'n',
+    });
     expect((await s.raw('CONN#c1', 'META'))?.ttl).toBe(writtenAt + DAY);
     expect((await s.raw('M#m1', 'CONN#c1'))?.ttl).toBe(writtenAt + DAY);
   });

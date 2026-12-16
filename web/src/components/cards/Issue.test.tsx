@@ -37,7 +37,7 @@ describe('IssueHeader', () => {
     ['deferred', '持ち越し'],
   ] as const)('names the state %s', async (status, label) => {
     await show([issue({ status, detail: 'x' })]);
-    expect(within(screen.getByRole('heading', { level: 3 }).parentElement as HTMLElement).getAllByText(label).length).toBeGreaterThan(0);
+    expect(within(screen.getByRole('group', { name: '論点の見出し：いつ告知を出すか' })).getAllByText(label).length).toBeGreaterThan(0);
   });
 
   it.each([
@@ -79,7 +79,7 @@ describe('IssueHeader', () => {
   it('selects on click or Enter and offers the toolbar', async () => {
     const h = await show([issue({ version: 2 })]);
     expect(screen.queryByRole('toolbar')).toBeNull();
-    screen.getByRole('heading', { level: 3 }).parentElement?.focus();
+    screen.getByRole('group', { name: '論点の見出し：いつ告知を出すか' }).focus();
     await h.user.keyboard('x');
     expect(h.store.getState().selection).toEqual([]);
     await h.user.keyboard('{Enter}');
@@ -116,7 +116,7 @@ describe('DecisionFooter', () => {
   it('is absent while the issue is undecided', async () => {
     await show([issue({ status: 'converging', rationale: '理由はあるが未決' }), ...options]);
     expect(screen.queryByText(/理由：/)).toBeNull();
-    expect(screen.queryByRole('group')).toBeNull();
+    expect(screen.queryByRole('group', { name: '決定の確認' })).toBeNull();
   });
 
   it('shows a confirmed decision: what, who confirmed, why — and no chip', async () => {
@@ -124,7 +124,7 @@ describe('DecisionFooter', () => {
     expect(screen.getByText('11/24 に段階リリース')).toBeTruthy();
     expect(screen.getByText('高橋が確定')).toBeTruthy();
     expect(screen.getByText('理由：品質を守れる')).toBeTruthy();
-    expect(screen.queryByRole('group')).toBeNull();
+    expect(screen.queryByRole('group', { name: '決定の確認' })).toBeNull();
     expect(screen.getAllByText('決定')).toHaveLength(2);
     expect(screen.queryByText('仮決定')).toBeNull();
   });
@@ -144,7 +144,7 @@ describe('DecisionFooter', () => {
     expect(h.ops()).toEqual([{ op: 'confirm', id: 'i2', baseVersion: 5 }]);
     await h.settle();
     expect(screen.getByText('田中が確定')).toBeTruthy();
-    expect(screen.queryByRole('group')).toBeNull();
+    expect(screen.queryByRole('group', { name: '決定の確認' })).toBeNull();
   });
 
   it('まだ sends the tentative decision back', async () => {

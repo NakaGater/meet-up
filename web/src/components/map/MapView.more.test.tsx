@@ -9,7 +9,7 @@ import { viewOf } from '../../model.js';
 import { liveCamera } from './camera.js';
 import { CONNECT_TARGET_HINT, TOOL_HINT } from './Chrome.js';
 import { MapView, PAN_STEP } from './MapView.js';
-import { board, boxOf, card, fakeEnv, inside, near, placeOf, showMap, SIZE, type FakeEnv, type MapHarness } from './map.test.kit.js';
+import { board, boxOf, card, fakeEnv, inside, near, placeOf, showMap, SIZE, worldOf, type FakeEnv, type MapHarness } from './map.test.kit.js';
 
 const selected = (h: MapHarness): string[] => h.store.getState().selection;
 const tool = (name: string): HTMLElement => within(screen.getByRole('toolbar', { name: 'マップの道具' })).getByRole('button', { name });
@@ -36,7 +36,7 @@ function slowEnv(heldCard = ''): { env: FakeEnv; resize(size: Size): Promise<voi
       root = report;
       return () => undefined;
     }
-    if (heldCard !== '' && element.querySelector('article')?.getAttribute('data-id') === heldCard) {
+    if (heldCard !== '' && element.querySelector('[data-id][data-kind]')?.getAttribute('data-id') === heldCard) {
       held = () => report({ w: 224, h: 80 });
       return () => undefined;
     }
@@ -44,7 +44,7 @@ function slowEnv(heldCard = ''): { env: FakeEnv; resize(size: Size): Promise<voi
   };
   return { env, resize: (size) => act(async () => root(size)), measureCard: () => act(async () => held()) };
 }
-const world = (): Element => screen.getByRole('region', { name: 'マップ' }).firstElementChild as Element;
+const world = (): Element => worldOf(screen.getByRole('region', { name: 'マップ' }));
 
 describe('MapView: first look', () => {
   it('draws without a size, then points the camera as soon as the size and every card are known, without gliding', async () => {
@@ -125,7 +125,7 @@ describe('MapView: drawing', () => {
 
   it('drops the confirmation question of a card when it is dismissed', async () => {
     const h = await showMap([...board(), makeItem({ id: 'i912', kind: 'action_item', text: '資料を作る', parentId: 'i101', status: 'todo', confidence: 'low', order: 40 })]);
-    const action = screen.getByText('資料を作る').closest('article') as HTMLElement;
+    const action = screen.getByRole('article', { name: /資料を作る/ });
     expect(within(action).getByText('この内容で合っていますか？')).toBeTruthy();
     await act(async () => h.store.dismissNudge('low_confidence:i912'));
     expect(within(action).queryByText('この内容で合っていますか？')).toBeNull();
@@ -268,7 +268,7 @@ describe('MapView: tools in detail', () => {
     expect(boxOf('選択肢：一斉リリース').hasAttribute('data-offered')).toBe(false);
     h.move({ x: 700, y: 90 });
     await h.tick();
-    expect(h.region.querySelector('[data-part="rubber"]')).toBeNull();
+    expect(screen.queryByRole('img', { name: '接続中の線' })).toBeNull();
     key(h, 'c');
     expect(hint()).toBe(CONNECT_TARGET_HINT);
   });
