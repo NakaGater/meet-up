@@ -9,7 +9,7 @@
  */
 import type { LinkType } from '../../../src/core/types.js';
 import type { BoardView } from '../../../src/core/view.js';
-import { ARC_HEADROOM, bottom, centerOf, intersects, right, type IssueRect, type Layout, type Point, type Rect } from './layout.js';
+import { ARC_HEADROOM, bottom, centerOf, intersects, type IssueRect, type Layout, type Point, type Rect } from './layout.js';
 
 export interface EdgePath {
   id: string;
@@ -190,7 +190,7 @@ export function routeEdges(view: BoardView, layout: Layout): EdgePath[] {
       const n = lane(JSON.stringify([from, to].sort()));
       const ra = anchorRect(a, b), rb = anchorRect(b, a);
       const apart = Math.max(ra.y, rb.y) - Math.min(bottom(ra), bottom(rb));
-      geometry = ra.x === rb.x && right(ra) === right(rb) && apart >= GUTTER_MIN_GAP ? gutter(ra, rb, n) : direct(ra, rb, linkType, n);
+      geometry = ra.x === rb.x && apart >= GUTTER_MIN_GAP ? gutter(ra, rb, n) : direct(ra, rb, linkType, n);
     }
     out.push({ id, linkType, from, to, ...geometry, crossTopic });
   }
