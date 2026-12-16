@@ -29,6 +29,7 @@ export class ClaudeSummarizer implements Summarizer {
   ) {}
 
   async summarize(input: SummarizerInput): Promise<AiResult> {
+    const { text, segmentIdByIndex } = buildUserMessage(input);
     // No sampling parameters and no thinking budget: current models reject them.
     const response = await this.client.messages.create({
       model: this.model,
@@ -36,7 +37,7 @@ export class ClaudeSummarizer implements Summarizer {
       system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
       tools: [BOARD_TOOL],
       tool_choice: { type: 'tool', name: BOARD_TOOL.name },
-      messages: [{ role: 'user', content: buildUserMessage(input) }],
+      messages: [{ role: 'user', content: text }],
     });
     const stopReason: unknown = response?.stop_reason;
     if (stopReason === 'refusal' || stopReason === 'max_tokens') {
@@ -45,7 +46,7 @@ export class ClaudeSummarizer implements Summarizer {
     const blocks: ResponseBlock[] | undefined = response?.content;
     const toolUse = blocks?.find((block) => block.type === 'tool_use' && block.name === BOARD_TOOL.name);
     if (!toolUse) throw new Error(`Claude response has no ${BOARD_TOOL.name} tool call`);
-    return parseAiResult(toolUse.input);
+    return parseAiResult(toolUse.input, segmentIdByIndex);
   }
 }
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { accessFor, hashKey } from './auth.js';
+import { accessFor, deriveViewKey, hashKey, safeEqual } from './auth.js';
 import type { Meeting } from './types.js';
 
 const meeting = (editKeyHash: string, viewKeyHash: string): Meeting => ({
@@ -11,6 +11,7 @@ const meeting = (editKeyHash: string, viewKeyHash: string): Meeting => ({
   viewKeyHash,
   summary: '',
   summaryLocked: false,
+  nextUp: '',
   revision: 1,
   writeCount: 1,
   summarizedSeq: 0,
@@ -27,6 +28,8 @@ const meeting = (editKeyHash: string, viewKeyHash: string): Meeting => ({
   summarizeFailures: 0,
   lastSummarizeAttemptAt: '',
   sourceEndedAt: '',
+  llmCalls: 0,
+  calloutBlockIds: [],
 });
 
 describe('hashKey', () => {
@@ -68,5 +71,22 @@ describe('accessFor', () => {
     expect(accessFor(meeting('', 'short'), 'k')).toBe('none');
     expect(accessFor(meeting('', hashKey('k')), 'k')).toBe('view');
     expect(accessFor(meeting(hashKey('k'), ''), 'k')).toBe('edit');
+  });
+});
+
+describe('deriveViewKey', () => {
+  it('is the base64url HMAC-SHA256 of the fixed context string keyed by the edit key', () => {
+    expect(deriveViewKey('edit-key')).toBe('JLEoJgwdqNL_28bcK1TeVKd1804Yq9MsAIgd8ma971g');
+    expect(deriveViewKey('')).toBe('S20W34Ik5HYsTHx6k1YFJwvbI8HOLnqUso9TV8oMG64');
+  });
+});
+
+describe('safeEqual', () => {
+  it('is true only for identical strings of any length', () => {
+    expect(safeEqual('secret', 'secret')).toBe(true);
+    expect(safeEqual('', '')).toBe(true);
+    expect(safeEqual('secret', 'secreT')).toBe(false);
+    expect(safeEqual('secret', 'secret-and-more')).toBe(false);
+    expect(safeEqual('', 'x')).toBe(false);
   });
 });

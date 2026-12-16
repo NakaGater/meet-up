@@ -135,7 +135,7 @@ State/store keeps snapshot + patches + events; three views over `buildView`: マ
 replay, share, shortcuts. Pure logic in tested modules: `layout.ts` (auto-layout of frames/cards + pinned
 positions; inputs: BoardView + measured sizes; output: rects), `edges.ts` (connector paths), `viewport.ts`
 (pan/zoom/fit math), `selection.ts`, `history.ts` (undo/redo of the user's own ops as inverse HumanOps),
-`replay` via core. Mobile defaults to アウトライン. View-only access hides all editing affordances.
+`replay` via core. Mobile defaults to アウトライン. There is no view-only mode (SEC-3).
 
 ## Security requirements (from the independent audit; all are MUST unless marked opt-in)
 Audit findings H1–H3, M1–M5, L1–L6 → decisions by the lead:
@@ -150,11 +150,12 @@ Audit findings H1–H3, M1–M5, L1–L6 → decisions by the lead:
   connections, source binding, LIVE row, and removes the Notion callout best-effort; idempotent 204.
   Meeting stores `calloutBlockIds: string[]` returned by `postBoardLink`. Web: share dialog with
   「リンクを再発行」 and a danger zone 「会議データを完全に削除」 requiring the meeting title to be typed.
-- SEC-3 Key derivation (M3). `viewKey = base64url(HMAC-SHA256(key = editKey, msg = 'meet-up:view:v1'))` (pure function
-  in src/core/auth.ts, browser-safe variant via WebCrypto in web) so an editor's client can produce the view-only
-  link without the server storing keys; server still stores only the two hashes. Share dialog offers
-  「編集リンクをコピー」 and 「閲覧専用リンクをコピー」. `NOTION_LINK_MODE` = `edit+view` (default; documented trust boundary:
-  everyone who can read the Notion page can edit the board) | `view`.
+- SEC-3 Single link (M3; owner decision). View-only access is REMOVED from the product: one key per meeting
+  (`Meeting.editKeyHash`), whoever has the link can read and edit. No `viewKeyHash`, no `access` field in the
+  snapshot / auth_ok, `accessFor(meeting, key)` → boolean-like ('edit' | 'none'), `BoardLinks` → a single `url`,
+  Notion callout carries one link, no view-only UI states, no `NOTION_LINK_MODE`. Documented trust boundary:
+  everyone who can read the Notion page (or is given the link) can edit the board; remedies for a leaked link
+  are rotation and deletion (SEC-2). Share dialog: 「リンクをコピー」 only.
 - SEC-4 Least-privilege credentials (H3). The admin key never leaves the operator. New revocable push tokens:
   `POST /api/admin/push-tokens {label}` → `{id, token}` (token shown once, hash stored), `GET` (ids/labels/created/
   lastUsed), `DELETE /api/admin/push-tokens/{id}`. A push token authorises only `POST /api/meetings` for

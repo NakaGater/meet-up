@@ -601,7 +601,7 @@ const WIRE: Record<EditableField, Parse> = {
   parentId: when((value) => value === '' || isId(value)),
   optionMode: oneOf(OPTION_MODES),
   axis: short,
-  chosen: when((value) => value === '' || (typeof value === 'string' && value.length <= MAX_CHOSEN * 41 && value.split(',').every(isId))),
+  chosen: when((value) => value === '' || (typeof value === 'string' && value.split(',').length <= MAX_CHOSEN && value.split(',').every(isId))),
   rationale: long,
   rejectedReason: long,
   speaker: short,
@@ -624,8 +624,7 @@ const fieldList: Parse = (value) => (Array.isArray(value) && value.length <= FIE
 const TARGET: Spec = { id };
 const VERSIONED: Spec = { id, baseVersion: when((value) => Number.isSafeInteger(value) && (value as number) >= 1) };
 
-const OPS: ReadonlyMap<unknown, { required: Spec; optional?: Spec }> = new Map(
-  Object.entries({
+const OP_SPECS: Record<string, { required: Spec; optional?: Spec }> = {
     add: {
       required: { kind: when(isKind) },
       optional: {
@@ -657,8 +656,8 @@ const OPS: ReadonlyMap<unknown, { required: Spec; optional?: Spec }> = new Map(
     react: { required: { ...TARGET, stamp: oneOf(STAMPS), on: when((value) => typeof value === 'boolean') } },
     set_summary: { required: { summary: long } },
     unlock_summary: { required: {} },
-  }),
-);
+};
+const OPS: ReadonlyMap<unknown, { required: Spec; optional?: Spec }> = new Map(Object.entries(OP_SPECS));
 
 /**
  * Strict structural validation of untrusted JSON. Returns a fresh op holding only known properties

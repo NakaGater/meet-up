@@ -8,15 +8,26 @@ import { ClaudeSummarizer, createLlmClient } from './claude.js';
 const input: SummarizerInput = {
   meetingTitle: '週次定例',
   summary: '',
+  nextUp: '',
   items: [],
   contextSegments: [],
-  newSegments: [{ seq: 1, sourceId: 's1', speaker: '田中', text: 'リリースは金曜に決定します' }],
+  newSegments: [
+    { seq: 7, sourceId: 'blk-7', speaker: '田中', text: 'リリースはいつにしますか' },
+    { seq: 8, sourceId: 'blk-8', speaker: '鈴木', text: '金曜でどうでしょう' },
+  ],
   final: false,
 };
 
 const toolInput = {
   summary: 'リリース日を決定した',
-  ops: [{ op: 'add', ref: '', kind: 'decision', text: 'リリースは金曜', detail: '', status: 'decided', owner: '', due: '', topicId: '' }],
+  nextUp: 'リリース日',
+  ops: [
+    {
+      op: 'add', id: '', ref: 'q1', kind: 'issue', text: 'リリースはいつか', detail: null, status: '', owner: null, due: null,
+      parentId: null, optionMode: 'xor', axis: null, chosen: null, rationale: null, rejectedReason: null, speaker: null,
+      plannedMinutes: null, from: '', to: '', linkType: '', evidence: [1, 2, 9], confidence: 'low', revisited: false, reconsider: null,
+    },
+  ],
 };
 
 function setup(response: unknown) {
@@ -45,7 +56,7 @@ describe('ClaudeSummarizer', () => {
         system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
         tools: [BOARD_TOOL],
         tool_choice: { type: 'tool', name: 'update_board' },
-        messages: [{ role: 'user', content: buildUserMessage(input) }],
+        messages: [{ role: 'user', content: buildUserMessage(input).text }],
       },
     ]);
   });
@@ -69,9 +80,18 @@ describe('ClaudeSummarizer', () => {
       ],
     });
     const result = await summarizer.summarize(input);
-    expect(result).toEqual(parseAiResult(toolInput));
+    expect(result).toEqual(parseAiResult(toolInput, buildUserMessage(input).segmentIdByIndex));
     expect(result.summary).toBe('リリース日を決定した');
+    expect(result.nextUp).toBe('リリース日');
     expect(result.ops).toHaveLength(1);
+  });
+
+  it('turns the line numbers the model cites into the ids of the transcript segments it was shown', async () => {
+    const { summarizer } = setup({ stop_reason: 'tool_use', content: [toolUse()] });
+    const { ops } = await summarizer.summarize(input);
+    expect(ops).toEqual([
+      { op: 'add', ref: 'q1', kind: 'issue', text: 'リリースはいつか', optionMode: 'xor', confidence: 'low', evidence: ['blk-7', 'blk-8'] },
+    ]);
   });
 
   it.each(['refusal', 'max_tokens'])('fails when the model stops with %s, even if a tool block is present', async (reason) => {

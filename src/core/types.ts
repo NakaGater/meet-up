@@ -132,10 +132,8 @@ export interface Meeting {
   status: MeetingStatus;
   /** Where the transcript comes from. */
   source: MeetingSource;
-  /** SHA-256 hex of the edit key (capability token granting read+write). */
+  /** SHA-256 hex of the meeting key (the single capability token: whoever has the link can read and edit). */
   editKeyHash: string;
-  /** SHA-256 hex of the view key (capability token granting read only). */
-  viewKeyHash: string;
   /** Overall running summary of the meeting ("いまどうなっているか"). */
   summary: string;
   /** True once a human edited the summary; AI then stops overwriting it. */
@@ -348,8 +346,6 @@ export interface BoardSnapshot {
     endedAt: string;
   };
   items: BoardItem[];
-  /** 'edit' or 'view' depending on the key presented. */
-  access: 'edit' | 'view';
 }
 
 /** Pushed over WebSocket whenever the board changes. */
@@ -398,4 +394,4 @@ export type ClientMessage =
   | { type: 'presence'; cursor: { x: number; y: number } | null; selection: string };
 
 /** Server -> client WebSocket messages. */
-export type ServerMessage = BoardPatch | PresenceMessage | { type: 'auth_ok'; access: 'edit' | 'view'; peer: string } | { type: 'auth_failed'; reason: 'invalid' | 'full' };
+export type ServerMessage = BoardPatch | PresenceMessage | { type: 'auth_ok'; peer: string } | { type: 'auth_failed'; reason: 'invalid' | 'full' };
