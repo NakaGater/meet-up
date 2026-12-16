@@ -265,7 +265,9 @@ export function createStore(deps: StoreDeps): Store {
 
   let inflight: Promise<void> | undefined;
   /** A snapshot request is wanted; `urgent`: at once, otherwise when the spacing allows. */
+  // Stryker disable next-line BooleanLiteral: equivalent — every request() sets it before pump() reads it, and the only other reader (a gap) needs the socket, which exists only after the first request has reset it.
   let pending = false;
+  // Stryker disable next-line BooleanLiteral: equivalent — the first request is always the urgent one of start(); every other caller needs the socket or a finished request, by which time pump() has reset it.
   let urgent = false;
   let waiters: Array<() => void> = [];
   let pumpTimer: unknown;

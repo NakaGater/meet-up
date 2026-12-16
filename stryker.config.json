@@ -9,6 +9,7 @@
     "web/src/**/*.{ts,tsx}",
     "extension/src/**/*.ts",
     "!**/*.test.*",
+    "!**/*.kit.*",
     "!**/*.d.ts",
     "!src/core/types.ts",
     "!src/core/ports.ts"
