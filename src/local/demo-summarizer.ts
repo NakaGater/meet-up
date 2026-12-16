@@ -113,12 +113,13 @@ interface Card {
   status: ItemStatus;
   parentId: string;
   optionMode: string;
-  chosen: string[];
+  /** issue: keys of the chosen options (unset for a card this run added and has not decided). */
+  chosen: string[] | undefined;
   /** option: its 「A案」-style label, when it has one. */
   label: string | undefined;
 }
 
-const toCard = (key: string, kind: ItemKind, text: string, status: ItemStatus, parentId: string, optionMode: string, chosen: string[]): Card => ({
+const toCard = (key: string, kind: ItemKind, text: string, status: ItemStatus, parentId: string, optionMode: string, chosen?: string[]): Card => ({
   key, kind, text, status, parentId, optionMode, chosen, label: labelsIn(fold(text))[0],
 });
 
@@ -197,7 +198,7 @@ class Draft {
     const key = `new-${this.ops.length + 1}`;
     const status = extra.status ?? DEFAULT_STATUS[kind] ?? '';
     this.ops.push({ op: 'add', ref: key, kind, text, parentId, speaker: line.speaker, ...this.stamp(line), ...extra, status });
-    const card = toCard(key, kind, text, status, parentId, extra.optionMode ?? 'any', []);
+    const card = toCard(key, kind, text, status, parentId, extra.optionMode ?? 'any');
     this.cards.push(card);
     return card;
   }
@@ -273,7 +274,7 @@ class Draft {
       this.update(line, issue, {}, { reconsider: line.text });
       return true;
     }
-    const option = this.named(line)[0] ?? this.options().find((card) => card.key === issue.chosen[0]);
+    const option = this.named(line)[0] ?? this.options().find((card) => card.key === issue.chosen?.[0]);
     this.update(line, issue, { status: 'converging', chosen: '' });
     if (option) this.update(line, option, { status: 'withdrawn', rejectedReason: line.text });
     return true;
