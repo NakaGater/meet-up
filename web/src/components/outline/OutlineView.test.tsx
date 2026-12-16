@@ -96,6 +96,7 @@ describe('OutlineView', () => {
     expect(within(loose).getByRole('heading', { level: 2, name: '議題に属さない項目' })).toBeTruthy();
     expect(names(within(loose).getAllByRole('group'))).toEqual(['パーキングロット', 'メモ']);
     expect(within(loose).getByRole('article', { name: 'パーキングロット：デザイン刷新' })).toBeTruthy();
+    expect(screen.queryByText(/まだ内容がありません/)).toBeNull();
   });
   it('has no such section otherwise', async () => {
     await show();
@@ -129,7 +130,7 @@ describe('OutlineView', () => {
       expect(h.ops()).toEqual([]);
     });
     it('puts the cursor in the text field, which is bounded and must not be blank', async () => {
-      const { text, submit, user } = await open('「料金」に追加');
+      const { text, submit, user, form, settle } = await open('「料金」に追加');
       expect(document.activeElement).toBe(text);
       expect(text.maxLength).toBe(MAX_TEXT);
       expect(submit.disabled).toBe(true);
@@ -137,6 +138,8 @@ describe('OutlineView', () => {
       expect(submit.disabled).toBe(true);
       await user.type(text, 'x');
       expect(submit.disabled).toBe(false);
+      expect(fireEvent.submit(form)).toBe(false);
+      await settle();
     });
     it('adds the card under its parent, closes and selects it', async () => {
       const { text, kind, user, ops, settle, store } = await open('「料金」に追加');

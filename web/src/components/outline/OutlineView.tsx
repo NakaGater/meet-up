@@ -95,7 +95,7 @@ function Sections({ nodes, ctx }: { nodes: TreeNode[]; ctx: Ctx }): JSX.Element 
 export function OutlineView({ ctx, ui }: ViewProps): JSX.Element {
   const { model, store } = ctx;
   const { meeting, view } = model;
-  const scroller = useReveal<HTMLDivElement>([...model.selection][0] ?? '');
+  const scroller = useReveal<HTMLDivElement>([...model.selection][0]);
   const counts = tally(view);
   const deleted = model.items.filter((item) => item.deleted && item.kind !== 'link');
   return (
@@ -114,7 +114,7 @@ export function OutlineView({ ctx, ui }: ViewProps): JSX.Element {
           </button>
         </header>
         <p class="gist">{meeting.summary}</p>
-        <p class="fempty">{view.topics.length + view.unassigned.length === 0 ? 'まだ内容がありません。会議が始まると、ここに論点や決定が並びます。' : ''}</p>
+        <p class="fempty">{view.topics.length + view.unassigned.length === 0 ? 'まだ内容がありません。会議が始まると、ここに論点や決定が並びます。' : null}</p>
         {view.topics.map((topic) => (
           <section class="otopic" key={topic.item.id} data-id={topic.item.id} aria-label={`議題 ${model.numberOf(topic.item.id)}：${topic.item.text}`}>
             <TopicHeader item={topic.item} ctx={ctx} />

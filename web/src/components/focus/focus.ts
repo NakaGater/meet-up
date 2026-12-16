@@ -30,7 +30,7 @@ export function liveIssue(model: BoardModel): BoardItem | undefined {
   const undecided = issues.filter((item) => UNDECIDED.includes(item.status));
   const topic = activeTopic(model);
   const here = undecided.filter((item) => topicOf(model, item.id) === topic);
-  const pool = [here, undecided, issues].find((list) => list.length > 0) ?? issues;
+  const pool = [here, undecided].find((list) => list.length > 0) ?? issues;
   return pool.reduce<BoardItem | undefined>((latest, item) => (latest && latest.updatedAt > item.updatedAt ? latest : item), undefined);
 }
 

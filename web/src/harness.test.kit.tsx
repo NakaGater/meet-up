@@ -5,7 +5,7 @@
 import { act, cleanup, render } from '@testing-library/preact';
 import userEvent from '@testing-library/user-event';
 import type { JSX } from 'preact';
-import { afterEach } from 'vitest';
+import { afterAll, afterEach } from 'vitest';
 import type { BoardSnapshot } from '../../src/core/types.js';
 import { createApi } from './api.js';
 import { App } from './components/App.js';
@@ -29,6 +29,9 @@ afterEach(() => {
   revealed.length = 0;
   delete document.documentElement.dataset.theme;
 });
+
+// Preact schedules effects with a 35 ms fallback timer; let the last one fire before jsdom is torn down.
+afterAll(() => new Promise<void>((resolve) => void setTimeout(resolve, 50)));
 
 export const settle = (): Promise<void> =>
   act(async () => {

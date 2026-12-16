@@ -54,9 +54,9 @@ export function useNow(clock: Clock, periodMs: number): string {
 
 /**
  * Returns a ref for a scrolling container: whenever `id` changes, the element inside it marked
- * `data-id={id}` is scrolled into view (only as far as needed).
+ * `data-id={id}` is scrolled into view (only as far as needed). Nothing happens for `undefined`.
  */
-export function useReveal<T extends HTMLElement>(id: string): RefObject<T | null> {
+export function useReveal<T extends HTMLElement>(id: string | undefined): RefObject<T | null> {
   const ref = useRef<T>(null);
   useEffect(() => {
     const marked = [...(ref.current as T).querySelectorAll('[data-id]')];

@@ -96,8 +96,8 @@ export function connectRealtime(options: RealtimeOptions): Realtime {
 
   const keepAlive = (current: SocketLike): void => {
     pinger = options.timers.setTimeout(() => {
-      // A socket that was replaced or dropped stops pinging.
-      if (current !== socket || !authed) return;
+      // A dropped socket is replaced well within the ping interval: only the current one pings.
+      if (current !== socket) return;
       current.send(JSON.stringify({ type: 'ping' } satisfies ClientMessage));
       keepAlive(current);
     }, PING_MS);

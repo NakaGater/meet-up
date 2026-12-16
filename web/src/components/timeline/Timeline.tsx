@@ -76,11 +76,11 @@ function Track({ ctx }: { ctx: Ctx }): JSX.Element {
             </div>
           ))}
         </div>
-        {axis.marks.map((mark) => (
+        {axis.marks.map((mark, position) => (
           <button
             type="button"
             class="tick"
-            key={`${mark.revision}:${mark.itemId}`}
+            key={position}
             data-kind={mark.kind}
             style={{ left: `${at(Date.parse(mark.at))}%` }}
             aria-label={`${clockOf(Date.parse(mark.at))} ${TICK_LABEL[mark.kind]}：${mark.text}`}

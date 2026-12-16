@@ -55,6 +55,7 @@ describe('App: getting in', () => {
       },
     });
     expect(screen.getByRole('heading', { level: 1, name: '読み込み中…' })).toBeTruthy();
+    expect(main().textContent).toBe('読み込み中…');
     expect(screen.queryByRole('button')).toBeNull();
     release();
     await h.settle();
@@ -220,6 +221,7 @@ describe('App: keyboard shortcuts', () => {
     for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) key('f', modifier);
     expect(h.env.location.hash).toBe('#/m/m1/k1/outline');
     expect(key('x')).toBe(true);
+    expect(key('a', { ctrlKey: true })).toBe(true);
     expect(key('z')).toBe(true);
   });
   it('Ctrl/⌘+Z undoes my last change and Shift redoes it', async () => {
@@ -307,6 +309,8 @@ describe('App: sharing and meeting actions', () => {
     expect(h.storage.get('meetup.name')).toBe('田中（営業）');
     expect(h.backend.socket().sent[0]).toMatchObject({ type: 'auth', name: '田中（営業）' });
     expect(within(screen.getByRole('list', { name: '参加者' })).getByTitle('田中（営業）')).toBeTruthy();
+    key('f');
+    expect(h.env.location.hash).toBe('#/m/m1/k1/focus');
   });
 });
 

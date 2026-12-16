@@ -28,7 +28,7 @@ export function buildTimeline(events: BoardEvent[], startIso: string, endIso: st
   return {
     start,
     end,
-    segments: topics.map((tick, index) => ({ topicId: tick.itemId, title: tick.text, from: Date.parse(tick.at), to: Date.parse(topics[index + 1]?.at ?? '') || end })),
+    segments: topics.map((tick, index) => ({ topicId: tick.itemId, title: tick.text, from: Date.parse(tick.at), to: index + 1 < topics.length ? Date.parse((topics[index + 1] as TimelineTick).at) : end })),
     marks: ticks.filter((tick) => tick.kind !== 'topic'),
   };
 }

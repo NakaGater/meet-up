@@ -31,10 +31,10 @@ function Segments({ ctx }: Pick<ViewProps, 'ctx'>): JSX.Element {
   const segments = store.getState().transcript;
   const evidence = selectedEvidence(model);
   const cited = citedSegments(model);
-  const list = useReveal<HTMLOListElement>(segments.find((segment) => evidence.has(segment.sourceId))?.sourceId ?? '');
+  const list = useReveal<HTMLOListElement>(segments.find((segment) => evidence.has(segment.sourceId))?.sourceId);
   return (
     <>
-      <p class="tl-note">{segments.length === 0 ? 'まだ発話がありません。' : ''}</p>
+      <p class="tl-note">{segments.length === 0 ? 'まだ発話がありません。' : null}</p>
       <ol class="tr" ref={list}>
         {segments.map((segment) => (
           <li key={segment.seq}>

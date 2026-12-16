@@ -139,7 +139,7 @@ describe('useNow', () => {
 });
 
 describe('useReveal', () => {
-  function List({ id }: { id: string }): JSX.Element {
+  function List({ id }: { id: string | undefined }): JSX.Element {
     const ref = useReveal<HTMLUListElement>(id);
     return (
       <ul ref={ref}>
@@ -160,7 +160,7 @@ describe('useReveal', () => {
     expect(calls).toHaveLength(1);
     view.rerender(<List id="a" />);
     expect(calls.at(-1)).toEqual(['A', { block: 'nearest' }]);
-    view.rerender(<List id="" />);
+    view.rerender(<List id={undefined} />);
     view.rerender(<List id="zzz" />);
     expect(calls).toHaveLength(2);
   });

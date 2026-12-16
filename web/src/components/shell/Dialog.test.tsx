@@ -36,6 +36,7 @@ describe('Dialog', () => {
     const { dialog } = await open();
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(document.activeElement).toBe(dialog);
+    expect(dialog.tabIndex).toBe(-1);
     expect(screen.getByRole('heading', { name: '設定' })).toBeTruthy();
   });
   it('closes with Esc and hands the focus back to where it was', async () => {
@@ -46,8 +47,10 @@ describe('Dialog', () => {
   });
   it('stays open on other keys', async () => {
     const { user } = await open();
+    const { dialog } = { dialog: screen.getByRole('dialog') };
     await user.keyboard('a{Enter}');
     expect(closed()).toBe(false);
+    expect(document.activeElement).toBe(dialog);
   });
   it('closes with the × button', async () => {
     const { user } = await open();
@@ -84,6 +87,7 @@ describe('NameForm', () => {
     await user.type(input, '  山田   太郎 ');
     await user.click(button);
     expect(onSubmit.mock.calls).toEqual([['山田 太郎']]);
+    expect(fireEvent.submit(screen.getByRole('form', { name: '表示名の入力' }))).toBe(false);
   });
   it('submits with Enter', async () => {
     const { onSubmit, user, input } = show();

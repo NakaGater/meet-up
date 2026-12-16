@@ -47,7 +47,7 @@ function Option({ node, ctx }: { node: TreeNode; ctx: Ctx }): JSX.Element {
               <span>{list.length}</span>
             </h3>
             <Rows nodes={list} ctx={ctx} />
-            <p class="none">{list.length === 0 ? 'まだ出ていません' : ''}</p>
+            <p class="none">{list.length === 0 ? 'まだ出ていません' : null}</p>
           </div>
         );
       })}

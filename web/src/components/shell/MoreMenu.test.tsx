@@ -78,12 +78,17 @@ describe('MoreMenu', () => {
     expect(isOpen()).toBe(false);
   });
   it('closes on a press outside, not on one inside', async () => {
-    const { open } = await show();
+    const { open, toggle, user } = await show();
     await open();
     fireEvent.mouseDown(item('表示名の変更'));
     expect(isOpen()).toBe(true);
     fireEvent.mouseDown(screen.getByRole('button', { name: '外のボタン' }));
     expect(isOpen()).toBe(false);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await open();
+    await user.click(toggle);
+    expect(isOpen()).toBe(false);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
   it('closes when the focus moves elsewhere, not when it stays inside or is merely lost', async () => {
     const { open } = await show();

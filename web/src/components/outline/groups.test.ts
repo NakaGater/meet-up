@@ -37,6 +37,9 @@ describe('group', () => {
     ['pro', '', 'note'],
     ['con', '', 'note'],
     ['topic', 'done', 'note'],
+    ['link', '', 'note'],
+    ['action_item', 'decided', 'action'],
+    ['option', 'tentative', 'note'],
   ] as Array<[ItemKind, ItemStatus, string]>)('puts a %s (%s) under %s', (kind, status, key) => {
     expect(sectionOf({ item: card('x1', kind, status), children: [] })).toBe(key);
   });

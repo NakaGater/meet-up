@@ -571,6 +571,8 @@ button.tick:hover, button.tick:focus-visible { transform: rotate(45deg) scale(1.
 @keyframes map-popin { from { opacity: 0; transform: translate(-50%, 8px) scale(.96); } }
 @keyframes map-fade { from { opacity: 0; } }
 @keyframes map-glow { 0%, 35% { box-shadow: 0 0 0 4px color-mix(in srgb, #ffc93c 70%, transparent), var(--sh2); } 100% { box-shadow: 0 0 0 4px transparent, var(--sh1); } }
+/* an open editor near the bottom edge is not covered by the legend */
+.map-root:has(.editform) .map-legend { display: none; }
 @media (max-width: 900px) { .map-legend { display: none; } }
 @media (max-width: 720px) {
   .map-tools { top: 12px; transform: none; left: 8px; } .map-zoom { left: 8px; bottom: 8px; } .map-mini { display: none; } .map-follow { right: 8px; top: 8px; padding: 0 9px; } .map-follow span { display: none; }

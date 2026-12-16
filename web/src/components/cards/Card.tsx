@@ -61,12 +61,12 @@ function Task({ item, ctx, toggle }: ItemProps & { toggle: NonNullable<(typeof D
       <span class="meta">
         {UserIcon}
         {item.owner}
-        <em>{item.owner ? '' : '担当未定'}</em>
+        <em>{item.owner ? null : '担当未定'}</em>
       </span>
       <span class="meta">
         {ClockIcon}
         {item.due}
-        <em>{item.due ? '' : '期限なし'}</em>
+        <em>{item.due ? null : '期限なし'}</em>
       </span>
     </>
   );
