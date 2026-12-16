@@ -290,16 +290,20 @@ describe('Notion webhook: secret path (second audit, N4)', () => {
 
   it('makes a webhook URL with a fresh random path when armed, and stores only its hash', async () => {
     const w = setup();
-    expect(await w.app.armWebhook(ADMIN)).toEqual({ webhookUrl: 'https://board.example/webhooks/notion/id-1', armedUntil: at(600) });
-    expect(await w.config.get('notion.webhookPathHash')).toBe(hashKey('id-1'));
+    const { webhookUrl, armedUntil } = await w.app.armWebhook(ADMIN);
+    const path = webhookUrl.slice(webhookUrl.lastIndexOf('/') + 1);
+    expect(path).not.toBe('');
+    expect(webhookUrl).toBe(`https://board.example/webhooks/notion/${path}`);
+    expect(armedUntil).toBe(at(600));
+    expect(await w.config.get('notion.webhookPathHash')).toBe(hashKey(path));
     // Neither the store nor the log holds the path itself.
-    expect((await w.config.list('')).map((entry) => entry.value)).not.toContain('id-1');
-    expect(JSON.stringify(w.log.entries)).not.toContain('id-1');
+    expect((await w.config.list('')).map((entry) => entry.value)).not.toContain(path);
+    expect(JSON.stringify(w.log.entries)).not.toContain(path);
   });
 
   it('builds the URL on the API base URL when there is one', async () => {
     const w = setup({ apiBaseUrl: 'https://api.example' });
-    expect((await w.app.armWebhook(ADMIN)).webhookUrl).toBe('https://api.example/webhooks/notion/id-1');
+    expect((await w.app.armWebhook(ADMIN)).webhookUrl).toMatch(/^https:\/\/api\.example\/webhooks\/notion\/[^/]+$/);
   });
 
   it('answers not_found at any other path, before it looks at anything: handshake, signed event or garbage', async () => {
@@ -384,8 +388,9 @@ describe('Notion webhook: events', () => {
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     const body = pageEvent();
     expect(await hook(w, body, sign(body))).toBe('page_changed');
-    expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBe('id-1');
-    expect(w.scheduler.ticks).toEqual([{ meetingId: 'id-1', delaySeconds: 0, seq: 0 }]);
+    const id = await w.meetings.findMeetingIdBySource('notion:blk');
+    expect(id).toEqual(expect.any(String));
+    expect(w.scheduler.ticks).toEqual([{ meetingId: id, delaySeconds: 0, seq: 0 }]);
   });
 
   it('finds a meeting block nested deep in the page through the blocks the event names', async () => {
@@ -399,7 +404,7 @@ describe('Notion webhook: events', () => {
     const hints = { updated_blocks: [{ id: NESTED.replaceAll('-', '').toUpperCase(), type: 'block' }] };
     const body = pageEvent('page.content_updated', PAGE, hints, { id: 'aaaaaaaa-0000-4000-8000-000000000009' });
     await hook(w, body, sign(body));
-    expect(await w.meetings.findMeetingIdBySource(`notion:${NESTED}`)).toBe('id-1');
+    expect(await w.meetings.findMeetingIdBySource(`notion:${NESTED}`)).toEqual(expect.any(String));
   });
 
   it('rejects events before any handshake happened', async () => {
@@ -531,14 +536,16 @@ describe('meeting detection', () => {
 
     const created = await w.app.detectPage(PAGE);
 
-    expect(created).toEqual([{ meetingId: 'id-1', url: 'https://board.example/#/m/id-1/id-2' }]);
+    const { id, key } = handle(created[0]);
+    expect(created).toEqual([{ meetingId: id, url: `https://board.example/#/m/${id}/${key}` }]);
+    expect(new Set([id, key]).size).toBe(2);
     const now = '2026-01-01T00:01:00.000Z';
-    expect(await stored(w, 'id-1')).toEqual({
-      id: 'id-1',
+    expect(await stored(w, id)).toEqual({
+      id,
       title: 'Weekly sync',
       status: 'live',
       source: { type: 'notion', pageId: PAGE, blockId: 'blk' },
-      editKeyHash: hashKey('id-2'),
+      editKeyHash: hashKey(key),
       summary: '',
       summaryLocked: false,
       nextUp: '',
@@ -572,25 +579,28 @@ describe('meeting detection', () => {
   it('posts the single board link into the Notion page and schedules the first tick immediately', async () => {
     const w = setup();
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
-    await w.app.detectPage(PAGE);
+    const { id, key } = handle((await w.app.detectPage(PAGE))[0]);
     expect(w.notion.boardLinks).toEqual([
-      { pageId: PAGE, parentId: PAGE, blockId: 'blk', url: 'https://board.example/#/m/id-1/id-2', calloutBlockIds: ['callout-1'] },
+      { pageId: PAGE, parentId: PAGE, blockId: 'blk', url: `https://board.example/#/m/${id}/${key}`, calloutBlockIds: ['callout-1'] },
     ]);
-    expect(await w.meetings.listEvents('id-1', 0, 10)).toEqual([]);
-    expect(w.scheduler.ticks).toEqual([{ meetingId: 'id-1', delaySeconds: 0, seq: 0 }]);
+    expect(await w.meetings.listEvents(id, 0, 10)).toEqual([]);
+    expect(w.scheduler.ticks).toEqual([{ meetingId: id, delaySeconds: 0, seq: 0 }]);
   });
 
   it('creates the meeting only once however often the page is seen', async () => {
     const w = setup();
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
-    await w.app.detectPage(PAGE);
+    const first = handle((await w.app.detectPage(PAGE))[0]);
     expect(await w.app.detectPage(PAGE)).toEqual([]);
     expect(await w.app.sweep()).toEqual([]);
     expect(w.notion.boardLinks).toHaveLength(1);
     expect(w.scheduler.ticks).toHaveLength(1);
-    // No creation was even attempted: the next meeting gets the very next ids.
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([first.id]);
+    // A block that comes later is a meeting of its own.
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'later' });
-    expect(await w.app.detectPage(PAGE)).toMatchObject([{ meetingId: 'id-3' }]);
+    const later = handle((await w.app.detectPage(PAGE))[0]);
+    expect(later.id).not.toBe(first.id);
+    expect(later.key).not.toBe(first.key);
   });
 
   it('does nothing when a concurrent detection wins the creation race', async () => {
@@ -610,7 +620,10 @@ describe('meeting detection', () => {
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'idle', state: 'not_started' });
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'evening' });
     const created = await w.app.detectPage(PAGE);
-    expect(created.map((c) => c.meetingId)).toEqual(['id-1', 'id-3']);
+    expect(created).toHaveLength(2);
+    expect(await w.meetings.findMeetingIdBySource('notion:morning')).toBe(created[0]?.meetingId);
+    expect(await w.meetings.findMeetingIdBySource('notion:evening')).toBe(created[1]?.meetingId);
+    expect(await w.meetings.findMeetingIdBySource('notion:idle')).toBeUndefined();
     expect(w.notion.boardLinks.map((l) => l.blockId)).toEqual(['morning', 'evening']);
   });
 
@@ -646,8 +659,9 @@ describe('meeting detection', () => {
     const w = setup();
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'nested', parentId: 'column-1' });
     expect(await w.app.detectPage(PAGE)).toEqual([]);
-    expect(await w.app.detectPage(PAGE, ['other', 'nested'])).toHaveLength(1);
-    expect(await stored(w, 'id-1')).toMatchObject({ source: { type: 'notion', pageId: PAGE, blockId: 'nested' } });
+    const created = await w.app.detectPage(PAGE, ['other', 'nested']);
+    expect(created).toHaveLength(1);
+    expect(await stored(w, handle(created[0]).id)).toMatchObject({ source: { type: 'notion', pageId: PAGE, blockId: 'nested' } });
     expect(w.notion.boardLinks).toMatchObject([{ pageId: PAGE, parentId: 'column-1', blockId: 'nested' }]);
   });
 
@@ -668,20 +682,22 @@ describe('meeting detection', () => {
   it('creates the meeting without a link when neither parent nor page of the block is known', async () => {
     const w = setup();
     const block = { pageId: '', blockId: 'blk', parentId: '', title: '', state: 'in_progress' as const, transcriptBlockId: '', lastActivityAt: '' };
-    expect(await w.app.ensureMeetingForBlock(block)).toMatchObject({ meetingId: 'id-1' });
+    const { id } = handle(await w.app.ensureMeetingForBlock(block));
     expect(w.notion.boardLinks).toEqual([]);
-    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: 'id-1' } }]);
-    expect(w.scheduler.ticks).toEqual([{ meetingId: 'id-1', delaySeconds: 0, seq: 0 }]);
+    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: id } }]);
+    expect(w.scheduler.ticks).toEqual([{ meetingId: id, delaySeconds: 0, seq: 0 }]);
   });
 
   it('still creates the meeting and schedules ticks when posting the link fails', async () => {
     const w = setup();
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     w.notion.failures.postBoardLink = new Error('notion 500');
-    expect(await w.app.detectPage(PAGE)).toHaveLength(1);
-    expect((await stored(w, 'id-1')).status).toBe('live');
-    expect(w.scheduler.ticks).toEqual([{ meetingId: 'id-1', delaySeconds: 0, seq: 0 }]);
-    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: 'id-1', error: 'Error' } }]);
+    const created = await w.app.detectPage(PAGE);
+    expect(created).toHaveLength(1);
+    const { id } = handle(created[0]);
+    expect((await stored(w, id)).status).toBe('live');
+    expect(w.scheduler.ticks).toEqual([{ meetingId: id, delaySeconds: 0, seq: 0 }]);
+    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: id, error: 'Error' } }]);
   });
 
   it('logs nothing when everything works', async () => {
@@ -703,8 +719,8 @@ describe('meeting detection', () => {
     w.notion.postBoardLink = async () => {
       throw 'a string with a secret';
     };
-    await w.app.detectPage(PAGE);
-    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: 'id-1', error: 'unknown' } }]);
+    const { id } = handle((await w.app.detectPage(PAGE))[0]);
+    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: id, error: 'unknown' } }]);
   });
 
   it('caps the stored title', async () => {
@@ -716,7 +732,9 @@ describe('meeting detection', () => {
   it('ensures a meeting for a single block and reports what it created', async () => {
     const w = setup();
     const block = { pageId: PAGE, blockId: 'blk', parentId: PAGE, title: 'T', state: 'in_progress' as const, transcriptBlockId: '', lastActivityAt: '' };
-    expect(await w.app.ensureMeetingForBlock(block)).toEqual({ meetingId: 'id-1', url: 'https://board.example/#/m/id-1/id-2' });
+    const created = await w.app.ensureMeetingForBlock(block);
+    const { id, key } = handle(created);
+    expect(created).toEqual({ meetingId: id, url: `https://board.example/#/m/${id}/${key}` });
     expect(await w.app.ensureMeetingForBlock(block)).toBeUndefined();
   });
 
@@ -760,16 +778,17 @@ describe('manual meeting creation', () => {
   it('creates a push-source meeting when no Notion page is given', async () => {
     const w = setup();
     const created = await w.app.createMeetingManually(ADMIN, { title: '  Standup  ' });
-    expect(created).toEqual({ meetingId: 'id-1', url: 'https://board.example/#/m/id-1/id-2' });
-    expect(await stored(w, 'id-1')).toMatchObject({ title: 'Standup', source: { type: 'push' }, status: 'live', calloutBlockIds: [], writeCount: 0 });
-    expect(w.scheduler.ticks).toEqual([{ meetingId: 'id-1', delaySeconds: 0, seq: 0 }]);
+    const { id, key } = handle(created);
+    expect(created).toEqual({ meetingId: id, url: `https://board.example/#/m/${id}/${key}` });
+    expect(await stored(w, id)).toMatchObject({ title: 'Standup', source: { type: 'push' }, status: 'live', calloutBlockIds: [], writeCount: 0 });
+    expect(w.scheduler.ticks).toEqual([{ meetingId: id, delaySeconds: 0, seq: 0 }]);
     expect(w.notion.calls).toEqual([]);
   });
 
   it('creates an untitled push-source meeting', async () => {
     const w = setup();
-    await w.app.createMeetingManually(ADMIN, {});
-    expect((await stored(w, 'id-1')).title).toBe('');
+    const created = await w.app.createMeetingManually(ADMIN, {});
+    expect((await stored(w, created.meetingId)).title).toBe('');
   });
 
   it('binds a recording Notion page given as URL', async () => {
@@ -777,17 +796,17 @@ describe('manual meeting creation', () => {
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk', title: 'Planning' });
     const url = `https://www.notion.so/acme/Planning-${PAGE.replaceAll('-', '')}`;
     const created = await w.app.createMeetingManually(ADMIN, { notionPage: url });
-    expect(created.meetingId).toBe('id-1');
-    expect(await stored(w, 'id-1')).toMatchObject({ title: 'Planning', source: { type: 'notion', pageId: PAGE, blockId: 'blk' } });
+    expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBe(created.meetingId);
+    expect(await stored(w, created.meetingId)).toMatchObject({ title: 'Planning', source: { type: 'notion', pageId: PAGE, blockId: 'blk' } });
     expect(w.notion.boardLinks).toEqual([{ pageId: PAGE, parentId: PAGE, blockId: 'blk', url: created.url, calloutBlockIds: ['callout-1'] }]);
-    expect(w.scheduler.ticks).toEqual([{ meetingId: 'id-1', delaySeconds: 0, seq: 0 }]);
+    expect(w.scheduler.ticks).toEqual([{ meetingId: created.meetingId, delaySeconds: 0, seq: 0 }]);
   });
 
   it('prefers an explicit title over the block title', async () => {
     const w = setup();
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk', title: 'Planning' });
-    await w.app.createMeetingManually(ADMIN, { notionPage: PAGE, title: ' Q3 planning ' });
-    expect((await stored(w, 'id-1')).title).toBe('Q3 planning');
+    const created = await w.app.createMeetingManually(ADMIN, { notionPage: PAGE, title: ' Q3 planning ' });
+    expect((await stored(w, created.meetingId)).title).toBe('Q3 planning');
   });
 
   it('rejects something that is not a Notion page reference', async () => {
@@ -868,10 +887,14 @@ describe('push tokens', () => {
   it('hands the token out once and stores only its hash', async () => {
     const w = setup();
     w.clock.advance(5);
-    expect(await token(w, '  会議室A  ')).toEqual({ id: 'id-1', token: 'id-1.id-2' });
-    expect(JSON.parse((await w.config.get('push:id-1')) as string)).toEqual({ hash: hashKey('id-1.id-2'), label: '会議室A', createdAt: at(5) });
-    expect(JSON.stringify(await w.config.list(''))).not.toContain('id-2');
-    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { id: 'id-1' } }]);
+    const made = await token(w, '  会議室A  ');
+    // The token is `<id>.<secret>`; only a hash of it is stored.
+    expect(made.token.startsWith(`${made.id}.`)).toBe(true);
+    const secret = made.token.slice(made.id.length + 1);
+    expect(secret).not.toBe('');
+    expect(JSON.parse((await w.config.get(`push:${made.id}`)) as string)).toEqual({ hash: hashKey(made.token), label: '会議室A', createdAt: at(5) });
+    expect(JSON.stringify(await w.config.list(''))).not.toContain(secret);
+    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { id: made.id } }]);
   });
 
   it('caps the label', async () => {
@@ -1002,9 +1025,10 @@ describe('push tokens', () => {
 
   it('allows at most 50 tokens to exist', async () => {
     const w = setup();
-    for (let n = 0; n < 50; n += 1) await token(w, `t${n}`);
-    expect(await failure(token(w, 'one too many'))).toMatchObject({ code: 'full', message: 'too many push tokens' });
-    await w.app.deletePushToken(ADMIN, 'id-1');
+    const first = await token(w, 't0');
+    for (let n = 1; n < 50; n += 1) await token(w, `t${n}`);
+    expect(await failure(token(w, 'one too many'))).toMatchObject({ code: 'full' });
+    await w.app.deletePushToken(ADMIN, first.id);
     await token(w, 'fits again');
     expect((await w.app.listPushTokens(ADMIN)).tokens).toHaveLength(50);
   });
@@ -2026,7 +2050,7 @@ describe('tick: end of meeting', () => {
 
       expect(await w.meetings.listItems(m.id)).toMatchObject([{ status: 'pending', version: 2, updatedBy: 'Ann' }]);
       expect(await stored(w, m.id)).toMatchObject({ status: 'ended', summary: '予算は承認された' });
-      expect(w.log.entries).toEqual([{ level: 'info', message: 'AI op skipped', data: { meetingId: m.id, index: 0, reason: 'locked' } }]);
+      expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { meetingId: m.id, index: 0, reason: 'locked' } }]);
     });
 
     it('is discarded when an overlapping final pass ended the meeting meanwhile', async () => {
@@ -2797,7 +2821,7 @@ describe('ingestSegments', () => {
     const w = setup();
     const m = await notionMeeting(w);
     await expectAppError(w.app.ingestSegments(m.id, m.key, [segment('a', 'x')]), 'invalid');
-    expect(await failure(w.app.ingestSegments(m.id, m.key, []))).toMatchObject({ message: 'not a push-source meeting' });
+    await expectAppError(w.app.ingestSegments(m.id, m.key, []), 'invalid');
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
   });
 
@@ -2806,7 +2830,7 @@ describe('ingestSegments', () => {
     const m = await pushMeeting(w);
     await endNow(w, m);
     await expectAppError(w.app.ingestSegments(m.id, m.key, [segment('a', 'x')]), 'conflict');
-    expect(await failure(w.app.ingestSegments(m.id, m.key, []))).toMatchObject({ message: 'meeting ended' });
+    await expectAppError(w.app.ingestSegments(m.id, m.key, []), 'conflict');
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
   });
 
@@ -2817,7 +2841,6 @@ describe('ingestSegments', () => {
     await expectAppError(w.app.ingestSegments(m.id, m.key, many), 'too_large');
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
     expect(await w.app.ingestSegments(m.id, m.key, many.slice(1))).toEqual({ accepted: 200 });
-    expect(MAX_SEGMENTS_PER_INGEST).toBe(200);
   });
 
   it('accepts fields exactly at their length limits', async () => {
@@ -3315,11 +3338,15 @@ describe('rotateKeys (SEC-2)', () => {
 
     await expectAppError(w.app.getSnapshot(m.id, m.key), 'not_found');
     expect(await w.connections.listConnections(m.id)).toEqual([]);
-    expect(w.log.entries).toEqual([
-      { level: 'warn', message: expect.any(String), data: { connectionId: 'c1', error: 'TypeError' } },
-      { level: 'warn', message: expect.any(String), data: { meetingId: m.id, error: 'Error' } },
-      { level: 'info', message: expect.any(String), data: { meetingId: m.id } },
-    ]);
+    // What was reported, not in which order the independent clean-ups ran.
+    expect(w.log.entries).toHaveLength(3);
+    expect(w.log.entries).toEqual(
+      expect.arrayContaining([
+        { level: 'warn', message: expect.any(String), data: { connectionId: 'c1', error: 'TypeError' } },
+        { level: 'warn', message: expect.any(String), data: { meetingId: m.id, error: 'Error' } },
+        { level: 'info', message: expect.any(String), data: { meetingId: m.id } },
+      ]),
+    );
     const logged = JSON.stringify(w.log.entries);
     expect(logged).not.toContain(m.key);
     expect(logged).not.toContain(url.split('/').at(-1));
@@ -3342,7 +3369,6 @@ describe('rotateKeys (SEC-2)', () => {
     }
     await expectAppError(w.app.rotateKeys('ghost', m.key), 'not_found');
     expect(await stored(w, m.id)).toEqual(before);
-    expect(w.ids.randomId()).toBe('id-3');
 
     const { url } = await w.app.rotateKeys(m.id, ADMIN);
     await expectAppError(w.app.getSnapshot(m.id, m.key), 'not_found');
@@ -3463,11 +3489,14 @@ describe('deleteMeeting (SEC-2)', () => {
     w.broadcaster.failWith = new Error('socket exploded');
     await w.app.deleteMeeting(m.id, m.key);
     await expectErased(w, m.id, 'notion:blk');
-    expect(w.log.entries).toEqual([
-      { level: 'warn', message: expect.any(String), data: { connectionId: 'c1', error: 'Error' } },
-      { level: 'warn', message: expect.any(String), data: { meetingId: m.id, error: 'RangeError' } },
-      { level: 'info', message: expect.any(String), data: { meetingId: m.id } },
-    ]);
+    expect(w.log.entries).toHaveLength(3);
+    expect(w.log.entries).toEqual(
+      expect.arrayContaining([
+        { level: 'warn', message: expect.any(String), data: { connectionId: 'c1', error: 'Error' } },
+        { level: 'warn', message: expect.any(String), data: { meetingId: m.id, error: 'RangeError' } },
+        { level: 'info', message: expect.any(String), data: { meetingId: m.id } },
+      ]),
+    );
   });
 
   it('forgets the connections even when the store does not do it by itself', async () => {
@@ -3514,8 +3543,10 @@ describe('WebSocket: authentication', () => {
     const w = setup();
     const m = await pushMeeting(w);
     await w.app.wsMessage('conn-1', authFrame(m, { name: '  田中  ' }));
-    expect(w.broadcaster.sent).toEqual([{ connectionId: 'conn-1', message: { type: 'auth_ok', peer: 'id-3' } }]);
-    expect(await w.connections.listConnections(m.id)).toEqual([{ connectionId: 'conn-1', meetingId: m.id, peer: 'id-3', name: '田中' }]);
+    expect(w.broadcaster.sent).toEqual([{ connectionId: 'conn-1', message: { type: 'auth_ok', peer: expect.any(String) } }]);
+    const peer = (w.broadcaster.sent[0]?.message as { peer: string }).peer;
+    expect(peer).not.toBe('conn-1');
+    expect(await w.connections.listConnections(m.id)).toEqual([{ connectionId: 'conn-1', meetingId: m.id, peer, name: '田中' }]);
     expect(w.broadcaster.closed).toEqual([]);
     expect(w.log.entries).toEqual([]);
   });

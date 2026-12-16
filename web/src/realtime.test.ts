@@ -360,6 +360,18 @@ describe('connectRealtime', () => {
       up.realtime.retry();
       expect(up.sockets).toHaveLength(1);
     });
+    it('closes the socket it replaces, also one that is still connecting', () => {
+      const t = setup();
+      t.socket().emit('message', { type: 'auth_failed', reason: 'invalid' });
+      t.realtime.retry();
+      const second = t.socket();
+      const first = t.sockets[0] as FakeSocket;
+      expect(first.closed).toBe(true);
+      // A connection attempt that has not been answered yet is dropped too.
+      t.realtime.retry();
+      expect(second.closed).toBe(true);
+      expect(t.sockets).toHaveLength(3);
+    });
     it('replaces a pending automatic attempt', () => {
       const t = setup();
       t.auth();

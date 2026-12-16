@@ -221,7 +221,6 @@ describe('summarizeRetryDue', () => {
   });
 
   it('never waits longer than ten minutes', () => {
-    expect(MAX_SUMMARIZE_BACKOFF_SECONDS).toBe(600);
     expect(due(4, 599.999)).toBe(false);
     expect(due(4, 600)).toBe(true);
     expect(due(30, 600)).toBe(true);

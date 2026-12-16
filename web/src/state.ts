@@ -13,6 +13,7 @@
  *    (read-only). `shownBoard` is what every view renders.
  */
 import { foldEvents } from '../../src/core/replay.js';
+import { isHidden } from '../../src/core/view.js';
 import type { BoardEvent, BoardItem, BoardPatch, BoardSnapshot, TranscriptSegment } from '../../src/core/types.js';
 
 export type PanelName = 'inbox' | 'transcript' | 'catchup' | '';
@@ -157,6 +158,15 @@ function mergeEvents(known: BoardEvent[], incoming: BoardEvent[]): BoardEvent[] 
   return [...byRevision.values()].sort((a, b) => a.revision - b.revision);
 }
 
+/** An open editor whose card is gone (purged, deleted, or hidden under a deleted parent) closes with it. */
+function closeVanishedEditor(state: AppState): AppState {
+  const { board, editing } = state;
+  if (editing === '' || !board) return state;
+  const byId = new Map(board.items.map((item) => [item.id, item]));
+  const item = byId.get(editing);
+  return item && !isHidden(item, byId) ? state : { ...state, editing: '' };
+}
+
 function withBoard(state: AppState, change: (board: BoardSnapshot) => BoardSnapshot): AppState {
   if (!state.board) return state;
   const board = change(state.board);
@@ -167,14 +177,14 @@ export function reduce(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'snapshot': {
       const stale = state.board !== undefined && action.snapshot.meeting.revision < state.board.meeting.revision;
-      return followHistory(state, { ...state, phase: 'ready', access: 'ok', board: stale ? state.board : action.snapshot });
+      return followHistory(state, closeVanishedEditor({ ...state, phase: 'ready', access: 'ok', board: stale ? state.board : action.snapshot }));
     }
     case 'patch':
-      return followHistory(state, withBoard(state, (board) => applyPatch(board, action.patch)));
+      return followHistory(state, closeVanishedEditor(withBoard(state, (board) => applyPatch(board, action.patch))));
     case 'meeting':
       return followHistory(state, withBoard(state, (board) => ({ ...board, meeting: { ...board.meeting, ...action.meeting } })));
     case 'item':
-      return withBoard(state, (board) => mergeItem(board, action.item));
+      return closeVanishedEditor(withBoard(state, (board) => mergeItem(board, action.item)));
     case 'phase':
       return { ...state, phase: action.phase };
     case 'access':

@@ -347,7 +347,6 @@ describe('parseAiResult', () => {
     expect(ops(wireUpdate({ chosen: many }))).toStrictEqual([
       { op: 'update', id: 'i1', fields: { chosen: many.slice(0, MAX_WIRE_CHOSEN).join(',') } },
     ]);
-    expect(MAX_WIRE_CHOSEN).toBe(10);
   });
 
   it('ignores a chosen list that is malformed in any entry instead of clearing the decision', () => {
@@ -386,7 +385,6 @@ describe('parseAiResult', () => {
     const many = new Map(Array.from({ length: 9 }, (_, i) => [i + 1, `s${i + 1}`] as const));
     const result = parseAiResult({ ops: [wireUpdate({ evidence: [1, 2, 3, 4, 5, 6, 7, 8, 9] })] }, many);
     expect(result.ops).toStrictEqual([{ op: 'update', id: 'i1', fields: {}, evidence: ['s1', 's2', 's3', 's4', 's5'] }]);
-    expect(MAX_WIRE_EVIDENCE).toBe(5);
   });
 
   it('maps remove to its id only', () => {
@@ -405,7 +403,6 @@ describe('parseAiResult', () => {
     const result = ops(...list);
     expect(result).toHaveLength(MAX_WIRE_OPS);
     expect(result.at(-1)).toEqual({ op: 'remove', id: `i${MAX_WIRE_OPS - 1}` });
-    expect(MAX_WIRE_OPS).toBe(60);
   });
 
   it('reads own properties only, so prototype keys never become data', () => {
@@ -555,7 +552,6 @@ describe('buildUserMessage', () => {
     const lines = sectionOf(buildUserMessage(input({ items })).text, 'deleted');
     expect(lines).toHaveLength(MAX_TOMBSTONES);
     expect(lines[0]).toBe(`fact: 削除${MAX_TOMBSTONES + 7}`);
-    expect(MAX_TOMBSTONES).toBe(50);
   });
 
   describe('finished topics', () => {

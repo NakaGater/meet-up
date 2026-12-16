@@ -63,7 +63,7 @@ const RETRYABLE = [429, 503];
 
 /** The `Retry-After` of an answer in ms (whole seconds only), bounded; undefined when absent or not a number. */
 function retryAfterMs(res: FetchResponse): number | undefined {
-  const raw = res.headers?.get('retry-after') ?? '';
+  const raw = String(res.headers?.get('retry-after'));
   return /^[0-9]+$/.test(raw) ? Math.min(Number(raw) * 1000, MAX_RETRY_AFTER_MS) : undefined;
 }
 

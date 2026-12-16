@@ -88,7 +88,6 @@ export function useRestoreFocus(open: boolean, target: () => HTMLElement | null 
   useLayoutEffect(() => {
     const closed = was.current && !open;
     was.current = open;
-    const active = document.activeElement;
-    if (closed && (active === null || active === document.body)) latest.current()?.focus();
+    if (closed && (document.activeElement ?? document.body) === document.body) latest.current()?.focus();
   }, [open]);
 }

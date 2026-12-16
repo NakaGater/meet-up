@@ -340,6 +340,32 @@ describe('ui state', () => {
   });
 });
 
+describe('an open editor closes with its card', () => {
+  const editing = (): AppState => run([{ type: 'edit', id: 'i2' }], ready([issue('i1', { kind: 'topic' }), issue('i2', { parentId: 'i1' }), issue('i3')], { revision: 1 }));
+  const patch = (items: ReturnType<typeof issue>[], removed?: string[]): Action => ({ type: 'patch', patch: { ...makePatch(2, items), ...(removed ? { removed } : {}) } });
+  it('stays open while the card is there, whatever else changes', () => {
+    const state = editing();
+    expect(state.editing).toBe('i2');
+    expect(run([patch([issue('i3', { text: '別のカード', version: 2 })])], state).editing).toBe('i2');
+    expect(run([{ type: 'item', item: issue('i3', { text: '別', version: 2 }) }], state).editing).toBe('i2');
+    expect(run([patch([issue('i2', { parentId: 'i1', text: '本人の更新', version: 2 })])], state).editing).toBe('i2');
+  });
+  it('closes when someone deletes the card, purges it, or deletes what it hangs under', () => {
+    expect(run([patch([issue('i2', { parentId: 'i1', deleted: true, version: 2 })])], editing()).editing).toBe('');
+    expect(run([patch([], ['i2'])], editing()).editing).toBe('');
+    expect(run([patch([issue('i1', { kind: 'topic', deleted: true, version: 2 })])], editing()).editing).toBe('');
+    expect(run([{ type: 'item', item: issue('i2', { parentId: 'i1', deleted: true, version: 2 }) }], editing()).editing).toBe('');
+  });
+  it('closes when a fresh snapshot no longer has the card', () => {
+    expect(run([{ type: 'snapshot', snapshot: makeSnapshot([issue('i1', { kind: 'topic' })], { revision: 5 }) }], editing()).editing).toBe('');
+    expect(run([{ type: 'snapshot', snapshot: makeSnapshot([issue('i2')], { revision: 5 }) }], editing()).editing).toBe('i2');
+  });
+  it('has nothing to close without an editor', () => {
+    const state = ready();
+    expect(run([patch([issue('i1', { deleted: true, version: 2 })])], state).editing).toBe('');
+  });
+});
+
 describe('notices', () => {
   const notice = (id: number) => ({ id, tone: 'info' as const, text: `n${id}`, undo: false });
   it('adds, bounds and closes notices', () => {

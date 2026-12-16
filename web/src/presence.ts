@@ -32,20 +32,18 @@ export interface PresenceStore extends Readable<readonly Peer[]> {
   clear(): void;
 }
 
-function fold(peers: Map<string, Peer>, message: PresenceMessage, at: number, fresh: string[]): void {
+function fold(peers: Map<string, Peer>, message: PresenceMessage, at: number): void {
   if (message.gone) {
     peers.delete(message.peer);
     return;
   }
-  const known = peers.has(message.peer);
-  if (!known && peers.size >= MAX_PEERS) return;
+  if (!peers.has(message.peer) && peers.size >= MAX_PEERS) return;
   const { peer, cursor } = message;
   const name = [...message.name].slice(0, MAX_PEER_NAME).join('');
   const selection = ID_PATTERN.test(message.selection) ? message.selection : '';
   // Re-inserted so the order is that of the last message: the longest silent come first.
   peers.delete(peer);
   peers.set(peer, { peer, name, cursor, selection, seenAt: at });
-  if (!known) fresh.push(peer);
 }
 
 export function createPresenceStore(): PresenceStore {
@@ -64,13 +62,12 @@ export function createPresenceStore(): PresenceStore {
       return () => listeners.delete(listener);
     },
     apply(messages, at) {
-      const next = new Map(peers);
-      const fresh: string[] = [];
-      for (const message of messages) fold(next, message, at, fresh);
-      // A peer that came and left within the batch was never seen.
-      const arrived = fresh.filter((peer) => next.has(peer));
+      const known = peers;
+      const next = new Map(known);
+      for (const message of messages) fold(next, message, at);
       if (messages.length > 0) commit(next);
-      return arrived;
+      // A peer that came and left within the batch was never seen.
+      return [...next.keys()].filter((peer) => !known.has(peer));
     },
     expire(before) {
       const next = new Map([...peers].filter(([, peer]) => peer.seenAt >= before));

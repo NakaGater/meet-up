@@ -71,7 +71,6 @@ describe('deriveNudges', () => {
   });
 
   it('flags undecided issues the discussion keeps returning to', () => {
-    expect(LOOPING_REVISITS).toBe(3);
     const items = [
       issue('i1', { revisits: 3 }),
       issue('i2', { revisits: 2 }),

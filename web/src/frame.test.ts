@@ -25,6 +25,18 @@ function setup(autoFire = false) {
 }
 
 describe('frameScheduler', () => {
+  it('runs the callback once even when cancelling the frame or the timer does not work', () => {
+    const timers = new FakeTimers();
+    const pending: Array<() => void> = [];
+    const frame = frameScheduler({ requestAnimationFrame: (callback) => pending.push(callback), cancelAnimationFrame: () => undefined }, { setTimeout: timers.setTimeout, clearTimeout: () => undefined });
+    let ran = 0;
+    frame(() => ran++);
+    pending.forEach((callback) => callback());
+    timers.advance(FRAME_FALLBACK_MS);
+    pending.forEach((callback) => callback());
+    expect(ran).toBe(1);
+  });
+
   it('runs the callback once, at the animation frame', () => {
     const t = setup();
     let ran = 0;

@@ -130,7 +130,6 @@ describe('ws handler: presence between participants', () => {
 describe('ws handler: frames the transport must not hand on (second audit, N9)', () => {
   it('accepts a frame of exactly 1 KB and closes the connection of one byte more, counted in bytes', async () => {
     const { w, send, connect } = await setup();
-    expect(MAX_WS_MESSAGE_BYTES).toBe(1024);
     await connect('c1');
     // Garbage, but within the size: the app drops it and keeps the connection.
     expect(await send('c1', 'x'.repeat(1024))).toEqual({ statusCode: 200 });

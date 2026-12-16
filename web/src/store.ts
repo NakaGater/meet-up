@@ -12,7 +12,7 @@ import { canRedo, canUndo, createHistory, entryFor, nextRedo, nextUndo, record, 
 import { ApiError, type Api } from './api.js';
 import { REFRESH_MIN_MS, refreshBackoffMs } from './backoff.js';
 import type { Frame } from './frame.js';
-import { createPresenceStore, MAX_PEERS, type PresenceStore } from './presence.js';
+import { createPresenceStore, type PresenceStore } from './presence.js';
 import type { OneShotTimers, Realtime, RealtimeHandlers } from './realtime.js';
 import { createReorder, REORDER_MS } from './reorder.js';
 import { initialState, isReplay, lastEventRevision, lastSeq, reduce, type Action, type AppState, type Notice, type PanelName } from './state.js';
@@ -213,76 +213,69 @@ export function createStore(deps: StoreDeps): Store {
   let flushScheduled = false;
   let gapTimer: unknown;
 
-  const flush = (): void => {
+  const flushIncoming = (): void => {
     flushScheduled = false;
     if (stopped) return;
     const messages = [...incomingPresence.values()];
     incomingPresence.clear();
-    const patches = incomingPatches;
-    incomingPatches = [];
-    if (state.board && (patches.length > 0 || batchOverflow)) {
-      const { id } = state.board.meeting;
-      let revision = state.board.meeting.revision;
-      let full = batchOverflow;
-      batchOverflow = false;
-      const ready: BoardPatch[] = [];
-      // Each patch is put in its place at once, so a long in-order run never fills the window.
-      for (const patch of patches) {
-        full = reorder.add(patch, id, revision) === 'full' || full;
-        const next = reorder.drain(revision);
-        ready.push(...next);
-        revision += next.length;
-      }
-      commit(ready.map((patch) => ({ type: 'patch', patch })));
-      watchGap(ready.length > 0);
-      if (full) void request('gap');
-      followEvents();
+    // The socket (and so this flush) only exists once the first snapshot is in.
+    const { id, revision: start } = (state.board as BoardSnapshot).meeting;
+    let revision = start;
+    let lost = batchOverflow;
+    batchOverflow = false;
+    const ready: BoardPatch[] = [];
+    // Each patch is put in its place at once, so a long in-order run never fills the window.
+    for (const patch of incomingPatches.splice(0)) {
+      lost = !reorder.add(patch, id, revision) || lost;
+      const next = reorder.drain(revision);
+      ready.push(...next);
+      revision += next.length;
     }
+    commit(ready.map((patch) => ({ type: 'patch', patch })));
+    watchGap(ready.length > 0);
+    if (lost) askAfterGap();
+    followEvents();
     // A newcomer has not heard of us yet: introduce ourselves (once, through the throttle).
     if (presence.apply(messages, now()).length > 0) queuePresence(true);
   };
   const enqueue = (): void => {
     if (flushScheduled) return;
     flushScheduled = true;
-    frame(flush);
+    frame(flushIncoming);
   };
+  const askAfterGap = (): void => void request(false, true);
   /** A patch that is ahead of the board waits for the missing ones; when they do not come within the window, the board is re-read. */
   const watchGap = (progressed: boolean): void => {
-    if (reorder.size === 0) {
-      timers.clearTimeout(gapTimer);
-      gapTimer = undefined;
-      return;
-    }
-    if (gapTimer !== undefined && !progressed) return;
+    if (reorder.size === 0 || (gapTimer !== undefined && !progressed)) return;
     timers.clearTimeout(gapTimer);
     gapTimer = timers.setTimeout(() => {
       gapTimer = undefined;
-      if (reorder.size > 0) request('gap');
+      // The gap may have been filled meanwhile.
+      if (reorder.size > 0) askAfterGap();
     }, REORDER_MS);
   };
 
   const onPresence = (message: PresenceMessage): void => {
-    // Latest wins per peer; a flood of distinct peers cannot grow the batch beyond the number of tracked peers.
-    if (incomingPresence.size >= MAX_PEERS && !incomingPresence.has(message.peer)) return;
+    // Latest message of a peer wins; the presence store tracks at most MAX_PEERS of them.
     incomingPresence.set(message.peer, message);
     enqueue();
   };
 
   /* ---------- board ---------- */
 
-  type Ask = 'now' | 'later' | 'gap';
   let inflight: Promise<void> | undefined;
-  /** What is wanted next: 'now' = at once, 'later' = when the spacing allows. */
-  let pending: 'now' | 'later' | undefined;
+  /** A snapshot request is wanted; `urgent`: at once, otherwise when the spacing allows. */
+  let pending = false;
+  let urgent = false;
   let waiters: Array<() => void> = [];
   let pumpTimer: unknown;
-  let lastStart = -Infinity;
+  let lastStart = 0;
   /** No background request before this time (a failure, a `Retry-After`, a gap's backoff). */
   let notBefore = -Infinity;
   let failures = 0;
   let accessFailures = 0;
   let gapStreak = 0;
-  let lastGapAt = -Infinity;
+  let lastGapAt = 0;
   let reconnectWanted = false;
   let authRejections = 0;
 
@@ -292,16 +285,16 @@ export function createStore(deps: StoreDeps): Store {
       if (stopped) return;
       failures = 0;
       accessFailures = 0;
-      // Patches held back that continue from this snapshot are applied with it, in one commit.
-      const ready = reorder.drain(Math.max(state.board?.meeting.revision ?? 0, snapshot.meeting.revision));
+      commit([{ type: 'snapshot', snapshot }]);
+      // Patches held back that continue from the board now (a snapshot older than the board changes nothing) follow at once.
+      const ready = reorder.drain((state.board as BoardSnapshot).meeting.revision);
       reorder.clear();
-      commit([{ type: 'snapshot', snapshot }, ...ready.map((patch): Action => ({ type: 'patch', patch }))]);
-      watchGap(false);
+      commit(ready.map((patch): Action => ({ type: 'patch', patch })));
       goLive();
       followEvents();
       if (reconnectWanted) {
         reconnectWanted = false;
-        live?.retry();
+        (live as Realtime).retry();
       }
     } catch (error) {
       if (stopped) return;
@@ -324,18 +317,17 @@ export function createStore(deps: StoreDeps): Store {
   const refused = (): void => {
     accessFailures++;
     if (accessFailures >= ACCESS_ATTEMPTS) {
-      reconnectWanted = false;
       dispatch({ type: 'access', access: 'denied' });
     } else {
       dispatch({ type: 'access', access: 'retrying' });
-      void request('later');
+      void request(false);
     }
   };
 
   /** Starts the wanted request when none is running and the spacing allows; otherwise waits for the right moment. */
   const pump = (): void => {
-    if (stopped || inflight || pending === undefined) return;
-    if (pending === 'later') {
+    if (stopped || inflight || !pending) return;
+    if (!urgent) {
       const wait = Math.max(lastStart + REFRESH_MIN_MS, notBefore) - now();
       if (wait > 0) {
         pumpTimer ??= timers.setTimeout(() => {
@@ -349,7 +341,8 @@ export function createStore(deps: StoreDeps): Store {
     pumpTimer = undefined;
     const done = waiters;
     waiters = [];
-    pending = undefined;
+    pending = false;
+    urgent = false;
     lastStart = now();
     inflight = fetchSnapshot().finally(() => {
       inflight = undefined;
@@ -359,30 +352,33 @@ export function createStore(deps: StoreDeps): Store {
   };
   /**
    * The one way to read the snapshot. At most one request runs; whatever is asked meanwhile becomes a single
-   * follow-up. 'now' (the user acts) starts at once; 'later' (poll, reconnect, gap) keeps REFRESH_MIN_MS between
-   * starts and waits out failures; 'gap' (a missing patch never came) additionally backs off exponentially
+   * follow-up. `immediately` (the user acts) starts at once; otherwise (poll, reconnect, gap) REFRESH_MIN_MS is kept between
+   * starts and failures are waited out; a `gap` (a missing patch never came) additionally backs off exponentially
    * with jitter: 1 s, 2 s, 4 s … 30 s between starts while gaps keep coming, so a hostile stream cannot drive
    * more than 6 requests in a minute (and 2 a minute in the long run).
    */
-  const request = (ask: Ask): Promise<void> => {
-    if (ask === 'gap') {
-      if (pending === undefined) {
+  const request = (immediately: boolean, gap = false): Promise<void> => {
+    if (gap) {
+      if (!pending) {
         if (now() - lastGapAt > GAP_QUIET_MS) gapStreak = 0;
         notBefore = Math.max(notBefore, lastStart + refreshBackoffMs(gapStreak++, random));
       }
       lastGapAt = now();
     }
-    pending = ask === 'now' ? 'now' : (pending ?? 'later');
+    urgent ||= immediately;
+    pending = true;
     const answered = new Promise<void>((resolve) => waiters.push(resolve));
     pump();
     return answered;
   };
   const refresh = (): Promise<void> => {
+    // The user asked again: whatever backoff the failures so far built up starts over.
+    failures = 0;
     if (state.access === 'denied') {
       accessFailures = 0;
       dispatch({ type: 'access', access: 'retrying' });
     }
-    return request('now');
+    return request(true);
   };
 
   const onPatch = (patch: BoardPatch): void => {
@@ -399,7 +395,7 @@ export function createStore(deps: StoreDeps): Store {
     if (!connected) return;
     authRejections = 0;
     queuePresence(true);
-    void request('later');
+    void request(false);
   };
 
   const onAuthFailed = (reason: 'invalid' | 'full'): void => {
@@ -415,7 +411,7 @@ export function createStore(deps: StoreDeps): Store {
       // (404/410 end the session there), and reconnect once it does.
       reconnectWanted = true;
       dispatch({ type: 'access', access: 'retrying' });
-      void request('later');
+      void request(false);
     }
   };
 
@@ -424,10 +420,11 @@ export function createStore(deps: StoreDeps): Store {
     live = deps.connect({ onPatch, onPresence, onStatus, onAuthFailed }, () => state.name);
     const every = (ms: number, run: () => void): unknown => handles.add(timers.setInterval(run, ms));
     every(POLL_MS, () => {
-      if (state.connected) void request('later');
+      // Stryker disable next-line ConditionalExpression: equivalent — while disconnected the 15 s poll fires at the same moments (60 s is a multiple) and both ask for the same single request.
+      if (state.connected) void request(false);
     });
     every(DISCONNECTED_POLL_MS, () => {
-      if (!state.connected) void request('later');
+      if (!state.connected) void request(false);
     });
     every(HOUSEKEEPING_MS, () => {
       presence.expire(now() - PEER_TTL_MS);

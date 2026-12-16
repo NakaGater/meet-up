@@ -3,6 +3,7 @@
  * the AI stops overwriting it) and, while locked, handed back to the AI with one button.
  */
 import type { JSX } from 'preact';
+import type { BoardSnapshot } from '../../../../src/core/types.js';
 import { useRef, useState } from 'preact/hooks';
 import { useMount, useRestoreFocus } from '../../hooks.js';
 import { MAX_DETAIL } from '../../../../src/core/board.js';
@@ -22,11 +23,11 @@ function Editor({ ctx, onDone }: { ctx: Ctx; onDone: () => void }): JSX.Element 
   useMount(() => (field.current as HTMLTextAreaElement).focus());
   const save = async (event: Event): Promise<void> => {
     event.preventDefault();
-    const current = store.getState().board?.meeting.summary;
+    const current = (store.getState().board as BoardSnapshot).meeting.summary;
     if (current !== base.current) {
       // Someone else changed it meanwhile: keep the user's words, show the alert, and let the next save overwrite knowingly.
-      base.current = current as string;
-      setNewer(current as string);
+      base.current = current;
+      setNewer(current);
       store.notify(TEXT.conflict, 'alert');
       return;
     }

@@ -64,6 +64,23 @@ describe('a refused key is shown as a connection problem, never as a missing mee
     expect(screen.queryByRole('button', { name: 'もう一度試す' })).toBeNull();
   });
 
+  it('a refusal followed by "gone" ends in the not-found screen', async () => {
+    const answers = [401, 404];
+    const h = await renderApp(board(), {
+      prepare: (backend) => {
+        const real = backend.fetch;
+        backend.fetch = async (url, init) => {
+          const status = answers.shift();
+          return status === undefined ? real(url, init) : { status, json: async () => ({}) };
+        };
+      },
+    });
+    expect(heading()).toBe('再接続しています…');
+    await wait(h, 3000);
+    expect(heading()).toBe('会議が見つかりません');
+    expect(screen.queryByRole('button', { name: 'もう一度試す' })).toBeNull();
+  });
+
   it('a busy server (503) on first load is the error screen with a retry', async () => {
     const h = await renderApp(board(), { prepare: (backend) => void (backend.fail.snapshot = 503) });
     expect(heading()).toBe('読み込めませんでした');

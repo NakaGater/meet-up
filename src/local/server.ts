@@ -39,8 +39,13 @@ import { DemoSummarizer } from './demo-summarizer.js';
 import { FakeNotion, MemoryConfigStore, MemoryConnectionRepository, MemoryMeetingRepository, silentLogger } from './memory.js';
 
 export interface LocalServerOptions {
-  /** TCP port on 127.0.0.1; 0 (default) picks a free one. */
+  /** TCP port; 0 (default) picks a free one. */
   port?: number;
+  /**
+   * Address to listen on. Default (and the only sensible value): '127.0.0.1', loopback only (SEC-7).
+   * Tests listen on all interfaces to show that `/dev/*` still refuses a peer that is not this machine.
+   */
+  host?: string;
   /** Directory of the built web board (dist/web). */
   webRoot: string;
   /** Real milliseconds per scheduled "second" (default 1000 = real time; smaller = faster ticks). */
@@ -174,12 +179,14 @@ function devBody(raw: string): Record<string, unknown> {
 async function readBody(request: IncomingMessage, maxBytes: number): Promise<string | undefined> {
   const chunks: Buffer[] = [];
   let bytes = 0;
+  let tooLarge = false;
   for await (const chunk of request) {
     bytes += (chunk as Buffer).length;
-    // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent for the answer (the size alone decides it); the condition only bounds the memory an oversized body takes
-    if (bytes <= maxBytes) chunks.push(chunk as Buffer);
+    // Past the limit nothing more is kept: an oversized body takes at most `maxBytes` of memory.
+    if (bytes > maxBytes) tooLarge = true;
+    else chunks.push(chunk as Buffer);
   }
-  return bytes > maxBytes ? undefined : Buffer.concat(chunks).toString('utf8');
+  return tooLarge ? undefined : Buffer.concat(chunks).toString('utf8');
 }
 
 /** Path and query string of a request target (never throws, whatever the client sent). */
@@ -234,8 +241,8 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    // Loopback only (SEC-7): the dev server is never reachable from another machine.
-    server.listen(options.port ?? 0, '127.0.0.1', resolve);
+    // Loopback only by default (SEC-7): the dev server is never reachable from another machine.
+    server.listen(options.port ?? 0, options.host ?? '127.0.0.1', resolve);
   });
   const { address, port } = server.address() as AddressInfo;
   const url = `http://${address}:${port}`;
@@ -450,7 +457,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
       return route(app, { method, path: pathname, query, headers, body }, onRouteError);
     }
     if (pathname.startsWith('/dev/')) {
-      // Stryker disable next-line all: equivalent, the server listens on 127.0.0.1 only, so every peer is a loopback address (defence in depth, SEC-7)
+      // Defence in depth (SEC-7): even if the server were reachable from elsewhere, `/dev/*` answers only this machine.
       const local = isLoopback(request.socket.remoteAddress);
       if (!devEnabled || !local) return json(404, { error: 'not_found' });
       // No web page of another origin drives the simulator (such requests need no preflight).

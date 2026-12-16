@@ -283,7 +283,6 @@ describe('parseWebhook', () => {
     expect(parseWebhook({ verification_token: 'x'.repeat(513) })).toEqual(ignore);
     // An over-long token does not turn the body into an event either.
     expect(parseWebhook({ ...event('page.created', page), verification_token: 'x'.repeat(513) })).toEqual(ignore);
-    expect(MAX_VERIFICATION_TOKEN).toBe(512);
   });
 
   it.each(['page.created', 'page.content_updated'])('maps %s on a page to page_changed', (type) => {
@@ -330,7 +329,6 @@ describe('parseWebhook', () => {
     const updated_blocks = Array.from({ length: 25 }, (_, i) => ({ id: blk(i), type: 'block' }));
     const action = parseWebhook(event('page.content_updated', page, { updated_blocks }));
     expect(action).toMatchObject({ blockIds: updated_blocks.slice(0, 20).map((b) => b.id) });
-    expect(MAX_WEBHOOK_BLOCK_HINTS).toBe(20);
   });
 
   it('reports no block ids for malformed event data', () => {

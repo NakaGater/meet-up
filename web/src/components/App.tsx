@@ -13,7 +13,7 @@ import { VIEW_LABEL } from '../labels.js';
 import { createPrefs, nextTheme, resolveTheme, type Prefs } from '../prefs.js';
 import { connectRealtime } from '../realtime.js';
 import { formatRoute, parseRoute, resolveView, type Route, type ViewName } from '../route.js';
-import type { Phase } from '../state.js';
+import type { Access, Phase } from '../state.js';
 import { createStore, type Store } from '../store.js';
 import { useCtx, type Ctx, type DialogName, type MapViewProps, type Ui, type ViewProps } from './ctx.js';
 import { lineage } from './focus/focus.js';
@@ -45,7 +45,8 @@ const PROBLEM: Record<Phase, { title: string; text: string } | undefined> = {
 };
 
 /** Shown instead of the board while the key is refused: first a quiet retry, then an error with a way to try again (never the "not found" screen: the refusal may be temporary). */
-const ACCESS: Record<'retrying' | 'denied', { title: string; text: string }> = {
+const ACCESS: Record<Access, { title: string; text: string } | undefined> = {
+  ok: undefined,
   retrying: { title: '再接続しています…', text: '' },
   denied: { title: 'アクセスできませんでした', text: '通信状況とリンクを確認して、もう一度お試しください。何度か試しても開けない場合は、新しいリンクを主催者から受け取ってください。' },
 };
@@ -66,17 +67,12 @@ function Shell({ env, MapView, route, prefs, store, ctx }: SessionProps & { stor
   const main = useRef<HTMLElement>(null);
   const view = resolveView(route, prefs.view(), env.isPhone());
   // A closed card editor hands the keyboard back to its card (or, when the card is gone, to the view).
-  const editedId = useRef('');
+  const editedId = useRef(model.editing);
   if (model.editing !== '') editedId.current = model.editing;
   useRestoreFocus(model.editing !== '', () => {
     const card = [...document.querySelectorAll<HTMLElement>('[data-id]')].find((element) => element.getAttribute('data-id') === editedId.current && element.tabIndex >= 0);
     return card ?? main.current;
   });
-  // An editor whose card was deleted by someone else closes with it.
-  const vanished = model.editing !== '' && !model.node(model.editing);
-  useEffect(() => {
-    if (vanished) store.stopEdit();
-  }, [vanished]);
   useEffect(() => {
     document.documentElement.dataset.theme = resolveTheme(theme, env.prefersDark());
   });
@@ -179,8 +175,8 @@ function Session(props: SessionProps & { name: string }): JSX.Element {
         }),
       timers: env.timers,
       now: env.now,
-      ...(env.frame && { frame: env.frame }),
-      ...(env.random && { random: env.random }),
+      frame: env.frame,
+      random: env.random,
       name: props.name,
       dismissed: prefs.dismissed(),
       onDismiss: prefs.dismiss,
@@ -192,8 +188,8 @@ function Session(props: SessionProps & { name: string }): JSX.Element {
   });
   const state = useStoreState(store);
   const ctx = useCtx(store, { now: env.now, timers: env.timers });
-  const refused = state.access === 'ok' || state.board ? undefined : ACCESS[state.access];
-  const problem = (state.phase === 'loading' || state.phase === 'error') && refused ? refused : PROBLEM[state.phase];
+  const refused = state.board ? undefined : ACCESS[state.access];
+  const problem = state.phase === 'loading' && refused ? refused : PROBLEM[state.phase];
   if (problem) {
     return (
       <main class="state">

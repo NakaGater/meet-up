@@ -1096,7 +1096,6 @@ export function createApp(deps: Deps, config: AppConfig): App {
       }
       const token = await deps.config.get(VERIFICATION_TOKEN_KEY);
       if (token === undefined || !verifySignature(rawBody, signatureHeader, token)) throw new AppError('unauthorized');
-      // Stryker disable next-line ConditionalExpression: equivalent, any other action has no timestamp and is therefore ignored by the age check below
       if (action.kind !== 'page_changed') return action.kind;
       // Replay protection: old events and events seen before are acknowledged and ignored.
       // N10a: nor is an event from the future accepted, which would otherwise stay replayable for as long as it is "young".

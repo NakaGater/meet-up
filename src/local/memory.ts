@@ -47,16 +47,23 @@ export class MemoryConnectionRepository implements ConnectionRepository {
   private readonly connections = new Map<string, Connection>();
   private readonly unauthenticated = new Map<string, number>();
   private readonly frames = new Map<string, { windowStartMs: number; frames: number }>();
+  /** How many calls the repository has served so far (every port method is one; the cost of a store round trip). */
+  operations = 0;
 
   async addConnection(connection: Connection): Promise<void> {
+    this.operations += 1;
     this.connections.set(connection.connectionId, structuredClone(connection));
+    // Registering again replaces the stored connection, and with it the frames counted for it.
+    this.frames.delete(connection.connectionId);
   }
 
   async getConnection(connectionId: string): Promise<Connection | undefined> {
+    this.operations += 1;
     return structuredClone(this.connections.get(connectionId));
   }
 
   async removeConnection(connectionId: string): Promise<Connection | undefined> {
+    this.operations += 1;
     const stored = this.connections.get(connectionId);
     this.connections.delete(connectionId);
     this.frames.delete(connectionId);
@@ -64,16 +71,19 @@ export class MemoryConnectionRepository implements ConnectionRepository {
   }
 
   async listConnections(meetingId: string): Promise<Connection[]> {
+    this.operations += 1;
     return [...this.connections.values()].filter((c) => c.meetingId === meetingId).map((c) => structuredClone(c));
   }
 
   async countUnauthenticated(connectionId: string): Promise<number> {
+    this.operations += 1;
     const count = (this.unauthenticated.get(connectionId) ?? 0) + 1;
     this.unauthenticated.set(connectionId, count);
     return count;
   }
 
   async countFrame(connectionId: string, windowStartMs: number, weight: number): Promise<{ connection: Connection; frames: number } | undefined> {
+    this.operations += 1;
     const connection = this.connections.get(connectionId);
     if (!connection) return undefined;
     const counted = this.frames.get(connectionId);
@@ -101,6 +111,8 @@ export class MemoryMeetingRepository implements MeetingRepository {
   private readonly segments = new Map<string, Map<number, TranscriptSegment>>();
   private readonly events = new Map<string, Map<number, BoardEvent>>();
   private readonly pending = new Set<string>();
+  /** The index of live meetings: from `createMeeting` until the commit that stores the meeting as ended. */
+  private readonly live = new Set<string>();
 
   constructor(private readonly connections?: MemoryConnectionRepository) {}
 
@@ -109,12 +121,13 @@ export class MemoryMeetingRepository implements MeetingRepository {
   }
 
   async createMeeting(meeting: Meeting, sourceKey: string | undefined): Promise<boolean> {
-    if (this.meetings.has(meeting.id)) throw new Error(`meeting ${meeting.id} already exists`);
+    if (this.meetings.has(meeting.id)) return false;
     if (sourceKey !== undefined) {
       if (this.sources.has(sourceKey)) return false;
       this.sources.set(sourceKey, meeting.id);
     }
     this.meetings.set(meeting.id, structuredClone(meeting));
+    this.live.add(meeting.id);
     return true;
   }
 
@@ -128,6 +141,7 @@ export class MemoryMeetingRepository implements MeetingRepository {
     }
     if (this.meetings.get(meeting.id)?.writeCount !== expectedWriteCount) return false;
     this.meetings.set(meeting.id, structuredClone(meeting));
+    if (meeting.status === 'ended') this.live.delete(meeting.id);
     const stored = childMap(this.items, meeting.id);
     for (const item of items) stored.set(item.id, structuredClone(item));
     for (const id of removedItemIds) stored.delete(id);
@@ -152,6 +166,7 @@ export class MemoryMeetingRepository implements MeetingRepository {
    */
   async deleteMeeting(meetingId: string, maxRows = Infinity): Promise<boolean> {
     this.meetings.delete(meetingId);
+    this.live.delete(meetingId);
     this.pending.add(meetingId);
     for (const [sourceKey, id] of [...this.sources]) {
       if (id === meetingId) this.sources.delete(sourceKey);
@@ -174,7 +189,7 @@ export class MemoryMeetingRepository implements MeetingRepository {
   }
 
   async listLiveMeetingIds(): Promise<string[]> {
-    return [...this.meetings.values()].filter((meeting) => meeting.status === 'live').map((meeting) => meeting.id);
+    return [...this.live];
   }
 
   async listItems(meetingId: string): Promise<BoardItem[]> {
@@ -418,21 +433,23 @@ export class ScriptedSummarizer implements Summarizer {
 
 const wallClock: Clock = { now: () => new Date().toISOString() };
 
-/** Entries with a TTL expire by `clock` (default: the wall clock) and are then as good as absent. */
+/**
+ * Entries with a TTL expire by `clock` (default: the wall clock) and are then as good as absent. Values and
+ * counters share one key space, like the rows of the table: a key holds one or the other.
+ */
 export class MemoryConfigStore implements ConfigStore {
-  private readonly values = new Map<string, { value: string; expiresAtMs: number }>();
-  private readonly counters = new Map<string, { count: number; expiresAtMs: number }>();
+  private readonly entries = new Map<string, { value: string | undefined; count: number; expiresAtMs: number }>();
 
   constructor(private readonly clock: Clock = wallClock) {}
 
-  private live(key: string): string | undefined {
-    const entry = this.values.get(key);
-    if (entry && entry.expiresAtMs <= Date.parse(this.clock.now())) this.values.delete(key);
-    return this.values.get(key)?.value;
+  private live(key: string): { value: string | undefined; count: number; expiresAtMs: number } | undefined {
+    const entry = this.entries.get(key);
+    if (entry && entry.expiresAtMs <= Date.parse(this.clock.now())) this.entries.delete(key);
+    return this.entries.get(key);
   }
 
   async get(key: string): Promise<string | undefined> {
-    return this.live(key);
+    return this.live(key)?.value;
   }
 
   async setIfAbsent(key: string, value: string, ttlSeconds?: number): Promise<boolean> {
@@ -443,29 +460,30 @@ export class MemoryConfigStore implements ConfigStore {
 
   async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
     const expiresAtMs = Date.parse(this.clock.now()) + (ttlSeconds ?? Infinity) * 1000;
-    this.values.set(key, { value, expiresAtMs });
+    this.entries.set(key, { value, count: 0, expiresAtMs });
   }
 
   async list(prefix: string): Promise<Array<{ key: string; value: string }>> {
-    return [...this.values.keys()]
+    return [...this.entries.keys()]
       .filter((key) => key.startsWith(prefix))
       .sort()
       .flatMap((key) => {
-        const value = this.live(key);
+        const value = this.live(key)?.value;
         return value === undefined ? [] : [{ key, value }];
       });
   }
 
   async delete(key: string): Promise<void> {
-    this.values.delete(key);
+    this.entries.delete(key);
   }
 
   async increment(key: string, ttlSeconds: number): Promise<number> {
-    const nowMs = Date.parse(this.clock.now());
-    const current = this.counters.get(key);
-    const live = current && current.expiresAtMs > nowMs ? current : { count: 0, expiresAtMs: nowMs + ttlSeconds * 1000 };
-    const next = { ...live, count: live.count + 1 };
-    this.counters.set(key, next);
+    const current = this.live(key);
+    const next =
+      current && current.value === undefined
+        ? { ...current, count: current.count + 1 }
+        : { value: undefined, count: 1, expiresAtMs: Date.parse(this.clock.now()) + ttlSeconds * 1000 };
+    this.entries.set(key, next);
     return next.count;
   }
 }

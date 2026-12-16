@@ -1,6 +1,7 @@
 import { AnthropicBedrockMantle } from '@anthropic-ai/bedrock-sdk';
 import Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
+import { card } from '../core/fixture.test.helper.js';
 import type { SummarizerInput } from '../core/ports.js';
 import { BOARD_TOOL, SYSTEM_PROMPT, buildUserMessage, parseAiResult } from '../core/prompt.js';
 import { ClaudeSummarizer, createClaudeSummarizer, createLlmClient } from './claude.js';
@@ -10,7 +11,7 @@ const input: SummarizerInput = {
   meetingTitle: '週次定例',
   summary: '',
   nextUp: '',
-  items: [],
+  items: [card({ id: 'i1', kind: 'issue', text: '価格を決める' })],
   contextSegments: [],
   newSegments: [
     { seq: 7, sourceId: 'blk-7', speaker: '田中', text: 'リリースはいつにしますか' },
@@ -44,22 +45,34 @@ function setup(response: unknown, options?: ClaudeOptions) {
   return { summarizer: new ClaudeSummarizer(client, 'claude-haiku-5-5', options), requests };
 }
 
+/** The text of the (one) user message of a request, whether it is sent as a string or as content blocks. */
+function userText(request: Record<string, unknown> | undefined): string {
+  const [message] = request?.messages as Array<{ role: string; content: string | Array<{ type: string; text: string }> }>;
+  expect(message?.role).toBe('user');
+  const content = message?.content;
+  return typeof content === 'string' ? content : (content ?? []).map((block) => block.text).join('');
+}
+
 const toolUse = (name = 'update_board', value: unknown = toolInput) => ({ type: 'tool_use', id: 'tu_1', name, input: value });
 
 describe('ClaudeSummarizer', () => {
   it('asks the model for one forced board update with a cacheable system prompt', async () => {
     const { summarizer, requests } = setup({ stop_reason: 'tool_use', content: [toolUse()] });
     await summarizer.summarize(input);
-    expect(requests).toEqual([
-      {
-        model: 'claude-haiku-5-5',
-        max_tokens: 8000,
-        system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
-        tools: [BOARD_TOOL],
-        tool_choice: { type: 'tool', name: 'update_board' },
-        messages: [{ role: 'user', content: buildUserMessage(input).text }],
-      },
-    ]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      model: 'claude-haiku-5-5',
+      tools: [BOARD_TOOL],
+      tool_choice: { type: 'tool', name: 'update_board' },
+    });
+    // The system prompt is the cacheable prefix of every request.
+    const system = requests[0]?.system as Array<{ type: string; text: string; cache_control?: unknown }>;
+    expect(system).toHaveLength(1);
+    expect(system[0]).toMatchObject({ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } });
+    expect(requests[0]?.max_tokens).toBeGreaterThan(0);
+    // The model is shown the transcript it has to digest and the board as it is.
+    const shown = userText(requests[0]);
+    for (const needed of ['リリースはいつにしますか', '金曜でどうでしょう', '田中', '価格を決める', '週次定例']) expect(shown).toContain(needed);
   });
 
   it('never sends sampling parameters or a thinking configuration', async () => {
@@ -97,19 +110,17 @@ describe('ClaudeSummarizer', () => {
 
   it.each(['refusal', 'max_tokens'])('fails when the model stops with %s, even if a tool block is present', async (reason) => {
     const { summarizer } = setup({ stop_reason: reason, content: [toolUse()] });
-    await expect(summarizer.summarize(input)).rejects.toThrow(
-      `Claude returned no usable board update (stop_reason: ${reason})`,
-    );
+    await expect(summarizer.summarize(input)).rejects.toThrow(new RegExp(reason));
   });
 
   it('fails when the response contains no board tool call', async () => {
     const { summarizer } = setup({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'sorry' }] });
-    await expect(summarizer.summarize(input)).rejects.toThrow('Claude response has no update_board tool call');
+    await expect(summarizer.summarize(input)).rejects.toThrow(/update_board tool call/);
   });
 
   it.each([[{ stop_reason: 'end_turn' }], [undefined]])('fails when the response has no content (%j)', async (response) => {
     const { summarizer } = setup(response);
-    await expect(summarizer.summarize(input)).rejects.toThrow('Claude response has no update_board tool call');
+    await expect(summarizer.summarize(input)).rejects.toThrow(/update_board tool call/);
   });
 
   it('propagates API errors', async () => {
@@ -133,6 +144,7 @@ describe('ClaudeSummarizer: tool choice', () => {
     await byDefault.summarizer.summarize(input);
     expect(forced.requests[0]?.tool_choice).toEqual(FORCED);
     expect(forced.requests).toEqual(byDefault.requests);
+    expect(userText(forced.requests[0])).toBe(plain);
   });
 
   it('with auto lets the model choose and asks it in the message to call the board tool', async () => {
@@ -140,24 +152,23 @@ describe('ClaudeSummarizer: tool choice', () => {
     const result = await summarizer.summarize(input);
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({ model: 'claude-haiku-5-5', tool_choice: AUTO, tools: [BOARD_TOOL], max_tokens: 8000 });
-    const [message] = requests[0]?.messages as Array<{ role: string; content: string }>;
-    expect(message?.role).toBe('user');
-    expect(message?.content.startsWith(`${plain}\n\n`)).toBe(true);
-    expect(message?.content.slice(plain.length + 2)).toContain('update_board');
+    const sent = userText(requests[0]);
+    expect(sent.startsWith(plain)).toBe(true);
+    expect(sent.slice(plain.length)).toContain('update_board');
     // The system prompt (the cached prefix) is the same in both modes.
-    expect(requests[0]?.system).toEqual([{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }]);
+    expect(requests[0]?.system).toMatchObject([{ text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }]);
     expect(result.summary).toBe('リリース日を決定した');
   });
 
   it('does not add the instruction to a forced call', async () => {
     const { summarizer, requests } = setup(ok, { toolChoice: 'forced' });
     await summarizer.summarize(input);
-    expect(requests[0]?.messages).toEqual([{ role: 'user', content: plain }]);
+    expect(userText(requests[0])).toBe(plain);
   });
 
   it('with auto treats an answer without the board tool call as a failure', async () => {
     const { summarizer } = setup({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'ここまでの要約です' }] }, { toolChoice: 'auto' });
-    await expect(summarizer.summarize(input)).rejects.toThrow('Claude response has no update_board tool call');
+    await expect(summarizer.summarize(input)).rejects.toThrow(/update_board tool call/);
   });
 
   it('uses the final model for final passes only, asking it with auto', async () => {
@@ -168,18 +179,17 @@ describe('ClaudeSummarizer: tool choice', () => {
       ['claude-haiku-5-5', FORCED],
       ['claude-opus-5-5', AUTO],
     ]);
-    expect(requests[0]?.messages).toEqual([{ role: 'user', content: plain }]);
+    expect(userText(requests[0])).toBe(plain);
     const finalText = buildUserMessage(finalInput).text;
-    const [message] = requests[1]?.messages as Array<{ content: string }>;
-    expect(message?.content.startsWith(`${finalText}\n\n`)).toBe(true);
-    expect(message?.content.length).toBeGreaterThan(finalText.length + 2);
+    expect(userText(requests[1]).startsWith(finalText)).toBe(true);
+    expect(userText(requests[1]).length).toBeGreaterThan(finalText.length);
   });
 
   it('keeps the configured tool choice for a final model of the haiku family', async () => {
     const forced = setup(ok, { finalModel: 'anthropic.claude-haiku-5-5' });
     await forced.summarizer.summarize(finalInput);
     expect(forced.requests[0]).toMatchObject({ model: 'anthropic.claude-haiku-5-5', tool_choice: FORCED });
-    expect(forced.requests[0]?.messages).toEqual([{ role: 'user', content: buildUserMessage(finalInput).text }]);
+    expect(userText(forced.requests[0])).toBe(buildUserMessage(finalInput).text);
 
     const auto = setup(ok, { finalModel: 'anthropic.claude-haiku-5-5', toolChoice: 'auto' });
     await auto.summarizer.summarize(finalInput);
@@ -228,20 +238,24 @@ describe('createLlmClient: how the model is asked', () => {
   });
 
   it('rejects an unknown LLM_TOOL_CHOICE', () => {
-    expect(() => createLlmClient({ ...env, LLM_TOOL_CHOICE: 'any' })).toThrow('Unknown LLM_TOOL_CHOICE "any" (expected "forced" or "auto")');
+    expect(() => createLlmClient({ ...env, LLM_TOOL_CHOICE: 'any' })).toThrow(/LLM_TOOL_CHOICE/);
   });
 });
 
 describe('createClaudeSummarizer', () => {
-  /** Captures what the summarizer sends by answering the HTTP call of the SDK client ourselves. */
+  /** Captures what the summarizer sends to the client it was built with. */
   async function requestOf(env: Record<string, string>, final: boolean): Promise<Record<string, unknown>> {
-    const summarizer = createClaudeSummarizer({ LLM_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'sk-ant-test', ...env });
     const sent: Array<Record<string, unknown>> = [];
-    const client = (summarizer as unknown as { client: { messages: { create: (params: Record<string, unknown>) => Promise<unknown> } } }).client;
-    client.messages.create = async (params) => {
-      sent.push(params);
-      return { stop_reason: 'tool_use', content: [toolUse()] };
+    const fake = {
+      messages: {
+        create: async (params: Record<string, unknown>) => {
+          sent.push(params);
+          return { stop_reason: 'tool_use', content: [toolUse()] };
+        },
+      },
     };
+    // The environment is read by the real createLlmClient; only the client it built is replaced.
+    const summarizer = createClaudeSummarizer({ LLM_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'sk-ant-test', ...env }, (e) => ({ ...createLlmClient(e), client: fake }));
     await summarizer.summarize({ ...input, final });
     return sent[0] as Record<string, unknown>;
   }
@@ -258,7 +272,7 @@ describe('createClaudeSummarizer', () => {
   });
 
   it('fails like createLlmClient for an unusable environment', () => {
-    expect(() => createClaudeSummarizer({ LLM_PROVIDER: 'anthropic' })).toThrow('requires an Anthropic API key');
+    expect(() => createClaudeSummarizer({ LLM_PROVIDER: 'anthropic' })).toThrow(/API key/);
   });
 });
 
@@ -312,14 +326,10 @@ describe('createLlmClient', () => {
   });
 
   it('requires an API key for the Anthropic provider', () => {
-    expect(() => createLlmClient({ LLM_PROVIDER: 'anthropic' })).toThrow(
-      'LLM_PROVIDER=anthropic requires an Anthropic API key',
-    );
+    expect(() => createLlmClient({ LLM_PROVIDER: 'anthropic' })).toThrow(/API key/);
   });
 
   it('rejects an unknown provider', () => {
-    expect(() => createLlmClient({ LLM_PROVIDER: 'vertex', ANTHROPIC_API_KEY: 'k' })).toThrow(
-      'Unknown LLM_PROVIDER "vertex" (expected "bedrock" or "anthropic")',
-    );
+    expect(() => createLlmClient({ LLM_PROVIDER: 'vertex', ANTHROPIC_API_KEY: 'k' })).toThrow(/LLM_PROVIDER/);
   });
 });

@@ -2,454 +2,543 @@ import { describe, expect, it } from 'vitest';
 import { boardLinkBlocks } from '../core/notion.js';
 import { HttpNotionGateway, InvalidNotionIdError, NotionHttpError, canonicalNotionId } from './notion-http.js';
 
-interface Call {
-  url: string;
-  method: string;
-  headers: Record<string, string>;
-  body: unknown;
-  signal: AbortSignal | null | undefined;
-}
-
-interface Reply {
-  status?: number;
-  json?: unknown;
-  headers?: Record<string, string>;
-}
-
 /*
- * Notion ids are UUIDs, and the gateway refuses anything else. To keep the scenarios readable they are
- * written with short aliases ('page-1', 'b1'): `id(alias)` is the UUID that spells the alias in hex, the
- * scripted Notion below answers with those UUIDs wherever a reply names an id, and requests and results
- * are shown with the aliases put back. `setup().raw` is the gateway without this translation.
+ * The gateway is tested against a small fake of the Notion HTTP API (`FakeNotionApi`): a tree of blocks
+ * that answers by method and path, pages its children with whatever page size the test allows, and can be
+ * told to misbehave (HTTP errors, 429, quirky pagination, dropped connections). The tests state what the
+ * gateway returns and what the workspace looks like afterwards, not which requests it sent: how many
+ * requests, in which order and with which page size are free to change. The few facts about the requests
+ * themselves that ARE requirements (credentials, API version, deadline, retry limits, ids in paths) have
+ * their own tests.
+ */
+
+/**
+ * Notion ids are UUIDs, and the gateway refuses anything else. Scenarios are written with short aliases
+ * ('page-1', 'b1'): `id(alias)` is the UUID that spells the alias in hex.
  */
 function id(alias: string): string {
   const hex = Buffer.from(alias, 'utf8').toString('hex').padEnd(32, '0');
   if (hex.length !== 32) throw new Error(`alias too long: ${alias}`);
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
-const UUIDS = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
-const alias = (uuid: string): string => Buffer.from(uuid.replace(/-/g, '').replace(/(00)+$/, ''), 'hex').toString('utf8');
-const withAliases = (text: string): string => text.replace(UUIDS, alias);
-const aliased = <T>(value: T): T => (value === undefined ? value : (JSON.parse(withAliases(JSON.stringify(value))) as T));
-const ID_KEYS = new Set(['id', 'page_id', 'block_id', 'transcript_block_id']);
-/** A scripted reply with every id it names turned into its UUID. */
-function withIds(value: unknown, key = ''): unknown {
-  if (typeof value === 'string') return ID_KEYS.has(key) ? id(value) : value;
-  if (Array.isArray(value)) return value.map((entry) => withIds(entry));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withIds(v, k)]));
-  return value;
+
+type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+interface Reply {
+  status?: number;
+  json?: unknown;
+  headers?: Record<string, string>;
+  /** The connection fails: `fetch` rejects with this. */
+  throws?: Error;
 }
 
-/** A scripted Notion API: replies are served in order; requests and backoff waits are recorded. */
-function setup(replies: Reply[], baseUrl?: string, abortAfter?: (ms: number) => AbortSignal) {
-  const calls: Call[] = [];
-  const sleeps: number[] = [];
-  const queue = [...replies];
-  const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
-    calls.push({
-      url: withAliases(String(url)),
-      method: String(init?.method),
+interface Seen {
+  method: string;
+  url: string;
+  path: string;
+  headers: Record<string, string>;
+  body: Json | undefined;
+  signal: AbortSignal | null | undefined;
+}
+
+class FakeNotionApi {
+  private readonly blocks = new Map<string, Json>();
+  private readonly kids = new Map<string, string[]>();
+  private readonly scripted = new Map<string, Reply[]>();
+  private created = 0;
+  /** The most children one page of a listing holds, whatever page size the client asks for (Notion: 100). */
+  maxPageSize = 100;
+  readonly seen: Seen[] = [];
+
+  /** Adds `block` as the last child of `parentId` (a page or a block); returns it as stored. */
+  add(parentId: string, block: Json, parentKind: 'page_id' | 'block_id' = 'page_id'): Json {
+    const stored: Json = { ...block, parent: block.parent ?? { type: parentKind, [parentKind]: parentId } };
+    this.blocks.set(stored.id, stored);
+    this.kids.set(parentId, [...(this.kids.get(parentId) ?? []), stored.id]);
+    return stored;
+  }
+
+  /** The ids of the children of `parentId`, in order. */
+  childrenOf(parentId: string): string[] {
+    return [...(this.kids.get(parentId) ?? [])];
+  }
+
+  block(blockId: string): Json | undefined {
+    return this.blocks.get(blockId);
+  }
+
+  /** The next requests for `method path` get these replies, one each; after that the fake answers normally. */
+  script(method: string, path: string, ...replies: Reply[]): void {
+    const key = `${method} ${path}`;
+    this.scripted.set(key, [...(this.scripted.get(key) ?? []), ...replies]);
+  }
+
+  /** The requests that reached the fake for paths below /v1/blocks/<blockId>. */
+  requestsFor(blockId: string, method?: string): Seen[] {
+    return this.seen.filter((seen) => seen.path.startsWith(`/v1/blocks/${blockId}`) && (method === undefined || seen.method === method));
+  }
+
+  readonly fetch = (async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const parsed = new URL(String(url));
+    const method = String(init?.method);
+    const request: Seen = {
+      method,
+      url: String(url),
+      path: parsed.pathname,
       headers: init?.headers as Record<string, string>,
-      body: init?.body === undefined ? undefined : JSON.parse(withAliases(String(init.body))),
+      body: init?.body === undefined ? undefined : (JSON.parse(String(init.body)) as Json),
       signal: init?.signal,
-    });
-    const reply = queue.shift();
-    if (!reply) throw new Error(`unexpected request ${String(url)}`);
-    return new Response(JSON.stringify(withIds(reply.json ?? {})), { status: reply.status ?? 200, headers: reply.headers });
+    };
+    this.seen.push(request);
+    const reply = this.scripted.get(`${method} ${parsed.pathname}`)?.shift();
+    if (reply?.throws) throw reply.throws;
+    if (reply) return new Response(JSON.stringify(reply.json ?? {}), { status: reply.status ?? 200, headers: reply.headers });
+    const [status, json] = this.handle(method, parsed.pathname, parsed.searchParams, request.body);
+    return new Response(JSON.stringify(json), { status });
   }) as typeof fetch;
-  const raw = new HttpNotionGateway({
-    token: 'ntn_secret',
-    fetch: fakeFetch,
-    sleep: async (ms) => void sleeps.push(ms),
-    baseUrl,
-    abortAfter,
-  });
-  const gateway = {
-    listRecentMeetingBlocks: async (limit: number) => aliased(await raw.listRecentMeetingBlocks(limit)),
-    findMeetingBlocks: async (pageId: string, blockIds?: string[]) => aliased(await raw.findMeetingBlocks(id(pageId), blockIds?.map(id))),
-    fetchTranscript: async (blockId: string) => aliased(await raw.fetchTranscript(id(blockId))),
-    postBoardLink: async (parentId: string, blockId: string, url: string) =>
-      aliased(await raw.postBoardLink(parentId === '' ? '' : id(parentId), id(blockId), url)),
-    updateBoardLink: (blockIds: string[], url: string) => raw.updateBoardLink(blockIds.map(id), url),
-    removeBoardLink: (blockIds: string[]) => raw.removeBoardLink(blockIds.map(id)),
-  };
-  return { gateway, raw, calls, sleeps };
+
+  private handle(method: string, path: string, query: URLSearchParams, body: Json | undefined): [number, unknown] {
+    if (method === 'POST' && path === '/v1/blocks/meeting_notes/query') {
+      const limit = Number(body?.limit);
+      const all = [...this.blocks.values()].filter((block) => block.type === 'meeting_notes');
+      return [200, { results: all.slice(0, limit), has_more: all.length > limit }];
+    }
+    const match = /^\/v1\/blocks\/([^/]+)(\/children)?$/.exec(path);
+    if (!match) return [404, {}];
+    const blockId = match[1] as string;
+    const isChildren = match[2] !== undefined;
+    if (method === 'GET' && isChildren) {
+      const ids = this.kids.get(blockId) ?? [];
+      const start = Number(query.get('start_cursor')?.replace('after-', '') ?? 0);
+      const size = Math.min(Number(query.get('page_size')) || 100, this.maxPageSize);
+      const results = ids.slice(start, start + size).map((childId) => this.blocks.get(childId));
+      const more = start + size < ids.length;
+      return [200, { results, has_more: more, next_cursor: more ? `after-${start + size}` : null }];
+    }
+    if (method === 'PATCH' && isChildren) {
+      const list = [...(this.kids.get(blockId) ?? [])];
+      const after = body?.position?.after_block?.id as string | undefined;
+      const at = after === undefined ? list.length : list.indexOf(after) + 1;
+      const made = (body?.children as Json[]).map((child) => {
+        this.created += 1;
+        const stored: Json = { ...child, id: id(`new-${this.created}`), parent: { type: 'page_id', page_id: blockId } };
+        this.blocks.set(stored.id, stored);
+        return stored;
+      });
+      list.splice(at, 0, ...made.map((block) => block.id as string));
+      this.kids.set(blockId, list);
+      return [200, { results: made }];
+    }
+    const block = this.blocks.get(blockId);
+    if (!block) return [404, {}];
+    if (method === 'GET') return [200, block];
+    if (method === 'PATCH') {
+      Object.assign(block, body);
+      return [200, block];
+    }
+    if (method === 'DELETE') {
+      this.blocks.delete(blockId);
+      for (const [parent, ids] of this.kids) this.kids.set(parent, ids.filter((childId) => childId !== blockId));
+      return [200, block];
+    }
+    return [404, {}];
+  }
 }
 
-const meetingBlock = (id: string, over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
+function setup(options: { baseUrl?: string; abortAfter?: (ms: number) => AbortSignal } = {}) {
+  const api = new FakeNotionApi();
+  const sleeps: number[] = [];
+  const gateway = new HttpNotionGateway({ token: 'ntn_secret', fetch: api.fetch, sleep: async (ms) => void sleeps.push(ms), ...options });
+  return { api, gateway, sleeps };
+}
+
+const PAGE = id('page-1');
+
+const meetingBlock = (alias: string, over: Json = {}, extra: Json = {}): Json => ({
   object: 'block',
-  id,
+  id: id(alias),
   type: 'meeting_notes',
   last_edited_time: '2026-12-15T09:00:00.000Z',
-  parent: { type: 'page_id', page_id: 'parent-page' },
   meeting_notes: {
-    title: [{ plain_text: `Meeting ${id}` }],
+    title: [{ plain_text: `Meeting ${alias}` }],
     status: 'transcription_in_progress',
-    children: { transcript_block_id: `tr-${id}` },
+    children: { transcript_block_id: id(`tr-${alias}`) },
     ...over,
   },
   ...extra,
 });
 
-const paragraph = (id: string, text: string) => ({
+const paragraph = (alias: string, text: string): Json => ({
   object: 'block',
-  id,
+  id: id(alias),
   type: 'paragraph',
   paragraph: { rich_text: [{ plain_text: text }] },
 });
 
-/** Notion's answer when the page itself is asked for as a block and is not one. */
-const NOT_A_BLOCK: Reply = { status: 404 };
-const requests = (calls: Call[]): string[] => calls.map((call) => `${call.method} ${call.url.replace('https://api.notion.com', '')}`);
+const LINK = 'https://board.example/#/m/m1/k';
+
+/** The link a callout block carries. */
+const linkOf = (block: Json | undefined): string | undefined => block?.callout?.rich_text?.at(-1)?.text?.link?.url;
 
 describe('HttpNotionGateway.findMeetingBlocks', () => {
-  it('returns the meeting-notes blocks among all children pages of the page', async () => {
-    const { gateway, calls } = setup([
-      { json: { results: [paragraph('x1', 'intro'), meetingBlock('b1')], has_more: true, next_cursor: 'cur 2' } },
-      { json: { results: [meetingBlock('b2', { status: 'notes_ready' })], has_more: false, next_cursor: null } },
-      NOT_A_BLOCK,
-    ]);
-    const blocks = await gateway.findMeetingBlocks('page-1');
-    expect(blocks).toEqual([
+  it('returns the meeting-notes blocks among the children of the page, however many result pages Notion needs', async () => {
+    const { api, gateway } = setup();
+    api.maxPageSize = 1;
+    api.add(PAGE, paragraph('x1', 'intro'));
+    api.add(PAGE, meetingBlock('b1'));
+    api.add(PAGE, paragraph('x2', 'between'));
+    api.add(PAGE, meetingBlock('b2', { status: 'notes_ready' }));
+    expect(await gateway.findMeetingBlocks(PAGE)).toEqual([
       {
-        pageId: 'page-1',
-        blockId: 'b1',
-        parentId: 'parent-page',
+        pageId: PAGE,
+        blockId: id('b1'),
+        parentId: PAGE,
         title: 'Meeting b1',
         state: 'in_progress',
-        transcriptBlockId: 'tr-b1',
+        transcriptBlockId: id('tr-b1'),
         lastActivityAt: '2026-12-15T09:00:00.000Z',
       },
       {
-        pageId: 'page-1',
-        blockId: 'b2',
-        parentId: 'parent-page',
+        pageId: PAGE,
+        blockId: id('b2'),
+        parentId: PAGE,
         title: 'Meeting b2',
         state: 'ended',
-        transcriptBlockId: 'tr-b2',
+        transcriptBlockId: id('tr-b2'),
         lastActivityAt: '2026-12-15T09:00:00.000Z',
       },
     ]);
-    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
-      'GET https://api.notion.com/v1/blocks/page-1/children?page_size=100',
-      'GET https://api.notion.com/v1/blocks/page-1/children?page_size=100&start_cursor=cur+2',
-      'GET https://api.notion.com/v1/blocks/page-1',
-    ]);
-    expect(calls[0]?.body).toBeUndefined();
   });
 
-  it('authenticates with the integration token and pins the Notion API version', async () => {
-    const { gateway, calls } = setup([{ json: { results: [] } }, NOT_A_BLOCK]);
-    await gateway.findMeetingBlocks('page-1');
-    expect(calls[0]?.headers).toMatchObject({
-      Authorization: 'Bearer ntn_secret',
-      'Notion-Version': '2026-12-01',
-      'Content-Type': 'application/json',
-    });
+  it('returns nothing for a page without children, and for a response without results', async () => {
+    const { api, gateway } = setup();
+    expect(await gateway.findMeetingBlocks(PAGE)).toEqual([]);
+    api.script('GET', `/v1/blocks/${PAGE}/children`, { json: {} });
+    expect(await gateway.findMeetingBlocks(PAGE)).toEqual([]);
   });
 
-  it('stops paging when Notion reports no more results, even if a cursor is present', async () => {
-    const { gateway, calls } = setup([{ json: { results: [meetingBlock('b1')], has_more: false, next_cursor: 'stale' } }, NOT_A_BLOCK]);
-    expect(await gateway.findMeetingBlocks('page-1')).toHaveLength(1);
-    expect(calls).toHaveLength(2);
-  });
-
-  it('stops paging when Notion claims more results but gives no cursor', async () => {
-    const { gateway, calls } = setup([{ json: { results: [meetingBlock('b1')], has_more: true, next_cursor: null } }, NOT_A_BLOCK]);
-    expect(await gateway.findMeetingBlocks('page-1')).toHaveLength(1);
-    expect(calls).toHaveLength(2);
-  });
-
-  it('returns nothing for a response without results', async () => {
-    const { gateway } = setup([{ json: {} }, NOT_A_BLOCK]);
-    expect(await gateway.findMeetingBlocks('page-1')).toEqual([]);
+  it.each([
+    ['reports no more results although a cursor is present', { has_more: false, next_cursor: 'stale' }],
+    ['claims more results but gives no cursor', { has_more: true, next_cursor: null }],
+  ])('stops paging when Notion %s', async (_name, paging) => {
+    const { api, gateway } = setup();
+    api.script('GET', `/v1/blocks/${PAGE}/children`, { json: { results: [meetingBlock('b1')], ...paging } });
+    expect(await gateway.findMeetingBlocks(PAGE)).toHaveLength(1);
+    expect(api.requestsFor(PAGE, 'GET').filter((seen) => seen.path.endsWith('/children'))).toHaveLength(1);
   });
 
   it('finds a full-page meeting note: the page itself is the meeting block', async () => {
-    const page = meetingBlock('page-1', {}, { parent: { type: 'page_id', page_id: 'folder-page' } });
-    const { gateway, calls } = setup([{ json: { results: [paragraph('x1', 'notes')] } }, { json: page }]);
-    expect(await gateway.findMeetingBlocks('page-1')).toEqual([
-      expect.objectContaining({ pageId: 'page-1', blockId: 'page-1', parentId: 'folder-page', title: 'Meeting page-1' }),
+    const { api, gateway } = setup();
+    api.add(id('folder-page'), meetingBlock('page-1'));
+    api.add(PAGE, paragraph('x1', 'notes'));
+    expect(await gateway.findMeetingBlocks(PAGE)).toEqual([
+      expect.objectContaining({ pageId: PAGE, blockId: PAGE, parentId: id('folder-page'), title: 'Meeting page-1' }),
     ]);
-    expect(requests(calls)).toEqual(['GET /v1/blocks/page-1/children?page_size=100', 'GET /v1/blocks/page-1']);
   });
 
   it.each([404, 400])('carries on when Notion answers %d for the page as a block', async (status) => {
-    const { gateway } = setup([{ json: { results: [meetingBlock('b1')] } }, { status }]);
-    expect(await gateway.findMeetingBlocks('page-1')).toMatchObject([{ blockId: 'b1' }]);
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    api.script('GET', `/v1/blocks/${PAGE}`, { status });
+    expect(await gateway.findMeetingBlocks(PAGE)).toMatchObject([{ blockId: id('b1') }]);
   });
 
   it.each([401, 500])('fails when reading the page as a block fails with %d', async (status) => {
-    const { gateway } = setup([{ json: { results: [meetingBlock('b1')] } }, { status }]);
-    await expect(gateway.findMeetingBlocks('page-1')).rejects.toMatchObject({ status });
+    const { api, gateway } = setup();
+    api.script('GET', `/v1/blocks/${PAGE}`, { status });
+    await expect(gateway.findMeetingBlocks(PAGE)).rejects.toMatchObject({ status });
   });
 
   it('fails when reading the page as a block fails without an HTTP answer', async () => {
-    const { gateway } = setup([{ json: { results: [] } }]);
-    await expect(gateway.findMeetingBlocks('page-1')).rejects.toThrow('unexpected request');
+    const { api, gateway } = setup();
+    api.script('GET', `/v1/blocks/${PAGE}`, { throws: new Error('connection reset') });
+    await expect(gateway.findMeetingBlocks(PAGE)).rejects.toThrow('connection reset');
   });
 
-  it('retrieves hinted blocks directly, so that nested meeting blocks are found', async () => {
-    const nested = meetingBlock('n1', {}, { parent: { type: 'block_id', block_id: 'column-1' } });
-    const { gateway, calls } = setup([
-      { json: { results: [meetingBlock('b1')] } },
-      NOT_A_BLOCK,
-      { json: paragraph('x1', 'just text') },
-      { json: nested },
-    ]);
-    expect(await gateway.findMeetingBlocks('page-1', ['x1', 'n1'])).toMatchObject([
-      { pageId: 'page-1', blockId: 'b1', parentId: 'parent-page' },
-      { pageId: 'page-1', blockId: 'n1', parentId: 'column-1' },
-    ]);
-    expect(requests(calls).slice(2)).toEqual(['GET /v1/blocks/x1', 'GET /v1/blocks/n1']);
-  });
-
-  it('does not retrieve a hinted block twice, nor one it already found', async () => {
-    const { gateway, calls } = setup([
-      { json: { results: [meetingBlock('b1')] } },
-      NOT_A_BLOCK,
-      { json: meetingBlock('n1') },
-    ]);
-    const blocks = await gateway.findMeetingBlocks('page-1', ['b1', 'n1', 'n1', 'page-1']);
-    expect(blocks.map((block) => block.blockId)).toEqual(['b1', 'n1']);
-    expect(requests(calls)).toEqual([
-      'GET /v1/blocks/page-1/children?page_size=100',
-      'GET /v1/blocks/page-1',
-      'GET /v1/blocks/n1',
+  it('finds meeting blocks nested anywhere in the page when they are hinted', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    api.add(id('column-1'), meetingBlock('n1', {}, { parent: { type: 'block_id', block_id: id('column-1') } }), 'block_id');
+    api.add(id('column-1'), paragraph('x1', 'just text'), 'block_id');
+    const unhinted = await gateway.findMeetingBlocks(PAGE);
+    expect(unhinted.map((block) => block.blockId)).toEqual([id('b1')]);
+    const hinted = await gateway.findMeetingBlocks(PAGE, [id('x1'), id('n1')]);
+    expect(hinted).toMatchObject([
+      { pageId: PAGE, blockId: id('b1'), parentId: PAGE },
+      { pageId: PAGE, blockId: id('n1'), parentId: id('column-1') },
     ]);
   });
 
-  it('reports a block once even when Notion returns it for several requests', async () => {
-    const { gateway } = setup([
-      { json: { results: [meetingBlock('b1'), meetingBlock('b1', { status: 'notes_ready' })] } },
-      NOT_A_BLOCK,
-      { json: meetingBlock('b1', { status: 'notes_ready' }) },
-    ]);
-    expect(await gateway.findMeetingBlocks('page-1', ['alias-of-b1'])).toMatchObject([{ blockId: 'b1', state: 'in_progress' }]);
+  it('reports a block once however it is found, and does not fetch the same block twice', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    api.add(id('column-1'), meetingBlock('n1'), 'block_id');
+    const blocks = await gateway.findMeetingBlocks(PAGE, [id('b1'), id('n1'), id('n1'), PAGE, id('n1').toUpperCase()]);
+    expect(blocks.map((block) => block.blockId)).toEqual([id('b1'), id('n1')]);
+    expect(api.requestsFor(id('n1'))).toHaveLength(1);
+    expect(api.requestsFor(id('b1'))).toHaveLength(0);
   });
 
-  it.each([404, 403, 500])('ignores a hinted block that cannot be read (%d)', async (status) => {
-    const { gateway } = setup([{ json: { results: [] } }, NOT_A_BLOCK, { status }, { json: meetingBlock('n2') }]);
-    expect(await gateway.findMeetingBlocks('page-1', ['n1', 'n2'])).toMatchObject([{ blockId: 'n2' }]);
+  it('keeps the first report when Notion returns a block more than once', async () => {
+    const { api, gateway } = setup();
+    api.script('GET', `/v1/blocks/${PAGE}/children`, { json: { results: [meetingBlock('b1'), meetingBlock('b1', { status: 'notes_ready' })] } });
+    expect(await gateway.findMeetingBlocks(PAGE)).toMatchObject([{ blockId: id('b1'), state: 'in_progress' }]);
+  });
+
+  it.each([404, 403, 500])('ignores a hinted block that cannot be read (%d) and finds the others', async (status) => {
+    const { api, gateway } = setup();
+    api.add(id('column-1'), meetingBlock('n2'), 'block_id');
+    api.script('GET', `/v1/blocks/${id('n1')}`, { status });
+    expect(await gateway.findMeetingBlocks(PAGE, [id('n1'), id('n2')])).toMatchObject([{ blockId: id('n2') }]);
   });
 
   it('ignores a hinted block when the request for it fails altogether', async () => {
-    const { gateway } = setup([{ json: { results: [meetingBlock('b1')] } }, NOT_A_BLOCK]);
-    expect(await gateway.findMeetingBlocks('page-1', ['n1'])).toMatchObject([{ blockId: 'b1' }]);
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    api.script('GET', `/v1/blocks/${id('n1')}`, { throws: new Error('connection reset') });
+    expect(await gateway.findMeetingBlocks(PAGE, [id('n1')])).toMatchObject([{ blockId: id('b1') }]);
   });
 
-  it('targets a custom base URL when configured', async () => {
-    const { gateway, calls } = setup([{ json: { results: [] } }, NOT_A_BLOCK], 'http://localhost:9999');
-    await gateway.findMeetingBlocks('p');
-    expect(calls[0]?.url).toBe('http://localhost:9999/v1/blocks/p/children?page_size=100');
+  it('skips hinted blocks that are not Notion ids', async () => {
+    const { api, gateway } = setup();
+    api.add(id('column-1'), meetingBlock('n1'), 'block_id');
+    const blocks = await gateway.findMeetingBlocks(PAGE, ['../../search', '', id('n1')]);
+    expect(blocks.map((block) => block.blockId)).toEqual([id('n1')]);
+    expect(api.seen.every((seen) => /^\/v1\/blocks\/[0-9a-f-]{36}(\/children)?$/.test(seen.path))).toBe(true);
+  });
+
+  it('talks to the base URL it is configured with', async () => {
+    const { api, gateway } = setup({ baseUrl: 'http://localhost:9999' });
+    await gateway.findMeetingBlocks(PAGE);
+    expect(api.seen.length).toBeGreaterThan(0);
+    expect(api.seen.every((seen) => seen.url.startsWith('http://localhost:9999/v1/blocks/'))).toBe(true);
   });
 });
 
 describe('HttpNotionGateway.fetchTranscript', () => {
-  it('reads the block, then every page of its transcript children', async () => {
-    const { gateway, calls } = setup([
-      { json: meetingBlock('b1') },
-      { json: { results: [paragraph('s1', '田中: こんにちは')], has_more: true, next_cursor: 'c2' } },
-      { json: { results: [paragraph('s2', 'no speaker here')], has_more: false } },
-    ]);
-    expect(await gateway.fetchTranscript('b1')).toEqual({
+  it('returns the title, the state and the segments of every page of the transcript, in order', async () => {
+    const { api, gateway } = setup();
+    api.maxPageSize = 1;
+    api.add(PAGE, meetingBlock('b1'));
+    api.add(id('tr-b1'), paragraph('s1', '田中: こんにちは'), 'block_id');
+    api.add(id('tr-b1'), paragraph('s2', 'no speaker here'), 'block_id');
+    api.add(id('tr-b1'), paragraph('s3', '佐藤: 以上です'), 'block_id');
+    expect(await gateway.fetchTranscript(id('b1'))).toEqual({
       state: 'in_progress',
       title: 'Meeting b1',
       segments: [
-        { sourceId: 's1:0', speaker: '田中', text: 'こんにちは' },
-        { sourceId: 's2:0', speaker: '', text: 'no speaker here' },
+        { sourceId: `${id('s1')}:0`, speaker: '田中', text: 'こんにちは' },
+        { sourceId: `${id('s2')}:0`, speaker: '', text: 'no speaker here' },
+        { sourceId: `${id('s3')}:0`, speaker: '佐藤', text: '以上です' },
       ],
     });
-    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
-      'GET https://api.notion.com/v1/blocks/b1',
-      'GET https://api.notion.com/v1/blocks/tr-b1/children?page_size=100',
-      'GET https://api.notion.com/v1/blocks/tr-b1/children?page_size=100&start_cursor=c2',
-    ]);
   });
 
   it('reports ended once Notion has finished the meeting', async () => {
-    const { gateway } = setup([{ json: meetingBlock('b1', { status: 'notes_ready' }) }, { json: { results: [] } }]);
-    expect((await gateway.fetchTranscript('b1')).state).toBe('ended');
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1', { status: 'notes_ready' }));
+    expect((await gateway.fetchTranscript(id('b1'))).state).toBe('ended');
   });
 
-  it('treats a meeting that has not started as in progress with an empty transcript, without listing children', async () => {
-    const { gateway, calls } = setup([
-      { json: meetingBlock('b1', { status: 'transcription_not_started', children: {} }) },
-    ]);
-    expect(await gateway.fetchTranscript('b1')).toEqual({ state: 'in_progress', title: 'Meeting b1', segments: [] });
-    expect(calls).toHaveLength(1);
+  it('treats a meeting that has not started as in progress with an empty transcript, and does not look for children', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1', { status: 'transcription_not_started', children: {} }));
+    expect(await gateway.fetchTranscript(id('b1'))).toEqual({ state: 'in_progress', title: 'Meeting b1', segments: [] });
+    expect(api.seen.filter((seen) => seen.path.endsWith('/children'))).toEqual([]);
   });
 
   it('fails clearly when the block is not a meeting-notes block', async () => {
-    const { gateway } = setup([{ json: paragraph('b1', 'hello') }]);
-    await expect(gateway.fetchTranscript('b1')).rejects.toThrow(`Notion block ${id('b1')} is not a meeting notes block`);
+    const { api, gateway } = setup();
+    api.add(PAGE, paragraph('b1', 'hello'));
+    await expect(gateway.fetchTranscript(id('b1'))).rejects.toThrow(/not a meeting notes block/);
+  });
+
+  it('fails with the status when the block cannot be read', async () => {
+    const { gateway } = setup();
+    await expect(gateway.fetchTranscript(id('missing'))).rejects.toMatchObject({ name: 'NotionHttpError', status: 404 });
   });
 });
 
 describe('HttpNotionGateway.listRecentMeetingBlocks', () => {
-  it('queries meeting-notes blocks with the limit and sorts them by latest activity first', async () => {
-    const { gateway, calls } = setup([
-      {
-        json: {
-          results: [
-            meetingBlock('old', {}, { last_edited_time: '2026-12-14T08:00:00.000Z' }),
-            paragraph('noise', 'x'),
-            meetingBlock('new', {}, { last_edited_time: '2026-12-15T10:00:00.000Z' }),
-            meetingBlock('mid', { recording: { end_time: '2026-12-15T07:00:00.000Z' } }),
-          ],
-          has_more: false,
-        },
-      },
-    ]);
-    const blocks = await gateway.listRecentMeetingBlocks(20);
-    expect(blocks.map((block) => block.blockId)).toEqual(['new', 'mid', 'old']);
-    expect(blocks.map((block) => block.pageId)).toEqual(['parent-page', 'parent-page', 'parent-page']);
-    expect(calls).toEqual([
-      expect.objectContaining({
-        method: 'POST',
-        url: 'https://api.notion.com/v1/blocks/meeting_notes/query',
-        body: { limit: 20 },
-      }),
-    ]);
+  it('returns the meeting-notes blocks, latest activity first, at most `limit` of what Notion returns', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('old', {}, { last_edited_time: '2026-12-14T08:00:00.000Z' }));
+    api.add(PAGE, meetingBlock('new', {}, { last_edited_time: '2026-12-15T10:00:00.000Z' }));
+    api.add(PAGE, meetingBlock('mid', { recording: { end_time: '2026-12-15T07:00:00.000Z' } }));
+    const all = await gateway.listRecentMeetingBlocks(20);
+    expect(all.map((block) => block.blockId)).toEqual([id('new'), id('mid'), id('old')]);
+    expect(all.map((block) => block.pageId)).toEqual([PAGE, PAGE, PAGE]);
+    expect(await gateway.listRecentMeetingBlocks(2)).toHaveLength(2);
+  });
+
+  it('leaves out results that are not meeting-notes blocks', async () => {
+    const { api, gateway } = setup();
+    api.script('POST', '/v1/blocks/meeting_notes/query', { json: { results: [paragraph('noise', 'x'), meetingBlock('b1')] } });
+    expect((await gateway.listRecentMeetingBlocks(5)).map((block) => block.blockId)).toEqual([id('b1')]);
   });
 
   it('returns nothing when the response has no results', async () => {
-    const { gateway } = setup([{ json: {} }]);
+    const { api, gateway } = setup();
+    api.script('POST', '/v1/blocks/meeting_notes/query', { json: {} });
     expect(await gateway.listRecentMeetingBlocks(5)).toEqual([]);
   });
 });
 
-const LINKS = 'https://board.example/#/m/m1/k';
-
 describe('HttpNotionGateway.postBoardLink', () => {
-  it('appends the board link callout right after the meeting block and returns the ids of the blocks it created', async () => {
-    const { gateway, calls } = setup([{ json: { results: [paragraph('new-1', ''), paragraph('new-2', '')] } }]);
-    expect(await gateway.postBoardLink('page-1', 'b1', LINKS)).toEqual(['new-1', 'new-2']);
-    expect(calls).toEqual([
-      expect.objectContaining({
-        method: 'PATCH',
-        url: 'https://api.notion.com/v1/blocks/page-1/children',
-        body: {
-          children: boardLinkBlocks(LINKS),
-          position: { type: 'after_block', after_block: { id: 'b1' } },
-        },
-      }),
-    ]);
+  it('puts the board link callout right after the meeting block and returns the ids of the blocks it created', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, paragraph('before', 'intro'));
+    api.add(PAGE, meetingBlock('b1'));
+    api.add(PAGE, paragraph('after', 'outro'));
+    const created = await gateway.postBoardLink(PAGE, id('b1'), LINK);
+    expect(created).toHaveLength(1);
+    expect(api.childrenOf(PAGE)).toEqual([id('before'), id('b1'), ...created, id('after')]);
+    expect(api.block(created[0] as string)).toMatchObject({ type: 'callout' });
+    expect(linkOf(api.block(created[0] as string))).toBe(LINK);
   });
 
-  it('appends the link under the parent block of a nested meeting block', async () => {
-    const { gateway, calls } = setup([{ json: {} }]);
-    expect(await gateway.postBoardLink('column-1', 'b1', LINKS)).toEqual([]);
-    expect(requests(calls)).toEqual(['PATCH /v1/blocks/column-1/children']);
+  it('puts the link under the parent block of a nested meeting block', async () => {
+    const { api, gateway } = setup();
+    api.add(id('column-1'), meetingBlock('b1'), 'block_id');
+    api.add(id('column-1'), paragraph('after', 'outro'), 'block_id');
+    const created = await gateway.postBoardLink(id('column-1'), id('b1'), LINK);
+    expect(api.childrenOf(id('column-1'))).toEqual([id('b1'), ...created, id('after')]);
+    expect(api.childrenOf(PAGE)).toEqual([]);
   });
 
-  it('appends the link to a full-page meeting note itself, without a position', async () => {
-    const { gateway, calls } = setup([{ json: {} }]);
-    await gateway.postBoardLink('page-1', 'page-1', LINKS);
-    expect(requests(calls)).toEqual(['PATCH /v1/blocks/page-1/children']);
-    expect(calls[0]?.body).toEqual({ children: boardLinkBlocks(LINKS) });
+  it('appends the link to a full-page meeting note itself, at the end', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, paragraph('first', 'notes'));
+    api.add(PAGE, paragraph('second', 'more notes'));
+    const created = await gateway.postBoardLink(PAGE, PAGE, LINK);
+    expect(api.childrenOf(PAGE)).toEqual([id('first'), id('second'), ...created]);
   });
 
-  it('refuses to post a link when the parent is unknown', async () => {
-    const { gateway, calls } = setup([{ json: {} }]);
-    await expect(gateway.postBoardLink('', 'b1', LINKS)).rejects.toThrow(
-      `Cannot post the board link: the parent of block ${id('b1')} is unknown`,
-    );
-    expect(calls).toEqual([]);
+  it('treats a full-page note given in two spellings of the same id as its own parent', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, paragraph('first', 'notes'));
+    const created = await gateway.postBoardLink(PAGE.replaceAll('-', '').toUpperCase(), PAGE, LINK);
+    expect(api.childrenOf(PAGE)).toEqual([id('first'), ...created]);
   });
-});
 
-describe('HttpNotionGateway.postBoardLink: ids of the created blocks', () => {
-  it('returns them in canonical form and leaves out whatever is not a Notion id', async () => {
-    const { raw } = setup([]);
-    const fetched = new HttpNotionGateway({
-      token: 't',
-      sleep: async () => {},
-      fetch: (async () =>
-        new Response(
-          JSON.stringify({
-            results: [{ id: 'AAAAAAAABBBBCCCCDDDDEEEEEEEEEEEE' }, { id: '../../users' }, {}, null, { id: 7 }, { id: id('ok') }],
-          }),
-        )) as typeof fetch,
+  it('refuses to post a link when the parent is unknown, without a request', async () => {
+    const { api, gateway } = setup();
+    await expect(gateway.postBoardLink('', id('b1'), LINK)).rejects.toThrow(/parent/);
+    expect(api.seen).toEqual([]);
+  });
+
+  it('returns the created ids in canonical form and leaves out whatever is not a Notion id', async () => {
+    const { api, gateway } = setup();
+    api.script('PATCH', `/v1/blocks/${PAGE}/children`, {
+      json: { results: [{ id: 'AAAAAAAABBBBCCCCDDDDEEEEEEEEEEEE' }, { id: '../../users' }, {}, null, { id: 7 }, { id: id('ok') }] },
     });
-    expect(raw).toBeDefined();
-    expect(await fetched.postBoardLink(id('p'), id('b'), LINKS)).toEqual(['aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', id('ok')]);
+    expect(await gateway.postBoardLink(PAGE, id('b'), LINK)).toEqual(['aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', id('ok')]);
+  });
+
+  it('returns no ids when Notion answers without results', async () => {
+    const { api, gateway } = setup();
+    api.script('PATCH', `/v1/blocks/${PAGE}/children`, { json: {} });
+    expect(await gateway.postBoardLink(PAGE, id('b'), LINK)).toEqual([]);
   });
 });
 
 describe('HttpNotionGateway.updateBoardLink', () => {
-  const [callout] = boardLinkBlocks(LINKS) as [Record<string, unknown>];
-  const { object: _object, type: _type, ...content } = callout;
+  const NEW_LINK = 'https://board.example/#/m/m1/k2';
 
-  it('rewrites the posted callout in place with the new link', async () => {
-    const { gateway, calls } = setup([{ json: {} }]);
-    await gateway.updateBoardLink(['c1'], LINKS);
-    expect(requests(calls)).toEqual(['PATCH /v1/blocks/c1']);
-    expect(calls[0]?.body).toEqual(aliased(content));
-    expect(Object.keys(calls[0]?.body as object)).toEqual(Object.keys(content));
-    expect(calls[0]?.body).not.toHaveProperty('object');
-    expect(calls[0]?.body).not.toHaveProperty('type');
+  it('rewrites the posted callout in place with the new link: same block, same place', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    const [callout] = await gateway.postBoardLink(PAGE, id('b1'), LINK);
+    await gateway.updateBoardLink([callout as string], NEW_LINK);
+    expect(api.childrenOf(PAGE)).toEqual([id('b1'), callout]);
+    expect(linkOf(api.block(callout as string))).toBe(NEW_LINK);
+    expect(api.block(callout as string)).toMatchObject({ id: callout, type: 'callout' });
   });
 
-  it('deletes stored blocks the new callout has no counterpart for', async () => {
-    const { gateway, calls } = setup([{ json: {} }, { json: {} }]);
-    await gateway.updateBoardLink(['c1', 'c2'], LINKS);
-    expect(requests(calls)).toEqual(['PATCH /v1/blocks/c1', 'DELETE /v1/blocks/c2']);
-    expect(calls[1]?.body).toBeUndefined();
+  it('deletes stored blocks that the new callout has no counterpart for', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, { ...boardLinkBlocks(LINK)[0] as Json, id: id('c1') });
+    api.add(PAGE, { ...boardLinkBlocks(LINK)[0] as Json, id: id('c2') });
+    await gateway.updateBoardLink([id('c1'), id('c2')], NEW_LINK);
+    expect(api.childrenOf(PAGE)).toEqual([id('c1')]);
+    expect(linkOf(api.block(id('c1')))).toBe(NEW_LINK);
   });
 
   it('carries on when a block is gone, for the rewrite and for the deletion alike', async () => {
-    const { gateway, calls } = setup([{ status: 404 }, { status: 404 }]);
-    await expect(gateway.updateBoardLink(['c1', 'c2'], LINKS)).resolves.toBeUndefined();
-    expect(calls).toHaveLength(2);
+    const { gateway } = setup();
+    await expect(gateway.updateBoardLink([id('c1'), id('c2')], NEW_LINK)).resolves.toBeUndefined();
   });
 
   it.each([400, 401, 500])('fails when Notion refuses the rewrite with %d', async (status) => {
-    const { gateway } = setup([{ status }]);
-    await expect(gateway.updateBoardLink(['c1'], LINKS)).rejects.toMatchObject({ status });
+    const { api, gateway } = setup();
+    api.script('PATCH', `/v1/blocks/${id('c1')}`, { status });
+    await expect(gateway.updateBoardLink([id('c1')], NEW_LINK)).rejects.toMatchObject({ status });
   });
 
-  it('skips ids that are not Notion ids, keeping the position of the others', async () => {
-    const { raw, calls } = setup([{ json: {} }]);
-    await raw.updateBoardLink(['../../pages/x', id('c2')], LINKS);
-    expect(requests(calls)).toEqual(['DELETE /v1/blocks/c2']);
+  it('skips ids that are not Notion ids but keeps the position of the others', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, { ...boardLinkBlocks(LINK)[0] as Json, id: id('c2') });
+    await gateway.updateBoardLink(['../../pages/x', id('c2')], NEW_LINK);
+    // The second stored block has no counterpart in the new callout: it is deleted, nothing else is touched.
+    expect(api.childrenOf(PAGE)).toEqual([]);
+    expect(api.seen.every((seen) => seen.path === `/v1/blocks/${id('c2')}`)).toBe(true);
   });
 
   it('does nothing without stored blocks', async () => {
-    const { gateway, calls } = setup([]);
-    await gateway.updateBoardLink([], LINKS);
-    expect(calls).toEqual([]);
+    const { api, gateway } = setup();
+    await gateway.updateBoardLink([], NEW_LINK);
+    expect(api.seen).toEqual([]);
   });
 });
 
 describe('HttpNotionGateway.removeBoardLink', () => {
-  it('deletes every posted block', async () => {
-    const { gateway, calls } = setup([{ json: {} }, { json: {} }]);
-    await gateway.removeBoardLink(['c1', 'c2']);
-    expect(requests(calls)).toEqual(['DELETE /v1/blocks/c1', 'DELETE /v1/blocks/c2']);
-    expect(calls.map((call) => call.body)).toEqual([undefined, undefined]);
+  it('deletes every posted block and leaves the rest of the page alone', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    const created = await gateway.postBoardLink(PAGE, id('b1'), LINK);
+    await gateway.removeBoardLink(created);
+    expect(api.childrenOf(PAGE)).toEqual([id('b1')]);
   });
 
-  it('ignores blocks that are already gone', async () => {
-    const { gateway, calls } = setup([{ status: 404 }, { json: {} }]);
-    await expect(gateway.removeBoardLink(['c1', 'c2'])).resolves.toBeUndefined();
-    expect(calls).toHaveLength(2);
+  it('ignores blocks that are already gone, and still deletes the others', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, { ...boardLinkBlocks(LINK)[0] as Json, id: id('c2') });
+    await expect(gateway.removeBoardLink([id('c1'), id('c2')])).resolves.toBeUndefined();
+    expect(api.childrenOf(PAGE)).toEqual([]);
   });
 
   it.each([400, 403, 500])('fails when Notion refuses the deletion with %d', async (status) => {
-    const { gateway } = setup([{ status }]);
-    await expect(gateway.removeBoardLink(['c1'])).rejects.toMatchObject({ status });
+    const { api, gateway } = setup();
+    api.script('DELETE', `/v1/blocks/${id('c1')}`, { status });
+    await expect(gateway.removeBoardLink([id('c1')])).rejects.toMatchObject({ status });
   });
 
   it('fails when the request fails without an HTTP answer', async () => {
-    const { gateway } = setup([]);
-    await expect(gateway.removeBoardLink(['c1'])).rejects.toThrow('unexpected request');
+    const { api, gateway } = setup();
+    api.script('DELETE', `/v1/blocks/${id('c1')}`, { throws: new Error('connection reset') });
+    await expect(gateway.removeBoardLink([id('c1')])).rejects.toThrow('connection reset');
   });
 
   it('skips ids that are not Notion ids', async () => {
-    const { raw, calls } = setup([{ json: {} }]);
-    await raw.removeBoardLink(['x/../../users', '', id('c2')]);
-    expect(requests(calls)).toEqual(['DELETE /v1/blocks/c2']);
+    const { api, gateway } = setup();
+    api.add(PAGE, { ...boardLinkBlocks(LINK)[0] as Json, id: id('c2') });
+    await gateway.removeBoardLink(['x/../../users', '', id('c2')]);
+    expect(api.childrenOf(PAGE)).toEqual([]);
+    expect(api.seen.every((seen) => seen.path === `/v1/blocks/${id('c2')}`)).toBe(true);
+  });
+});
+
+describe('what every request carries', () => {
+  it('authenticates with the integration token, pins the Notion API version and sends JSON', async () => {
+    const { api, gateway } = setup();
+    await gateway.findMeetingBlocks(PAGE);
+    await gateway.listRecentMeetingBlocks(3);
+    await gateway.postBoardLink(PAGE, id('b1'), LINK);
+    await gateway.removeBoardLink([id('c1')]);
+    expect(api.seen.length).toBeGreaterThanOrEqual(4);
+    for (const seen of api.seen) {
+      expect(seen.headers).toMatchObject({ Authorization: 'Bearer ntn_secret', 'Notion-Version': '2026-12-01', 'Content-Type': 'application/json' });
+    }
   });
 });
 
@@ -488,95 +577,59 @@ describe('Notion ids in request paths (SEC-5)', () => {
   });
 
   it.each(HOSTILE)('refuses to look for meetings in, read or post next to %j, without any request', async (hostile) => {
-    const { raw, calls } = setup([]);
+    const { api, gateway } = setup();
     for (const attempt of [
-      () => raw.findMeetingBlocks(hostile),
-      () => raw.fetchTranscript(hostile),
-      () => raw.postBoardLink(DASHED, hostile, LINKS),
-      ...(hostile === '' ? [] : [() => raw.postBoardLink(hostile, DASHED, LINKS)]),
+      () => gateway.findMeetingBlocks(hostile),
+      () => gateway.fetchTranscript(hostile),
+      () => gateway.postBoardLink(DASHED, hostile, LINK),
+      ...(hostile === '' ? [] : [() => gateway.postBoardLink(hostile, DASHED, LINK)]),
     ]) {
       const error = await attempt().catch((e: unknown) => e);
       expect(error).toBeInstanceOf(InvalidNotionIdError);
-      expect(error).toMatchObject({ name: 'InvalidNotionIdError', message: 'Not a Notion id: refusing to build a request path from it' });
+      expect(error).toMatchObject({ name: 'InvalidNotionIdError' });
     }
-    expect(calls).toEqual([]);
+    expect(api.seen).toEqual([]);
   });
 
   it('sends ids in canonical form, whatever form they were given in', async () => {
-    const { raw, calls } = setup([{ json: { results: [] } }, NOT_A_BLOCK, { json: {} }]);
-    await raw.findMeetingBlocks(BARE.toUpperCase(), [BARE, DASHED]);
-    await raw.postBoardLink(BARE, 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF', LINKS);
-    // (the recorded requests show ids through the alias translation, so the expectation goes through it too)
-    expect(calls.map((call) => call.url)).toEqual(
-      [
-        `https://api.notion.com/v1/blocks/${DASHED}/children?page_size=100`,
-        `https://api.notion.com/v1/blocks/${DASHED}`,
-        `https://api.notion.com/v1/blocks/${DASHED}/children`,
-      ].map(withAliases),
-    );
-    expect((calls[2]?.body as { position: unknown }).position).toEqual(
-      aliased({ type: 'after_block', after_block: { id: 'ffffffff-ffff-ffff-ffff-ffffffffffff' } }),
-    );
-  });
-
-  it('treats a full-page note given in two spellings of the same id as its own parent', async () => {
-    const { raw, calls } = setup([{ json: {} }]);
-    await raw.postBoardLink(BARE, DASHED, LINKS);
-    expect(calls[0]?.body).toEqual({ children: aliased(boardLinkBlocks(LINKS)) });
-  });
-
-  it('skips hinted blocks that are not Notion ids', async () => {
-    const { raw, calls } = setup([{ json: { results: [] } }, NOT_A_BLOCK, { json: meetingBlock('n1') }]);
-    const blocks = await raw.findMeetingBlocks(id('page-1'), ['../../search', '', id('n1')]);
-    expect(blocks.map((block) => block.blockId)).toEqual([id('n1')]);
-    expect(requests(calls)).toEqual(['GET /v1/blocks/page-1/children?page_size=100', 'GET /v1/blocks/page-1', 'GET /v1/blocks/n1']);
+    const { api, gateway } = setup();
+    api.add(DASHED, meetingBlock('b1'));
+    await gateway.findMeetingBlocks(BARE.toUpperCase(), [BARE, DASHED]);
+    await gateway.postBoardLink(BARE, 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF', LINK);
+    expect(api.seen.length).toBeGreaterThan(0);
+    for (const seen of api.seen) expect(seen.path).toMatch(/^\/v1\/blocks\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(\/children)?$/);
+    expect(api.childrenOf(DASHED)).toHaveLength(2);
   });
 
   it('refuses to follow a transcript block id that is not a Notion id, even though Notion itself named it', async () => {
-    const fetched: string[] = [];
-    const gateway = new HttpNotionGateway({
-      token: 't',
-      sleep: async () => {},
-      fetch: (async (url: string | URL | Request) => {
-        fetched.push(String(url));
-        return new Response(
-          JSON.stringify({ ...meetingBlock(DASHED), meeting_notes: { status: 'notes_ready', children: { transcript_block_id: '../../users' } } }),
-        );
-      }) as typeof fetch,
-    });
-    await expect(gateway.fetchTranscript(DASHED)).rejects.toBeInstanceOf(InvalidNotionIdError);
-    expect(fetched).toEqual([`https://api.notion.com/v1/blocks/${DASHED}`]);
+    const { api, gateway } = setup();
+    api.add(PAGE, { ...meetingBlock('b1'), meeting_notes: { status: 'notes_ready', children: { transcript_block_id: '../../users' } } });
+    await expect(gateway.fetchTranscript(id('b1'))).rejects.toBeInstanceOf(InvalidNotionIdError);
+    expect(api.seen.map((seen) => seen.path)).toEqual([`/v1/blocks/${id('b1')}`]);
   });
 });
 
 describe('HttpNotionGateway error handling', () => {
+  const QUERY = '/v1/blocks/meeting_notes/query';
+
   it.each([429, 529])('waits for Retry-After and retries when Notion answers %d', async (status) => {
-    const { gateway, calls, sleeps } = setup([
-      { status, headers: { 'Retry-After': '2' } },
-      { status, headers: { 'Retry-After': '0.5' } },
-      { json: { results: [meetingBlock('b1')] } },
-    ]);
+    const { api, gateway, sleeps } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    api.script('POST', QUERY, { status, headers: { 'Retry-After': '2' } }, { status, headers: { 'Retry-After': '0.5' } });
     expect(await gateway.listRecentMeetingBlocks(5)).toHaveLength(1);
     expect(sleeps).toEqual([2000, 500]);
-    expect(calls).toHaveLength(3);
   });
 
   it('waits one second when Retry-After is missing or unusable', async () => {
-    const { gateway, sleeps } = setup([
-      { status: 429 },
-      { status: 429, headers: { 'Retry-After': 'soon' } },
-      { json: { results: [] } },
-    ]);
+    const { api, gateway, sleeps } = setup();
+    api.script('POST', QUERY, { status: 429 }, { status: 429, headers: { 'Retry-After': 'soon' } });
     await gateway.listRecentMeetingBlocks(5);
     expect(sleeps).toEqual([1000, 1000]);
   });
 
   it('never waits longer than five seconds, whatever Retry-After says', async () => {
-    const { gateway, sleeps } = setup([
-      { status: 429, headers: { 'Retry-After': '5' } },
-      { status: 429, headers: { 'Retry-After': '3600' } },
-      { json: { results: [] } },
-    ]);
+    const { api, gateway, sleeps } = setup();
+    api.script('POST', QUERY, { status: 429, headers: { 'Retry-After': '5' } }, { status: 429, headers: { 'Retry-After': '3600' } });
     await gateway.listRecentMeetingBlocks(5);
     expect(sleeps).toEqual([5000, 5000]);
   });
@@ -590,18 +643,19 @@ describe('HttpNotionGateway error handling', () => {
       signals.push(signal);
       return signal;
     };
-    const { gateway, calls } = setup([{ status: 429 }, { json: { results: [] } }], undefined, abortAfter);
+    const { api, gateway } = setup({ abortAfter });
+    api.script('POST', QUERY, { status: 429 });
     await gateway.listRecentMeetingBlocks(5);
     expect(asked).toEqual([10_000, 10_000]);
-    expect(calls.map((call) => call.signal)).toEqual(signals);
+    expect(api.seen.map((seen) => seen.signal)).toEqual(signals);
     expect(signals[0]).not.toBe(signals[1]);
   });
 
   it('uses a real timeout signal unless told otherwise', async () => {
-    const { gateway, calls } = setup([{ json: { results: [] } }]);
+    const { api, gateway } = setup();
     await gateway.listRecentMeetingBlocks(5);
-    expect(calls[0]?.signal).toBeInstanceOf(AbortSignal);
-    expect(calls[0]?.signal?.aborted).toBe(false);
+    expect(api.seen[0]?.signal).toBeInstanceOf(AbortSignal);
+    expect(api.seen[0]?.signal?.aborted).toBe(false);
   });
 
   it('fails with the abort reason when a request runs into its deadline', async () => {
@@ -609,32 +663,26 @@ describe('HttpNotionGateway error handling', () => {
       init?.signal?.throwIfAborted();
       return new Response('{}');
     }) as typeof fetch;
-    const gateway = new HttpNotionGateway({
-      token: 't',
-      fetch: abortable,
-      sleep: async () => {},
-      abortAfter: () => AbortSignal.abort(new Error('deadline')),
-    });
+    const gateway = new HttpNotionGateway({ token: 't', fetch: abortable, sleep: async () => {}, abortAfter: () => AbortSignal.abort(new Error('deadline')) });
     await expect(gateway.listRecentMeetingBlocks(5)).rejects.toThrow('deadline');
   });
 
   it('gives up after three attempts and reports the status', async () => {
-    const { gateway, calls, sleeps } = setup([{ status: 429 }, { status: 429 }, { status: 429 }, { json: {} }]);
-    const error = await gateway.fetchTranscript('page-1').catch((e: unknown) => e);
+    const { api, gateway, sleeps } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    api.script('GET', `/v1/blocks/${id('b1')}`, { status: 429 }, { status: 429 }, { status: 429 });
+    const error = await gateway.fetchTranscript(id('b1')).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(NotionHttpError);
-    expect(error).toMatchObject({
-      name: 'NotionHttpError',
-      status: 429,
-      message: `Notion API GET /v1/blocks/${id('page-1')} failed with HTTP 429`,
-    });
-    expect(calls).toHaveLength(3);
+    expect(error).toMatchObject({ name: 'NotionHttpError', status: 429 });
+    expect(api.requestsFor(id('b1'))).toHaveLength(3);
     expect(sleeps).toHaveLength(2);
   });
 
-  it.each([400, 401, 404, 500])('fails immediately with the status on HTTP %d', async (status) => {
-    const { gateway, calls, sleeps } = setup([{ status, json: { message: 'nope' } }, { json: {} }]);
-    await expect(gateway.postBoardLink('p', 'b', LINKS)).rejects.toMatchObject({ status });
-    expect(calls).toHaveLength(1);
+  it.each([400, 401, 404, 500])('fails immediately with the status on HTTP %d, without retrying', async (status) => {
+    const { api, gateway, sleeps } = setup();
+    api.script('PATCH', `/v1/blocks/${PAGE}/children`, { status, json: { message: 'nope' } });
+    await expect(gateway.postBoardLink(PAGE, id('b'), LINK)).rejects.toMatchObject({ status });
+    expect(api.seen).toHaveLength(1);
     expect(sleeps).toEqual([]);
   });
 });

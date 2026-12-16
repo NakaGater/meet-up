@@ -124,8 +124,8 @@ export function createLlmClient(env: LlmEnv): { client: LlmClient; model: string
   throw new Error(`Unknown LLM_PROVIDER "${provider}" (expected "bedrock" or "anthropic")`);
 }
 
-/** The summarizer the environment asks for (see `createLlmClient`). */
-export function createClaudeSummarizer(env: LlmEnv): ClaudeSummarizer {
-  const { client, model, options } = createLlmClient(env);
+/** The summarizer the environment asks for (see `createLlmClient`, which tests replace to supply a client of their own). */
+export function createClaudeSummarizer(env: LlmEnv, makeClient: typeof createLlmClient = createLlmClient): ClaudeSummarizer {
+  const { client, model, options } = makeClient(env);
   return new ClaudeSummarizer(client, model, options);
 }

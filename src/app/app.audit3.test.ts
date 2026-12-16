@@ -170,21 +170,13 @@ describe('R1: the frames of an authenticated connection are metered', () => {
     expect(w.broadcaster.closed).toEqual([]);
   });
 
-  it('gets the connection with the count: an authenticated frame costs one store call and no read', async () => {
+  it('gets the connection with the count: an authenticated frame costs one store round trip, a presence frame two (the count, and the list of who to tell)', async () => {
     const { w } = await room();
-    const calls: string[] = [];
-    for (const name of ['getConnection', 'countFrame', 'countUnauthenticated', 'listConnections'] as const) {
-      const original = (w.connections[name] as (...args: never[]) => Promise<unknown>).bind(w.connections);
-      (w.connections as unknown as Record<string, unknown>)[name] = async (...args: never[]) => {
-        calls.push(name);
-        return original(...args);
-      };
-    }
+    const before = w.connections.operations;
     await w.app.wsMessage('ann', PING);
-    expect(calls).toEqual(['countFrame']);
-    calls.length = 0;
+    expect(w.connections.operations - before).toBe(1);
     await w.app.wsMessage('ann', presence(1));
-    expect(calls).toEqual(['countFrame', 'listConnections']);
+    expect(w.connections.operations - before).toBe(3);
   });
 
   it('does not count an oversized frame, which costs the connection anyway', async () => {

@@ -127,7 +127,7 @@ export function EditForm({ item: live, ctx }: ItemProps): JSX.Element {
 
 /** After a conflict: what the other person saved in the fields the user also changed, and a way to take it. */
 function Conflict({ current, draft, onAdopt }: { current: BoardItem; draft: Draft; onAdopt(): void }): JSX.Element {
-  const differing = EDIT_FIELDS[current.kind].filter((field) => field !== 'chosen' && (draft[field] ?? '') !== fieldValue(current, field));
+  const differing = EDIT_FIELDS[current.kind].filter((field) => draft[field] !== fieldValue(current, field));
   const mine = differing.length > 0;
   return (
     <div class="ef" role="group" aria-label="他の参加者の変更">

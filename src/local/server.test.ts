@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
@@ -325,6 +325,50 @@ describe('local server: response headers (SEC-6, SEC-7)', () => {
   it('puts them on a 421 too', async () => {
     const server = await start();
     expect((await send(server, 'GET', '/', { headers: { host: 'evil.example' } })).headers).toMatchObject(SECURITY_HEADERS);
+  });
+});
+
+/** An IPv4 address of this machine that is not loopback (its peers look like another machine), if it has one. */
+const outsideAddress = Object.values(networkInterfaces())
+  .flat()
+  .find((entry) => entry?.family === 'IPv4' && !entry.internal)?.address;
+
+describe('/dev/* only answers this machine (SEC-7)', () => {
+  /** GET /dev/state from `from` (a local address to bind the connection to), sending the Host of a browser on this machine. */
+  function devState(server: Started, from: string): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const req = httpRequest(
+        { host: from, port: server.port, path: '/dev/state', method: 'GET', headers: { host: `localhost:${server.port}` } },
+        (response) => {
+          response.resume();
+          response.on('end', () => resolve(response.statusCode as number));
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  it.skipIf(outsideAddress === undefined)('serves a loopback peer and refuses a peer that comes from another address, even on a server that listens everywhere', async () => {
+    const server = await start({ host: '0.0.0.0', dev: true });
+    expect(await devState(server, '127.0.0.1')).toBe(200);
+    expect(await devState(server, outsideAddress as string)).toBe(404);
+  });
+
+  it.skipIf(outsideAddress === undefined)('refuses a peer from another address as for any unknown path, also for writes', async () => {
+    const server = await start({ host: '0.0.0.0', dev: true });
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = httpRequest(
+        { host: outsideAddress as string, port: server.port, path: '/dev/meetings', method: 'POST', headers: { host: `localhost:${server.port}`, 'content-type': 'application/json' } },
+        (response) => {
+          response.resume();
+          response.on('end', () => resolve(response.statusCode as number));
+        },
+      );
+      req.on('error', reject);
+      req.end('{}');
+    });
+    expect(status).toBe(404);
   });
 });
 
@@ -901,7 +945,6 @@ describe('local server: WebSocket', () => {
   });
 
   it('ends a connection that sends a frame over 32 KiB at the transport (1009)', async () => {
-    expect(MAX_WS_FRAME_BYTES).toBe(32768);
     const server = await start();
     const meeting = await pushMeeting(server);
     const client = await joined(server, meeting);

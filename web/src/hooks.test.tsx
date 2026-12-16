@@ -4,7 +4,7 @@ import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FakeTimers } from './fakeBackend.kit.js';
-import { useKeyDown, useMount, useNow, useReveal, useStoreState, type Readable } from './hooks.js';
+import { useKeyDown, useMount, useNow, useReveal, useRestoreFocus, useStoreState, type Readable } from './hooks.js';
 
 afterEach(cleanup);
 
@@ -182,5 +182,74 @@ describe('useKeyDown', () => {
     act(() => view.unmount());
     fireEvent.keyDown(document.body, { key: 'd' });
     expect(heard).toHaveLength(3);
+  });
+});
+
+describe('useRestoreFocus', () => {
+  /** An "editor" that can be opened and closed from outside, a button to hand the focus back to, and another button. */
+  function Host({ open, target = true }: { open: boolean; target?: boolean }): JSX.Element {
+    const [ref, setRef] = useState<HTMLButtonElement | null>(null);
+    useRestoreFocus(open, () => (target ? ref : null));
+    return (
+      <div>
+        <button type="button" ref={setRef}>
+          opener
+        </button>
+        <button type="button">elsewhere</button>
+        {open && <input aria-label="editor" />}
+      </div>
+    );
+  }
+  const opener = (): HTMLElement => screen.getByRole('button', { name: 'opener' });
+
+  it('hands the focus to the target when the editor that held it closes', () => {
+    const view = render(<Host open />);
+    screen.getByLabelText('editor').focus();
+    view.rerender(<Host open={false} />);
+    expect(document.activeElement).toBe(opener());
+  });
+  it('does nothing while open, nor on a page that has never had an editor, even with nothing focused', () => {
+    const view = render(<Host open={false} />);
+    expect(document.activeElement).toBe(document.body);
+    view.rerender(<Host open />);
+    expect(document.activeElement).toBe(document.body);
+    view.rerender(<Host open />);
+    expect(document.activeElement).toBe(document.body);
+  });
+  it('does nothing when it starts closed, even if the target already exists', () => {
+    const button = document.createElement('button');
+    document.body.append(button);
+    function Closed(): JSX.Element {
+      useRestoreFocus(false, () => button);
+      return <p>idle</p>;
+    }
+    render(<Closed />);
+    expect(document.activeElement).toBe(document.body);
+    button.remove();
+  });
+  it('does nothing for an editor that is open from the start and has not taken the focus', () => {
+    render(<Host open />);
+    expect(document.activeElement).toBe(document.body);
+  });
+  it('leaves the focus where the user moved it', () => {
+    const view = render(<Host open />);
+    screen.getByRole('button', { name: 'elsewhere' }).focus();
+    view.rerender(<Host open={false} />);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'elsewhere' }));
+  });
+  it('copes with a target that is gone', () => {
+    const view = render(<Host open target={false} />);
+    screen.getByLabelText('editor').focus();
+    expect(() => view.rerender(<Host open={false} target={false} />)).not.toThrow();
+    expect(document.activeElement).toBe(document.body);
+  });
+  it('works again for the next editor, and always asks for the latest target', () => {
+    const view = render(<Host open />);
+    screen.getByLabelText('editor').focus();
+    view.rerender(<Host open={false} />);
+    view.rerender(<Host open />);
+    screen.getByLabelText('editor').focus();
+    view.rerender(<Host open={false} />);
+    expect(document.activeElement).toBe(opener());
   });
 });

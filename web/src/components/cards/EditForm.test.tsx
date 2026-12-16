@@ -241,6 +241,7 @@ describe('EditForm', () => {
       expect(field('内容').value).toBe('私の文言');
       const seen = screen.getByRole('group', { name: '他の参加者の変更' });
       expect(within(seen).getByText('内容：佐藤さんの文言')).toBeTruthy();
+      expect(within(seen).getByText('他の参加者が先に保存した内容です。保存すると、あなたの入力で上書きされます。')).toBeTruthy();
     });
 
     it('saves against the newer version once the user chose to go on, changing only what they changed', async () => {

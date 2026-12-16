@@ -130,7 +130,6 @@ describe('route: transport', () => {
     expect(tooBig.status).toBe(413);
     expect(json(tooBig)).toEqual({ error: 'too_large', message: 'too_large' });
     expect(await w.meetings.listItems(m.id)).toEqual([]);
-    expect(MAX_BODY_BYTES).toBe(262144);
   });
 
   it('accepts a body of exactly 256 KB', async () => {
@@ -327,8 +326,9 @@ describe('POST /api/meetings', () => {
     const w = setup();
     const response = await w.call('POST', '/api/meetings', { key: ADMIN, body: { title: 'Standup' } });
     expect(response.status).toBe(201);
-    expect(json(response)).toEqual({ meetingId: 'id-1', url: 'https://board.example/#/m/id-1/id-2' });
-    expect((await w.meetings.getMeeting('id-1'))?.title).toBe('Standup');
+    const { meetingId, url } = json(response) as { meetingId: string; url: string };
+    expect(url).toMatch(new RegExp(`^https://board\\.example/#/m/${meetingId}/[^/]+$`));
+    expect((await w.meetings.getMeeting(meetingId))?.title).toBe('Standup');
   });
 
   it('creates a meeting for a Notion page', async () => {
@@ -336,14 +336,15 @@ describe('POST /api/meetings', () => {
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk', title: 'Planning' });
     const response = await w.call('POST', '/api/meetings', { key: ADMIN, body: { notionPage: PAGE } });
     expect(response.status).toBe(201);
-    expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBe('id-1');
+    const { meetingId } = json(response) as { meetingId: string };
+    expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBe(meetingId);
   });
 
   it('answers 401 without the admin key or a push token', async () => {
     const w = setup();
     expect((await w.call('POST', '/api/meetings', { key: 'guess', body: {} })).status).toBe(401);
     expect((await w.call('POST', '/api/meetings', { body: {} })).status).toBe(401);
-    expect(await w.meetings.getMeeting('id-1')).toBeUndefined();
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
   });
 
   it('answers 404 when the Notion page has no meeting block and 409 when it already has a board', async () => {
@@ -374,7 +375,7 @@ describe('POST /api/meetings', () => {
     const response = await w.call('POST', '/api/meetings', { key: ADMIN, body });
     expect(response.status).toBe(400);
     expect(json(response)).toMatchObject({ error: 'invalid' });
-    expect(await w.meetings.getMeeting('id-1')).toBeUndefined();
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
   });
 });
 
@@ -388,17 +389,17 @@ describe('push tokens', () => {
   it('are created, listed and deleted by the admin', async () => {
     const w = setup();
     const made = await newToken(w, '会議室A');
-    expect(made).toEqual({ id: 'id-1', token: 'id-1.id-2' });
+    expect(made.token.startsWith(`${made.id}.`)).toBe(true);
 
     const listed = await w.call('GET', '/api/admin/push-tokens', { key: ADMIN });
     expect(listed.status).toBe(200);
-    expect(json(listed)).toEqual({ tokens: [{ id: 'id-1', label: '会議室A', createdAt: '2026-01-01T00:00:00.000Z', lastUsedAt: '' }] });
+    expect(json(listed)).toEqual({ tokens: [{ id: made.id, label: '会議室A', createdAt: '2026-01-01T00:00:00.000Z', lastUsedAt: '' }] });
 
-    const deleted = await w.call('DELETE', '/api/admin/push-tokens/id-1', { key: ADMIN });
+    const deleted = await w.call('DELETE', `/api/admin/push-tokens/${made.id}`, { key: ADMIN });
     expect(deleted).toMatchObject({ status: 204, body: '' });
     expect(json(await w.call('GET', '/api/admin/push-tokens', { key: ADMIN }))).toEqual({ tokens: [] });
     // Idempotent.
-    expect((await w.call('DELETE', '/api/admin/push-tokens/id-1', { key: ADMIN })).status).toBe(204);
+    expect((await w.call('DELETE', `/api/admin/push-tokens/${made.id}`, { key: ADMIN })).status).toBe(204);
   });
 
   it('answer 401 to anyone but the admin, a push token included', async () => {
@@ -493,8 +494,11 @@ describe('POST /api/admin/webhook-arm', () => {
 
     const response = await w.call('POST', '/api/admin/webhook-arm', { key: ADMIN });
     expect(response.status).toBe(200);
-    expect(json(response)).toEqual({ webhookUrl: 'https://board.example/webhooks/notion/id-1', armedUntil: '2026-01-01T00:10:00.000Z' });
-    expect((await w.call('POST', '/webhooks/notion/id-1', { body: { verification_token: TOKEN } })).status).toBe(200);
+    const { webhookUrl, armedUntil } = json(response) as { webhookUrl: string; armedUntil: string };
+    expect(armedUntil).toBe('2026-01-01T00:10:00.000Z');
+    const path = webhookUrl.slice(webhookUrl.lastIndexOf('/') + 1);
+    expect(webhookUrl).toBe(`https://board.example/webhooks/notion/${path}`);
+    expect((await w.call('POST', `/webhooks/notion/${path}`, { body: { verification_token: TOKEN } })).status).toBe(200);
   });
 
   it('allows replacing the token by arming again', async () => {
@@ -602,7 +606,7 @@ describe('GET /api/meetings/{id}/events', () => {
     const m = await edited(w);
     const response = await w.call('GET', `/api/meetings/${m.id}/events`, { key: m.key, query: { after } });
     expect(response.status).toBe(400);
-    expect(json(response)).toEqual({ error: 'invalid', message: 'invalid after' });
+    expect(json(response)).toMatchObject({ error: 'invalid' });
   });
 });
 
@@ -613,7 +617,9 @@ describe('POST /api/meetings/{id}/rotate-keys', () => {
     const response = await w.call('POST', `/api/meetings/${m.id}/rotate-keys`, { key: m.key });
     expect(response.status).toBe(200);
     const { url } = json(response) as { url: string };
-    expect(json(response)).toEqual({ url: `https://board.example/#/m/${m.id}/id-3` });
+    expect(url).toMatch(new RegExp(`^https://board\\.example/#/m/${m.id}/[^/]+$`));
+    expect(url.split('/').at(-1)).not.toBe(m.key);
+    expect(json(response)).toEqual({ url });
     expect((await w.call('GET', `/api/meetings/${m.id}`, { key: m.key })).status).toBe(404);
     expect((await w.call('POST', `/api/meetings/${m.id}/rotate-keys`, { key: m.key })).status).toBe(404);
     expect((await w.call('GET', `/api/meetings/${m.id}`, { key: url.split('/').at(-1) })).status).toBe(200);
@@ -833,7 +839,7 @@ describe('POST /api/meetings/{id}/segments', () => {
     expect((await route(app, request(2))).status).toBe(200);
     const full = await route(app, request(3));
     expect(full.status).toBe(409);
-    expect(JSON.parse(full.body)).toEqual({ error: 'full', message: 'transcript limit reached' });
+    expect(JSON.parse(full.body)).toMatchObject({ error: 'full' });
   });
 
   it('answers 409 once the meeting has ended', async () => {

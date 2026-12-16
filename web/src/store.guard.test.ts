@@ -164,13 +164,14 @@ describe('out-of-order patches (the network gives no delivery order)', () => {
   it('holds at most REORDER_MAX patches: more means too much is missing, and the board is re-read', async () => {
     const t = setup();
     await t.start();
-    await t.run(REFRESH_MIN_MS);
+    await t.run(REFRESH_MIN_MS * 3);
     const before = t.gets.length;
     for (let n = 0; n < REORDER_MAX; n++) t.backend.push(makePatch(10 + n, []));
     await t.run(10);
     expect(t.gets.length).toBe(before);
     t.backend.push(makePatch(10 + REORDER_MAX, []));
-    await t.run(REFRESH_MIN_MS + 10);
+    // No waiting for the window: the board is re-read at once (nothing was asked for lately).
+    await t.run(50);
     expect(t.gets.length).toBe(before + 1);
     // A repeat of a held revision needs no room.
     const t2 = setup();
@@ -181,6 +182,81 @@ describe('out-of-order patches (the network gives no delivery order)', () => {
     t2.backend.push(makePatch(10, []));
     await t2.run(10);
     expect(t2.gets.length).toBe(before2);
+  });
+});
+
+describe('the reorder window follows the gaps', () => {
+  /** A board that has been quiet for a while, so only the gap logic decides when a request goes out. */
+  async function quiet() {
+    const t = setup();
+    await t.start();
+    await t.run(REFRESH_MIN_MS * 3);
+    return { ...t, base: t.gets.length };
+  }
+
+  it('does not ask the server when the gap fills in time', async () => {
+    const t = await quiet();
+    t.backend.changeSilently([note('a')]);
+    const third = t.backend.changeSilently([note('b')]);
+    t.backend.push(third);
+    await t.run(200);
+    t.backend.push(makePatch(2, [note('a')]));
+    await t.run(REFRESH_MIN_MS * 3);
+    expect(t.board().meeting.revision).toBe(3);
+    expect(t.gets.length).toBe(t.base);
+  });
+
+  it('forgets what it held once a snapshot has answered, so a stale patch cannot be applied later', async () => {
+    const t = await quiet();
+    t.backend.push(makePatch(5, []));
+    await t.run(REORDER_MS + REFRESH_MIN_MS);
+    expect(t.gets.length).toBe(t.base + 1);
+    for (const revision of [2, 3, 4]) t.backend.push(makePatch(revision, []));
+    await t.run(100);
+    expect(t.board().meeting.revision).toBe(4);
+  });
+
+  it('gives the next gap a full window of its own once the board has moved on', async () => {
+    const t = await quiet();
+    t.backend.push(makePatch(5, []));
+    await t.run(300);
+    // Revision 2 arrives: the board moves to 2, and what is held (5) still waits for 3 and 4.
+    t.backend.push(makePatch(2, []));
+    await t.run(300);
+    expect(t.gets.length).toBe(t.base);
+    await t.run(60);
+    expect(t.gets.length).toBe(t.base);
+    await t.run(REORDER_MS);
+    expect(t.gets.length).toBe(t.base + 1);
+  });
+
+  it('does not restart the window for every patch that keeps the gap open', async () => {
+    const t = await quiet();
+    t.backend.push(makePatch(5, []));
+    await t.run(300);
+    t.backend.push(makePatch(6, []));
+    await t.run(150);
+    expect(t.gets.length).toBe(t.base + 1);
+  });
+
+  it('starts the backoff over only after a full quiet minute (not a moment earlier)', async () => {
+    const t = setup();
+    await t.start();
+    await t.run(REFRESH_MIN_MS);
+    t.backend.push(makePatch(100, []));
+    await t.run(REORDER_MS + REFRESH_MIN_MS);
+    const first = t.gets.length;
+    // The second gap is signalled exactly GAP_QUIET_MS after the first, right after a poll has just read the board.
+    // The first gap was signalled at 1.4 s (1 s + the window); the second is signalled at 61.4 s.
+    const signalled = REORDER_MS + REFRESH_MIN_MS * 2;
+    expect(first).toBe(3);
+    await t.run(GAP_QUIET_MS + REFRESH_MIN_MS - signalled);
+    t.backend.push(makePatch(200, []));
+    await t.run(REORDER_MS + 3000);
+    const second = t.gets.at(-1) as number;
+    // The poll started at 60 s; with the backoff not started over, the next request is two seconds after it (not one).
+    expect(t.gets.at(-2)).toBe(60000);
+    expect(second).toBe(62000);
   });
 });
 
@@ -290,6 +366,72 @@ describe('snapshot requests are bounded whatever the peers send', () => {
   });
 });
 
+describe('the connection and the requests around it', () => {
+  it('forgets the peers when the connection drops, and does not read the board just because it dropped', async () => {
+    const t = setup();
+    await t.start();
+    await t.run(REFRESH_MIN_MS * 3);
+    t.backend.push({ type: 'presence', peer: 'p2', name: '佐藤', cursor: null, selection: '' });
+    expect(t.store.presence.getState()).toHaveLength(1);
+    t.backend.autoOpen = false;
+    const before = t.gets.length;
+    t.backend.socket().emit('close');
+    expect(t.store.presence.getState()).toEqual([]);
+    await t.run(5000);
+    expect(t.store.getState().connected).toBe(false);
+    expect(t.gets.length).toBe(before);
+  });
+
+  it('forgets the peers on every reconnect too: they announce themselves again', async () => {
+    const t = setup();
+    await t.start();
+    t.backend.push({ type: 'presence', peer: 'p2', name: '佐藤', cursor: null, selection: '' });
+    t.store.setName('山田');
+    await t.run(10);
+    expect(t.store.getState().connected).toBe(true);
+    expect(t.store.presence.getState()).toEqual([]);
+  });
+
+  it('the disconnected poll keeps its distance after a failure (it is a background read, not a user action)', async () => {
+    const t = setup();
+    t.backend.autoOpen = false;
+    await t.start();
+    t.answers.push({ status: 503, retryAfter: '40' });
+    await t.run(DISCONNECTED_POLL_MS + 100);
+    const failedAt = t.gets.length;
+    expect(failedAt).toBe(2);
+    // The polls at 30 s and 45 s fall inside the 40 s the server asked for.
+    await t.run(DISCONNECTED_POLL_MS * 2);
+    expect(t.gets.length).toBe(failedAt);
+    await t.run(10000);
+    expect(t.gets.length).toBe(failedAt + 1);
+  });
+
+  it('a one-off reconnect after a refused handshake is not repeated while the connection is down again', async () => {
+    const t = setup();
+    t.backend.auth = 'invalid';
+    await t.start();
+    await t.run(10);
+    t.backend.auth = 'ok';
+    await t.run(REFRESH_MIN_MS * 3);
+    expect(t.backend.sockets).toHaveLength(2);
+    // The new connection drops and the next ones never answer: only the automatic attempts open sockets.
+    t.backend.autoOpen = false;
+    t.backend.socket().emit('close');
+    await t.run(DISCONNECTED_POLL_MS * 4);
+    expect(t.backend.sockets).toHaveLength(3);
+  });
+
+  it('stopping cancels a pending wait for a missing patch', async () => {
+    const t = setup();
+    await t.start();
+    await t.run(REFRESH_MIN_MS);
+    t.backend.push(makePatch(50, []));
+    t.store.stop();
+    expect(t.timers.pending).toBe(0);
+  });
+});
+
 describe('a refused key is not a missing meeting', () => {
   it.each([401, 403])('keeps the board and retries quietly on %i, then recovers', async (status) => {
     const t = setup();
@@ -351,6 +493,21 @@ describe('a refused key is not a missing meeting', () => {
     expect(t.timers.pending).toBe(0);
   });
 
+  it('after the retries ran out, a retry starts a fresh round: retrying at once, and a full set of attempts', async () => {
+    const t = setup();
+    t.answers.push(...Array.from({ length: ACCESS_ATTEMPTS * 2 }, () => ({ status: 403 })));
+    t.store.start();
+    await t.run(REFRESH_MAX_MS * 3);
+    expect(t.store.getState().access).toBe('denied');
+    expect(t.gets).toHaveLength(ACCESS_ATTEMPTS);
+    const done = t.store.refresh();
+    expect(t.store.getState().access).toBe('retrying');
+    await done;
+    await t.run(REFRESH_MAX_MS * 3);
+    expect(t.store.getState().access).toBe('denied');
+    expect(t.gets).toHaveLength(ACCESS_ATTEMPTS * 2);
+  });
+
   it('a refused first load shows the retry state, not "not found"', async () => {
     const t = setup();
     t.answers.push({ status: 403 });
@@ -371,6 +528,9 @@ describe('a refused key is not a missing meeting', () => {
     expect(t.backend.sockets.length).toBe(2);
     expect(t.store.getState().connected).toBe(true);
     expect(t.store.getState().access).toBe('ok');
+    // The reconnect was a one-off: later reads do not open more sockets.
+    await t.run(POLL_MS * 2);
+    expect(t.backend.sockets.length).toBe(2);
   });
 
   it('gives up on a handshake that keeps being refused while the link works: polling carries on, and the user is told', async () => {

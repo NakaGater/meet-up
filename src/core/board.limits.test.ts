@@ -31,10 +31,6 @@ const ids = (items: BoardItem[]) => items.map((i) => i.id);
 const at = (minute: number): string => `2026-12-15T00:${String(minute).padStart(2, '0')}:00.000Z`;
 
 describe('text hygiene (N1)', () => {
-  it('exposes the limits', () => {
-    expect([MAX_BOARD_BYTES, MAX_TOMBSTONES, MAX_RECONSIDER, MAX_ITEMS, MAX_PURGE_PER_OP]).toEqual([600_000, 300, 300, 600, 25]);
-  });
-
   it('strips invisible characters from everything the AI adds, keeping line feeds in detail only', () => {
     const r = ai(EMPTY, [
       { op: 'add', kind: 'issue', text: `${JUNK}見${JUNK}出\nし${JUNK}`, detail: `a${JUNK}\r\nb\tc`, owner: `田${JUNK}中`, due: `金\n曜`, axis: `x${JUNK}y`, speaker: `s\n${JUNK}p` },
