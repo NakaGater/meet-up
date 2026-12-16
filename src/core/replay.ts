@@ -44,11 +44,11 @@ export function foldEvents(events: BoardEvent[], upToRevision = Infinity): Repla
   return { items: [...byId.values()].sort((a, b) => a.order - b.order), meeting };
 }
 
-function statusOf(item: BoardItem | undefined): string {
-  return item && !item.deleted ? item.status : '';
+function statusOf(item: BoardItem | undefined): string | undefined {
+  return item && !item.deleted ? item.status : undefined;
 }
 
-function tickKind(was: string, is: string): TickKind | undefined {
+function tickKind(was: string | undefined, is: string | undefined): TickKind | undefined {
   if (is === was) return undefined;
   if (is === 'tentative' || is === 'decided') return is;
   if (was === 'tentative' || was === 'decided') return 'reverted';

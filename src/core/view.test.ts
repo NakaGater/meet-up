@@ -148,6 +148,8 @@ describe('optionState', () => {
     ['decided', ['x'], 'open', 'open'],
     ['decided', ['x'], 'rejected', 'rejected'],
     ['decided', [], 'withdrawn', 'withdrawn'],
+    ['decided', [], '', 'open'],
+    ['diverging', [], 'done', 'open'],
   ] as const)('issue %s choosing %j, option %s -> %s', (status, chosen, optionStatus, expected) => {
     expect(optionState(option('o', 's', { status: optionStatus }), issue('s', { status, chosen: [...chosen] }))).toBe(expected);
   });

@@ -20,7 +20,7 @@
  *    derive the option state from the tree (see view.ts `optionState`).
  *  - Parent kinds form a strict hierarchy (topic > issue > option > pro/con) and kinds never change, so an
  *    item can never become its own ancestor: a self / descendant parent always fails the kind rule.
- *  - Add: a value of '' or null means "not provided". The AI's invalid optional values are dropped (status
+ *  - Add: a value of '' means "not provided". The AI's invalid optional values are dropped (status
  *    falls back to the default, an unresolvable optional parent to ''); for humans any invalid provided value
  *    (including an unresolvable parent) rejects the add. Humans have no text-duplicate rule.
  *  - Link duplicates: for the AI tombstoned links count too (it must not resurrect a link a human deleted);
@@ -102,9 +102,8 @@ const STATUSES: Record<ItemKind, readonly ItemStatus[]> = {
 };
 
 const CARD_PARENTS: readonly ItemKind[] = ['topic', 'issue'];
-/** Kinds an item of each kind may hang under. */
-const PARENTS: Record<ItemKind, readonly ItemKind[]> = {
-  topic: [],
+/** Kinds an item of each kind may hang under (topics and links hang under nothing). */
+const PARENTS: Partial<Record<ItemKind, readonly ItemKind[]>> = {
   issue: ['topic'],
   option: ['issue'],
   pro: ['option', 'issue'],
@@ -115,7 +114,6 @@ const PARENTS: Record<ItemKind, readonly ItemKind[]> = {
   action_item: CARD_PARENTS,
   parking: CARD_PARENTS,
   note: CARD_PARENTS,
-  link: [],
 };
 const PARENT_REQUIRED: readonly ItemKind[] = ['option', 'pro', 'con'];
 
@@ -144,12 +142,12 @@ const OPTION_MODES: readonly string[] = ['xor', 'any'];
 const CONFIDENCES: readonly unknown[] = ['high', 'low'];
 
 type Bag = Record<string, unknown>;
-type Refs = ReadonlyMap<string, string>;
+type Refs = ReadonlyMap<unknown, string>;
 type Outcome = ApplyOutcome | { ok: true; summary: true };
 type FailReason = Extract<ApplyOutcome, { ok: false }>['reason'];
 type FieldValue = string | number | string[];
 type Target = Pick<BoardItem, 'id' | 'kind' | 'optionMode' | 'chosen'>;
-type Probe = Pick<BoardItem, 'kind' | 'text' | 'parentId' | 'from' | 'to' | 'linkType'>;
+type LinkEnds = Pick<BoardItem, 'from' | 'to' | 'linkType'>;
 export type AiSkipReason = 'invalid' | 'duplicate' | 'not_found' | 'locked' | 'noop' | 'full' | 'rejected' | 'limit';
 
 interface Cx {
@@ -206,9 +204,10 @@ function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Trimmed id with batch refs resolved ('' for a non-string). */
-function resolve(refs: Refs, raw: unknown): string {
-  const id = typeof raw === 'string' ? raw.trim() : '';
+/** Trimmed id with batch refs resolved; a non-string is returned as is (it never equals an id). */
+function resolve(refs: Refs, raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw;
+  const id = raw.trim();
   return refs.get(id) ?? id;
 }
 
@@ -233,14 +232,14 @@ function clean(cx: Cx, target: Target, field: EditableField, input: unknown): Fi
       if (!isValidStatus(target.kind, value)) return undefined;
       return cx.ai && value === 'decided' ? 'tentative' : value;
     case 'parentId': {
-      const id = resolve(cx.refs, value);
+      const id = resolve(cx.refs, value) as string;
       if (id === '') return PARENT_REQUIRED.includes(target.kind) ? undefined : '';
-      return cx.items.some((i) => i.id === id && !i.deleted && PARENTS[target.kind].includes(i.kind)) ? id : undefined;
+      return cx.items.some((i) => i.id === id && !i.deleted && PARENTS[target.kind]?.includes(i.kind)) ? id : undefined;
     }
     case 'optionMode':
       return value === 'any' || (value === 'xor' && target.chosen.length <= 1) ? value : undefined;
     case 'chosen': {
-      const ids = [...new Set(value.split(',').map((id) => resolve(cx.refs, id)))].filter((id) => id !== '');
+      const ids = [...new Set(value.split(',').map((id) => resolve(cx.refs, id) as string))].filter((id) => id !== '');
       const max = target.optionMode === 'xor' ? 1 : MAX_CHOSEN;
       const valid = ids.every((id) => cx.items.some((i) => i.id === id && i.kind === 'option' && !i.deleted && i.parentId === target.id));
       return ids.length <= max && valid ? ids : undefined;
@@ -252,7 +251,8 @@ function clean(cx: Cx, target: Target, field: EditableField, input: unknown): Fi
   }
 }
 
-interface Draft extends Probe {
+interface Draft extends LinkEnds {
+  kind: ItemKind;
   values: Bag;
 }
 
@@ -261,25 +261,25 @@ function draft(cx: Cx, op: Bag): Draft | undefined {
   const kind = op.kind;
   if (!isKind(kind)) return undefined;
   if (kind === 'link') {
-    const from = resolve(cx.refs, op.from);
-    const to = resolve(cx.refs, op.to);
+    const from = resolve(cx.refs, op.from) as string;
+    const to = resolve(cx.refs, op.to) as string;
     const linkType = op.linkType as LinkType;
     const isEnd = (id: string): boolean => cx.items.some((i) => i.id === id && !i.deleted && i.kind !== 'link');
     const valid = isEnd(from) && isEnd(to) && from !== to && LINK_TYPES.includes(linkType);
-    return valid ? { kind, text: '', parentId: '', from, to, linkType, values: {} } : undefined;
+    return valid ? { kind, from, to, linkType, values: {} } : undefined;
   }
   const values: Bag = {};
+  // Stryker disable next-line StringLiteral,ArrayDeclaration: placeholders; id and optionMode are only read for `chosen`, which is not an add field, and any `chosen` of at most one entry behaves the same
   const target: Target = { id: '', kind, optionMode: '', chosen: [] };
   for (const field of ADD_FIELDS) {
     const raw = op[field];
-    if (raw === undefined || raw === null || raw === '' || !fieldApplies(kind, field)) continue;
+    if (raw === undefined || raw === '' || !fieldApplies(kind, field)) continue;
     const value = clean(cx, target, field, raw);
     if (value !== undefined) values[field] = value;
     else if (!cx.ai) return undefined;
   }
-  const { text, parentId } = values as { text?: string; parentId?: string };
-  if (text === undefined || (parentId === undefined && PARENT_REQUIRED.includes(kind))) return undefined;
-  return { kind, text, parentId: parentId ?? '', from: '', to: '', linkType: '', values };
+  if (values.text === undefined || (values.parentId === undefined && PARENT_REQUIRED.includes(kind))) return undefined;
+  return { kind, from: '', to: '', linkType: '', values };
 }
 
 type Extra = Pick<BoardItem, 'origin' | 'lockedFields' | 'evidence' | 'confidence' | 'pos'>;
@@ -338,7 +338,7 @@ function replace(items: readonly BoardItem[], next: BoardItem): BoardItem[] {
 }
 
 /** Existing link with the same (linkType, from, to); 'opposes' is unordered. */
-function linkTwin(items: readonly BoardItem[], probe: Probe, tombstones: boolean): BoardItem | undefined {
+function linkTwin(items: readonly BoardItem[], probe: LinkEnds, tombstones: boolean): BoardItem | undefined {
   return items.find(
     (i) =>
       i.kind === 'link' &&
@@ -349,9 +349,10 @@ function linkTwin(items: readonly BoardItem[], probe: Probe, tombstones: boolean
 }
 
 /** Existing card (tombstones included) of the same kind, parent and normalized text. */
-function textTwin(items: readonly BoardItem[], probe: Probe): BoardItem | undefined {
-  const key = normalize(probe.text);
-  return items.find((i) => i.kind === probe.kind && i.parentId === probe.parentId && normalize(i.text) === key);
+function textTwin(items: readonly BoardItem[], d: Draft): BoardItem | undefined {
+  const key = normalize(d.values.text as string);
+  const parentId = d.values.parentId ?? '';
+  return items.find((i) => i.kind === d.kind && i.parentId === parentId && normalize(i.text) === key);
 }
 
 /** `current` plus the valid ids of `raw`, deduplicated, newest `max` kept. */
@@ -360,15 +361,21 @@ function mergeEvidence(current: readonly string[], raw: unknown, max: number): s
   return [...new Set([...current, ...added])].slice(-max);
 }
 
-/** Compares requested field values with the item; fields in `locks` are not touched. */
-function diffFields(cx: Cx, item: BoardItem, fields: Bag, locks: readonly EditableField[]): { patch: Bag; locked: boolean; invalid: boolean } {
+/** An issue whose status a human locked: the AI may only suggest reconsidering it. */
+function isFrozen(item: BoardItem): boolean {
+  return item.kind === 'issue' && item.lockedFields.includes('status');
+}
+
+/** Compares requested field values with the item. The AI never touches locked fields, nor any field of a frozen issue. */
+function diffFields(cx: Cx, item: BoardItem, fields: Bag): { patch: Bag; locked: boolean; invalid: boolean } {
   const patch: Bag = {};
+  const frozen = isFrozen(item);
   let locked = false;
   let invalid = false;
   for (const field of FIELDS) {
     const raw = fields[field];
     if (raw === undefined) continue;
-    if (locks.includes(field)) {
+    if (cx.ai && (frozen || item.lockedFields.includes(field))) {
       locked = true;
       continue;
     }
@@ -381,8 +388,8 @@ function diffFields(cx: Cx, item: BoardItem, fields: Bag, locks: readonly Editab
 
 function aiUpdate(items: readonly BoardItem[], item: BoardItem, op: Bag, refs: Refs, now: string): BoardItem | AiSkipReason {
   const isIssue = item.kind === 'issue';
-  const frozen = isIssue && item.lockedFields.includes('status');
-  const { patch, locked } = diffFields({ items, refs, ai: true }, item, isBag(op.fields) ? op.fields : {}, frozen ? FIELDS : item.lockedFields);
+  const frozen = isFrozen(item);
+  const { patch, locked } = diffFields({ items, refs, ai: true }, item, isBag(op.fields) ? op.fields : {});
   const evidence = frozen ? item.evidence : mergeEvidence(item.evidence, op.evidence, MAX_EVIDENCE);
   if (!same(evidence, item.evidence)) patch.evidence = evidence;
   if (!frozen) {
@@ -407,7 +414,7 @@ interface Working {
 }
 
 /** Applies one AI op. Returns the next board plus the id of the changed item, or the skip reason. */
-function applyAiOp(board: Working, op: unknown, refs: Map<string, string>, now: string): (Working & { id: string }) | AiSkipReason {
+function applyAiOp(board: Working, op: unknown, refs: Map<unknown, string>, now: string): (Working & { id: string }) | AiSkipReason {
   if (!isBag(op)) return 'invalid';
   const { items, itemCounter, removes } = board;
 
@@ -419,13 +426,13 @@ function applyAiOp(board: Working, op: unknown, refs: Map<string, string>, now: 
     const confidence = op.confidence === 'low' ? 'low' : 'high';
     const extra: Extra = { origin: 'ai', lockedFields: [], evidence: mergeEvidence([], op.evidence, MAX_EVIDENCE), confidence, pos: null };
     const item = twin ?? newItem(itemCounter, d, d.kind === 'topic' ? 'active' : STATUSES[d.kind][0]!, extra, 'AI', now);
-    if (typeof op.ref === 'string') refs.set(op.ref, item.id);
+    refs.set(op.ref, item.id);
     if (twin) return 'duplicate';
     return { items: [...items, item], itemCounter: item.order, removes, id: item.id };
   }
 
   if (op.op !== 'update' && op.op !== 'remove') return 'invalid';
-  const id = resolve(refs, op.id);
+  const id = resolve(refs, op.id) as string;
   const item = items.find((i) => i.id === id && !i.deleted);
   if (!item) return 'not_found';
   if (op.op === 'update') {
@@ -444,7 +451,7 @@ function applyAiOp(board: Working, op: unknown, refs: Map<string, string>, now: 
 export function applyAiResult(state: BoardState, result: AiResult, ctx: { now: string }): AiApplyResult {
   const input: Bag = isBag(result) ? (result as unknown as Bag) : {};
   const ops: unknown[] = Array.isArray(input.ops) ? input.ops.slice(0, MAX_AI_OPS) : [];
-  const refs = new Map<string, string>();
+  const refs = new Map<unknown, string>();
   const changedIds = new Set<string>();
   const skipped: AiApplyResult['skipped'] = [];
   let board: Working = { items: state.items, itemCounter: state.itemCounter, removes: 0 };
@@ -533,7 +540,7 @@ export function applyHumanOp(state: BoardState, input: HumanOp, ctx: ApplyCtx): 
       return lockedFields.length === item.lockedFields.length ? fail(state, 'noop') : store({ lockedFields });
     }
     case 'update': {
-      const { patch, invalid } = diffFields({ items, refs: NO_REFS, ai: false }, item, op.fields, []);
+      const { patch, invalid } = diffFields({ items, refs: NO_REFS, ai: false }, item, op.fields);
       if (invalid) return fail(state, 'invalid');
       const changedFields = Object.keys(patch) as EditableField[];
       if (changedFields.length === 0) return fail(state, 'noop');

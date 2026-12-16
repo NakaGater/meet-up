@@ -36,8 +36,7 @@ export interface BoardView {
 
 /** Whole seconds from `since` to `now` (ISO times); 0 when either is unparsable or `now` is earlier. */
 export function elapsedSeconds(since: string, now: string): number {
-  const ms = Date.parse(now) - Date.parse(since);
-  return ms > 0 ? Math.floor(ms / 1000) : 0;
+  return Math.max(0, Math.floor((Date.parse(now) - Date.parse(since)) / 1000) || 0);
 }
 
 /** Hidden = deleted, or below a deleted ancestor; a link is also hidden when either end is not a visible card. */

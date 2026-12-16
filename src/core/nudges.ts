@@ -45,7 +45,7 @@ export function deriveNudges(items: BoardItem[], now: string, opts: NudgeOptions
   const parentOf = (item: BoardItem): BoardItem | undefined => byId.get(item.parentId);
   const isOld = (item: BoardItem): boolean => elapsedSeconds(item.createdAt, now) > grace;
   const isUndecided = (item: BoardItem | undefined): boolean => item?.status === 'diverging' || item?.status === 'converging';
-  const isDropped = (item: BoardItem | undefined): boolean => item?.status === 'rejected' || item?.status === 'withdrawn';
+  const isDropped = (item: BoardItem): boolean => item.status === 'rejected' || item.status === 'withdrawn';
   /** Visible items are never in a parent cycle, so the walk ends. */
   const isMoot = (item: BoardItem | undefined): boolean => item !== undefined && (isDropped(item) || isMoot(parentOf(item)));
   const issueAbove = (item: BoardItem): BoardItem | undefined => {

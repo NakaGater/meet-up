@@ -400,7 +400,7 @@ describe('DemoSummarizer: reversals', () => {
   });
 
   it('reopens an issue raised in the same run that has no decision yet', async () => {
-    expect((await ops(['価格はどうしますか？', 'やっぱり考え直しましょう'], BOARD))[1]).toEqual(updated('new-1', { status: 'converging', chosen: '' }, 2));
+    expect((await ops(['価格はどうしますか？', 'X案は据え置きです', 'やっぱり考え直しましょう'], BOARD)).slice(2)).toEqual([updated('new-1', { status: 'converging', chosen: '' }, 3)]);
   });
 
   it('follows its own decision from earlier in the same run', async () => {

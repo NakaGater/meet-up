@@ -183,6 +183,7 @@ describe('applyAiResult: add', () => {
       { op: 'add', kind: 'topic' },
       { op: 'add', kind: 'nope', text: 'a' },
       { op: 'add', kind: 'constructor', text: 'a' },
+      { op: 'add', kind: ['fact'], text: 'a' },
       { op: 'add', kind: 'note', text: 'a' },
       { op: 'add', kind: 'fact', text: 42 },
       { op: 'add', text: 'a' },
@@ -191,7 +192,7 @@ describe('applyAiResult: add', () => {
       7,
       { op: 'add', kind: 'fact', text: 'ok' },
     ]);
-    expect(r.skipped).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((index) => ({ index, reason: 'invalid' })));
+    expect(r.skipped).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((index) => ({ index, reason: 'invalid' })));
     expect(r.state.items.map((i) => i.id)).toEqual(['i1']);
   });
 
@@ -272,20 +273,22 @@ describe('applyAiResult: add', () => {
     const state = board(card({ id: 't', kind: 'topic', status: 'active' }), card({ id: 'f1', kind: 'fact', text: 'ＡＢＣ　予算 1', parentId: 't' }), card({ id: 'f2', kind: 'fact', text: 'gone', deleted: true }));
     const r = ai(state, [
       { op: 'add', kind: 'fact', text: ' abc 予算\t1 ', parentId: 't' },
-      { op: 'add', kind: 'fact', text: 'GONE' },
+      { op: 'add', kind: 'fact', text: 'G ON\nE' },
       { op: 'add', kind: 'fact', text: 'abc予算1' },
       { op: 'add', kind: 'risk', text: 'abc予算1', parentId: 't' },
       { op: 'add', kind: 'fact', text: 'abc予算12', parentId: 't' },
       { op: 'add', kind: 'fact', text: 'fresh' },
       { op: 'add', kind: 'fact', text: 'fresh' },
+      { op: 'add', kind: 'fact', text: 'straße' },
+      { op: 'add', kind: 'fact', text: 'STRASSE' },
     ]);
     expect(r.skipped).toEqual([
       { index: 0, reason: 'duplicate' },
       { index: 1, reason: 'duplicate' },
       { index: 6, reason: 'duplicate' },
     ]);
-    expect(r.changed.map((i) => i.id)).toEqual(['i101', 'i102', 'i103', 'i104']);
-    expect(r.state.itemCounter).toBe(104);
+    expect(r.changed.map((i) => i.id)).toEqual(['i101', 'i102', 'i103', 'i104', 'i105', 'i106']);
+    expect(r.state.itemCounter).toBe(106);
   });
 
   it('binds the ref of a duplicate add to the existing card', () => {
@@ -385,6 +388,7 @@ describe('applyAiResult: links', () => {
       { op: 'add', kind: 'link', from: 'b', to: 'f', linkType: 'supports' },
       { op: 'add', kind: 'link', from: 'b', to: 'y', linkType: 'opposes' },
       { op: 'add', kind: 'link', from: 'a', to: 'y', linkType: 'opposes' },
+      { op: 'add', kind: 'link', from: 'f', to: 'a', linkType: 'opposes' },
     ]);
     expect(r.skipped).toEqual([2, 3, 4].map((index) => ({ index, reason: 'duplicate' })));
   });
@@ -830,6 +834,7 @@ describe('applyHumanOp: add', () => {
 
   it('defaults a new topic to pending and starts the clock of an active one', () => {
     expect(human(EMPTY, { op: 'add', kind: 'topic', text: 't' }).changed[0]).toMatchObject({ status: 'pending', activeSince: '', lockedFields: ['text'] });
+    expect(human(EMPTY, { op: 'add', kind: 'topic', text: 't', status: '' }).changed[0]).toMatchObject({ status: 'pending', lockedFields: ['text'] });
     expect(human(EMPTY, { op: 'add', kind: 'topic', text: 't', status: 'active' }).changed[0]).toMatchObject({ status: 'active', activeSince: T1 });
   });
 
@@ -989,7 +994,7 @@ describe('applyHumanOp: item ops', () => {
   });
 
   it('confirms a tentative decision: decided, locked, attributed', () => {
-    const state = withItem(BASE, 's', { status: 'tentative', chosen: ['a'], rationale: 'r', confidence: 'low', reconsider: 'hmm', lockedFields: ['text', 'rationale'] });
+    const state = withItem(BASE, 's', { status: 'tentative', chosen: ['a'], rationale: 'r', confidence: 'low', reconsider: 'hmm', lockedFields: ['text'] });
     const r = human(state, { op: 'confirm', id: 's', baseVersion: 1 }, 'Aki', T2);
     expect(r.changed).toEqual([
       { ...byId(state, 's'), status: 'decided', lockedFields: ['text', 'status', 'chosen', 'rationale'], confirmedBy: 'Aki', confidence: 'high', reconsider: '', version: 2, updatedAt: T2, updatedBy: 'Aki' },
@@ -1218,6 +1223,7 @@ describe('validateHumanOp', () => {
     { op: 'add' },
     { op: 'add', kind: 'bogus' },
     { op: 'add', kind: 'toString' },
+    { op: 'add', kind: ['fact'] },
     { op: 'add', kind: null },
     add({ text: 7 }),
     add({ text: null }),
