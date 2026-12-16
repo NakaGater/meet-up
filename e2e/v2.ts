@@ -520,6 +520,7 @@ export const v2: Scenario[] = [
       await page.keyboard.press('Enter');
       await tabTo(page, '編集');
       await page.keyboard.press('Enter');
+      await visible(page.getByRole('form', { name: 'リスクを編集' }), 'the editor opens again');
       await page.keyboard.press('Control+A');
       await page.keyboard.type('保存しない');
       await page.keyboard.press('Escape');

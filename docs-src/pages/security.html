@@ -7,7 +7,7 @@
 <li>悪用と費用の上限は、<strong>各種の上限値</strong>、<strong>WAF（既定で有効）</strong>、<strong>流量制限</strong>、<strong>LLM の呼び出し上限（1 会議 600 回）</strong>で抑えます。</li>
 <li>本物の AWS・Notion への展開はまだ行っていません。<a href="#unverified">未検証事項</a> を確認してください。</li>
 </ul>
-<div class="callout warn"><span class="label">注意</span><p>3 回目の監査（Web クライアント）は進行中です（<a href="#audit3">第3回監査（Web クライアント）</a>）。この表に載っていない指摘がある可能性があります。</p></div>
+<div class="callout warn"><span class="label">注意</span><p>3 回目の監査（Web クライアント）の指摘は <a href="#audit3">第3回監査（Web クライアント）</a> にあり、修正は進行中です。</p></div>
 </section>
 
 <section class="card">
@@ -113,7 +113,19 @@
 
 <section class="card">
 <h2 id="audit3">第3回監査（Web クライアント）</h2>
-<div class="callout warn"><span class="label">進行中</span><p>この節は<strong>まだ書かれていません</strong>。Web クライアント（<code>web/</code>）を対象にした 3 回目の監査が進行中で、結果が出た時点で、指摘と対応を前 2 回と同じ形の表で追記します。この節が空であることは、指摘がないことを意味しません。</p></div>
+<div class="callout warn"><span class="label">進行中</span><p>3 回目の監査（Web クライアント <code>web/</code> が中心）の結果です。<strong>修正は進行中で、この節は暫定です。</strong>対応の欄が「修正中」のものは、まだ出荷されていません。確定した対応とテストは、修正が終わりしだい追記します。</p></div>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>重大度</th><th>指摘</th><th>対応</th></tr></thead>
+<tbody>
+<tr><th>W1</th><td>高</td><td>クライアントの再取得の嵐と、403 によるロックアウト</td><td>修正中</td></tr>
+<tr><th>I1</th><td>中</td><td>API の流量制限が全利用者で共有される</td><td>修正中</td></tr>
+<tr><th>R1</th><td>中</td><td>WebSocket のフレームが計量されない</td><td>修正中</td></tr>
+<tr><th>W2</th><td>中</td><td>プレゼンスの洪水でブラウザが詰まる</td><td>修正中</td></tr>
+<tr><th>R2, R3, R4</th><td>低</td><td>（内容は確定待ち）</td><td>修正中</td></tr>
+<tr><th>X1, X2</th><td>低</td><td>（内容は確定待ち）</td><td>修正中</td></tr>
+<tr><th>I2</th><td>低</td><td>（内容は確定待ち）</td><td>修正中</td></tr>
+</tbody></table></div>
+<p>指摘の表現は、監査の題名を要約したものです。原文と詳細は確定後に差し替えます。</p>
 </section>
 
 <section class="card">
