@@ -137,10 +137,27 @@ function pageEvent(type = 'page.content_updated', pageId = PAGE, data: unknown =
   return JSON.stringify({ id: EVENT_ID, timestamp: T0, type, entity: { id: pageId, type: 'page' }, data, ...more });
 }
 
-/** An admin opens the handshake window, then Notion sends its token. */
+/** The secret last path segment of the webhook URL in tests that do not care how it came about. */
+const PATH_TOKEN = 'webhook-path-token';
+
+/** A request to the webhook URL of `handshake`. */
+const hook = (w: World, body: string, signature: string | undefined) => w.app.handleWebhook(PATH_TOKEN, body, signature);
+
+/**
+ * The state after an admin armed the webhook (URL ending in PATH_TOKEN, window open, no token), then
+ * Notion's handshake. Written to the store directly, so that the ids of the test stay what they were.
+ */
 async function handshake(w: World, token = TOKEN): Promise<void> {
-  await w.app.armWebhook(ADMIN);
-  await w.app.handleWebhook(JSON.stringify({ verification_token: token }), undefined);
+  await w.config.set('notion.webhookPathHash', hashKey(PATH_TOKEN));
+  await w.config.delete('notion.verificationToken');
+  await w.config.set('notion.handshakeArmedUntil', new Date(Date.parse(w.clock.now()) + 600_000).toISOString(), 600);
+  await hook(w, JSON.stringify({ verification_token: token }), undefined);
+}
+
+/** An admin arms the webhook for real; returns the secret path token of the new URL. */
+async function arm(w: World): Promise<string> {
+  const { webhookUrl } = await w.app.armWebhook(ADMIN);
+  return webhookUrl.slice(webhookUrl.lastIndexOf('/') + 1);
 }
 
 /** Opens and authenticates a WebSocket connection; its `auth_ok` reply is taken off the record. */
@@ -165,7 +182,8 @@ describe('Notion webhook: handshake', () => {
 
   it('refuses a handshake that no admin armed, and stores nothing', async () => {
     const w = setup();
-    await expectAppError(w.app.handleWebhook(hello(TOKEN), undefined), 'unauthorized');
+    await w.config.set('notion.webhookPathHash', hashKey(PATH_TOKEN));
+    await expectAppError(hook(w, hello(TOKEN), undefined), 'unauthorized');
     expect(await w.config.get('notion.verificationToken')).toBeUndefined();
     expect(w.log.entries).toMatchObject([{ level: 'warn' }]);
     // Not even the refusal quotes the token.
@@ -176,20 +194,21 @@ describe('Notion webhook: handshake', () => {
     const w = setup();
     await expectAppError(w.app.armWebhook('nope'), 'unauthorized');
     await expectAppError(w.app.armWebhook(undefined), 'unauthorized');
-    await expectAppError(w.app.handleWebhook(hello(TOKEN), undefined), 'unauthorized');
+    expect(await w.config.get('notion.webhookPathHash')).toBeUndefined();
+    expect(await w.config.get('notion.handshakeArmedUntil')).toBeUndefined();
   });
 
   it('opens a ten-minute window when armed', async () => {
     const w = setup();
-    expect(await w.app.armWebhook(ADMIN)).toEqual({ armedUntil: at(600) });
+    expect(await w.app.armWebhook(ADMIN)).toMatchObject({ armedUntil: at(600) });
     expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { armedUntil: at(600) } }]);
   });
 
   it('accepts the handshake inside the window and stores its token', async () => {
     const w = setup();
-    await w.app.armWebhook(ADMIN);
+    const path = await arm(w);
     w.clock.advance(599);
-    expect(await w.app.handleWebhook(hello(TOKEN), undefined)).toBe('verification');
+    expect(await w.app.handleWebhook(path, hello(TOKEN), undefined)).toBe('verification');
     expect(await w.config.get('notion.verificationToken')).toBe(TOKEN);
     expect(JSON.stringify(w.log.entries)).not.toContain(TOKEN);
     expect(w.log.entries.map((entry) => entry.level)).toEqual(['info', 'info']);
@@ -198,29 +217,42 @@ describe('Notion webhook: handshake', () => {
   it('closes the window with the first handshake: a second one is forged', async () => {
     const w = setup();
     await handshake(w);
-    await expectAppError(w.app.handleWebhook(hello('secret_attacker'), undefined), 'unauthorized');
+    await expectAppError(hook(w, hello('secret_attacker'), undefined), 'unauthorized');
     expect(await w.config.get('notion.verificationToken')).toBe(TOKEN);
     expect(await w.config.get('notion.handshakeArmedUntil')).toBeUndefined();
   });
 
+  it('accepts one handshake per arming, even while the window is still open (second audit, N4)', async () => {
+    const w = setup();
+    await handshake(w);
+    // A window that is (still, or again) open does not help: a verification token is stored.
+    await w.config.set('notion.handshakeArmedUntil', at(600));
+    await expectAppError(hook(w, hello('secret_attacker'), undefined), 'unauthorized');
+    expect(await w.config.get('notion.verificationToken')).toBe(TOKEN);
+    expect(w.log.entries.at(-1)).toMatchObject({ level: 'warn' });
+    expect(JSON.stringify(w.log.entries)).not.toContain('secret_attacker');
+  });
+
   it('refuses a handshake once the window has passed', async () => {
     const w = setup();
-    await w.app.armWebhook(ADMIN);
+    const path = await arm(w);
     w.clock.advance(600);
-    await expectAppError(w.app.handleWebhook(hello(TOKEN), undefined), 'unauthorized');
+    await expectAppError(w.app.handleWebhook(path, hello(TOKEN), undefined), 'unauthorized');
     expect(await w.config.get('notion.verificationToken')).toBeUndefined();
   });
 
   it('judges the window by its own time, even when the store has not expired the entry yet', async () => {
     const w = setup();
+    await w.config.set('notion.webhookPathHash', hashKey(PATH_TOKEN));
     // A store whose TTL is lazy still holds the entry at the moment the window ends.
     await w.config.set('notion.handshakeArmedUntil', at(600));
     w.clock.advance(600);
-    await expectAppError(w.app.handleWebhook(hello(TOKEN), undefined), 'unauthorized');
+    await expectAppError(hook(w, hello(TOKEN), undefined), 'unauthorized');
     await w.config.set('notion.handshakeArmedUntil', 'garbage');
-    await expectAppError(w.app.handleWebhook(hello(TOKEN), undefined), 'unauthorized');
+    await expectAppError(hook(w, hello(TOKEN), undefined), 'unauthorized');
+    expect(await w.config.get('notion.verificationToken')).toBeUndefined();
     await w.config.set('notion.handshakeArmedUntil', at(601));
-    expect(await w.app.handleWebhook(hello(TOKEN), undefined)).toBe('verification');
+    expect(await hook(w, hello(TOKEN), undefined)).toBe('verification');
   });
 
   it('lets the window expire in the store by itself', async () => {
@@ -239,25 +271,109 @@ describe('Notion webhook: handshake', () => {
     expect(await w.config.get('notion.verificationToken')).toBe('secret_token_2');
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     const body = pageEvent();
-    await expectAppError(w.app.handleWebhook(body, sign(body, TOKEN)), 'unauthorized');
-    expect(await w.app.handleWebhook(body, sign(body, 'secret_token_2'))).toBe('page_changed');
-  });
-
-  it('keeps verifying events with the old token while a new window is merely open', async () => {
-    const w = setup();
-    await handshake(w);
-    await w.app.armWebhook(ADMIN);
-    const body = pageEvent();
-    expect(await w.app.handleWebhook(body, sign(body))).toBe('page_changed');
+    await expectAppError(hook(w, body, sign(body, TOKEN)), 'unauthorized');
+    expect(await hook(w, body, sign(body, 'secret_token_2'))).toBe('page_changed');
   });
 
   it('ignores an absurdly long token even inside the window', async () => {
     const w = setup();
-    await w.app.armWebhook(ADMIN);
+    const path = await arm(w);
     const body = hello('x'.repeat(513));
-    await expectAppError(w.app.handleWebhook(body, undefined), 'unauthorized');
+    await expectAppError(w.app.handleWebhook(path, body, undefined), 'unauthorized');
     expect(await w.config.get('notion.verificationToken')).toBeUndefined();
     expect(await w.config.get('notion.handshakeArmedUntil')).toBe(at(600));
+  });
+});
+
+describe('Notion webhook: secret path (second audit, N4)', () => {
+  const hello = (token: string): string => JSON.stringify({ verification_token: token });
+
+  it('makes a webhook URL with a fresh random path when armed, and stores only its hash', async () => {
+    const w = setup();
+    expect(await w.app.armWebhook(ADMIN)).toEqual({ webhookUrl: 'https://board.example/webhooks/notion/id-1', armedUntil: at(600) });
+    expect(await w.config.get('notion.webhookPathHash')).toBe(hashKey('id-1'));
+    // Neither the store nor the log holds the path itself.
+    expect((await w.config.list('')).map((entry) => entry.value)).not.toContain('id-1');
+    expect(JSON.stringify(w.log.entries)).not.toContain('id-1');
+  });
+
+  it('builds the URL on the API base URL when there is one', async () => {
+    const w = setup({ apiBaseUrl: 'https://api.example' });
+    expect((await w.app.armWebhook(ADMIN)).webhookUrl).toBe('https://api.example/webhooks/notion/id-1');
+  });
+
+  it('answers not_found at any other path, before it looks at anything: handshake, signed event or garbage', async () => {
+    const w = setup();
+    await handshake(w);
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    const body = pageEvent();
+    for (const path of ['', 'x', 'webhook-path-toke', 'webhook-path-token2', 'WEBHOOK-PATH-TOKEN', hashKey(PATH_TOKEN)]) {
+      await expectAppError(w.app.handleWebhook(path, body, sign(body)), 'not_found');
+      await expectAppError(w.app.handleWebhook(path, hello('secret_attacker'), undefined), 'not_found');
+      await expectAppError(w.app.handleWebhook(path, '{oops', undefined), 'not_found');
+    }
+    expect(w.scheduler.ticks).toEqual([]);
+    expect(await w.config.get('notion.verificationToken')).toBe(TOKEN);
+    // The genuine event was not taken for seen.
+    expect(await hook(w, body, sign(body))).toBe('page_changed');
+  });
+
+  it('answers not_found everywhere while no webhook URL was ever made', async () => {
+    const w = setup();
+    await w.config.set('notion.handshakeArmedUntil', at(600));
+    for (const path of ['', 'notion', 'undefined']) {
+      await expectAppError(w.app.handleWebhook(path, hello(TOKEN), undefined), 'not_found');
+    }
+    expect(await w.config.get('notion.verificationToken')).toBeUndefined();
+  });
+
+  it('refuses the handshake of someone who found the armed window but not the path', async () => {
+    const w = setup();
+    const path = await arm(w);
+    await expectAppError(w.app.handleWebhook('guess', hello('secret_attacker'), undefined), 'not_found');
+    expect(await w.config.get('notion.verificationToken')).toBeUndefined();
+    expect(await w.app.handleWebhook(path, hello(TOKEN), undefined)).toBe('verification');
+  });
+
+  it('kills the old URL and forgets the old verification token when armed again', async () => {
+    const w = setup();
+    const first = await arm(w);
+    await w.app.handleWebhook(first, hello(TOKEN), undefined);
+    const body = pageEvent();
+    expect(await w.app.handleWebhook(first, body, sign(body))).toBe('page_changed');
+
+    const second = await arm(w);
+    expect(second).not.toBe(first);
+    expect(await w.config.get('notion.verificationToken')).toBeUndefined();
+    const next = pageEvent('page.content_updated', PAGE, {}, { id: 'aaaaaaaa-0000-4000-8000-000000000002' });
+    await expectAppError(w.app.handleWebhook(first, next, sign(next)), 'not_found');
+    await expectAppError(w.app.handleWebhook(first, hello('secret_attacker'), undefined), 'not_found');
+    // At the new URL nothing is trusted until Notion shook hands there.
+    await expectAppError(w.app.handleWebhook(second, next, sign(next)), 'unauthorized');
+    expect(await w.app.handleWebhook(second, hello('secret_token_2'), undefined)).toBe('verification');
+    await expectAppError(w.app.handleWebhook(second, next, sign(next)), 'unauthorized');
+    expect(await w.app.handleWebhook(second, next, sign(next, 'secret_token_2'))).toBe('page_changed');
+  });
+
+  it('needs path AND signature for an event', async () => {
+    const w = setup();
+    await handshake(w);
+    const body = pageEvent();
+    await expectAppError(hook(w, body, undefined), 'unauthorized');
+    await expectAppError(w.app.handleWebhook('guess', body, sign(body)), 'not_found');
+    expect(await hook(w, body, sign(body))).toBe('page_changed');
+  });
+
+  it('reports the setup state to an admin without ever repeating the URL', async () => {
+    const w = setup();
+    await expectAppError(w.app.setupInfo('nope'), 'unauthorized');
+    expect(await w.app.setupInfo(ADMIN)).toEqual({ webhookPathConfigured: false, verificationTokenStored: false });
+    const path = await arm(w);
+    expect(await w.app.setupInfo(ADMIN)).toEqual({ webhookPathConfigured: true, verificationTokenStored: false });
+    await w.app.handleWebhook(path, hello(TOKEN), undefined);
+    const info = await w.app.setupInfo(ADMIN);
+    expect(info).toEqual({ webhookPathConfigured: true, verificationTokenStored: true, verificationToken: TOKEN });
+    expect(JSON.stringify(info)).not.toContain(path);
   });
 });
 
@@ -267,7 +383,7 @@ describe('Notion webhook: events', () => {
     await handshake(w);
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     const body = pageEvent();
-    expect(await w.app.handleWebhook(body, sign(body))).toBe('page_changed');
+    expect(await hook(w, body, sign(body))).toBe('page_changed');
     expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBe('id-1');
     expect(w.scheduler.ticks).toEqual([{ meetingId: 'id-1', delaySeconds: 0, seq: 0 }]);
   });
@@ -277,21 +393,22 @@ describe('Notion webhook: events', () => {
     await handshake(w);
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: NESTED, parentId: 'column-1' });
     const unhinted = pageEvent();
-    await w.app.handleWebhook(unhinted, sign(unhinted));
+    await hook(w, unhinted, sign(unhinted));
     expect(await w.meetings.findMeetingIdBySource(`notion:${NESTED}`)).toBeUndefined();
 
     const hints = { updated_blocks: [{ id: NESTED.replaceAll('-', '').toUpperCase(), type: 'block' }] };
     const body = pageEvent('page.content_updated', PAGE, hints, { id: 'aaaaaaaa-0000-4000-8000-000000000009' });
-    await w.app.handleWebhook(body, sign(body));
+    await hook(w, body, sign(body));
     expect(await w.meetings.findMeetingIdBySource(`notion:${NESTED}`)).toBe('id-1');
   });
 
   it('rejects events before any handshake happened', async () => {
     const w = setup();
+    await w.config.set('notion.webhookPathHash', hashKey(PATH_TOKEN));
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     const body = pageEvent();
-    await expectAppError(w.app.handleWebhook(body, sign(body)), 'unauthorized');
-    await expectAppError(w.app.handleWebhook(body, sign(body, '')), 'unauthorized');
+    await expectAppError(hook(w, body, sign(body)), 'unauthorized');
+    await expectAppError(hook(w, body, sign(body, '')), 'unauthorized');
     expect(w.scheduler.ticks).toEqual([]);
   });
 
@@ -300,9 +417,9 @@ describe('Notion webhook: events', () => {
     await handshake(w);
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     const body = pageEvent();
-    await expectAppError(w.app.handleWebhook(body, sign(body, 'secret_other')), 'unauthorized');
-    await expectAppError(w.app.handleWebhook(body, undefined), 'unauthorized');
-    await expectAppError(w.app.handleWebhook(JSON.stringify({ type: 'comment.created' }), 'sha256=00'), 'unauthorized');
+    await expectAppError(hook(w, body, sign(body, 'secret_other')), 'unauthorized');
+    await expectAppError(hook(w, body, undefined), 'unauthorized');
+    await expectAppError(hook(w, JSON.stringify({ type: 'comment.created' }), 'sha256=00'), 'unauthorized');
     expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBeUndefined();
   });
 
@@ -310,11 +427,11 @@ describe('Notion webhook: events', () => {
     const w = setup();
     await handshake(w);
     const stale = pageEvent('page.content_updated', PAGE, {}, { timestamp: '2020-01-01T00:00:00.000Z' });
-    await expectAppError(w.app.handleWebhook(stale, 'sha256=00'), 'unauthorized');
+    await expectAppError(hook(w, stale, 'sha256=00'), 'unauthorized');
     // ...and a rejected event leaves no trace that could make the genuine one look like a replay.
     const body = pageEvent();
-    await expectAppError(w.app.handleWebhook(body, 'sha256=00'), 'unauthorized');
-    expect(await w.app.handleWebhook(body, sign(body))).toBe('page_changed');
+    await expectAppError(hook(w, body, 'sha256=00'), 'unauthorized');
+    expect(await hook(w, body, sign(body))).toBe('page_changed');
   });
 
   it('acknowledges signed events it does not care about', async () => {
@@ -323,7 +440,7 @@ describe('Notion webhook: events', () => {
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     w.notion.failures.findMeetingBlocks = new Error('must not be called');
     const body = JSON.stringify({ type: 'comment.created', entity: { id: PAGE, type: 'page' } });
-    expect(await w.app.handleWebhook(body, sign(body))).toBe('ignore');
+    expect(await hook(w, body, sign(body))).toBe('ignore');
     expect(w.scheduler.ticks).toEqual([]);
   });
 
@@ -331,20 +448,20 @@ describe('Notion webhook: events', () => {
     const w = setup();
     await handshake(w);
     const body = pageEvent();
-    expect(await w.app.handleWebhook(body, sign(body))).toBe('page_changed');
+    expect(await hook(w, body, sign(body))).toBe('page_changed');
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
-    expect(await w.app.handleWebhook(body, sign(body))).toBe('ignore');
+    expect(await hook(w, body, sign(body))).toBe('ignore');
     expect(w.scheduler.ticks).toEqual([]);
     // The same id written differently is the same event.
     const shouted = pageEvent('page.content_updated', PAGE, {}, { id: EVENT_ID.toUpperCase() });
-    expect(await w.app.handleWebhook(shouted, sign(shouted))).toBe('ignore');
+    expect(await hook(w, shouted, sign(shouted))).toBe('ignore');
   });
 
   it('remembers an event id for 48 hours', async () => {
     const w = setup();
     await handshake(w);
     const body = pageEvent();
-    await w.app.handleWebhook(body, sign(body));
+    await hook(w, body, sign(body));
     w.clock.advance(48 * HOURS - 1);
     expect(await w.config.get(`whk:${EVENT_ID}`)).toBe(T0);
     w.clock.advance(1);
@@ -357,10 +474,10 @@ describe('Notion webhook: events', () => {
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     w.clock.advance(48 * HOURS + 1);
     const old = pageEvent();
-    expect(await w.app.handleWebhook(old, sign(old))).toBe('ignore');
+    expect(await hook(w, old, sign(old))).toBe('ignore');
     for (const timestamp of [undefined, '', 'yesterday', 5]) {
       const body = pageEvent('page.content_updated', PAGE, {}, { timestamp });
-      expect(await w.app.handleWebhook(body, sign(body))).toBe('ignore');
+      expect(await hook(w, body, sign(body))).toBe('ignore');
     }
     expect(w.scheduler.ticks).toEqual([]);
     // Ignored events are not remembered either.
@@ -373,7 +490,7 @@ describe('Notion webhook: events', () => {
     w.clock.advance(48 * HOURS);
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     const body = pageEvent();
-    expect(await w.app.handleWebhook(body, sign(body))).toBe('page_changed');
+    expect(await hook(w, body, sign(body))).toBe('page_changed');
     expect(w.scheduler.ticks).toHaveLength(1);
   });
 
@@ -383,7 +500,7 @@ describe('Notion webhook: events', () => {
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     w.notion.failures.findMeetingBlocks = new Error('must not be called');
     for (const body of [pageEvent('page.content_updated', '../../etc'), pageEvent('page.content_updated', PAGE, {}, { id: 'whk:x' })]) {
-      expect(await w.app.handleWebhook(body, sign(body))).toBe('ignore');
+      expect(await hook(w, body, sign(body))).toBe('ignore');
     }
   });
 
@@ -393,16 +510,16 @@ describe('Notion webhook: events', () => {
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     w.notion.failures.findMeetingBlocks = new Error('notion 500');
     const body = pageEvent();
-    expect(await failure(w.app.handleWebhook(body, sign(body)))).toBe(w.notion.failures.findMeetingBlocks);
+    expect(await failure(hook(w, body, sign(body)))).toBe(w.notion.failures.findMeetingBlocks);
     delete w.notion.failures.findMeetingBlocks;
-    expect(await w.app.handleWebhook(body, sign(body))).toBe('page_changed');
+    expect(await hook(w, body, sign(body))).toBe('page_changed');
     expect(w.scheduler.ticks).toHaveLength(1);
   });
 
   it('rejects a body that is not JSON', async () => {
     const w = setup();
     await handshake(w);
-    await expectAppError(w.app.handleWebhook('{oops', sign('{oops')), 'invalid');
+    await expectAppError(hook(w, '{oops', sign('{oops')), 'invalid');
   });
 });
 
@@ -444,6 +561,11 @@ describe('meeting detection', () => {
       summarizeFailures: 0,
       lastSummarizeAttemptAt: '',
       sourceEndedAt: '',
+      aiLockUntil: '',
+      opWindowStart: '',
+      opWindowCount: 0,
+      eventCount: 0,
+      historyClearedAt: '',
     });
   });
 
@@ -875,7 +997,7 @@ describe('push tokens', () => {
     // A new UTC day.
     w.clock.advance(1);
     await w.app.createMeetingManually(one.token, {});
-    expect(JSON.parse((await w.config.get(`pushuse:${one.id}`)) as string)).toEqual({ day: '2026-01-02', count: 1, lastUsedAt: at(24 * HOURS) });
+    expect(await w.config.get(`pushuse:${one.id}`)).toBe(at(24 * HOURS));
   });
 
   it('allows at most 50 tokens to exist', async () => {
@@ -895,17 +1017,14 @@ describe('setup info', () => {
     await expectAppError(w.app.setupInfo(undefined), 'unauthorized');
   });
 
-  it('shows the webhook URL before the handshake', async () => {
-    const w = setup();
-    expect(await w.app.setupInfo(ADMIN)).toStrictEqual({ webhookUrl: 'https://board.example/webhooks/notion' });
-  });
-
-  it('shows the verification token once Notion sent it', async () => {
+  it('never shows a webhook URL: the secret path is handed out by arming only (second audit, N4)', async () => {
     const w = setup({ apiBaseUrl: 'https://api.example' });
+    expect(await w.app.setupInfo(ADMIN)).toStrictEqual({ webhookPathConfigured: false, verificationTokenStored: false });
     await handshake(w);
     expect(await w.app.setupInfo(ADMIN)).toStrictEqual({
+      webhookPathConfigured: true,
+      verificationTokenStored: true,
       verificationToken: TOKEN,
-      webhookUrl: 'https://api.example/webhooks/notion',
     });
   });
 });
@@ -1129,13 +1248,13 @@ describe('tick: one chain per meeting', () => {
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
   });
 
-  it('fails with busy, without doing any work, when it cannot claim the tick in five attempts', async () => {
+  it('fails with busy, without doing any work, when it cannot claim the tick in 65 attempts', async () => {
     const w = setup();
     const m = await notionMeeting(w);
     w.notion.appendTranscript('blk', 'hello');
     const counter = loseCommits(w, Number.POSITIVE_INFINITY);
     await expectAppError(w.app.tick(m.id, 0), 'busy');
-    expect(counter.attempts).toBe(5);
+    expect(counter.attempts).toBe(65);
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
     expect(w.scheduler.ticks).toEqual([]);
     // Nothing was claimed: the redelivered message is taken as it is.
@@ -1163,7 +1282,7 @@ describe('tick: one chain per meeting', () => {
 
     await w.app.tick(m.id, 0);
 
-    expect(counter.attempts).toBe(6);
+    expect(counter.attempts).toBe(66);
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
     expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, error: 'Error' } }]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 9, seq: 1 }]);
@@ -1174,7 +1293,7 @@ describe('tick: one chain per meeting', () => {
     const m = await pushMeeting(w);
     await w.app.endMeeting(m.id, m.key);
     w.scheduler.drain();
-    loseCommits(w, 5, 1);
+    loseCommits(w, 65, 1);
 
     await tick(w, m.id);
     expect((await stored(w, m.id)).status).toBe('live');
@@ -1363,7 +1482,7 @@ describe('tick: summarization', () => {
     expect(snapshot.items).toMatchObject([
       { id: 'i1', kind: 'fact', text: '金曜にリリース', status: '', origin: 'ai', updatedBy: 'AI', version: 1, updatedAt: now },
     ]);
-    expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 2, lastSummarizedAt: now, itemCounter: 1, writeCount: 4, llmCalls: 1 });
+    expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 2, lastSummarizedAt: now, itemCounter: 1, writeCount: 6, llmCalls: 1 });
     expect(w.broadcaster.messagesFor('c1')).toEqual([
       {
         type: 'patch',
@@ -2472,6 +2591,8 @@ describe('getSnapshot', () => {
       summaryLocked: false,
       nextUp: '',
       aiPaused: '',
+      historyTruncated: false,
+      historyClearedAt: '',
       revision: 2,
       createdAt: T0,
       endedAt: '',
@@ -2579,7 +2700,7 @@ describe('getEvents', () => {
   });
 
   it('pages 200 events at a time', async () => {
-    const w = setup();
+    const w = setup({ maxOpsPerSecond: 1000 });
     const m = await pushMeeting(w);
     for (let n = 1; n <= 201; n += 1) await w.app.applyOp(m.id, m.key, 'Ann', { op: 'set_summary', summary: `v${n}` });
     const first = await w.app.getEvents(m.id, m.key, 0);
@@ -2895,7 +3016,17 @@ describe('applyOp: discussion-map edits', () => {
       { type: 'patch', revision: 2, items: [{ id: 'i1', pos: { x: 10, y: -20 }, version: 1 }] },
       { type: 'patch', revision: 3, items: [{ id: 'i1', reactions: { like: ['Bob'] }, version: 1 }] },
     ]);
-    expect((await w.app.getEvents(m.id, m.key, 1)).events.map((e) => e.by)).toEqual(['Bob', 'Bob']);
+    // Second audit, N6: where a card lies and who stamped it is not history. The revisions leave a gap.
+    expect((await w.app.getEvents(m.id, m.key, 0)).events.map((e) => e.revision)).toEqual([1]);
+    expect(await stored(w, m.id)).toMatchObject({ revision: 3, eventCount: 1 });
+    await w.app.applyOp(m.id, m.key, 'Bob', { op: 'unpin', id: 'i1' });
+    await w.app.applyOp(m.id, m.key, 'Bob', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: 'メモ2' } });
+    expect((await w.app.getEvents(m.id, m.key, 0)).events.map((e) => [e.revision, e.by])).toEqual([
+      [1, 'Ann'],
+      [5, 'Bob'],
+    ]);
+    // The layout reaches a replay with the next real change of the card.
+    expect(foldEvents((await w.app.getEvents(m.id, m.key, 0)).events).items).toEqual(await w.meetings.listItems(m.id));
   });
 
   it('rejects hostile ops without storing anything', async () => {
@@ -3468,7 +3599,7 @@ describe('WebSocket: authentication', () => {
     expect(await w.connections.getConnection('slow')).toBeUndefined();
   });
 
-  it('drops oversized frames without doing any work', async () => {
+  it('closes a connection that sends an oversized frame, without doing any other work', async () => {
     const w = setup();
     const m = await pushMeeting(w);
     const counted: string[] = [];
@@ -3485,7 +3616,8 @@ describe('WebSocket: authentication', () => {
     await w.app.wsMessage('c1', { type: 'auth' } as never);
     expect(reads).toEqual([]);
     expect(counted).toEqual([]);
-    expect(w.broadcaster.closed).toEqual([]);
+    // Second audit, N9: each of them costs the sender its connection.
+    expect(w.broadcaster.closed).toEqual(['c1']);
     expect(w.broadcaster.sent).toEqual([]);
   });
 
@@ -3615,8 +3747,8 @@ describe('WebSocket: presence', () => {
 
   it('accepts coordinates up to the edge of the canvas', async () => {
     const { w } = await room();
-    await w.app.wsMessage('ann', presence({ cursor: { x: 100000, y: -100000 }, selection: 'A'.repeat(40) }));
-    expect(w.broadcaster.messagesFor('bob')).toMatchObject([{ cursor: { x: 100000, y: -100000 }, selection: 'A'.repeat(40) }]);
+    await w.app.wsMessage('ann', presence({ cursor: { x: 100000, y: -100000 }, selection: 'i999999999' }));
+    expect(w.broadcaster.messagesFor('bob')).toMatchObject([{ cursor: { x: 100000, y: -100000 }, selection: 'i999999999' }]);
   });
 
   it('drops malformed presence silently and keeps the connection', async () => {
@@ -3636,7 +3768,9 @@ describe('WebSocket: presence', () => {
       presence({ selection: 7 }),
       presence({ selection: 'no spaces' }),
       presence({ selection: '<script>' }),
-      presence({ selection: 'A'.repeat(41) }),
+      presence({ selection: 'i1234567890' }),
+      presence({ selection: 'i0' }),
+      presence({ selection: 'A'.repeat(40) }),
       presence({ selection: ['i1'] }),
       presence({ padding: 'x'.repeat(512) }),
     ];
@@ -3667,19 +3801,19 @@ describe('WebSocket: presence', () => {
   it('relays at most one presence per connection per 200 ms', async () => {
     const { w } = await room();
     const step = (ms: number): void => w.clock.advance(ms / 1000);
-    await w.app.wsMessage('ann', presence({ selection: 't0' }));
+    await w.app.wsMessage('ann', presence({ selection: 'i1' }));
     step(150);
-    await w.app.wsMessage('ann', presence({ selection: 't150' }));
+    await w.app.wsMessage('ann', presence({ selection: 'i150' }));
     // Another connection has its own allowance.
-    await w.app.wsMessage('bob', presence({ selection: 'bob' }));
+    await w.app.wsMessage('bob', presence({ selection: 'i2' }));
     step(49);
-    await w.app.wsMessage('ann', presence({ selection: 't199' }));
+    await w.app.wsMessage('ann', presence({ selection: 'i199' }));
     step(1);
     // 200 ms after the last one that was relayed: the dropped ones did not postpone it.
-    await w.app.wsMessage('ann', presence({ selection: 't200' }));
+    await w.app.wsMessage('ann', presence({ selection: 'i200' }));
     step(199);
-    await w.app.wsMessage('ann', presence({ selection: 't399' }));
-    expect(w.broadcaster.messagesFor('cat').map((message) => (message as { selection: string }).selection)).toEqual(['t0', 'bob', 't200']);
+    await w.app.wsMessage('ann', presence({ selection: 'i399' }));
+    expect(w.broadcaster.messagesFor('cat').map((message) => (message as { selection: string }).selection)).toEqual(['i1', 'i2', 'i200']);
   });
 
   it('spends neither a read nor a fan-out on a flood', async () => {

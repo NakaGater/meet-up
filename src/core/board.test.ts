@@ -39,15 +39,15 @@ const reasons = (r: { skipped: Array<{ reason: string }> }) => r.skipped.map((s)
 
 /** t: topic, s: issue under t, a/b: options of s, f: fact under t, x: other issue with option y, dt/ds: deleted topic / issue. */
 const BASE = board(
-  card({ id: 't', kind: 'topic', status: 'pending' }),
-  card({ id: 's', kind: 'issue', status: 'diverging', optionMode: 'any', parentId: 't' }),
-  card({ id: 'a', kind: 'option', status: 'open', parentId: 's' }),
-  card({ id: 'b', kind: 'option', status: 'open', parentId: 's' }),
-  card({ id: 'f', kind: 'fact', parentId: 't' }),
-  card({ id: 'x', kind: 'issue', status: 'diverging', optionMode: 'any' }),
-  card({ id: 'y', kind: 'option', status: 'open', parentId: 'x' }),
-  card({ id: 'dt', kind: 'topic', status: 'pending', deleted: true }),
-  card({ id: 'ds', kind: 'issue', status: 'diverging', optionMode: 'any', deleted: true }),
+  card({ id: 'i11', kind: 'topic', status: 'pending' }),
+  card({ id: 'i12', kind: 'issue', status: 'diverging', optionMode: 'any', parentId: 'i11' }),
+  card({ id: 'i13', kind: 'option', status: 'open', parentId: 'i12' }),
+  card({ id: 'i14', kind: 'option', status: 'open', parentId: 'i12' }),
+  card({ id: 'i15', kind: 'fact', parentId: 'i11' }),
+  card({ id: 'i16', kind: 'issue', status: 'diverging', optionMode: 'any' }),
+  card({ id: 'i17', kind: 'option', status: 'open', parentId: 'i16' }),
+  card({ id: 'i18', kind: 'topic', status: 'pending', deleted: true }),
+  card({ id: 'i19', kind: 'issue', status: 'diverging', optionMode: 'any', deleted: true }),
 );
 const withItem = (state: BoardState, id: string, patch: Partial<BoardItem>): BoardState => ({
   ...state,
@@ -60,9 +60,9 @@ describe('limits', () => {
     expect([MAX_EVIDENCE, MAX_REJECTED_EVIDENCE, MAX_REACTORS, MAX_CHOSEN, MAX_COORD, MAX_PLANNED_MINUTES]).toEqual([5, 20, 20, 10, 100000, 600]);
   });
 
-  it('accepts ids of 1 to 40 word characters and hyphens only', () => {
-    const ok = ['a', 'i12', 'A_b-9', 'x'.repeat(40)];
-    const bad = ['', 'x'.repeat(41), 'a b', 'a.b', 'あ', 'a\n', '\na', 'a/b'];
+  it('accepts exactly the ids the server hands out (N10d)', () => {
+    const ok = ['i1', 'i9', 'i10', 'i600', 'i123456789'];
+    const bad = ['', 'i', 'i0', 'i01', 'i1234567890', 'I1', 'a', 'x1', '1', 'i1a', 'i-1', 'i1 ', ' i1', 'i1\n', '\ni1', 'ii1', 'i1.5', 'i１', '__proto__', 'constructor', 'toString', 'A_b-9'];
     expect(ok.filter((id) => ID_PATTERN.test(id))).toEqual(ok);
     expect(bad.filter((id) => ID_PATTERN.test(id))).toEqual([]);
   });
@@ -99,6 +99,7 @@ describe('applyAiResult: add', () => {
       summaryChanged: false,
       nextUpChanged: false,
       skipped: [],
+      purged: [],
     });
   });
 
@@ -115,10 +116,10 @@ describe('applyAiResult: add', () => {
     ['parking', '', ''],
   ] as const)('defaults a new %s to status "%s" and option mode "%s"', (kind, status, optionMode) => {
     const r = ai(BASE, [
-      { op: 'add', kind, text: 'p', parentId: 's' },
-      { op: 'add', kind, text: 'q', parentId: 's', status: '' },
-      { op: 'add', kind, text: 'r', parentId: 's', status: null },
-      { op: 'add', kind, text: 'u', parentId: 's', status: 'bogus' },
+      { op: 'add', kind, text: 'i70', parentId: 'i12' },
+      { op: 'add', kind, text: 'q', parentId: 'i12', status: '' },
+      { op: 'add', kind, text: 'r', parentId: 'i12', status: null },
+      { op: 'add', kind, text: 'u', parentId: 'i12', status: 'bogus' },
     ]);
     expect(r.skipped).toEqual([]);
     expect(r.changed.map((i) => [i.status, i.optionMode])).toEqual(Array(4).fill([status, optionMode]));
@@ -126,8 +127,8 @@ describe('applyAiResult: add', () => {
 
   it('starts the clock of a topic only when it is created active', () => {
     const r = ai(EMPTY, [
-      { op: 'add', kind: 'topic', text: 'a' },
-      { op: 'add', kind: 'topic', text: 'b', status: 'pending' },
+      { op: 'add', kind: 'topic', text: 'i13' },
+      { op: 'add', kind: 'topic', text: 'i14', status: 'pending' },
       { op: 'add', kind: 'topic', text: 'c', status: 'done' },
     ]);
     expect(r.changed.map((i) => [i.status, i.activeSince, i.activeSeconds])).toEqual([
@@ -139,8 +140,8 @@ describe('applyAiResult: add', () => {
 
   it('numbers ids and order from the item counter', () => {
     const r = ai({ ...EMPTY, itemCounter: 7 }, [
-      { op: 'add', kind: 'fact', text: 'a' },
-      { op: 'add', kind: 'fact', text: 'b' },
+      { op: 'add', kind: 'fact', text: 'i13' },
+      { op: 'add', kind: 'fact', text: 'i14' },
     ]);
     expect(r.state.items.map((i) => [i.id, i.order])).toEqual([
       ['i8', 8],
@@ -151,13 +152,13 @@ describe('applyAiResult: add', () => {
 
   it('keeps provided fields, trimmed', () => {
     const r = ai(BASE, [
-      { op: 'add', kind: 'action_item', text: 'ship', detail: ' d ', status: ' done ', owner: ' 田中 ', due: ' 金曜 ', speaker: ' 佐藤 ', parentId: ' t ' },
+      { op: 'add', kind: 'action_item', text: 'ship', detail: ' d ', status: ' done ', owner: ' 田中 ', due: ' 金曜 ', speaker: ' 佐藤 ', parentId: ' i11 ' },
       { op: 'add', kind: 'issue', text: 'which', optionMode: 'xor', axis: ' 商機 vs 品質 ', status: 'converging' },
       { op: 'add', kind: 'topic', text: 'timed', plannedMinutes: 30 },
       { op: 'add', kind: 'topic', text: 'timed2', plannedMinutes: ' 600 ' },
       { op: 'add', kind: 'topic', text: 'untimed', plannedMinutes: 0 },
     ]);
-    expect(r.changed[0]).toMatchObject({ detail: 'd', status: 'done', owner: '田中', due: '金曜', speaker: '佐藤', parentId: 't' });
+    expect(r.changed[0]).toMatchObject({ detail: 'd', status: 'done', owner: '田中', due: '金曜', speaker: '佐藤', parentId: 'i11' });
     expect(r.changed[1]).toMatchObject({ optionMode: 'xor', axis: '商機 vs 品質', status: 'converging' });
     expect(r.changed.slice(2).map((i) => i.plannedMinutes)).toEqual([30, 600, 0]);
   });
@@ -181,12 +182,12 @@ describe('applyAiResult: add', () => {
     const r = ai(EMPTY, [
       { op: 'add', kind: 'topic', text: '   ' },
       { op: 'add', kind: 'topic' },
-      { op: 'add', kind: 'nope', text: 'a' },
-      { op: 'add', kind: 'constructor', text: 'a' },
-      { op: 'add', kind: ['fact'], text: 'a' },
-      { op: 'add', kind: 'note', text: 'a' },
+      { op: 'add', kind: 'i999', text: 'i13' },
+      { op: 'add', kind: 'constructor', text: 'i13' },
+      { op: 'add', kind: ['fact'], text: 'i13' },
+      { op: 'add', kind: 'note', text: 'i13' },
       { op: 'add', kind: 'fact', text: 42 },
-      { op: 'add', text: 'a' },
+      { op: 'add', text: 'i13' },
       null,
       'add',
       7,
@@ -198,16 +199,16 @@ describe('applyAiResult: add', () => {
 
   it('drops invalid optional values and fields that do not exist on the kind', () => {
     const r = ai(BASE, [
-      { op: 'add', kind: 'topic', text: 'a', plannedMinutes: 601 },
-      { op: 'add', kind: 'topic', text: 'b', plannedMinutes: 1.5 },
+      { op: 'add', kind: 'topic', text: 'i13', plannedMinutes: 601 },
+      { op: 'add', kind: 'topic', text: 'i14', plannedMinutes: 1.5 },
       { op: 'add', kind: 'topic', text: 'c', plannedMinutes: -1 },
       { op: 'add', kind: 'topic', text: 'd', plannedMinutes: '1000' },
       { op: 'add', kind: 'topic', text: 'e', plannedMinutes: [5] },
-      { op: 'add', kind: 'topic', text: 'f', plannedMinutes: 'x5' },
-      { op: 'add', kind: 'topic', text: 'f2', plannedMinutes: '5x' },
+      { op: 'add', kind: 'topic', text: 'i15', plannedMinutes: 'x5' },
+      { op: 'add', kind: 'topic', text: 'i62', plannedMinutes: '5x' },
       { op: 'add', kind: 'issue', text: 'g', plannedMinutes: 5, optionMode: 'both', detail: 7 },
       { op: 'add', kind: 'fact', text: 'h', optionMode: 'xor', axis: 'ax', plannedMinutes: 5, owner: {} },
-      { op: 'add', kind: 'option', text: 'i', parentId: 's', rejectedReason: 'no', rationale: 'r', chosen: 'a' },
+      { op: 'add', kind: 'option', text: 'i', parentId: 'i12', rejectedReason: 'no', rationale: 'r', chosen: 'i13' },
     ]);
     expect(r.skipped).toEqual([]);
     expect(r.changed.map((i) => [i.plannedMinutes, i.optionMode, i.axis, i.detail, i.owner, i.rejectedReason, i.rationale, i.chosen])).toEqual([
@@ -220,24 +221,24 @@ describe('applyAiResult: add', () => {
 
   it('never creates a decided issue: the AI only proposes', () => {
     const r = ai(EMPTY, [
-      { op: 'add', kind: 'issue', text: 'a', status: 'decided' },
-      { op: 'add', kind: 'issue', text: 'b', status: ' decided ' },
+      { op: 'add', kind: 'issue', text: 'i13', status: 'decided' },
+      { op: 'add', kind: 'issue', text: 'i14', status: ' decided ' },
       { op: 'add', kind: 'issue', text: 'c', status: 'tentative' },
     ]);
     expect(r.changed.map((i) => i.status)).toEqual(['tentative', 'tentative', 'tentative']);
   });
 
   const PARENT_CASES: Array<[ItemKind, Record<string, string | undefined>]> = [
-    ['topic', { t: '', s: '', a: '', f: '', dt: '', nope: '' }],
-    ['issue', { t: 't', s: '', a: '', f: '', dt: '', x: '', nope: '' }],
-    ['option', { s: 's', t: undefined, a: undefined, f: undefined, ds: undefined, nope: undefined }],
-    ['pro', { s: 's', a: 'a', t: undefined, f: undefined, ds: undefined }],
-    ['con', { s: 's', a: 'a', t: undefined, f: undefined, ds: undefined }],
-    ['fact', { t: 't', s: 's', a: '', f: '', dt: '', ds: '', nope: '' }],
-    ['risk', { t: 't', s: 's', a: '', f: '' }],
-    ['open_question', { t: 't', s: 's', a: '', f: '' }],
-    ['action_item', { t: 't', s: 's', a: '', f: '' }],
-    ['parking', { t: 't', s: 's', a: '', f: '' }],
+    ['topic', { i11: '', i12: '', i13: '', i15: '', i18: '', i999: '' }],
+    ['issue', { i11: 'i11', i12: '', i13: '', i15: '', i18: '', i16: '', i999: '' }],
+    ['option', { i12: 'i12', i11: undefined, i13: undefined, i15: undefined, i19: undefined, i999: undefined }],
+    ['pro', { i12: 'i12', i13: 'i13', i11: undefined, i15: undefined, i19: undefined }],
+    ['con', { i12: 'i12', i13: 'i13', i11: undefined, i15: undefined, i19: undefined }],
+    ['fact', { i11: 'i11', i12: 'i12', i13: '', i15: '', i18: '', i19: '', i999: '' }],
+    ['risk', { i11: 'i11', i12: 'i12', i13: '', i15: '' }],
+    ['open_question', { i11: 'i11', i12: 'i12', i13: '', i15: '' }],
+    ['action_item', { i11: 'i11', i12: 'i12', i13: '', i15: '' }],
+    ['parking', { i11: 'i11', i12: 'i12', i13: '', i15: '' }],
   ];
 
   it.each(PARENT_CASES)('applies the parent rules to a new %s', (kind, cases) => {
@@ -251,8 +252,8 @@ describe('applyAiResult: add', () => {
   it('resolves batch refs for parents, and refs win over real ids', () => {
     const r = ai(BASE, [
       { op: 'add', kind: 'topic', text: 'new topic', ref: 'T' },
-      { op: 'add', kind: 'issue', text: 'new issue', ref: 's', parentId: 'T' },
-      { op: 'add', kind: 'option', text: 'new option', parentId: ' s ' },
+      { op: 'add', kind: 'issue', text: 'new issue', ref: 'i12', parentId: 'T' },
+      { op: 'add', kind: 'option', text: 'new option', parentId: ' i12 ' },
     ]);
     expect(r.changed.map((i) => [i.id, i.parentId])).toEqual([
       ['i101', ''],
@@ -270,13 +271,13 @@ describe('applyAiResult: add', () => {
   });
 
   it('skips an add that duplicates an existing card of the same kind and parent, tombstones included', () => {
-    const state = board(card({ id: 't', kind: 'topic', status: 'active' }), card({ id: 'f1', kind: 'fact', text: 'ＡＢＣ　予算 1', parentId: 't' }), card({ id: 'f2', kind: 'fact', text: 'gone', deleted: true }));
+    const state = board(card({ id: 'i11', kind: 'topic', status: 'active' }), card({ id: 'i61', kind: 'fact', text: 'ＡＢＣ　予算 1', parentId: 'i11' }), card({ id: 'i62', kind: 'fact', text: 'gone', deleted: true }));
     const r = ai(state, [
-      { op: 'add', kind: 'fact', text: ' abc 予算\t1 ', parentId: 't' },
+      { op: 'add', kind: 'fact', text: ' abc 予算\t1 ', parentId: 'i11' },
       { op: 'add', kind: 'fact', text: 'G ON\nE' },
       { op: 'add', kind: 'fact', text: 'abc予算1' },
-      { op: 'add', kind: 'risk', text: 'abc予算1', parentId: 't' },
-      { op: 'add', kind: 'fact', text: 'abc予算12', parentId: 't' },
+      { op: 'add', kind: 'risk', text: 'abc予算1', parentId: 'i11' },
+      { op: 'add', kind: 'fact', text: 'abc予算12', parentId: 'i11' },
       { op: 'add', kind: 'fact', text: 'fresh' },
       { op: 'add', kind: 'fact', text: 'fresh' },
       { op: 'add', kind: 'fact', text: 'straße' },
@@ -293,17 +294,17 @@ describe('applyAiResult: add', () => {
 
   it('binds the ref of a duplicate add to the existing card', () => {
     const r = ai(BASE, [
-      { op: 'add', kind: 'issue', text: 'S', parentId: 't', ref: 'again' },
+      { op: 'add', kind: 'issue', text: 'I12', parentId: 'i11', ref: 'again' },
       { op: 'add', kind: 'option', text: 'c', parentId: 'again' },
     ]);
     expect(reasons(r)).toEqual(['duplicate']);
-    expect(r.changed.map((i) => i.parentId)).toEqual(['s']);
+    expect(r.changed.map((i) => i.parentId)).toEqual(['i12']);
   });
 
   it('stores cleaned evidence (newest five) and the confidence', () => {
     const r = ai(EMPTY, [
-      { op: 'add', kind: 'fact', text: 'a', evidence: ['e1', 'e2', 'e1', 7, '', 'x'.repeat(101), 'x'.repeat(100), 'e3', 'e4', 'e5'], confidence: 'low' },
-      { op: 'add', kind: 'fact', text: 'b', evidence: 'e1', confidence: 'medium' },
+      { op: 'add', kind: 'fact', text: 'i13', evidence: ['e1', 'e2', 'e1', 7, '', 'x'.repeat(101), 'x'.repeat(100), 'e3', 'e4', 'e5'], confidence: 'low' },
+      { op: 'add', kind: 'fact', text: 'i14', evidence: 'e1', confidence: 'medium' },
       { op: 'add', kind: 'fact', text: 'c' },
     ]);
     expect(r.changed.map((i) => [i.evidence, i.confidence])).toEqual([
@@ -313,21 +314,23 @@ describe('applyAiResult: add', () => {
     ]);
   });
 
-  it('refuses adds on a full board but still reports duplicates', () => {
-    const items = Array.from({ length: MAX_ITEMS }, (_, n) => card({ id: `i${n + 1}`, deleted: n % 2 === 0 }));
-    const full: BoardState = { ...EMPTY, items, itemCounter: MAX_ITEMS };
+  it('refuses adds once MAX_ITEMS live items exist, but still reports duplicates; tombstones do not count (N1)', () => {
+    const live = Array.from({ length: MAX_ITEMS }, (_, n) => card({ id: `i${n + 1}` }));
+    const tombstones = Array.from({ length: 10 }, (_, n) => card({ id: `i${n + 1001}`, deleted: true }));
+    const full: BoardState = { ...EMPTY, items: [...live, ...tombstones], itemCounter: 2000 };
     const r = ai(full, [
       { op: 'add', kind: 'fact', text: 'new' },
       { op: 'add', kind: 'fact', text: 'I5' },
     ]);
     expect(reasons(r)).toEqual(['full', 'duplicate']);
-    expect(r.state.items).toHaveLength(MAX_ITEMS);
-    const almost = ai({ ...full, items: items.slice(1) }, [
+    expect(r.state.items).toHaveLength(MAX_ITEMS + 10);
+    const almost = ai({ ...full, items: [...live.slice(1), ...tombstones] }, [
       { op: 'add', kind: 'fact', text: 'new' },
       { op: 'add', kind: 'fact', text: 'newer' },
     ]);
     expect(reasons(almost)).toEqual(['full']);
-    expect(almost.state.items).toHaveLength(MAX_ITEMS);
+    expect(almost.state.items).toHaveLength(MAX_ITEMS + 10);
+    expect(almost.purged).toEqual([]);
   });
 
   it('applies at most MAX_AI_OPS ops', () => {
@@ -338,19 +341,19 @@ describe('applyAiResult: add', () => {
 
 describe('applyAiResult: links', () => {
   it('adds a link between two live cards', () => {
-    const r = ai(BASE, [{ op: 'add', kind: 'link', from: ' a ', to: 'b', linkType: 'opposes', text: 'ignored', parentId: 't', status: 'open', evidence: ['e1'], confidence: 'low' }]);
+    const r = ai(BASE, [{ op: 'add', kind: 'link', from: ' i13 ', to: 'i14', linkType: 'opposes', text: 'ignored', parentId: 'i11', status: 'open', evidence: ['e1'], confidence: 'low' }]);
     expect(r.changed).toEqual([
-      card({ id: 'i101', kind: 'link', text: '', from: 'a', to: 'b', linkType: 'opposes', evidence: ['e1'], confidence: 'low', createdAt: T1, updatedAt: T1, order: 101 }),
+      card({ id: 'i101', kind: 'link', text: '', from: 'i13', to: 'i14', linkType: 'opposes', evidence: ['e1'], confidence: 'low', createdAt: T1, updatedAt: T1, order: 101 }),
     ]);
   });
 
   it.each(['opposes', 'supports', 'blocks', 'leads', 'answers'])('accepts link type %s', (linkType) => {
-    expect(ai(BASE, [{ op: 'add', kind: 'link', from: 'a', to: 'b', linkType }]).changed[0]!.linkType).toBe(linkType);
+    expect(ai(BASE, [{ op: 'add', kind: 'link', from: 'i13', to: 'i14', linkType }]).changed[0]!.linkType).toBe(linkType);
   });
 
   it('resolves refs for both ends', () => {
     const r = ai(BASE, [
-      { op: 'add', kind: 'fact', text: 'p', ref: 'P' },
+      { op: 'add', kind: 'fact', text: 'i70', ref: 'P' },
       { op: 'add', kind: 'fact', text: 'q', ref: 'Q' },
       { op: 'add', kind: 'link', from: 'P', to: 'Q', linkType: 'leads' },
     ]);
@@ -358,70 +361,70 @@ describe('applyAiResult: links', () => {
   });
 
   it('rejects links with a missing, deleted, identical or link end, or an unknown type', () => {
-    const state = board(...BASE.items, card({ id: 'l', kind: 'link', from: 'a', to: 'b', linkType: 'leads' }));
+    const state = board(...BASE.items, card({ id: 'i20', kind: 'link', from: 'i13', to: 'i14', linkType: 'leads' }));
     const r = ai(state, [
-      { op: 'add', kind: 'link', from: 'a', to: 'nope', linkType: 'leads' },
-      { op: 'add', kind: 'link', from: 'nope', to: 'a', linkType: 'leads' },
-      { op: 'add', kind: 'link', from: 'a', to: 'ds', linkType: 'leads' },
-      { op: 'add', kind: 'link', from: 'dt', to: 'a', linkType: 'leads' },
-      { op: 'add', kind: 'link', from: 'a', to: 'a', linkType: 'leads' },
-      { op: 'add', kind: 'link', from: 'a', to: 'l', linkType: 'leads' },
-      { op: 'add', kind: 'link', from: 'l', to: 'a', linkType: 'leads' },
-      { op: 'add', kind: 'link', from: 'a', to: 'f', linkType: 'likes' },
-      { op: 'add', kind: 'link', from: 'a', to: 'f' },
-      { op: 'add', kind: 'link', from: 7, to: 'f', linkType: 'leads' },
-      { op: 'add', kind: 'link', to: 'f', linkType: 'leads' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i999', linkType: 'leads' },
+      { op: 'add', kind: 'link', from: 'i999', to: 'i13', linkType: 'leads' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i19', linkType: 'leads' },
+      { op: 'add', kind: 'link', from: 'i18', to: 'i13', linkType: 'leads' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i13', linkType: 'leads' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i20', linkType: 'leads' },
+      { op: 'add', kind: 'link', from: 'i20', to: 'i13', linkType: 'leads' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i15', linkType: 'likes' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i15' },
+      { op: 'add', kind: 'link', from: 7, to: 'i15', linkType: 'leads' },
+      { op: 'add', kind: 'link', to: 'i15', linkType: 'leads' },
     ]);
     expect(reasons(r)).toEqual(Array(11).fill('invalid'));
   });
 
   it('skips a second link of the same type between the same cards; only "opposes" ignores the direction', () => {
     const r = ai(BASE, [
-      { op: 'add', kind: 'link', from: 'a', to: 'b', linkType: 'opposes', ref: 'L' },
-      { op: 'add', kind: 'link', from: 'a', to: 'f', linkType: 'supports' },
-      { op: 'add', kind: 'link', from: 'a', to: 'b', linkType: 'opposes' },
-      { op: 'add', kind: 'link', from: 'b', to: 'a', linkType: 'opposes' },
-      { op: 'add', kind: 'link', from: 'a', to: 'f', linkType: 'supports' },
-      { op: 'add', kind: 'link', from: 'f', to: 'a', linkType: 'supports' },
-      { op: 'add', kind: 'link', from: 'a', to: 'f', linkType: 'blocks' },
-      { op: 'add', kind: 'link', from: 'a', to: 'y', linkType: 'supports' },
-      { op: 'add', kind: 'link', from: 'b', to: 'f', linkType: 'supports' },
-      { op: 'add', kind: 'link', from: 'b', to: 'y', linkType: 'opposes' },
-      { op: 'add', kind: 'link', from: 'a', to: 'y', linkType: 'opposes' },
-      { op: 'add', kind: 'link', from: 'f', to: 'a', linkType: 'opposes' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i14', linkType: 'opposes', ref: 'L' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i15', linkType: 'supports' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i14', linkType: 'opposes' },
+      { op: 'add', kind: 'link', from: 'i14', to: 'i13', linkType: 'opposes' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i15', linkType: 'supports' },
+      { op: 'add', kind: 'link', from: 'i15', to: 'i13', linkType: 'supports' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i15', linkType: 'blocks' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i17', linkType: 'supports' },
+      { op: 'add', kind: 'link', from: 'i14', to: 'i15', linkType: 'supports' },
+      { op: 'add', kind: 'link', from: 'i14', to: 'i17', linkType: 'opposes' },
+      { op: 'add', kind: 'link', from: 'i13', to: 'i17', linkType: 'opposes' },
+      { op: 'add', kind: 'link', from: 'i15', to: 'i13', linkType: 'opposes' },
     ]);
     expect(r.skipped).toEqual([2, 3, 4].map((index) => ({ index, reason: 'duplicate' })));
   });
 
   it('does not resurrect a link a human deleted', () => {
-    const state = board(...BASE.items, card({ id: 'l', kind: 'link', from: 'a', to: 'b', linkType: 'leads', deleted: true }));
-    expect(reasons(ai(state, [{ op: 'add', kind: 'link', from: 'a', to: 'b', linkType: 'leads' }]))).toEqual(['duplicate']);
+    const state = board(...BASE.items, card({ id: 'i20', kind: 'link', from: 'i13', to: 'i14', linkType: 'leads', deleted: true }));
+    expect(reasons(ai(state, [{ op: 'add', kind: 'link', from: 'i13', to: 'i14', linkType: 'leads' }]))).toEqual(['duplicate']);
   });
 
   it('never treats a card as the twin of a link', () => {
-    const state = board(...BASE.items, card({ id: 'odd', kind: 'fact', from: 'a', to: 'b', linkType: 'leads' }));
-    expect(reasons(ai(state, [{ op: 'add', kind: 'link', from: 'a', to: 'b', linkType: 'leads' }]))).toEqual([]);
+    const state = board(...BASE.items, card({ id: 'i71', kind: 'fact', from: 'i13', to: 'i14', linkType: 'leads' }));
+    expect(reasons(ai(state, [{ op: 'add', kind: 'link', from: 'i13', to: 'i14', linkType: 'leads' }]))).toEqual([]);
   });
 });
 
 describe('applyAiResult: update', () => {
   it('changes fields and stamps the new version', () => {
-    const r = ai(BASE, [{ op: 'update', id: ' f ', fields: { text: ' new ', detail: 'more', owner: 'o', due: 'd', speaker: 'sp' } }], {}, T2);
-    const next = { ...byId(BASE, 'f'), text: 'new', detail: 'more', owner: 'o', due: 'd', speaker: 'sp', version: 2, updatedAt: T2, updatedBy: 'AI' };
+    const r = ai(BASE, [{ op: 'update', id: ' i15 ', fields: { text: ' new ', detail: 'more', owner: 'o', due: 'd', speaker: 'sp' } }], {}, T2);
+    const next = { ...byId(BASE, 'i15'), text: 'new', detail: 'more', owner: 'o', due: 'd', speaker: 'sp', version: 2, updatedAt: T2, updatedBy: 'AI' };
     expect(r.changed).toEqual([next]);
-    expect(byId(r.state, 'f')).toEqual(next);
+    expect(byId(r.state, 'i15')).toEqual(next);
     expect(r.skipped).toEqual([]);
   });
 
   it('reports unknown and deleted targets, and unknown ops', () => {
     const r = ai(BASE, [
-      { op: 'update', id: 'nope', fields: { text: 'x' } },
-      { op: 'update', id: 'dt', fields: { text: 'x' } },
-      { op: 'update', fields: { text: 'x' } },
-      { op: 'update', id: 7, fields: { text: 'x' } },
-      { op: 'rename', id: 'f', fields: { text: 'x' } },
-      { id: 'f', fields: { text: 'x' } },
-      { op: 'rename', id: 'nope' },
+      { op: 'update', id: 'i999', fields: { text: 'i16' } },
+      { op: 'update', id: 'i18', fields: { text: 'i16' } },
+      { op: 'update', fields: { text: 'i16' } },
+      { op: 'update', id: 7, fields: { text: 'i16' } },
+      { op: 'rename', id: 'i15', fields: { text: 'i16' } },
+      { id: 'i15', fields: { text: 'i16' } },
+      { op: 'rename', id: 'i999' },
     ]);
     expect(reasons(r)).toEqual(['not_found', 'not_found', 'not_found', 'not_found', 'invalid', 'invalid', 'invalid']);
     expect(r.state.items).toEqual(BASE.items);
@@ -429,7 +432,7 @@ describe('applyAiResult: update', () => {
 
   it('targets an item added earlier in the batch through its ref', () => {
     const r = ai(BASE, [
-      { op: 'add', kind: 'fact', text: 'p', ref: 'P' },
+      { op: 'add', kind: 'fact', text: 'i70', ref: 'P' },
       { op: 'update', id: 'P', fields: { text: 'p2' } },
     ]);
     expect(r.changed.map((i) => [i.id, i.text, i.version])).toEqual([['i101', 'p2', 2]]);
@@ -437,150 +440,150 @@ describe('applyAiResult: update', () => {
 
   it('drops invalid and unchanged values; nothing left is a no-op', () => {
     const r = ai(BASE, [
-      { op: 'update', id: 'f', fields: { text: '  ', detail: 7, status: 'open', rationale: 'r', bogus: 'x' } },
-      { op: 'update', id: 'f', fields: { text: 'f', detail: '', owner: ' ' } },
-      { op: 'update', id: 'f', fields: 'text' },
-      { op: 'update', id: 'f' },
-      { op: 'update', id: 'f', fields: { text: '', owner: 'me' } },
+      { op: 'update', id: 'i15', fields: { text: '  ', detail: 7, status: 'open', rationale: 'r', bogus: 'i16' } },
+      { op: 'update', id: 'i15', fields: { text: 'i15', detail: '', owner: ' ' } },
+      { op: 'update', id: 'i15', fields: 'text' },
+      { op: 'update', id: 'i15' },
+      { op: 'update', id: 'i15', fields: { text: '', owner: 'me' } },
     ]);
     expect(reasons(r)).toEqual(['noop', 'noop', 'noop', 'noop']);
-    expect(r.changed).toEqual([{ ...byId(BASE, 'f'), owner: 'me', version: 2, updatedAt: T1 }]);
+    expect(r.changed).toEqual([{ ...byId(BASE, 'i15'), owner: 'me', version: 2, updatedAt: T1 }]);
   });
 
   it('never overwrites fields a human locked', () => {
-    const state = withItem(BASE, 'f', { lockedFields: ['text', 'owner'] });
+    const state = withItem(BASE, 'i15', { lockedFields: ['text', 'owner'] });
     const r = ai(state, [
-      { op: 'update', id: 'f', fields: { text: 'ai', owner: 'ai' } },
-      { op: 'update', id: 'f', fields: { text: 'ai', detail: '' } },
-      { op: 'update', id: 'f', fields: { text: 'ai', detail: 'ok' } },
+      { op: 'update', id: 'i15', fields: { text: 'ai', owner: 'ai' } },
+      { op: 'update', id: 'i15', fields: { text: 'ai', detail: '' } },
+      { op: 'update', id: 'i15', fields: { text: 'ai', detail: 'ok' } },
     ]);
     expect(reasons(r)).toEqual(['locked', 'locked']);
-    expect(byId(r.state, 'f')).toMatchObject({ text: 'f', owner: '', detail: 'ok', version: 2 });
+    expect(byId(r.state, 'i15')).toMatchObject({ text: 'i15', owner: '', detail: 'ok', version: 2 });
   });
 
   it('applies kind-specific fields only to their kind and truncates them', () => {
     const r = ai(BASE, [
-      { op: 'update', id: 's', fields: { rationale: 'r'.repeat(2100), axis: 'x'.repeat(150), optionMode: 'xor' } },
-      { op: 'update', id: 'a', fields: { rejectedReason: 'n'.repeat(2100), status: 'rejected' } },
-      { op: 'update', id: 't', fields: { plannedMinutes: '45' } },
-      { op: 'update', id: 't', fields: { optionMode: 'xor', axis: 'x', chosen: '', rationale: 'r', rejectedReason: 'n' } },
-      { op: 'update', id: 's', fields: { plannedMinutes: '5', rejectedReason: 'n' } },
-      { op: 'update', id: 'a', fields: { plannedMinutes: '5', rationale: 'r', axis: 'x', optionMode: 'any' } },
-      { op: 'update', id: 't', fields: { plannedMinutes: '601' } },
-      { op: 'update', id: 't', fields: { plannedMinutes: '45' } },
-      { op: 'update', id: 's', fields: { optionMode: 'either' } },
+      { op: 'update', id: 'i12', fields: { rationale: 'r'.repeat(2100), axis: 'x'.repeat(150), optionMode: 'xor' } },
+      { op: 'update', id: 'i13', fields: { rejectedReason: 'n'.repeat(2100), status: 'rejected' } },
+      { op: 'update', id: 'i11', fields: { plannedMinutes: '45' } },
+      { op: 'update', id: 'i11', fields: { optionMode: 'xor', axis: 'i16', chosen: '', rationale: 'r', rejectedReason: 'n' } },
+      { op: 'update', id: 'i12', fields: { plannedMinutes: '5', rejectedReason: 'n' } },
+      { op: 'update', id: 'i13', fields: { plannedMinutes: '5', rationale: 'r', axis: 'i16', optionMode: 'any' } },
+      { op: 'update', id: 'i11', fields: { plannedMinutes: '601' } },
+      { op: 'update', id: 'i11', fields: { plannedMinutes: '45' } },
+      { op: 'update', id: 'i12', fields: { optionMode: 'either' } },
     ]);
     expect(reasons(r)).toEqual(Array(6).fill('noop'));
-    expect(byId(r.state, 's')).toMatchObject({ rationale: 'r'.repeat(2000), axis: 'x'.repeat(100), optionMode: 'xor', plannedMinutes: 0, rejectedReason: '' });
-    expect(byId(r.state, 'a')).toMatchObject({ rejectedReason: 'n'.repeat(2000), status: 'rejected', version: 2 });
-    expect(byId(r.state, 't')).toMatchObject({ plannedMinutes: 45, version: 2 });
+    expect(byId(r.state, 'i12')).toMatchObject({ rationale: 'r'.repeat(2000), axis: 'x'.repeat(100), optionMode: 'xor', plannedMinutes: 0, rejectedReason: '' });
+    expect(byId(r.state, 'i13')).toMatchObject({ rejectedReason: 'n'.repeat(2000), status: 'rejected', version: 2 });
+    expect(byId(r.state, 'i11')).toMatchObject({ plannedMinutes: 45, version: 2 });
   });
 
   it('cannot change anything on a link', () => {
-    const state = board(...BASE.items, card({ id: 'l', kind: 'link', text: '', from: 'a', to: 'b', linkType: 'leads' }));
-    const r = ai(state, [{ op: 'update', id: 'l', fields: { text: 'label', detail: 'd', status: '', parentId: '' } }]);
+    const state = board(...BASE.items, card({ id: 'i20', kind: 'link', text: '', from: 'i13', to: 'i14', linkType: 'leads' }));
+    const r = ai(state, [{ op: 'update', id: 'i20', fields: { text: 'label', detail: 'd', status: '', parentId: '' } }]);
     expect(reasons(r)).toEqual(['noop']);
   });
 
   it('proposes a decision as tentative, never as decided', () => {
-    const r = ai(BASE, [{ op: 'update', id: 's', fields: { status: 'decided', chosen: 'a', rationale: 'cheaper' } }]);
-    expect(byId(r.state, 's')).toMatchObject({ status: 'tentative', chosen: ['a'], rationale: 'cheaper', confirmedBy: '', lockedFields: [] });
-    expect(reasons(ai(r.state, [{ op: 'update', id: 's', fields: { status: 'decided' } }]))).toEqual(['noop']);
+    const r = ai(BASE, [{ op: 'update', id: 'i12', fields: { status: 'decided', chosen: 'i13', rationale: 'cheaper' } }]);
+    expect(byId(r.state, 'i12')).toMatchObject({ status: 'tentative', chosen: ['i13'], rationale: 'cheaper', confirmedBy: '', lockedFields: [] });
+    expect(reasons(ai(r.state, [{ op: 'update', id: 'i12', fields: { status: 'decided' } }]))).toEqual(['noop']);
   });
 
   it('accepts as chosen only live options of that issue', () => {
-    const state = board(...BASE.items, card({ id: 'gone', kind: 'option', status: 'open', parentId: 's', deleted: true }), card({ id: 'p', kind: 'pro', parentId: 's' }));
+    const state = board(...BASE.items, card({ id: 'i998', kind: 'option', status: 'open', parentId: 'i12', deleted: true }), card({ id: 'i70', kind: 'pro', parentId: 'i12' }));
     const r = ai(state, [
-      { op: 'update', id: 's', fields: { chosen: 'y' } },
-      { op: 'update', id: 's', fields: { chosen: 'gone' } },
-      { op: 'update', id: 's', fields: { chosen: 'p' } },
-      { op: 'update', id: 's', fields: { chosen: 'a,nope' } },
-      { op: 'update', id: 's', fields: { chosen: ' b , a,, b ' } },
-      { op: 'update', id: 's', fields: { chosen: 'b,a' } },
-      { op: 'update', id: 's', fields: { chosen: 'a,b' } },
+      { op: 'update', id: 'i12', fields: { chosen: 'i17' } },
+      { op: 'update', id: 'i12', fields: { chosen: 'i998' } },
+      { op: 'update', id: 'i12', fields: { chosen: 'i70' } },
+      { op: 'update', id: 'i12', fields: { chosen: 'i13,i999' } },
+      { op: 'update', id: 'i12', fields: { chosen: ' b , a,, b ' } },
+      { op: 'update', id: 'i12', fields: { chosen: 'i14,i13' } },
+      { op: 'update', id: 'i12', fields: { chosen: 'i13,i14' } },
     ]);
     expect(reasons(r)).toEqual(['noop', 'noop', 'noop', 'noop', 'noop']);
-    expect(byId(r.state, 's')).toMatchObject({ chosen: ['a', 'b'], version: 3 });
-    expect(byId(ai(r.state, [{ op: 'update', id: 's', fields: { chosen: ' ' } }]).state, 's').chosen).toEqual([]);
+    expect(byId(r.state, 'i12')).toMatchObject({ chosen: ['i13', 'i14'], version: 3 });
+    expect(byId(ai(r.state, [{ op: 'update', id: 'i12', fields: { chosen: ' ' } }]).state, 'i12').chosen).toEqual([]);
   });
 
   it('resolves refs inside chosen', () => {
     const r = ai(BASE, [
-      { op: 'add', kind: 'option', text: 'c', parentId: 's', ref: 'C' },
-      { op: 'update', id: 's', fields: { chosen: 'a, C' } },
+      { op: 'add', kind: 'option', text: 'c', parentId: 'i12', ref: 'C' },
+      { op: 'update', id: 'i12', fields: { chosen: 'i13, C' } },
     ]);
-    expect(byId(r.state, 's').chosen).toEqual(['a', 'i101']);
+    expect(byId(r.state, 'i12').chosen).toEqual(['i13', 'i101']);
   });
 
   it('limits the number of chosen options: one for exclusive issues, MAX_CHOSEN otherwise', () => {
-    const options = Array.from({ length: 11 }, (_, n) => card({ id: `o${n}`, kind: 'option', status: 'open', parentId: 's' }));
+    const options = Array.from({ length: 11 }, (_, n) => card({ id: `o${n}`, kind: 'option', status: 'open', parentId: 'i12' }));
     const state = board(...BASE.items, ...options);
     const ids = options.map((o) => o.id);
     const r = ai(state, [
-      { op: 'update', id: 's', fields: { chosen: ids.join(',') } },
-      { op: 'update', id: 's', fields: { chosen: ids.slice(0, 10).join(',') } },
-      { op: 'update', id: 's', fields: { optionMode: 'xor' } },
-      { op: 'update', id: 's', fields: { chosen: 'a' } },
-      { op: 'update', id: 's', fields: { optionMode: 'xor' } },
-      { op: 'update', id: 's', fields: { chosen: 'a,b' } },
-      { op: 'update', id: 's', fields: { optionMode: 'any', chosen: 'a,b' } },
-      { op: 'update', id: 's', fields: { optionMode: 'xor', chosen: 'a' } },
+      { op: 'update', id: 'i12', fields: { chosen: ids.join(',') } },
+      { op: 'update', id: 'i12', fields: { chosen: ids.slice(0, 10).join(',') } },
+      { op: 'update', id: 'i12', fields: { optionMode: 'xor' } },
+      { op: 'update', id: 'i12', fields: { chosen: 'i13' } },
+      { op: 'update', id: 'i12', fields: { optionMode: 'xor' } },
+      { op: 'update', id: 'i12', fields: { chosen: 'i13,i14' } },
+      { op: 'update', id: 'i12', fields: { optionMode: 'any', chosen: 'i13,i14' } },
+      { op: 'update', id: 'i12', fields: { optionMode: 'xor', chosen: 'i13' } },
     ]);
     expect(reasons(r)).toEqual(['noop', 'noop', 'noop']);
     expect(r.skipped.map((s) => s.index)).toEqual([0, 2, 5]);
-    expect(byId(r.state, 's')).toMatchObject({ optionMode: 'any', chosen: ['a'], version: 6 });
+    expect(byId(r.state, 'i12')).toMatchObject({ optionMode: 'any', chosen: ['i13'], version: 6 });
   });
 
   it('moves cards only to parents their kind allows, and never into a loop', () => {
     const r = ai(BASE, [
-      { op: 'update', id: 'f', fields: { parentId: 's' } },
-      { op: 'update', id: 'x', fields: { parentId: 't' } },
-      { op: 'update', id: 'y', fields: { parentId: 's' } },
-      { op: 'update', id: 'f', fields: { parentId: 'f' } },
-      { op: 'update', id: 's', fields: { parentId: 's' } },
-      { op: 'update', id: 's', fields: { parentId: 'a' } },
-      { op: 'update', id: 't', fields: { parentId: 's' } },
-      { op: 'update', id: 'a', fields: { parentId: 'a' } },
-      { op: 'update', id: 'a', fields: { parentId: '' } },
-      { op: 'update', id: 'a', fields: { parentId: 'ds' } },
-      { op: 'update', id: 'f', fields: { parentId: 'dt' } },
-      { op: 'update', id: 'f', fields: { parentId: 'nope' } },
+      { op: 'update', id: 'i15', fields: { parentId: 'i12' } },
+      { op: 'update', id: 'i16', fields: { parentId: 'i11' } },
+      { op: 'update', id: 'i17', fields: { parentId: 'i12' } },
+      { op: 'update', id: 'i15', fields: { parentId: 'i15' } },
+      { op: 'update', id: 'i12', fields: { parentId: 'i12' } },
+      { op: 'update', id: 'i12', fields: { parentId: 'i13' } },
+      { op: 'update', id: 'i11', fields: { parentId: 'i12' } },
+      { op: 'update', id: 'i13', fields: { parentId: 'i13' } },
+      { op: 'update', id: 'i13', fields: { parentId: '' } },
+      { op: 'update', id: 'i13', fields: { parentId: 'i19' } },
+      { op: 'update', id: 'i15', fields: { parentId: 'i18' } },
+      { op: 'update', id: 'i15', fields: { parentId: 'i999' } },
     ]);
     expect(reasons(r)).toEqual(Array(9).fill('noop'));
     expect(r.state.items.map((i) => [i.id, i.parentId])).toEqual([
-      ['t', ''],
-      ['s', 't'],
-      ['a', 's'],
-      ['b', 's'],
-      ['f', 's'],
-      ['x', 't'],
-      ['y', 's'],
-      ['dt', ''],
-      ['ds', ''],
+      ['i11', ''],
+      ['i12', 'i11'],
+      ['i13', 'i12'],
+      ['i14', 'i12'],
+      ['i15', 'i12'],
+      ['i16', 'i11'],
+      ['i17', 'i12'],
+      ['i18', ''],
+      ['i19', ''],
     ]);
-    expect(byId(ai(r.state, [{ op: 'update', id: 'f', fields: { parentId: '' } }]).state, 'f').parentId).toBe('');
+    expect(byId(ai(r.state, [{ op: 'update', id: 'i15', fields: { parentId: '' } }]).state, 'i15').parentId).toBe('');
   });
 
   it('appends evidence, deduplicated, keeping the newest five', () => {
-    const state = withItem(BASE, 'f', { evidence: ['e1', 'e2', 'e3'] });
+    const state = withItem(BASE, 'i15', { evidence: ['e1', 'e2', 'e3'] });
     const r = ai(state, [
-      { op: 'update', id: 'f', fields: {}, evidence: ['e2', 'e1'] },
-      { op: 'update', id: 'f', fields: {}, evidence: 'e9' },
-      { op: 'update', id: 'f', fields: {}, evidence: ['e3', 'e4', 5, '', 'e5', 'e6'] },
+      { op: 'update', id: 'i15', fields: {}, evidence: ['e2', 'e1'] },
+      { op: 'update', id: 'i15', fields: {}, evidence: 'e9' },
+      { op: 'update', id: 'i15', fields: {}, evidence: ['e3', 'e4', 5, '', 'e5', 'e6'] },
     ]);
     expect(reasons(r)).toEqual(['noop', 'noop']);
-    expect(byId(r.state, 'f')).toMatchObject({ evidence: ['e2', 'e3', 'e4', 'e5', 'e6'], version: 2 });
+    expect(byId(r.state, 'i15')).toMatchObject({ evidence: ['e2', 'e3', 'e4', 'e5', 'e6'], version: 2 });
   });
 
   it('changes the confidence only of AI-made, unconfirmed items', () => {
-    const state = board(card({ id: 'a1' }), card({ id: 'h2', origin: 'human' }), card({ id: 'c3', confirmedBy: 'Aki' }), card({ id: 'l4', confidence: 'low' }));
+    const state = board(card({ id: 'i41' }), card({ id: 'i32', origin: 'human' }), card({ id: 'i43', confirmedBy: 'Aki' }), card({ id: 'i24', confidence: 'low' }));
     const r = ai(state, [
-      { op: 'update', id: 'a1', fields: {}, confidence: 'low' },
-      { op: 'update', id: 'h2', fields: {}, confidence: 'low' },
-      { op: 'update', id: 'c3', fields: {}, confidence: 'low' },
-      { op: 'update', id: 'l4', fields: {}, confidence: 'high' },
-      { op: 'update', id: 'l4', fields: {}, confidence: 'high' },
-      { op: 'update', id: 'a1', fields: {}, confidence: 'unsure' },
+      { op: 'update', id: 'i41', fields: {}, confidence: 'low' },
+      { op: 'update', id: 'i32', fields: {}, confidence: 'low' },
+      { op: 'update', id: 'i43', fields: {}, confidence: 'low' },
+      { op: 'update', id: 'i24', fields: {}, confidence: 'high' },
+      { op: 'update', id: 'i24', fields: {}, confidence: 'high' },
+      { op: 'update', id: 'i41', fields: {}, confidence: 'unsure' },
     ]);
     expect(reasons(r)).toEqual(['noop', 'noop', 'noop', 'noop']);
     expect(r.state.items.map((i) => [i.confidence, i.version])).toEqual([
@@ -593,77 +596,77 @@ describe('applyAiResult: update', () => {
 
   it('counts a return to an issue, on issues only', () => {
     const r = ai(BASE, [
-      { op: 'update', id: 's', fields: {}, revisited: true },
-      { op: 'update', id: 's', fields: {}, revisited: true },
-      { op: 'update', id: 's', fields: {}, revisited: 'yes' },
-      { op: 'update', id: 's', fields: {}, revisited: false },
-      { op: 'update', id: 'f', fields: {}, revisited: true },
+      { op: 'update', id: 'i12', fields: {}, revisited: true },
+      { op: 'update', id: 'i12', fields: {}, revisited: true },
+      { op: 'update', id: 'i12', fields: {}, revisited: 'yes' },
+      { op: 'update', id: 'i12', fields: {}, revisited: false },
+      { op: 'update', id: 'i15', fields: {}, revisited: true },
     ]);
     expect(reasons(r)).toEqual(['noop', 'noop', 'noop']);
-    expect(byId(r.state, 's')).toMatchObject({ revisits: 2, version: 3 });
+    expect(byId(r.state, 'i12')).toMatchObject({ revisits: 2, version: 3 });
   });
 
   it('records a reconsider suggestion on issues only', () => {
     const r = ai(BASE, [
-      { op: 'update', id: 's', fields: {}, reconsider: `  ${'r'.repeat(2100)} ` },
-      { op: 'update', id: 'f', fields: {}, reconsider: 'think again' },
-      { op: 'update', id: 'x', fields: {}, reconsider: 7 },
-      { op: 'update', id: 'x', fields: {}, reconsider: ' ' },
+      { op: 'update', id: 'i12', fields: {}, reconsider: `  ${'r'.repeat(310)} ` },
+      { op: 'update', id: 'i15', fields: {}, reconsider: 'think again' },
+      { op: 'update', id: 'i16', fields: {}, reconsider: 7 },
+      { op: 'update', id: 'i16', fields: {}, reconsider: ' ' },
     ]);
     expect(reasons(r)).toEqual(['noop', 'noop', 'noop']);
-    expect(byId(r.state, 's').reconsider).toBe('r'.repeat(2000));
-    expect(byId(ai(r.state, [{ op: 'update', id: 's', fields: {}, reconsider: '' }]).state, 's').reconsider).toBe('');
+    expect(byId(r.state, 'i12').reconsider).toBe('r'.repeat(300));
+    expect(byId(ai(r.state, [{ op: 'update', id: 'i12', fields: {}, reconsider: '' }]).state, 'i12').reconsider).toBe('');
   });
 
   it('may only suggest reconsidering an issue whose status a human locked', () => {
-    const state = withItem(BASE, 's', { status: 'decided', lockedFields: ['status'], confirmedBy: 'Aki', evidence: ['e1'] });
+    const state = withItem(BASE, 'i12', { status: 'decided', lockedFields: ['status'], confirmedBy: 'Aki', evidence: ['e1'] });
     const r = ai(state, [
-      { op: 'update', id: 's', fields: { text: 'rewritten', chosen: 'a' }, evidence: ['e2'], confidence: 'low', revisited: true },
-      { op: 'update', id: 's', fields: {}, evidence: ['e2'], confidence: 'low', revisited: true },
-      { op: 'update', id: 's', fields: { text: 'rewritten' }, evidence: ['e2'], revisited: true, reconsider: '前提が変わった' },
+      { op: 'update', id: 'i12', fields: { text: 'rewritten', chosen: 'i13' }, evidence: ['e2'], confidence: 'low', revisited: true },
+      { op: 'update', id: 'i12', fields: {}, evidence: ['e2'], confidence: 'low', revisited: true },
+      { op: 'update', id: 'i12', fields: { text: 'rewritten' }, evidence: ['e2'], revisited: true, reconsider: '前提が変わった' },
     ]);
     expect(reasons(r)).toEqual(['locked', 'noop']);
-    expect(byId(r.state, 's')).toEqual({ ...byId(state, 's'), reconsider: '前提が変わった', version: 2, updatedAt: T1 });
+    expect(byId(r.state, 'i12')).toEqual({ ...byId(state, 'i12'), reconsider: '前提が変わった', version: 2, updatedAt: T1 });
   });
 
   it('is not frozen by a locked status on other kinds, nor by other locked fields on an issue', () => {
-    const state = withItem(withItem(BASE, 'a', { lockedFields: ['status'] }), 's', { lockedFields: ['text'] });
+    const state = withItem(withItem(BASE, 'i13', { lockedFields: ['status'] }), 'i12', { lockedFields: ['text'] });
     const r = ai(state, [
-      { op: 'update', id: 'a', fields: { text: 'A2' }, evidence: ['e1'] },
-      { op: 'update', id: 's', fields: { detail: 'd' }, evidence: ['e1'], revisited: true },
+      { op: 'update', id: 'i13', fields: { text: 'A2' }, evidence: ['e1'] },
+      { op: 'update', id: 'i12', fields: { detail: 'd' }, evidence: ['e1'], revisited: true },
     ]);
-    expect(byId(r.state, 'a')).toMatchObject({ text: 'A2', evidence: ['e1'] });
-    expect(byId(r.state, 's')).toMatchObject({ detail: 'd', evidence: ['e1'], revisits: 1 });
+    expect(byId(r.state, 'i13')).toMatchObject({ text: 'A2', evidence: ['e1'] });
+    expect(byId(r.state, 'i12')).toMatchObject({ detail: 'd', evidence: ['e1'], revisits: 1 });
   });
 
   it('does not re-propose a tentative decision from evidence a human already rejected', () => {
-    const state = withItem(BASE, 's', { status: 'converging', evidence: ['e1'], rejectedEvidence: ['e1', 'e2'] });
+    const state = withItem(BASE, 'i12', { status: 'converging', evidence: ['e1'], rejectedEvidence: ['e1', 'e2'] });
     const r = ai(state, [
-      { op: 'update', id: 's', fields: { status: 'tentative', chosen: 'a' } },
-      { op: 'update', id: 's', fields: { status: 'tentative', chosen: 'a' }, evidence: ['e2'] },
-      { op: 'update', id: 's', fields: { status: 'decided' } },
+      { op: 'update', id: 'i12', fields: { status: 'tentative', chosen: 'i13' } },
+      { op: 'update', id: 'i12', fields: { status: 'tentative', chosen: 'i13' }, evidence: ['e2'] },
+      { op: 'update', id: 'i12', fields: { status: 'decided' } },
     ]);
     expect(reasons(r)).toEqual(['rejected', 'rejected', 'rejected']);
     expect(r.state.items).toEqual(state.items);
-    const fresh = ai(state, [{ op: 'update', id: 's', fields: { status: 'tentative', chosen: 'a' }, evidence: ['e3'] }]);
-    expect(byId(fresh.state, 's')).toMatchObject({ status: 'tentative', chosen: ['a'], evidence: ['e1', 'e3'] });
+    const fresh = ai(state, [{ op: 'update', id: 'i12', fields: { status: 'tentative', chosen: 'i13' }, evidence: ['e3'] }]);
+    expect(byId(fresh.state, 'i12')).toMatchObject({ status: 'tentative', chosen: ['i13'], evidence: ['e1', 'e3'] });
   });
 
   it('applies the rejected-evidence rule only to new tentative proposals that carry evidence', () => {
-    const rejected = withItem(BASE, 's', { status: 'converging', evidence: ['e1'], rejectedEvidence: ['e1'] });
-    expect(byId(ai(rejected, [{ op: 'update', id: 's', fields: { status: 'deferred' } }]).state, 's').status).toBe('deferred');
-    expect(byId(ai(withItem(rejected, 's', { status: 'tentative' }), [{ op: 'update', id: 's', fields: { status: 'tentative', detail: 'd' } }]).state, 's').detail).toBe('d');
-    const noEvidence = withItem(BASE, 's', { rejectedEvidence: ['e1'] });
-    expect(byId(ai(noEvidence, [{ op: 'update', id: 's', fields: { status: 'tentative' } }]).state, 's').status).toBe('tentative');
+    const rejected = withItem(BASE, 'i12', { status: 'converging', evidence: ['e1'], rejectedEvidence: ['e1'] });
+    expect(byId(ai(rejected, [{ op: 'update', id: 'i12', fields: { status: 'deferred' } }]).state, 'i12').status).toBe('deferred');
+    expect(byId(ai(withItem(rejected, 'i12', { status: 'tentative' }), [{ op: 'update', id: 'i12', fields: { status: 'tentative', detail: 'd' } }]).state, 'i12').detail).toBe('d');
+    const noEvidence = withItem(BASE, 'i12', { rejectedEvidence: ['e1'] });
+    expect(byId(ai(noEvidence, [{ op: 'update', id: 'i12', fields: { status: 'tentative' } }]).state, 'i12').status).toBe('tentative');
   });
 
   it('keeps the active time of topics', () => {
-    const state = board(card({ id: 't1', kind: 'topic', status: 'active', activeSince: T0, activeSeconds: 10 }), card({ id: 't2', kind: 'topic', status: 'pending', activeSeconds: 7 }));
+    const state = board(card({ id: 'i81', kind: 'topic', status: 'active', activeSince: T0, activeSeconds: 10 }), card({ id: 'i82', kind: 'topic', status: 'pending', activeSeconds: 7 }));
     const r = ai(
       state,
       [
-        { op: 'update', id: 't1', fields: { status: 'done' } },
-        { op: 'update', id: 't2', fields: { status: 'active' } },
+        { op: 'update', id: 'i81', fields: { status: 'done' } },
+        { op: 'update', id: 'i82', fields: { status: 'active' } },
       ],
       {},
       T2,
@@ -675,11 +678,11 @@ describe('applyAiResult: update', () => {
   });
 
   it('leaves the clock alone when the active state does not change, and other topics active', () => {
-    const state = board(card({ id: 't1', kind: 'topic', status: 'active', activeSince: T0, activeSeconds: 10 }), card({ id: 't2', kind: 'topic', status: 'pending' }), card({ id: 't3', kind: 'topic', status: 'done', activeSeconds: 5 }));
+    const state = board(card({ id: 'i81', kind: 'topic', status: 'active', activeSince: T0, activeSeconds: 10 }), card({ id: 'i82', kind: 'topic', status: 'pending' }), card({ id: 'i83', kind: 'topic', status: 'done', activeSeconds: 5 }));
     const r = ai(state, [
-      { op: 'update', id: 't1', fields: { text: 'renamed' } },
-      { op: 'update', id: 't2', fields: { status: 'active' } },
-      { op: 'update', id: 't3', fields: { status: 'pending' } },
+      { op: 'update', id: 'i81', fields: { text: 'renamed' } },
+      { op: 'update', id: 'i82', fields: { status: 'active' } },
+      { op: 'update', id: 'i83', fields: { status: 'pending' } },
     ]);
     expect(r.state.items.map((i) => [i.status, i.activeSeconds, i.activeSince])).toEqual([
       ['active', 10, T0],
@@ -695,40 +698,40 @@ describe('applyAiResult: update', () => {
     [T1, 'garbage'],
     [T1, T1],
   ])('adds no active time when the clock is unusable (since "%s", now "%s")', (activeSince, now) => {
-    const state = board(card({ id: 't1', kind: 'topic', status: 'active', activeSince, activeSeconds: 10 }));
-    const r = ai(state, [{ op: 'update', id: 't1', fields: { status: 'done' } }], {}, now);
-    expect(byId(r.state, 't1')).toMatchObject({ activeSeconds: 10, activeSince: '' });
+    const state = board(card({ id: 'i81', kind: 'topic', status: 'active', activeSince, activeSeconds: 10 }));
+    const r = ai(state, [{ op: 'update', id: 'i81', fields: { status: 'done' } }], {}, now);
+    expect(byId(r.state, 'i81')).toMatchObject({ activeSeconds: 10, activeSince: '' });
   });
 
   it('counts whole seconds only', () => {
-    const state = board(card({ id: 't1', kind: 'topic', status: 'active', activeSince: T0 }));
-    const r = ai(state, [{ op: 'update', id: 't1', fields: { status: 'done' } }], {}, '2026-12-15T00:00:01.999Z');
-    expect(byId(r.state, 't1').activeSeconds).toBe(1);
+    const state = board(card({ id: 'i81', kind: 'topic', status: 'active', activeSince: T0 }));
+    const r = ai(state, [{ op: 'update', id: 'i81', fields: { status: 'done' } }], {}, '2026-12-15T00:00:01.999Z');
+    expect(byId(r.state, 'i81').activeSeconds).toBe(1);
   });
 });
 
 describe('applyAiResult: remove', () => {
   it('tombstones an untouched AI item', () => {
-    const r = ai(BASE, [{ op: 'remove', id: 'f' }], {}, T2);
-    expect(r.changed).toEqual([{ ...byId(BASE, 'f'), deleted: true, version: 2, updatedAt: T2 }]);
-    expect(reasons(ai(r.state, [{ op: 'remove', id: 'f' }]))).toEqual(['not_found']);
+    const r = ai(BASE, [{ op: 'remove', id: 'i15' }], {}, T2);
+    expect(r.changed).toEqual([{ ...byId(BASE, 'i15'), deleted: true, version: 2, updatedAt: T2 }]);
+    expect(reasons(ai(r.state, [{ op: 'remove', id: 'i15' }]))).toEqual(['not_found']);
   });
 
   it('never removes what a human made, edited or confirmed', () => {
-    const state = board(card({ id: 'h1', origin: 'human' }), card({ id: 'l2', lockedFields: ['text'] }), card({ id: 'c3', confirmedBy: 'Aki' }));
+    const state = board(card({ id: 'i31', origin: 'human' }), card({ id: 'i22', lockedFields: ['text'] }), card({ id: 'i43', confirmedBy: 'Aki' }));
     const r = ai(state, [
-      { op: 'remove', id: 'h1' },
-      { op: 'remove', id: 'l2' },
-      { op: 'remove', id: 'c3' },
-      { op: 'remove', id: 'nope' },
+      { op: 'remove', id: 'i31' },
+      { op: 'remove', id: 'i22' },
+      { op: 'remove', id: 'i43' },
+      { op: 'remove', id: 'i999' },
     ]);
     expect(reasons(r)).toEqual(['locked', 'locked', 'locked', 'not_found']);
     expect(r.state.items).toEqual(state.items);
   });
 
   it('removes at most MAX_AI_REMOVES items per batch; skipped removes do not count', () => {
-    const state = board(card({ id: 'h0', origin: 'human' }), ...Array.from({ length: 7 }, (_, n) => card({ id: `i${n + 1}` })));
-    const r = ai(state, [{ op: 'remove', id: 'h0' }, { op: 'remove', id: 'nope' }, ...state.items.slice(1).map((i) => ({ op: 'remove', id: i.id })), { op: 'update', id: 'i7', fields: { text: 'still editable' } }]);
+    const state = board(card({ id: 'i30', origin: 'human' }), ...Array.from({ length: 7 }, (_, n) => card({ id: `i${n + 1}` })));
+    const r = ai(state, [{ op: 'remove', id: 'i30' }, { op: 'remove', id: 'i999' }, ...state.items.slice(1).map((i) => ({ op: 'remove', id: i.id })), { op: 'update', id: 'i7', fields: { text: 'still editable' } }]);
     expect(r.skipped).toEqual([
       { index: 0, reason: 'locked' },
       { index: 1, reason: 'not_found' },
@@ -763,17 +766,17 @@ describe('applyAiResult: summary and next-up', () => {
 });
 
 describe('applyAiResult: robustness', () => {
-  it.each([null, undefined, 42, 'x', [], { ops: 'no' }, { ops: { length: 3 } }, { summary: {}, nextUp: [] }])('treats the malformed result %j as empty', (result) => {
-    expect(applyAiResult(BASE, result as never, { now: T1 })).toEqual({ state: BASE, changed: [], summaryChanged: false, nextUpChanged: false, skipped: [] });
+  it.each([null, undefined, 42, 'i16', [], { ops: 'no' }, { ops: { length: 3 } }, { summary: {}, nextUp: [] }])('treats the malformed result %j as empty', (result) => {
+    expect(applyAiResult(BASE, result as never, { now: T1 })).toEqual({ state: BASE, changed: [], summaryChanged: false, nextUpChanged: false, skipped: [], purged: [] });
   });
 
   it('survives hostile ops, including prototype keys used as ids, kinds, refs and fields', () => {
     const hostile = JSON.parse(
       `[{"op":"add","kind":"__proto__","text":"x"},{"op":"add","kind":"fact","text":"x","ref":"__proto__","parentId":"constructor"},
         {"op":"update","id":"__proto__","fields":{"__proto__":{"text":"polluted"},"constructor":"x","text":"renamed"}},
-        {"op":"update","id":"s","fields":{"chosen":"__proto__,constructor","parentId":"toString"}},
+        {"op":"update","id":"i12","fields":{"chosen":"__proto__,constructor","parentId":"toString"}},
         {"op":"remove","id":"constructor"},{"op":"add","kind":"link","from":"__proto__","to":"constructor","linkType":"toString"},
-        {"op":"update","id":"f","fields":null,"evidence":{"length":2},"reconsider":{}},{"op":"update","id":["f"],"fields":[]},
+        {"op":"update","id":"i15","fields":null,"evidence":{"length":2},"reconsider":{}},{"op":"update","id":["i15"],"fields":[]},
         {"op":"add","kind":"topic","text":"t2","plannedMinutes":1e999,"evidence":[[1],{"a":1},null]}]`,
     );
     const r = ai(BASE, hostile);
@@ -790,24 +793,24 @@ describe('applyAiResult: robustness', () => {
     const result = deepFreeze({
       ops: [
         { op: 'add', kind: 'fact', text: 'n', evidence: ['e'] },
-        { op: 'update', id: 's', fields: { chosen: 'a' }, evidence: ['e'] },
-        { op: 'remove', id: 'f' },
+        { op: 'update', id: 'i12', fields: { chosen: 'i13' }, evidence: ['e'] },
+        { op: 'remove', id: 'i15' },
       ] as AiOp[],
-      summary: 's',
+      summary: 'i12',
     });
     expect(applyAiResult(state, result, { now: T1 }).changed).toHaveLength(3);
   });
 
   it('lists changed items once, in board order', () => {
     const r = ai(BASE, [
-      { op: 'update', id: 'f', fields: { text: 'f2' } },
+      { op: 'update', id: 'i15', fields: { text: 'i62' } },
       { op: 'add', kind: 'fact', text: 'n' },
-      { op: 'update', id: 't', fields: { text: 't2' } },
-      { op: 'update', id: 'f', fields: { text: 'f3' } },
+      { op: 'update', id: 'i11', fields: { text: 'i82' } },
+      { op: 'update', id: 'i15', fields: { text: 'f3' } },
     ]);
     expect(r.changed.map((i) => [i.id, i.version])).toEqual([
-      ['t', 2],
-      ['f', 3],
+      ['i11', 2],
+      ['i15', 3],
       ['i101', 1],
     ]);
   });
@@ -822,26 +825,27 @@ describe('applyHumanOp: add', () => {
       outcome: { ok: true, item },
       changed: [item],
       summaryChanged: false,
+      purged: [],
     });
   });
 
   it('locks every provided field in canonical order, and pins the position when given', () => {
-    const topic = human(BASE, { op: 'add', kind: 'topic', plannedMinutes: 0, speaker: 's', due: 'd', status: 'pending', detail: 'x', text: 't' }).changed[0]!;
+    const topic = human(BASE, { op: 'add', kind: 'topic', plannedMinutes: 0, speaker: 'i12', due: 'd', status: 'pending', detail: 'i16', text: 'i11' }).changed[0]!;
     expect(topic).toMatchObject({ lockedFields: ['text', 'detail', 'status', 'due', 'speaker', 'plannedMinutes'], pos: null, status: 'pending', activeSince: '' });
-    const issue = human(BASE, { op: 'add', kind: 'issue', text: 'q', parentId: 't', optionMode: 'xor', axis: 'ax', pos: { x: 1.5, y: -2 } }).changed[0]!;
+    const issue = human(BASE, { op: 'add', kind: 'issue', text: 'q', parentId: 'i11', optionMode: 'xor', axis: 'ax', pos: { x: 1.5, y: -2 } }).changed[0]!;
     expect(issue).toMatchObject({ lockedFields: ['text', 'parentId', 'optionMode', 'axis'], pos: { x: 1.5, y: -2 }, optionMode: 'xor', status: 'diverging', confidence: 'high', evidence: [] });
   });
 
   it('defaults a new topic to pending and starts the clock of an active one', () => {
-    expect(human(EMPTY, { op: 'add', kind: 'topic', text: 't' }).changed[0]).toMatchObject({ status: 'pending', activeSince: '', lockedFields: ['text'] });
-    expect(human(EMPTY, { op: 'add', kind: 'topic', text: 't', status: '' }).changed[0]).toMatchObject({ status: 'pending', lockedFields: ['text'] });
-    expect(human(EMPTY, { op: 'add', kind: 'topic', text: 't', status: 'active' }).changed[0]).toMatchObject({ status: 'active', activeSince: T1 });
+    expect(human(EMPTY, { op: 'add', kind: 'topic', text: 'i11' }).changed[0]).toMatchObject({ status: 'pending', activeSince: '', lockedFields: ['text'] });
+    expect(human(EMPTY, { op: 'add', kind: 'topic', text: 'i11', status: '' }).changed[0]).toMatchObject({ status: 'pending', lockedFields: ['text'] });
+    expect(human(EMPTY, { op: 'add', kind: 'topic', text: 'i11', status: 'active' }).changed[0]).toMatchObject({ status: 'active', activeSince: T1 });
   });
 
   it('lets humans add notes and decided issues, without a duplicate rule', () => {
-    const r = human(BASE, { op: 'add', kind: 'note', text: 'f', parentId: 't' });
-    expect(r.changed[0]).toMatchObject({ kind: 'note', parentId: 't', status: '' });
-    expect(human(BASE, { op: 'add', kind: 'fact', text: 'f', parentId: 't' }).outcome.ok).toBe(true);
+    const r = human(BASE, { op: 'add', kind: 'note', text: 'i15', parentId: 'i11' });
+    expect(r.changed[0]).toMatchObject({ kind: 'note', parentId: 'i11', status: '' });
+    expect(human(BASE, { op: 'add', kind: 'fact', text: 'i15', parentId: 'i11' }).outcome.ok).toBe(true);
     expect(human(BASE, { op: 'add', kind: 'issue', text: 'q', status: 'decided' }).changed[0]!.status).toBe('decided');
   });
 
@@ -853,84 +857,98 @@ describe('applyHumanOp: add', () => {
   it.each([
     [{ op: 'add', kind: 'fact' }],
     [{ op: 'add', kind: 'fact', text: '  ' }],
-    [{ op: 'add', kind: 'fact', text: 'x', status: 'todo' }],
-    [{ op: 'add', kind: 'fact', text: 'x', parentId: 'nope' }],
-    [{ op: 'add', kind: 'fact', text: 'x', parentId: 'a' }],
-    [{ op: 'add', kind: 'fact', text: 'x', parentId: 'dt' }],
-    [{ op: 'add', kind: 'topic', text: 'x', parentId: 't' }],
-    [{ op: 'add', kind: 'option', text: 'x' }],
-    [{ op: 'add', kind: 'option', text: 'x', parentId: 't' }],
+    [{ op: 'add', kind: 'fact', text: 'i16', status: 'todo' }],
+    [{ op: 'add', kind: 'fact', text: 'i16', parentId: 'i999' }],
+    [{ op: 'add', kind: 'fact', text: 'i16', parentId: 'i13' }],
+    [{ op: 'add', kind: 'fact', text: 'i16', parentId: 'i18' }],
+    [{ op: 'add', kind: 'topic', text: 'i16', parentId: 'i11' }],
+    [{ op: 'add', kind: 'option', text: 'i16' }],
+    [{ op: 'add', kind: 'option', text: 'i16', parentId: 'i11' }],
     [{ op: 'add', kind: 'fact', text: 'x'.repeat(501) }],
-    [{ op: 'add', kind: 'link', from: 'a', to: 'a', linkType: 'leads' }],
-    [{ op: 'add', kind: 'link', from: 'a', to: 'b' }],
+    [{ op: 'add', kind: 'link', from: 'i13', to: 'i13', linkType: 'leads' }],
+    [{ op: 'add', kind: 'link', from: 'i13', to: 'i14' }],
     [{ op: 'bogus' }],
     [null],
   ])('rejects the invalid add %j', (op) => {
-    expect(human(BASE, op)).toEqual({ state: BASE, outcome: { ok: false, reason: 'invalid' }, changed: [], summaryChanged: false });
+    expect(human(BASE, op)).toEqual({ state: BASE, outcome: { ok: false, reason: 'invalid' }, changed: [], summaryChanged: false, purged: [] });
   });
 
-  it('refuses to add to a full board', () => {
-    const items = Array.from({ length: MAX_ITEMS }, (_, n) => card({ id: `i${n + 1}`, deleted: true }));
-    expect(human({ ...EMPTY, items, itemCounter: 600 }, { op: 'add', kind: 'fact', text: 'x' }).outcome).toEqual({ ok: false, reason: 'invalid' });
-    expect(human({ ...EMPTY, items: items.slice(1), itemCounter: 600 }, { op: 'add', kind: 'fact', text: 'x' }).outcome.ok).toBe(true);
+  it('refuses to add once MAX_ITEMS live items exist, with the outcome full; tombstones do not count (N1)', () => {
+    const live = Array.from({ length: MAX_ITEMS }, (_, n) => card({ id: `i${n + 1}` }));
+    const tombstone = card({ id: 'i1001', deleted: true });
+    const full = { ...EMPTY, items: [...live, tombstone], itemCounter: 2000 };
+    expect(human(full, { op: 'add', kind: 'fact', text: 'x' })).toEqual({ state: full, outcome: { ok: false, reason: 'full' }, changed: [], summaryChanged: false, purged: [] });
+    const almost = human({ ...full, items: [...live.slice(1), tombstone] }, { op: 'add', kind: 'fact', text: 'x' });
+    expect(almost.outcome.ok).toBe(true);
+    expect(almost.state.items).toHaveLength(MAX_ITEMS + 1);
+  });
+
+  it('refuses to restore a tombstone onto a board with MAX_ITEMS live items (N1)', () => {
+    const live = Array.from({ length: MAX_ITEMS }, (_, n) => card({ id: `i${n + 1}` }));
+    const tombstone = card({ id: 'i1001', deleted: true });
+    const restore = { op: 'restore', id: 'i1001', baseVersion: 1 };
+    expect(human({ ...EMPTY, items: [...live, tombstone] }, restore).outcome).toEqual({ ok: false, reason: 'full' });
+    expect(human({ ...EMPTY, items: [...live.slice(1), tombstone] }, restore).outcome.ok).toBe(true);
+    // A live item is reported as such first.
+    expect(human({ ...EMPTY, items: live }, { op: 'restore', id: 'i1', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'noop' });
   });
 
   it('adds links, refusing a second live one', () => {
-    const first = human(BASE, { op: 'add', kind: 'link', from: 'a', to: 'b', linkType: 'opposes', text: 'ignored', pos: { x: 1, y: 2 } });
-    expect(first.changed[0]).toMatchObject({ kind: 'link', from: 'a', to: 'b', linkType: 'opposes', text: '', lockedFields: [], origin: 'human', status: '' });
-    expect(human(first.state, { op: 'add', kind: 'link', from: 'b', to: 'a', linkType: 'opposes' }).outcome).toEqual({ ok: false, reason: 'duplicate' });
-    expect(human(first.state, { op: 'add', kind: 'link', from: 'b', to: 'a', linkType: 'supports' }).outcome.ok).toBe(true);
+    const first = human(BASE, { op: 'add', kind: 'link', from: 'i13', to: 'i14', linkType: 'opposes', text: 'ignored', pos: { x: 1, y: 2 } });
+    expect(first.changed[0]).toMatchObject({ kind: 'link', from: 'i13', to: 'i14', linkType: 'opposes', text: '', lockedFields: [], origin: 'human', status: '' });
+    expect(human(first.state, { op: 'add', kind: 'link', from: 'i14', to: 'i13', linkType: 'opposes' }).outcome).toEqual({ ok: false, reason: 'duplicate' });
+    expect(human(first.state, { op: 'add', kind: 'link', from: 'i14', to: 'i13', linkType: 'supports' }).outcome.ok).toBe(true);
     const deleted = withItem(first.state, 'i101', { deleted: true });
-    expect(human(deleted, { op: 'add', kind: 'link', from: 'a', to: 'b', linkType: 'opposes' }).outcome.ok).toBe(true);
+    expect(human(deleted, { op: 'add', kind: 'link', from: 'i13', to: 'i14', linkType: 'opposes' }).outcome.ok).toBe(true);
   });
 
   it('names a blank editor "anonymous" and truncates long names', () => {
-    expect(human(EMPTY, { op: 'add', kind: 'fact', text: 'x' }, '  ').changed[0]!.updatedBy).toBe('anonymous');
-    expect(human(EMPTY, { op: 'add', kind: 'fact', text: 'x' }, 'n'.repeat(150)).changed[0]!.updatedBy).toBe('n'.repeat(100));
+    expect(human(EMPTY, { op: 'add', kind: 'fact', text: 'i16' }, '  ').changed[0]!.updatedBy).toBe('anonymous');
+    expect(human(EMPTY, { op: 'add', kind: 'fact', text: 'i16' }, 'n'.repeat(150)).changed[0]!.updatedBy).toBe('n'.repeat(100));
   });
 });
 
 describe('applyHumanOp: item ops', () => {
   const TARGETED: HumanOp[] = [
-    { op: 'update', id: 'f', baseVersion: 1, fields: { text: 'x' } },
-    { op: 'delete', id: 'f', baseVersion: 1 },
-    { op: 'restore', id: 'f', baseVersion: 1 },
-    { op: 'unlock', id: 'f', baseVersion: 1, fields: ['text'] },
-    { op: 'confirm', id: 'f', baseVersion: 1 },
-    { op: 'reject', id: 'f', baseVersion: 1 },
-    { op: 'dismiss_reconsider', id: 'f', baseVersion: 1 },
-    { op: 'move', id: 'f', pos: { x: 1, y: 1 } },
-    { op: 'unpin', id: 'f' },
-    { op: 'react', id: 'f', stamp: 'like', on: true },
+    { op: 'update', id: 'i15', baseVersion: 1, fields: { text: 'i16' } },
+    { op: 'delete', id: 'i15', baseVersion: 1 },
+    { op: 'restore', id: 'i15', baseVersion: 1 },
+    { op: 'unlock', id: 'i15', baseVersion: 1, fields: ['text'] },
+    { op: 'confirm', id: 'i15', baseVersion: 1 },
+    { op: 'reject', id: 'i15', baseVersion: 1 },
+    { op: 'dismiss_reconsider', id: 'i15', baseVersion: 1 },
+    { op: 'move', id: 'i15', pos: { x: 1, y: 1 } },
+    { op: 'unpin', id: 'i15' },
+    { op: 'react', id: 'i15', stamp: 'like', on: true },
   ];
 
   it.each(TARGETED)('reports an unknown item for $op', (op) => {
-    expect(human(BASE, { ...op, id: 'nope' })).toEqual({ state: BASE, outcome: { ok: false, reason: 'not_found' }, changed: [], summaryChanged: false });
+    expect(human(BASE, { ...op, id: 'i999' })).toEqual({ state: BASE, outcome: { ok: false, reason: 'not_found' }, changed: [], summaryChanged: false, purged: [] });
   });
 
   it.each(TARGETED.slice(0, 7))('reports a conflict with the current item for a stale $op, also on tombstones', (op) => {
-    expect(human(BASE, { ...op, baseVersion: 2 }).outcome).toEqual({ ok: false, reason: 'conflict', current: byId(BASE, 'f') });
-    const gone = withItem(BASE, 'f', { deleted: true, version: 3 });
-    expect(human(gone, op).outcome).toEqual({ ok: false, reason: 'conflict', current: byId(gone, 'f') });
+    expect(human(BASE, { ...op, baseVersion: 2 }).outcome).toEqual({ ok: false, reason: 'conflict', current: byId(BASE, 'i15') });
+    const gone = withItem(BASE, 'i15', { deleted: true, version: 3 });
+    expect(human(gone, op).outcome).toEqual({ ok: false, reason: 'conflict', current: byId(gone, 'i15') });
   });
 
   it.each(TARGETED.filter((op) => op.op !== 'restore'))('treats a tombstone as missing for $op', (op) => {
-    expect(human(withItem(BASE, 'f', { deleted: true }), op).outcome).toEqual({ ok: false, reason: 'not_found' });
+    expect(human(withItem(BASE, 'i15', { deleted: true }), op).outcome).toEqual({ ok: false, reason: 'not_found' });
   });
 
   it('deletes and restores', () => {
-    const deleted = human(BASE, { op: 'delete', id: 'f', baseVersion: 1 }, 'Aki', T2);
-    expect(deleted.changed).toEqual([{ ...byId(BASE, 'f'), deleted: true, version: 2, updatedAt: T2, updatedBy: 'Aki' }]);
+    const deleted = human(BASE, { op: 'delete', id: 'i15', baseVersion: 1 }, 'Aki', T2);
+    expect(deleted.changed).toEqual([{ ...byId(BASE, 'i15'), deleted: true, version: 2, updatedAt: T2, updatedBy: 'Aki' }]);
     expect(deleted.state.itemCounter).toBe(100);
-    const restored = human(deleted.state, { op: 'restore', id: 'f', baseVersion: 2 });
-    expect(restored.outcome).toEqual({ ok: true, item: { ...byId(BASE, 'f'), version: 3, updatedAt: T1, updatedBy: 'Aki' } });
-    expect(human(BASE, { op: 'restore', id: 'f', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'noop' });
+    const restored = human(deleted.state, { op: 'restore', id: 'i15', baseVersion: 2 });
+    expect(restored.outcome).toEqual({ ok: true, item: { ...byId(BASE, 'i15'), version: 3, updatedAt: T1, updatedBy: 'Aki' } });
+    expect(human(BASE, { op: 'restore', id: 'i15', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'noop' });
   });
 
   it('does not restore a link that would duplicate a live one', () => {
-    const state = board(...BASE.items, card({ id: 'l1', kind: 'link', from: 'a', to: 'b', linkType: 'leads', deleted: true }), card({ id: 'l2', kind: 'link', from: 'a', to: 'b', linkType: 'leads' }));
-    expect(human(state, { op: 'restore', id: 'l1', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'duplicate' });
-    expect(human(withItem(state, 'l2', { deleted: true }), { op: 'restore', id: 'l1', baseVersion: 1 }).outcome.ok).toBe(true);
+    const state = board(...BASE.items, card({ id: 'i21', kind: 'link', from: 'i13', to: 'i14', linkType: 'leads', deleted: true }), card({ id: 'i22', kind: 'link', from: 'i13', to: 'i14', linkType: 'leads' }));
+    expect(human(state, { op: 'restore', id: 'i21', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'duplicate' });
+    expect(human(withItem(state, 'i22', { deleted: true }), { op: 'restore', id: 'i21', baseVersion: 1 }).outcome.ok).toBe(true);
   });
 
   it('never raises the item counter above what the board already used', () => {
@@ -939,145 +957,147 @@ describe('applyHumanOp: item ops', () => {
   });
 
   it('updates fields and locks exactly the changed ones', () => {
-    const state = withItem(BASE, 'f', { lockedFields: ['speaker'] });
-    const r = human(state, { op: 'update', id: 'f', baseVersion: 1, fields: { text: 'f', owner: ' me ', detail: 'd' } }, 'Aki', T2);
-    const next = { ...byId(state, 'f'), owner: 'me', detail: 'd', lockedFields: ['detail', 'owner', 'speaker'], version: 2, updatedAt: T2, updatedBy: 'Aki' };
+    const state = withItem(BASE, 'i15', { lockedFields: ['speaker'] });
+    const r = human(state, { op: 'update', id: 'i15', baseVersion: 1, fields: { text: 'i15', owner: ' me ', detail: 'd' } }, 'Aki', T2);
+    const next = { ...byId(state, 'i15'), owner: 'me', detail: 'd', lockedFields: ['detail', 'owner', 'speaker'], version: 2, updatedAt: T2, updatedBy: 'Aki' };
     expect(r.outcome).toEqual({ ok: true, item: next });
-    expect(byId(r.state, 'f')).toEqual(next);
+    expect(byId(r.state, 'i15')).toEqual(next);
   });
 
   it('overrides locks and may decide directly', () => {
-    const state = withItem(BASE, 's', { lockedFields: ['status'], confidence: 'low' });
-    const r = human(state, { op: 'update', id: 's', baseVersion: 1, fields: { status: 'decided', chosen: 'a,b' } });
-    expect(r.changed[0]).toMatchObject({ status: 'decided', chosen: ['a', 'b'], confirmedBy: 'Aki', confidence: 'high', lockedFields: ['status', 'chosen'] });
-    const reopened = human(r.state, { op: 'update', id: 's', baseVersion: 2, fields: { status: 'converging' } }, 'Bo');
-    expect(reopened.changed[0]).toMatchObject({ status: 'converging', confirmedBy: '', chosen: ['a', 'b'] });
+    const state = withItem(BASE, 'i12', { lockedFields: ['status'], confidence: 'low' });
+    const r = human(state, { op: 'update', id: 'i12', baseVersion: 1, fields: { status: 'decided', chosen: 'i13,i14' } });
+    expect(r.changed[0]).toMatchObject({ status: 'decided', chosen: ['i13', 'i14'], confirmedBy: 'Aki', confidence: 'high', lockedFields: ['status', 'chosen'] });
+    const reopened = human(r.state, { op: 'update', id: 'i12', baseVersion: 2, fields: { status: 'converging' } }, 'Bo');
+    expect(reopened.changed[0]).toMatchObject({ status: 'converging', confirmedBy: '', chosen: ['i13', 'i14'] });
   });
 
   it('keeps who confirmed an item when unrelated fields or other statuses change', () => {
-    const state = withItem(withItem(BASE, 's', { status: 'decided', confirmedBy: 'Aki' }), 'a', { confirmedBy: 'Aki' });
-    expect(human(state, { op: 'update', id: 's', baseVersion: 1, fields: { text: 'q2' } }).changed[0]!.confirmedBy).toBe('Aki');
-    expect(human(state, { op: 'update', id: 'a', baseVersion: 1, fields: { status: 'rejected' } }).changed[0]).toMatchObject({ confirmedBy: 'Aki', confidence: 'high' });
-    const low = withItem(BASE, 's', { confidence: 'low' });
-    expect(human(low, { op: 'update', id: 's', baseVersion: 1, fields: { status: 'tentative' } }).changed[0]).toMatchObject({ confirmedBy: '', confidence: 'low' });
+    const state = withItem(withItem(BASE, 'i12', { status: 'decided', confirmedBy: 'Aki' }), 'i13', { confirmedBy: 'Aki' });
+    expect(human(state, { op: 'update', id: 'i12', baseVersion: 1, fields: { text: 'q2' } }).changed[0]!.confirmedBy).toBe('Aki');
+    expect(human(state, { op: 'update', id: 'i13', baseVersion: 1, fields: { status: 'rejected' } }).changed[0]).toMatchObject({ confirmedBy: 'Aki', confidence: 'high' });
+    const low = withItem(BASE, 'i12', { confidence: 'low' });
+    expect(human(low, { op: 'update', id: 'i12', baseVersion: 1, fields: { status: 'tentative' } }).changed[0]).toMatchObject({ confirmedBy: '', confidence: 'low' });
   });
 
   it.each([
     [{ text: ' ' }],
     [{ status: 'todo' }],
-    [{ parentId: 'a' }],
+    [{ parentId: 'i13' }],
     [{ rationale: 'r' }],
     [{ owner: 'ok', plannedMinutes: '5' }],
-    [{ bogus: 'x' }],
+    [{ bogus: 'i16' }],
   ])('rejects the whole update when a value is invalid: %j', (fields) => {
-    expect(human(BASE, { op: 'update', id: 'f', baseVersion: 1, fields })).toEqual({ state: BASE, outcome: { ok: false, reason: 'invalid' }, changed: [], summaryChanged: false });
+    expect(human(BASE, { op: 'update', id: 'i15', baseVersion: 1, fields })).toEqual({ state: BASE, outcome: { ok: false, reason: 'invalid' }, changed: [], summaryChanged: false, purged: [] });
   });
 
   it('reports an update that changes nothing', () => {
-    expect(human(BASE, { op: 'update', id: 'f', baseVersion: 1, fields: { text: ' f ', parentId: 't' } }).outcome).toEqual({ ok: false, reason: 'noop' });
-    expect(human(BASE, { op: 'update', id: 'f', baseVersion: 1, fields: {} }).outcome).toEqual({ ok: false, reason: 'noop' });
+    expect(human(BASE, { op: 'update', id: 'i15', baseVersion: 1, fields: { text: ' i15 ', parentId: 'i11' } }).outcome).toEqual({ ok: false, reason: 'noop' });
+    expect(human(BASE, { op: 'update', id: 'i15', baseVersion: 1, fields: {} }).outcome).toEqual({ ok: false, reason: 'noop' });
   });
 
   it('keeps the topic clock on human status changes', () => {
-    const r = human(BASE, { op: 'update', id: 't', baseVersion: 1, fields: { status: 'active', plannedMinutes: '15' } });
+    const r = human(BASE, { op: 'update', id: 'i11', baseVersion: 1, fields: { status: 'active', plannedMinutes: '15' } });
     expect(r.changed[0]).toMatchObject({ status: 'active', activeSince: T1, plannedMinutes: 15 });
-    const done = human(r.state, { op: 'update', id: 't', baseVersion: 2, fields: { status: 'done' } }, 'Aki', T2);
+    const done = human(r.state, { op: 'update', id: 'i11', baseVersion: 2, fields: { status: 'done' } }, 'Aki', T2);
     expect(done.changed[0]).toMatchObject({ status: 'done', activeSince: '', activeSeconds: 150 });
   });
 
   it('unlocks fields for the AI', () => {
-    const state = withItem(BASE, 'f', { lockedFields: ['text', 'owner', 'due'] });
-    const r = human(state, { op: 'unlock', id: 'f', baseVersion: 1, fields: ['owner', 'detail'] });
+    const state = withItem(BASE, 'i15', { lockedFields: ['text', 'owner', 'due'] });
+    const r = human(state, { op: 'unlock', id: 'i15', baseVersion: 1, fields: ['owner', 'detail'] });
     expect(r.changed[0]).toMatchObject({ lockedFields: ['text', 'due'], version: 2 });
-    expect(human(state, { op: 'unlock', id: 'f', baseVersion: 1, fields: ['detail'] }).outcome).toEqual({ ok: false, reason: 'noop' });
-    expect(human(state, { op: 'unlock', id: 'f', baseVersion: 1, fields: [] }).outcome).toEqual({ ok: false, reason: 'noop' });
+    expect(human(state, { op: 'unlock', id: 'i15', baseVersion: 1, fields: ['detail'] }).outcome).toEqual({ ok: false, reason: 'noop' });
+    expect(human(state, { op: 'unlock', id: 'i15', baseVersion: 1, fields: [] }).outcome).toEqual({ ok: false, reason: 'noop' });
   });
 
   it('confirms a tentative decision: decided, locked, attributed', () => {
-    const state = withItem(BASE, 's', { status: 'tentative', chosen: ['a'], rationale: 'r', confidence: 'low', reconsider: 'hmm', lockedFields: ['text'] });
-    const r = human(state, { op: 'confirm', id: 's', baseVersion: 1 }, 'Aki', T2);
+    const state = withItem(BASE, 'i12', { status: 'tentative', chosen: ['i13'], rationale: 'r', confidence: 'low', reconsider: 'hmm', lockedFields: ['text'] });
+    const r = human(state, { op: 'confirm', id: 'i12', baseVersion: 1 }, 'Aki', T2);
     expect(r.changed).toEqual([
-      { ...byId(state, 's'), status: 'decided', lockedFields: ['text', 'status', 'chosen', 'rationale'], confirmedBy: 'Aki', confidence: 'high', reconsider: '', version: 2, updatedAt: T2, updatedBy: 'Aki' },
+      { ...byId(state, 'i12'), status: 'decided', lockedFields: ['text', 'status', 'chosen', 'rationale'], confirmedBy: 'Aki', confidence: 'high', reconsider: '', version: 2, updatedAt: T2, updatedBy: 'Aki' },
     ]);
-    expect(reasons(ai(r.state, [{ op: 'update', id: 's', fields: { status: 'diverging', chosen: '' } }]))).toEqual(['locked']);
-    expect(reasons(ai(r.state, [{ op: 'remove', id: 's' }]))).toEqual(['locked']);
+    expect(reasons(ai(r.state, [{ op: 'update', id: 'i12', fields: { status: 'diverging', chosen: '' } }]))).toEqual(['locked']);
+    expect(reasons(ai(r.state, [{ op: 'remove', id: 'i12' }]))).toEqual(['locked']);
   });
 
   it('confirms a low-confidence item, and has nothing to confirm otherwise', () => {
-    const state = withItem(withItem(BASE, 'f', { confidence: 'low' }), 'x', { confidence: 'low' });
-    expect(human(state, { op: 'confirm', id: 'f', baseVersion: 1 }).changed[0]).toEqual({ ...byId(BASE, 'f'), confidence: 'high', confirmedBy: 'Aki', version: 2, updatedAt: T1, updatedBy: 'Aki' });
-    expect(human(state, { op: 'confirm', id: 'x', baseVersion: 1 }).changed[0]).toMatchObject({ status: 'diverging', confidence: 'high', confirmedBy: 'Aki', lockedFields: [] });
-    expect(human(state, { op: 'confirm', id: 'a', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'noop' });
+    const state = withItem(withItem(BASE, 'i15', { confidence: 'low' }), 'i16', { confidence: 'low' });
+    expect(human(state, { op: 'confirm', id: 'i15', baseVersion: 1 }).changed[0]).toEqual({ ...byId(BASE, 'i15'), confidence: 'high', confirmedBy: 'Aki', version: 2, updatedAt: T1, updatedBy: 'Aki' });
+    expect(human(state, { op: 'confirm', id: 'i16', baseVersion: 1 }).changed[0]).toMatchObject({ status: 'diverging', confidence: 'high', confirmedBy: 'Aki', lockedFields: [] });
+    expect(human(state, { op: 'confirm', id: 'i13', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'noop' });
   });
 
   it('rejects a tentative decision back to converging and remembers its evidence', () => {
-    const state = withItem(BASE, 's', { status: 'tentative', chosen: ['a'], rationale: 'r', evidence: ['e2', 'e3'], rejectedEvidence: ['e1', 'e2'], confidence: 'low', lockedFields: ['text'] });
-    const r = human(state, { op: 'reject', id: 's', baseVersion: 1 }, 'Aki', T2);
+    const state = withItem(BASE, 'i12', { status: 'tentative', chosen: ['i13'], rationale: 'r', evidence: ['e2', 'e3'], rejectedEvidence: ['e1', 'e2'], confidence: 'low', lockedFields: ['text'] });
+    const r = human(state, { op: 'reject', id: 'i12', baseVersion: 1 }, 'Aki', T2);
     expect(r.changed).toEqual([
-      { ...byId(state, 's'), status: 'converging', chosen: [], rationale: '', rejectedEvidence: ['e1', 'e2', 'e3'], version: 2, updatedAt: T2, updatedBy: 'Aki' },
+      { ...byId(state, 'i12'), status: 'converging', chosen: [], rationale: '', rejectedEvidence: ['e1', 'e2', 'e3'], version: 2, updatedAt: T2, updatedBy: 'Aki' },
     ]);
-    expect(reasons(ai(r.state, [{ op: 'update', id: 's', fields: { status: 'tentative' } }]))).toEqual(['rejected']);
-    expect(reasons(ai(r.state, [{ op: 'update', id: 's', fields: { status: 'tentative' }, evidence: ['e4'] }]))).toEqual([]);
+    expect(reasons(ai(r.state, [{ op: 'update', id: 'i12', fields: { status: 'tentative' } }]))).toEqual(['rejected']);
+    expect(reasons(ai(r.state, [{ op: 'update', id: 'i12', fields: { status: 'tentative' }, evidence: ['e4'] }]))).toEqual([]);
   });
 
   it('remembers at most MAX_REJECTED_EVIDENCE rejected ids, newest kept', () => {
     const old = Array.from({ length: 20 }, (_, n) => `e${n}`);
-    const state = withItem(BASE, 's', { status: 'tentative', evidence: ['n1', 'n2'], rejectedEvidence: old });
-    expect(human(state, { op: 'reject', id: 's', baseVersion: 1 }).changed[0]!.rejectedEvidence).toEqual([...old.slice(2), 'n1', 'n2']);
+    const state = withItem(BASE, 'i12', { status: 'tentative', evidence: ['n1', 'n2'], rejectedEvidence: old });
+    expect(human(state, { op: 'reject', id: 'i12', baseVersion: 1 }).changed[0]!.rejectedEvidence).toEqual([...old.slice(2), 'n1', 'n2']);
   });
 
   it('rejects a low-confidence AI item by removing it, and nothing else', () => {
-    const state = board(card({ id: 'l1', confidence: 'low' }), card({ id: 'h2', confidence: 'low', origin: 'human' }), card({ id: 'k3' }));
-    expect(human(state, { op: 'reject', id: 'l1', baseVersion: 1 }).changed[0]).toEqual({ ...byId(state, 'l1'), deleted: true, version: 2, updatedAt: T1, updatedBy: 'Aki' });
-    expect(human(state, { op: 'reject', id: 'h2', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'noop' });
-    expect(human(state, { op: 'reject', id: 'k3', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'noop' });
+    const state = board(card({ id: 'i21', confidence: 'low' }), card({ id: 'i32', confidence: 'low', origin: 'human' }), card({ id: 'i53' }));
+    expect(human(state, { op: 'reject', id: 'i21', baseVersion: 1 }).changed[0]).toEqual({ ...byId(state, 'i21'), deleted: true, version: 2, updatedAt: T1, updatedBy: 'Aki' });
+    expect(human(state, { op: 'reject', id: 'i32', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'noop' });
+    expect(human(state, { op: 'reject', id: 'i53', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'noop' });
   });
 
   it('dismisses a reconsider suggestion', () => {
-    const state = withItem(BASE, 's', { reconsider: 'again?' });
-    expect(human(state, { op: 'dismiss_reconsider', id: 's', baseVersion: 1 }).changed[0]).toMatchObject({ reconsider: '', version: 2 });
-    expect(human(BASE, { op: 'dismiss_reconsider', id: 's', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'noop' });
+    const state = withItem(BASE, 'i12', { reconsider: 'again?' });
+    expect(human(state, { op: 'dismiss_reconsider', id: 'i12', baseVersion: 1 }).changed[0]).toMatchObject({ reconsider: '', version: 2 });
+    expect(human(BASE, { op: 'dismiss_reconsider', id: 'i12', baseVersion: 1 }).outcome).toEqual({ ok: false, reason: 'noop' });
   });
 
   it('pins and unpins a position without touching the version', () => {
-    const state = withItem(BASE, 'f', { version: 7 });
-    const moved = human(state, { op: 'move', id: 'f', pos: { x: 10, y: -20.5 } }, 'Bo', T2);
-    expect(moved.changed).toEqual([{ ...byId(state, 'f'), pos: { x: 10, y: -20.5 } }]);
-    expect(byId(moved.state, 'f').pos).toEqual({ x: 10, y: -20.5 });
-    const unpinned = human(moved.state, { op: 'unpin', id: 'f' }, 'Bo', T2);
-    expect(unpinned.outcome).toEqual({ ok: true, item: byId(state, 'f') });
-    expect(human(state, { op: 'unpin', id: 'f' }).outcome).toEqual({ ok: false, reason: 'noop' });
+    const state = withItem(BASE, 'i15', { version: 7 });
+    const moved = human(state, { op: 'move', id: 'i15', pos: { x: 10, y: -20.5 } }, 'Bo', T2);
+    expect(moved.changed).toEqual([{ ...byId(state, 'i15'), pos: { x: 10, y: -20.5 } }]);
+    expect(byId(moved.state, 'i15').pos).toEqual({ x: 10, y: -20.5 });
+    const unpinned = human(moved.state, { op: 'unpin', id: 'i15' }, 'Bo', T2);
+    expect(unpinned.outcome).toEqual({ ok: true, item: byId(state, 'i15') });
+    expect(human(state, { op: 'unpin', id: 'i15' }).outcome).toEqual({ ok: false, reason: 'noop' });
   });
 
   it('toggles the editor’s stamp without touching the version', () => {
-    const state = withItem(BASE, 'f', { reactions: { like: ['Bo'], warn: ['Cy'] } });
-    const on = human(state, { op: 'react', id: 'f', stamp: 'like', on: true }, 'Aki', T2);
-    expect(on.changed).toEqual([{ ...byId(state, 'f'), reactions: { like: ['Bo', 'Aki'], warn: ['Cy'] } }]);
-    expect(human(on.state, { op: 'react', id: 'f', stamp: 'like', on: true }).outcome).toEqual({ ok: false, reason: 'noop' });
-    const off = human(on.state, { op: 'react', id: 'f', stamp: 'like', on: false }, 'Bo');
+    const state = withItem(BASE, 'i15', { reactions: { like: ['Bo'], warn: ['Cy'] } });
+    const on = human(state, { op: 'react', id: 'i15', stamp: 'like', on: true }, 'Aki', T2);
+    expect(on.changed).toEqual([{ ...byId(state, 'i15'), reactions: { like: ['Bo', 'Aki'], warn: ['Cy'] } }]);
+    expect(human(on.state, { op: 'react', id: 'i15', stamp: 'like', on: true }).outcome).toEqual({ ok: false, reason: 'noop' });
+    const off = human(on.state, { op: 'react', id: 'i15', stamp: 'like', on: false }, 'Bo');
     expect(off.changed[0]!.reactions).toEqual({ like: ['Aki'], warn: ['Cy'] });
-    expect(human(state, { op: 'react', id: 'f', stamp: 'question', on: false }).outcome).toEqual({ ok: false, reason: 'noop' });
-    expect(human(state, { op: 'react', id: 'f', stamp: 'question', on: true }).changed[0]!.reactions).toEqual({ like: ['Bo'], warn: ['Cy'], question: ['Aki'] });
+    expect(human(state, { op: 'react', id: 'i15', stamp: 'question', on: false }).outcome).toEqual({ ok: false, reason: 'noop' });
+    expect(human(state, { op: 'react', id: 'i15', stamp: 'question', on: true }).changed[0]!.reactions).toEqual({ like: ['Bo'], warn: ['Cy'], question: ['Aki'] });
   });
 
-  it('accepts at most MAX_REACTORS names per stamp', () => {
+  it('keeps at most MAX_REACTORS names per stamp: a full list drops its oldest name for the new one (N7)', () => {
     const names = Array.from({ length: MAX_REACTORS }, (_, n) => `p${n}`);
-    const state = withItem(BASE, 'f', { reactions: { like: names } });
-    expect(human(state, { op: 'react', id: 'f', stamp: 'like', on: true }).outcome).toEqual({ ok: false, reason: 'invalid' });
-    expect(human(state, { op: 'react', id: 'f', stamp: 'like', on: false }, 'p3').changed[0]!.reactions.like).toHaveLength(19);
-    const room = withItem(BASE, 'f', { reactions: { like: names.slice(1) } });
-    expect(human(room, { op: 'react', id: 'f', stamp: 'like', on: true }).changed[0]!.reactions.like).toHaveLength(20);
+    const state = withItem(BASE, 'i15', { reactions: { like: names } });
+    const added = human(state, { op: 'react', id: 'i15', stamp: 'like', on: true });
+    expect(added.outcome.ok).toBe(true);
+    expect(added.changed[0]!.reactions.like).toEqual([...names.slice(1), 'Aki']);
+    expect(human(state, { op: 'react', id: 'i15', stamp: 'like', on: false }, 'p3').changed[0]!.reactions.like).toHaveLength(19);
+    const room = withItem(BASE, 'i15', { reactions: { like: names.slice(1) } });
+    expect(human(room, { op: 'react', id: 'i15', stamp: 'like', on: true }).changed[0]!.reactions.like).toEqual([...names.slice(1), 'Aki']);
   });
 
   it('does not modify its input', () => {
-    const state = deepFreeze(withItem(structuredClone(BASE), 's', { status: 'tentative', evidence: ['e'], reactions: { like: ['Bo'] } }));
+    const state = deepFreeze(withItem(structuredClone(BASE), 'i12', { status: 'tentative', evidence: ['e'], reactions: { like: ['Bo'] } }));
     const ops: HumanOp[] = [
-      { op: 'add', kind: 'fact', text: 'x' },
-      { op: 'update', id: 's', baseVersion: 1, fields: { text: 'x' } },
-      { op: 'confirm', id: 's', baseVersion: 1 },
-      { op: 'reject', id: 's', baseVersion: 1 },
-      { op: 'react', id: 's', stamp: 'like', on: true },
-      { op: 'unlock', id: 's', baseVersion: 1, fields: ['text'] },
+      { op: 'add', kind: 'fact', text: 'i16' },
+      { op: 'update', id: 'i12', baseVersion: 1, fields: { text: 'i16' } },
+      { op: 'confirm', id: 'i12', baseVersion: 1 },
+      { op: 'reject', id: 'i12', baseVersion: 1 },
+      { op: 'react', id: 'i12', stamp: 'like', on: true },
+      { op: 'unlock', id: 'i12', baseVersion: 1, fields: ['text'] },
     ];
     for (const op of ops) expect(() => human(state, deepFreeze(op))).not.toThrow();
   });
@@ -1086,7 +1106,7 @@ describe('applyHumanOp: item ops', () => {
 describe('applyHumanOp: summary', () => {
   it('sets and locks the summary', () => {
     const r = human({ ...EMPTY, summary: 'old' }, { op: 'set_summary', summary: '  new  ' });
-    expect(r).toEqual({ state: { ...EMPTY, summary: 'new', summaryLocked: true }, outcome: { ok: true, summary: true }, changed: [], summaryChanged: true });
+    expect(r).toEqual({ state: { ...EMPTY, summary: 'new', summaryLocked: true }, outcome: { ok: true, summary: true }, changed: [], summaryChanged: true, purged: [] });
   });
 
   it('locks an unchanged summary, and reports a repeat as a no-op', () => {
@@ -1102,8 +1122,8 @@ describe('applyHumanOp: summary', () => {
   });
 
   it('unlocks the summary', () => {
-    const r = human({ ...EMPTY, summary: 's', summaryLocked: true }, { op: 'unlock_summary' });
-    expect(r).toEqual({ state: { ...EMPTY, summary: 's', summaryLocked: false }, outcome: { ok: true, summary: true }, changed: [], summaryChanged: true });
+    const r = human({ ...EMPTY, summary: 'i12', summaryLocked: true }, { op: 'unlock_summary' });
+    expect(r).toEqual({ state: { ...EMPTY, summary: 'i12', summaryLocked: false }, outcome: { ok: true, summary: true }, changed: [], summaryChanged: true, purged: [] });
     expect(human(EMPTY, { op: 'unlock_summary' }).outcome).toEqual({ ok: false, reason: 'noop' });
   });
 });
@@ -1125,8 +1145,8 @@ describe('validateHumanOp', () => {
       axis: 'a'.repeat(100),
       speaker: 's'.repeat(100),
       plannedMinutes: 600,
-      from: 'a',
-      to: 'x'.repeat(40),
+      from: 'i13',
+      to: 'i123456789',
       linkType: 'answers',
       pos: { x: -100000, y: 100000 },
     },
@@ -1134,7 +1154,7 @@ describe('validateHumanOp', () => {
     { op: 'update', id: 'i1', baseVersion: 1, fields: {} },
     {
       op: 'update',
-      id: 'A_b-9',
+      id: 'i999999999',
       baseVersion: Number.MAX_SAFE_INTEGER,
       fields: {
         text: 't'.repeat(500),
@@ -1145,7 +1165,7 @@ describe('validateHumanOp', () => {
         parentId: '',
         optionMode: 'any',
         axis: 'a'.repeat(100),
-        chosen: Array(10).fill('x'.repeat(40)).join(','),
+        chosen: Array(10).fill('i123456789').join(','),
         rationale: 'r'.repeat(2000),
         rejectedReason: 'r'.repeat(2000),
         speaker: 's'.repeat(100),
@@ -1191,19 +1211,19 @@ describe('validateHumanOp', () => {
   });
 
   it('strips unknown top-level properties and returns fresh nested values', () => {
-    const fields = { text: 'x' };
+    const fields = { text: 'i16' };
     const pos = { x: 1, y: 2, z: 3 };
     const list: EditableField[] = ['text'];
     const update = validateHumanOp({ op: 'update', id: 'i1', baseVersion: 1, fields, extra: 1, kind: 'fact' }) as Extract<HumanOp, { op: 'update' }>;
-    expect(update).toStrictEqual({ op: 'update', id: 'i1', baseVersion: 1, fields: { text: 'x' } });
+    expect(update).toStrictEqual({ op: 'update', id: 'i1', baseVersion: 1, fields: { text: 'i16' } });
     expect(update.fields).not.toBe(fields);
     const move = validateHumanOp({ op: 'move', id: 'i1', pos, baseVersion: 1 }) as Extract<HumanOp, { op: 'move' }>;
     expect(move).toStrictEqual({ op: 'move', id: 'i1', pos: { x: 1, y: 2 } });
     const unlock = validateHumanOp({ op: 'unlock', id: 'i1', baseVersion: 1, fields: list }) as Extract<HumanOp, { op: 'unlock' }>;
     expect(unlock.fields).toEqual(list);
     expect(unlock.fields).not.toBe(list);
-    expect(validateHumanOp({ op: 'add', kind: 'fact', id: 'i1', evidence: ['e'], confidence: 'low', chosen: 'a', text: undefined })).toStrictEqual({ op: 'add', kind: 'fact' });
-    expect(validateHumanOp({ op: 'unlock_summary', summary: 'x' })).toStrictEqual({ op: 'unlock_summary' });
+    expect(validateHumanOp({ op: 'add', kind: 'fact', id: 'i1', evidence: ['e'], confidence: 'low', chosen: 'i13', text: undefined })).toStrictEqual({ op: 'add', kind: 'fact' });
+    expect(validateHumanOp({ op: 'unlock_summary', summary: 'i16' })).toStrictEqual({ op: 'unlock_summary' });
   });
 
   const add = (extra: object) => ({ op: 'add', kind: 'issue', ...extra });
@@ -1236,7 +1256,7 @@ describe('validateHumanOp', () => {
     add({ due: 'x'.repeat(101) }),
     add({ axis: 'x'.repeat(101) }),
     add({ speaker: 'x'.repeat(101) }),
-    add({ speaker: ['x'] }),
+    add({ speaker: ['i16'] }),
     add({ parentId: 'a b' }),
     add({ parentId: 'x'.repeat(41) }),
     add({ parentId: 7 }),
@@ -1279,8 +1299,8 @@ describe('validateHumanOp', () => {
     update(null),
     update('text'),
     update(['text']),
-    update({ bogus: 'x' }),
-    update({ text: 'ok', constructor: 'x' }),
+    update({ bogus: 'i16' }),
+    update({ text: 'ok', constructor: 'i16' }),
     update(JSON.parse('{"__proto__":"x"}')),
     update({ text: 7 }),
     update({ text: 'x'.repeat(501) }),
@@ -1296,12 +1316,14 @@ describe('validateHumanOp', () => {
     update({ parentId: 'a/b' }),
     update({ parentId: null }),
     update({ optionMode: '' }),
-    update({ chosen: 'a,' }),
+    update({ chosen: 'i13,' }),
+    update({ chosen: 'a' }),
+    update({ chosen: 'i13,__proto__' }),
     update({ chosen: ',' }),
-    update({ chosen: 'a, b' }),
-    update({ chosen: Array(11).fill('a').join(',') }),
-    update({ chosen: `${'a,'.repeat(205)}a` }),
-    update({ chosen: ['a'] }),
+    update({ chosen: 'i13, i14' }),
+    update({ chosen: Array(11).fill('i13').join(',') }),
+    update({ chosen: `${'i1,'.repeat(205)}i1` }),
+    update({ chosen: ['i13'] }),
     update({ chosen: 7 }),
     update({ plannedMinutes: 5 }),
     update({ plannedMinutes: '601' }),
@@ -1311,6 +1333,10 @@ describe('validateHumanOp', () => {
     update({ plannedMinutes: ' 5' }),
     update({ plannedMinutes: '' }),
     { op: 'delete', id: 'i1' },
+    { op: 'delete', id: '__proto__', baseVersion: 1 },
+    { op: 'delete', id: 'constructor', baseVersion: 1 },
+    { op: 'delete', id: 'a1', baseVersion: 1 },
+    { op: 'move', id: 'i0', pos: { x: 1, y: 1 } },
     { op: 'restore', id: 'i1', baseVersion: -1 },
     { op: 'confirm', id: 'i 1', baseVersion: 1 },
     { op: 'reject', baseVersion: 1 },

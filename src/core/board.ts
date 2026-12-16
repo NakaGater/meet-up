@@ -40,7 +40,7 @@
  *  - Human ops on an item check, in order: existence ('not_found'), `baseVersion` where the op carries one
  *    ('conflict' + `current`, also for tombstones), then: restore of a live item -> 'noop'; anything else on
  *    a tombstone -> 'not_found' (move / unpin / react included).
- *  - reject keeps existing locks; it only resets status/chosen/rationale. A full stamp (MAX_REACTORS) -> 'invalid'.
+ *  - reject keeps existing locks; it only resets status/chosen/rationale.
  *    unpin of an unpinned item and a react that changes nothing -> 'noop'. move/unpin/react keep version,
  *    updatedAt and updatedBy.
  *  - Deleting a parent leaves the children stored untouched (they are hidden by derivation; restore brings
@@ -48,8 +48,46 @@
  *  - `summaryChanged` is true when the summary text OR its lock flag changed; `nextUpChanged` likewise.
  *  - `changed` lists items in board order. `lockedFields` is kept in canonical field order.
  *  - A blank editor name is stored as 'anonymous'; editor names are truncated to MAX_SHORT.
+ *
+ * Second audit (docs-src/CONTRACT-V2.md, "Addendum: second audit"):
+ *  - N1 text hygiene: every string a human or the AI supplies loses its control / format / invisible
+ *    characters (`stripInvisible`) BEFORE any length check; only `detail`, `rationale` and the summary keep
+ *    line feeds. `validateHumanOp` returns the cleaned strings.
+ *  - N1 byte budget: the UTF-8 bytes of all free text of all STORED items (live and tombstoned) never exceed
+ *    MAX_BOARD_BYTES (`boardBytes`). Decision: besides the fields the audit named (text, detail, rationale,
+ *    rejectedReason, reconsider, owner, due, speaker, axis, reaction names) the budget also counts evidence,
+ *    rejectedEvidence, chosen, confirmedBy and updatedBy: they hold up to 2,700 characters per item that
+ *    would otherwise escape the bound of the snapshot size. An op that would exceed the budget is refused:
+ *    humans get the outcome 'full', the AI the skip reason 'full'.
+ *  - N1 counts: MAX_ITEMS bounds the LIVE items (a hidden child of a deleted card is live); tombstones have
+ *    their own cap MAX_TOMBSTONES. Whenever an op leaves more tombstones than that, or more bytes than the
+ *    budget, the OLDEST tombstone (by updatedAt, then order) is purged for real, again and again until both
+ *    hold. Decisions:
+ *     - A purged tombstone takes everything with it that would dangle: its descendants (hidden anyway, and
+ *       no longer restorable without it) and the links from / to any of them. They go one item at a time,
+ *       always one that nothing else hangs on, the tombstone itself last: whatever is stored is a
+ *       consistent board at every step.
+ *     - One apply call (one human op, one AI batch) purges at most MAX_PURGE_PER_OP items, so that a change
+ *       and its purges always fit one storage transaction. Purging therefore may lag behind: a tombstone with
+ *       a large hidden subtree is taken apart over several calls, and the tombstone count can exceed its cap
+ *       by a few meanwhile (hidden subtrees consist of live items, of which there are at most MAX_ITEMS).
+ *     - An op that does not fit the byte budget even after that is refused as 'full' - but the purge it
+ *       triggered is kept (`purged` is not empty and `state` differs although nothing was applied; the caller
+ *       stores it). So deleting cards always frees room in the end: every refused attempt makes progress.
+ *     - The ids are reported in `purged`; such items are never part of `changed`. An issue's `chosen` may
+ *       keep the id of a purged option, exactly as it may keep a deleted one. Restoring a tombstone onto a
+ *       board with MAX_ITEMS live items is 'full', like an add.
+ *  - N7 stamps: a full stamp list (MAX_REACTORS) evicts its oldest name instead of refusing the new one, so
+ *    that nobody can block a stamp by filling it with made-up names.
+ *  - N8: the AI may not undo a human-confirmed decision through its options. On an option listed in `chosen`
+ *    of an issue whose status is locked it cannot change text, status, rejectedReason or parentId ('locked'),
+ *    nor remove it. (Decision: text and parentId are guarded as well, since rewording or moving the chosen
+ *    option rewrites the decision just the same.) `reconsider` is capped at MAX_RECONSIDER.
+ *  - N10d: ids from clients must have the server's own format (`ID_PATTERN` = `i<n>`), so names like
+ *    `__proto__` never reach an op or a presence message.
  */
 import type { AiResult, ApplyOutcome, BoardItem, EditableField, HumanOp, ItemKind, ItemStatus, LinkType } from './types.js';
+import { stripInvisible, utf8Bytes } from './text.js';
 import { elapsedSeconds } from './view.js';
 
 export interface BoardState {
@@ -72,8 +110,16 @@ export const MAX_TEXT = 500;
 export const MAX_DETAIL = 2000;
 /** Limit for owner / due / speaker / axis / editor name / one evidence id. */
 export const MAX_SHORT = 100;
-/** Live + tombstoned items per board. */
+/** Longest AI suggestion to reconsider a confirmed decision. */
+export const MAX_RECONSIDER = 300;
+/** Live (non-deleted) items per board. */
 export const MAX_ITEMS = 600;
+/** Tombstones kept per board; beyond it the oldest are purged for real. */
+export const MAX_TOMBSTONES = 300;
+/** UTF-8 bytes of free text over all stored items of a board (see `boardBytes`). */
+export const MAX_BOARD_BYTES = 600_000;
+/** Items purged for real by one apply call at most. */
+export const MAX_PURGE_PER_OP = 25;
 export const MAX_EVIDENCE = 5;
 export const MAX_REJECTED_EVIDENCE = 20;
 export const MAX_REACTORS = 20;
@@ -81,8 +127,8 @@ export const MAX_CHOSEN = 10;
 /** Canvas coordinates must be finite and within ±MAX_COORD. */
 export const MAX_COORD = 100000;
 export const MAX_PLANNED_MINUTES = 600;
-/** Id format accepted from clients. */
-export const ID_PATTERN = /^[A-Za-z0-9_-]{1,40}$/;
+/** Id format accepted from clients: exactly what the server hands out (`i` + the item's order, no leading zero). */
+export const ID_PATTERN = /^i[1-9][0-9]{0,8}$/;
 
 const NO_STATUS: readonly ItemStatus[] = [''];
 /** Status vocabulary per kind; the first entry is the default. */
@@ -136,6 +182,12 @@ const FIELD_MAX: Partial<Record<EditableField, number>> = {
   rationale: MAX_DETAIL,
   rejectedReason: MAX_DETAIL,
 };
+/** Fields that keep their line feeds. */
+const MULTILINE: readonly EditableField[] = ['detail', 'rationale'];
+/** What the AI may not change on the chosen option of a human-confirmed decision. */
+const GUARDED_FIELDS: readonly EditableField[] = ['text', 'status', 'rejectedReason', 'parentId'];
+/** String-valued item fields counted by the byte budget. */
+const BUDGET_TEXTS = ['text', 'detail', 'rationale', 'rejectedReason', 'reconsider', 'owner', 'due', 'speaker', 'axis', 'confirmedBy', 'updatedBy'] as const;
 const LINK_TYPES: readonly string[] = ['opposes', 'supports', 'blocks', 'leads', 'answers'];
 const STAMPS: readonly string[] = ['like', 'question', 'warn'];
 const OPTION_MODES: readonly string[] = ['xor', 'any'];
@@ -163,6 +215,8 @@ export interface AiApplyResult {
   summaryChanged: boolean;
   nextUpChanged: boolean;
   skipped: Array<{ index: number; reason: AiSkipReason }>;
+  /** Ids of the items that were purged for real (never part of `changed`). */
+  purged: string[];
 }
 
 export interface HumanApplyResult {
@@ -170,6 +224,8 @@ export interface HumanApplyResult {
   outcome: Outcome;
   changed: BoardItem[];
   summaryChanged: boolean;
+  /** Ids of the items that were purged for real (never part of `changed`). */
+  purged: string[];
 }
 
 const NO_REFS: Refs = new Map();
@@ -224,7 +280,7 @@ function parseMinutes(value: string): number | undefined {
 function clean(cx: Cx, target: Target, field: EditableField, input: unknown): FieldValue | undefined {
   const raw = field === 'plannedMinutes' && typeof input === 'number' ? String(input) : input;
   if (typeof raw !== 'string' || !fieldApplies(target.kind, field)) return undefined;
-  const value = raw.trim();
+  const value = stripInvisible(raw, MULTILINE.includes(field)).trim();
   switch (field) {
     case 'text':
       return value === '' ? undefined : value.slice(0, MAX_TEXT);
@@ -337,6 +393,81 @@ function replace(items: readonly BoardItem[], next: BoardItem): BoardItem[] {
   return items.map((i) => (i.id === next.id ? next : i));
 }
 
+/** UTF-8 bytes of the free text of one item (what the byte budget counts). */
+function itemBytes(item: BoardItem): number {
+  const lists = [item.evidence, item.rejectedEvidence, item.chosen, ...Object.values(item.reactions)];
+  return [...BUDGET_TEXTS.map((field) => item[field]), ...lists.flat()].reduce((sum, value) => sum + utf8Bytes(value), 0);
+}
+
+/** UTF-8 bytes of the free text of all given items: what MAX_BOARD_BYTES bounds. */
+export function boardBytes(items: readonly BoardItem[]): number {
+  return items.reduce((sum, item) => sum + itemBytes(item), 0);
+}
+
+function liveCount(items: readonly BoardItem[]): number {
+  return items.filter((i) => !i.deleted).length;
+}
+
+/** `id` plus everything that would dangle without it: its descendants and the links from / to any of them. */
+function withDependents(items: readonly BoardItem[], id: string): Set<string> {
+  const gone = new Set([id]);
+  let size = 0;
+  while (gone.size > size) {
+    size = gone.size;
+    for (const i of items) {
+      if (gone.has(i.parentId) || gone.has(i.from) || gone.has(i.to)) gone.add(i.id);
+    }
+  }
+  return gone;
+}
+
+interface Sized {
+  items: BoardItem[];
+  /** `boardBytes(items)`. */
+  bytes: number;
+}
+
+type Settled = Sized & { purged: string[] };
+
+/**
+ * Purges until the board obeys its limits again, at most `capacity` items: while it holds more than
+ * MAX_TOMBSTONES tombstones, or its bytes plus `extra` (room wanted on top) exceed MAX_BOARD_BYTES, one item
+ * of the oldest tombstone's group goes - one that nothing else hangs on, the tombstone itself last.
+ */
+function settle(board: Sized, capacity: number, extra = 0): Settled {
+  let { items, bytes } = board;
+  const purged: string[] = [];
+  while (purged.length < capacity) {
+    const tombstones = items.filter((i) => i.deleted);
+    if (tombstones.length <= MAX_TOMBSTONES && bytes + extra <= MAX_BOARD_BYTES) break;
+    const oldest = tombstones.reduce<BoardItem | undefined>(
+      (first, i) => (first && (first.updatedAt < i.updatedAt || (first.updatedAt === i.updatedAt && first.order < i.order)) ? first : i),
+      undefined,
+    );
+    if (!oldest) break;
+    const group = withDependents(items, oldest.id);
+    const needed = new Set(items.flatMap((i) => [i.parentId, i.from, i.to]));
+    // (A group always has a free member: parents form a strict hierarchy, and nothing hangs on a link.)
+    const victim = items.find((i) => group.has(i.id) && !needed.has(i.id)) ?? oldest;
+    items = items.filter((i) => i !== victim);
+    bytes -= itemBytes(victim);
+    purged.push(victim.id);
+  }
+  return { items, bytes, purged };
+}
+
+/**
+ * `board` with `next` stored in place of `prev` (appended when new), settled. When that does not fit the
+ * byte budget: `fits` is false and the result is `board` itself, purged towards the room `next` needs.
+ */
+function admit(board: Sized, next: BoardItem, prev: BoardItem | undefined, capacity: number): Settled & { fits: boolean } {
+  const extra = itemBytes(next) - (prev ? itemBytes(prev) : 0);
+  const items = prev ? replace(board.items, next) : [...board.items, next];
+  const settled = settle({ items, bytes: board.bytes + extra }, capacity);
+  if (settled.bytes <= MAX_BOARD_BYTES) return { ...settled, fits: true };
+  return { ...settle(board, capacity, extra), fits: false };
+}
+
 /** Existing link with the same (linkType, from, to); 'opposes' is unordered. */
 function linkTwin(items: readonly BoardItem[], probe: LinkEnds, tombstones: boolean): BoardItem | undefined {
   return items.find(
@@ -366,16 +497,25 @@ function isFrozen(item: BoardItem): boolean {
   return item.kind === 'issue' && item.lockedFields.includes('status');
 }
 
-/** Compares requested field values with the item. The AI never touches locked fields, nor any field of a frozen issue. */
+/** The chosen option of a human-confirmed decision (N8). */
+function isGuarded(items: readonly BoardItem[], item: BoardItem): boolean {
+  return item.kind === 'option' && items.some((i) => isFrozen(i) && i.chosen.includes(item.id));
+}
+
+/**
+ * Compares requested field values with the item. The AI never touches locked fields, nor any field of a
+ * frozen issue, nor the guarded fields of a guarded option.
+ */
 function diffFields(cx: Cx, item: BoardItem, fields: Bag): { patch: Bag; locked: boolean; invalid: boolean } {
   const patch: Bag = {};
   const frozen = isFrozen(item);
+  const guarded = isGuarded(cx.items, item);
   let locked = false;
   let invalid = false;
   for (const field of FIELDS) {
     const raw = fields[field];
     if (raw === undefined) continue;
-    if (cx.ai && (frozen || item.lockedFields.includes(field))) {
+    if (cx.ai && (frozen || item.lockedFields.includes(field) || (guarded && GUARDED_FIELDS.includes(field)))) {
       locked = true;
       continue;
     }
@@ -398,7 +538,7 @@ function aiUpdate(items: readonly BoardItem[], item: BoardItem, op: Bag, refs: R
     if (isIssue && op.revisited === true) patch.revisits = item.revisits + 1;
   }
   if (isIssue && typeof op.reconsider === 'string') {
-    const reconsider = op.reconsider.trim().slice(0, MAX_DETAIL);
+    const reconsider = stripInvisible(op.reconsider).trim().slice(0, MAX_RECONSIDER);
     if (reconsider !== item.reconsider) patch.reconsider = reconsider;
   }
   if (Object.keys(patch).length === 0) return locked ? 'locked' : 'noop';
@@ -406,29 +546,44 @@ function aiUpdate(items: readonly BoardItem[], item: BoardItem, op: Bag, refs: R
   return touch(item, patch as Partial<BoardItem>, 'AI', now);
 }
 
-interface Working {
-  items: BoardItem[];
+interface Working extends Sized {
   itemCounter: number;
   /** Removes applied so far in this batch. */
   removes: number;
+  /** Items this batch may still purge. */
+  capacity: number;
 }
 
+/** The board after one AI op; `full` when the op itself did not fit (the board may still have been purged). */
+type AiStep = Working & { id: string; purged: string[]; full: boolean };
+
 /** Applies one AI op. Returns the next board plus the id of the changed item, or the skip reason. */
-function applyAiOp(board: Working, op: unknown, refs: Map<unknown, string>, now: string): (Working & { id: string }) | AiSkipReason {
+function applyAiOp(board: Working, op: unknown, refs: Map<unknown, string>, now: string): AiStep | AiSkipReason {
   if (!isBag(op)) return 'invalid';
-  const { items, itemCounter, removes } = board;
+  const { items, itemCounter, removes, capacity } = board;
+  const store = (next: BoardItem, prev: BoardItem | undefined, removed: number): AiStep => {
+    const { fits, ...fitted } = admit(board, next, prev, capacity);
+    const rest = { capacity: capacity - fitted.purged.length, id: next.id, full: !fits };
+    if (!fits) return { ...fitted, ...rest, itemCounter, removes };
+    return { ...fitted, ...rest, itemCounter: Math.max(itemCounter, next.order), removes: removes + removed };
+  };
 
   if (op.op === 'add') {
     const d = op.kind === 'note' ? undefined : draft({ items, refs, ai: true }, op);
     if (!d) return 'invalid';
     const twin = d.kind === 'link' ? linkTwin(items, d, true) : textTwin(items, d);
-    if (!twin && items.length >= MAX_ITEMS) return 'full';
+    if (!twin && liveCount(items) >= MAX_ITEMS) return 'full';
     const confidence = op.confidence === 'low' ? 'low' : 'high';
     const extra: Extra = { origin: 'ai', lockedFields: [], evidence: mergeEvidence([], op.evidence, MAX_EVIDENCE), confidence, pos: null };
     const item = twin ?? newItem(itemCounter, d, d.kind === 'topic' ? 'active' : STATUSES[d.kind][0]!, extra, 'AI', now);
-    refs.set(op.ref, item.id);
-    if (twin) return 'duplicate';
-    return { items: [...items, item], itemCounter: item.order, removes, id: item.id };
+    if (twin) {
+      refs.set(op.ref, item.id);
+      return 'duplicate';
+    }
+    const added = store(item, undefined, 0);
+    // A ref is bound only to a card that exists.
+    if (!added.full) refs.set(op.ref, item.id);
+    return added;
   }
 
   if (op.op !== 'update' && op.op !== 'remove') return 'invalid';
@@ -437,11 +592,11 @@ function applyAiOp(board: Working, op: unknown, refs: Map<unknown, string>, now:
   if (!item) return 'not_found';
   if (op.op === 'update') {
     const next = aiUpdate(items, item, op, refs, now);
-    return typeof next === 'string' ? next : { items: replace(items, next), itemCounter, removes, id };
+    return typeof next === 'string' ? next : store(next, item, 0);
   }
-  if (item.origin === 'human' || item.lockedFields.length > 0 || item.confirmedBy !== '') return 'locked';
+  if (item.origin === 'human' || item.lockedFields.length > 0 || item.confirmedBy !== '' || isGuarded(items, item)) return 'locked';
   if (removes >= MAX_AI_REMOVES) return 'limit';
-  return { items: replace(items, touch(item, { deleted: true }, 'AI', now)), itemCounter, removes: removes + 1, id };
+  return store(touch(item, { deleted: true }, 'AI', now), item, 1);
 }
 
 /**
@@ -453,8 +608,9 @@ export function applyAiResult(state: BoardState, result: AiResult, ctx: { now: s
   const ops: unknown[] = Array.isArray(input.ops) ? input.ops.slice(0, MAX_AI_OPS) : [];
   const refs = new Map<unknown, string>();
   const changedIds = new Set<string>();
+  const purged: string[] = [];
   const skipped: AiApplyResult['skipped'] = [];
-  let board: Working = { items: state.items, itemCounter: state.itemCounter, removes: 0 };
+  let board: Working = { items: state.items, bytes: boardBytes(state.items), itemCounter: state.itemCounter, removes: 0, capacity: MAX_PURGE_PER_OP };
 
   ops.forEach((op, index) => {
     const next = applyAiOp(board, op, refs, ctx.now);
@@ -462,33 +618,49 @@ export function applyAiResult(state: BoardState, result: AiResult, ctx: { now: s
       skipped.push({ index, reason: next });
     } else {
       board = next;
-      changedIds.add(next.id);
+      purged.push(...next.purged);
+      if (next.full) skipped.push({ index, reason: 'full' });
+      else changedIds.add(next.id);
     }
   });
 
-  const summary = typeof input.summary === 'string' ? input.summary.trim().slice(0, MAX_DETAIL) : '';
+  const summary = typeof input.summary === 'string' ? stripInvisible(input.summary, true).trim().slice(0, MAX_DETAIL) : '';
   const summaryChanged = !state.summaryLocked && summary !== '' && summary !== state.summary;
-  const nextUp = typeof input.nextUp === 'string' ? input.nextUp.trim().slice(0, MAX_TEXT) : state.nextUp;
+  const nextUp = typeof input.nextUp === 'string' ? stripInvisible(input.nextUp).trim().slice(0, MAX_TEXT) : state.nextUp;
 
   return {
     state: { ...state, items: board.items, itemCounter: board.itemCounter, summary: summaryChanged ? summary : state.summary, nextUp },
+    // An item purged later in the batch is gone from the board, hence from `changed` too.
     changed: board.items.filter((i) => changedIds.has(i.id)),
     summaryChanged,
     nextUpChanged: nextUp !== state.nextUp,
     skipped,
+    purged,
   };
 }
 
 function fail(state: BoardState, reason: FailReason, extra: { current?: BoardItem } = {}): HumanApplyResult {
-  return { state, outcome: { ok: false, reason, ...extra }, changed: [], summaryChanged: false };
+  return { state, outcome: { ok: false, reason, ...extra }, changed: [], summaryChanged: false, purged: [] };
 }
 
-function stored(state: BoardState, items: BoardItem[], item: BoardItem): HumanApplyResult {
-  return { state: { ...state, items, itemCounter: Math.max(state.itemCounter, item.order) }, outcome: { ok: true, item }, changed: [item], summaryChanged: false };
+/**
+ * Stores `item` in place of `prev` (appended when new) if the board has room for it; 'full' otherwise, with
+ * whatever was purged towards making room.
+ */
+function stored(state: BoardState, item: BoardItem, prev: BoardItem | undefined): HumanApplyResult {
+  const { items, purged, fits } = admit({ items: state.items, bytes: boardBytes(state.items) }, item, prev, MAX_PURGE_PER_OP);
+  if (!fits) return { ...fail(state, 'full'), state: { ...state, items }, purged };
+  return {
+    state: { ...state, items, itemCounter: Math.max(state.itemCounter, item.order) },
+    outcome: { ok: true, item },
+    changed: purged.includes(item.id) ? [] : [item],
+    summaryChanged: false,
+    purged,
+  };
 }
 
 function summarySet(state: BoardState, patch: Partial<BoardState>): HumanApplyResult {
-  return { state: { ...state, ...patch }, outcome: { ok: true, summary: true }, changed: [], summaryChanged: true };
+  return { state: { ...state, ...patch }, outcome: { ok: true, summary: true }, changed: [], summaryChanged: true, purged: [] };
 }
 
 /** Applies one human edit (validated here with `validateHumanOp`). `ctx.editor` becomes `updatedBy` of the touched item. */
@@ -500,12 +672,13 @@ export function applyHumanOp(state: BoardState, input: HumanOp, ctx: ApplyCtx): 
 
   if (op.op === 'add') {
     const d = draft({ items, refs: NO_REFS, ai: false }, op as Bag);
-    if (!d || items.length >= MAX_ITEMS) return fail(state, 'invalid');
+    if (!d) return fail(state, 'invalid');
+    if (liveCount(items) >= MAX_ITEMS) return fail(state, 'full');
     if (linkTwin(items, d, false)) return fail(state, 'duplicate');
     const lockedFields = FIELDS.filter((field) => d.values[field] !== undefined && d.values[field] !== '');
     const extra: Extra = { origin: 'human', lockedFields, evidence: [], confidence: 'high', pos: op.pos ?? null };
     const item = newItem(state.itemCounter, d, STATUSES[d.kind][0]!, extra, by, ctx.now);
-    return stored(state, [...items, item], item);
+    return stored(state, item, undefined);
   }
 
   if (op.op === 'set_summary') {
@@ -522,12 +695,13 @@ export function applyHumanOp(state: BoardState, input: HumanOp, ctx: ApplyCtx): 
   const item = items.find((i) => i.id === op.id);
   if (!item) return fail(state, 'not_found');
   if ('baseVersion' in op && item.version !== op.baseVersion) return fail(state, 'conflict', { current: item });
-  const put = (next: BoardItem): HumanApplyResult => stored(state, replace(items, next), next);
+  const put = (next: BoardItem): HumanApplyResult => stored(state, next, item);
   const store = (patch: Partial<BoardItem>): HumanApplyResult => put(touch(item, patch, by, ctx.now));
   const lock = (fields: readonly EditableField[]): EditableField[] => FIELDS.filter((field) => item.lockedFields.includes(field) || fields.includes(field));
 
   if (op.op === 'restore') {
     if (!item.deleted) return fail(state, 'noop');
+    if (liveCount(items) >= MAX_ITEMS) return fail(state, 'full');
     return linkTwin(items, item, false) ? fail(state, 'duplicate') : store({ deleted: false });
   }
   if (item.deleted) return fail(state, 'not_found');
@@ -569,8 +743,8 @@ export function applyHumanOp(state: BoardState, input: HumanOp, ctx: ApplyCtx): 
       const names = item.reactions[op.stamp] ?? [];
       const has = names.includes(by);
       if (has === op.on) return fail(state, 'noop');
-      if (op.on && names.length >= MAX_REACTORS) return fail(state, 'invalid');
-      const next = op.on ? [...names, by] : names.filter((name) => name !== by);
+      // N7: a full list makes room by dropping its oldest name.
+      const next = op.on ? [...names, by].slice(-MAX_REACTORS) : names.filter((name) => name !== by);
       return put({ ...item, reactions: { ...item.reactions, [op.stamp]: next } });
     }
   }
@@ -586,11 +760,18 @@ const when =
   (accept: (value: unknown) => boolean): Parse =>
   (value) =>
     accept(value) ? value : undefined;
-const text = (max: number): Parse => when((value) => typeof value === 'string' && value.length <= max);
+/** A string without invisible characters (N1), at most `max` long after that; `multiline` keeps line feeds. */
+const text =
+  (max: number, multiline = false): Parse =>
+  (value) => {
+    if (typeof value !== 'string') return undefined;
+    const clean = stripInvisible(value, multiline);
+    return clean.length <= max ? clean : undefined;
+  };
 const oneOf = (list: readonly unknown[]): Parse => when((value) => list.includes(value));
 const id = when(isId);
 const short = text(MAX_SHORT);
-const long = text(MAX_DETAIL);
+const long = text(MAX_DETAIL, true);
 
 function isCoord(value: unknown): boolean {
   return typeof value === 'number' && Math.abs(value) <= MAX_COORD;
@@ -610,7 +791,7 @@ const WIRE: Record<EditableField, Parse> = {
   axis: short,
   chosen: when((value) => value === '' || (typeof value === 'string' && value.split(',').length <= MAX_CHOSEN && value.split(',').every(isId))),
   rationale: long,
-  rejectedReason: long,
+  rejectedReason: text(MAX_DETAIL),
   speaker: short,
   plannedMinutes: when((value) => typeof value === 'string' && parseMinutes(value) !== undefined),
 };
@@ -672,7 +853,7 @@ const OPS: ReadonlyMap<unknown, { required: Spec; optional?: Spec }> = new Map(O
  * undefined. Checked here: op name, id format, `baseVersion` (safe integer >= 1), enums (kind, status,
  * optionMode, linkType, stamp, field names), string lengths (over-long values are rejected, not cut),
  * `plannedMinutes` (integer 0..600; a decimal string inside update `fields`), finite `pos` within
- * ±MAX_COORD, `chosen` (at most MAX_CHOSEN well-formed ids). null is never accepted. Board-dependent
+ * ±MAX_COORD, `chosen` (at most MAX_CHOSEN well-formed ids). null is never accepted. Strings come back without invisible characters (N1). Board-dependent
  * checks (existence, parent rules, status per kind, empty text) are left to `applyHumanOp`.
  */
 export function validateHumanOp(input: unknown): HumanOp | undefined {

@@ -79,7 +79,7 @@ interface Live {
   pointers: Map<number, Point>;
   pinch: Pinch | undefined;
   /** Connector tool: the card the line starts from, and the pointer (world) while choosing the target. */
-  source: string;
+  source: string | undefined;
   rubber: Point | undefined;
   picker: { from: string; to: string; at: Point } | undefined;
   /** Relation whose details are open. */
@@ -152,7 +152,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     gesture: undefined,
     pointers: new Map(),
     pinch: undefined,
-    source: '',
+    source: undefined,
     rubber: undefined,
     picker: undefined,
     edge: '',
@@ -192,7 +192,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
 
   const tool: Tool = editable || live.tool === 'hand' ? live.tool : 'select';
   /** Connector tool: the card the line starts from ('' while none is chosen, or with another tool). */
-  const source = tool === 'connect' ? live.source : '';
+  const source = tool === 'connect' ? (live.source as string) : '';
   const picker = source === '' ? undefined : live.picker;
   const { vp, size } = live;
   const lod = levelOfDetail(vp.k);
@@ -406,8 +406,8 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     const id = idAt(event.target);
     if (tool === 'connect') {
       if (id === '') return setTool('select');
-      if (live.source === '') live.source = id;
-      else if (availableLinkTypes(view, live.source, id).length > 0) live.picker = { from: live.source, to: id, at: p };
+      if (source === '') live.source = id;
+      else if (availableLinkTypes(view, source, id).length > 0) live.picker = { from: source, to: id, at: p };
       return redraw();
     }
     if (tool === 'note') {
@@ -475,7 +475,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
       }
     } else if (gesture.type === 'marquee') {
       if (gesture.moved && commit) select([...marquee(selection, shown, gesture.a, at, true)]);
-    } else if (!gesture.moved && commit && idAt(event.target) === '') {
+    } else if (!gesture.moved && commit) {
       live.edge = '';
       select([]);
     }

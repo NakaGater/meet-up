@@ -76,6 +76,17 @@ describe('DynamoMeetingRepository', () => {
     expect(await repo.getMeeting('nope')).toBeUndefined();
   });
 
+  it('reads a meeting stored before the second audit with the fields added then at their neutral values', async () => {
+    const { aiLockUntil, opWindowStart, opWindowCount, eventCount, historyClearedAt, ...old } = meeting();
+    expect([aiLockUntil, opWindowStart, opWindowCount, eventCount, historyClearedAt]).toEqual(['', '', 0, 0, '']);
+    ddb.on(GetCommand).resolves({ Item: { pk: 'M#m1', sk: 'META', writeCount: 7, data: old } });
+    expect(await repo.getMeeting('m1')).toEqual(meeting());
+    // What is stored wins over the defaults.
+    const current = { ...meeting(), aiLockUntil: '2026-12-15T10:00:03.000Z', opWindowStart: '2026-12-15T10:00:00.000Z', opWindowCount: 3, eventCount: 9, historyClearedAt: '2026-12-01T00:00:00.000Z' };
+    ddb.on(GetCommand).resolves({ Item: { pk: 'M#m1', sk: 'META', writeCount: 7, data: current } });
+    expect(await repo.getMeeting('m1')).toEqual(current);
+  });
+
   it('creates a meeting bound to its source only if neither row exists yet, and lists it as live', async () => {
     ddb.on(TransactWriteCommand).resolves({});
     const m = meeting();
@@ -830,5 +841,111 @@ describe('DynamoConfigStore', () => {
     ddb.on(DeleteCommand).resolves({});
     await store.delete('k');
     expect(inputs(DeleteCommand)).toEqual([{ TableName: TABLE, Key: { pk: 'CFG', sk: 'k' } }]);
+  });
+});
+
+describe('second audit: purged items, clearing the replay log, atomic counters', () => {
+  const clock = { now: () => '2026-12-15T10:00:00.900Z' };
+  const now = Math.floor(Date.UTC(2026, 11, 15, 10, 0, 0) / 1000);
+  const repo = new DynamoMeetingRepository(doc, TABLE, clock, 0);
+  const store = new DynamoConfigStore(doc, TABLE, clock);
+
+  it('deletes purged items in the very transaction that stores the change (N1)', async () => {
+    ddb.on(TransactWriteCommand).resolves({});
+    const a = item('i1', 1);
+    const e: BoardEvent = { ...event(12, [a]), removed: ['i7', 'i8'] };
+    expect(await repo.commit(meeting({ writeCount: 8 }), 7, [a], e, ['i7', 'i8'])).toBe(true);
+    const sent = inputs<{ TransactItems: unknown[] }>(TransactWriteCommand);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.TransactItems.slice(1)).toEqual([
+      { Put: { TableName: TABLE, Item: { pk: 'M#m1', sk: 'ITEM#i1', data: a } } },
+      { Delete: { TableName: TABLE, Key: { pk: 'M#m1', sk: 'ITEM#i7' } } },
+      { Delete: { TableName: TABLE, Key: { pk: 'M#m1', sk: 'ITEM#i8' } } },
+      { Put: { TableName: TABLE, Item: { pk: 'M#m1', sk: 'EVT#00000012', data: e } } },
+    ]);
+  });
+
+  it('removes nothing when no ids are given', async () => {
+    ddb.on(TransactWriteCommand).resolves({});
+    await repo.commit(meeting({ writeCount: 8 }), 7, [], undefined, []);
+    await repo.commit(meeting({ writeCount: 9 }), 8, []);
+    for (const sent of inputs<{ TransactItems: unknown[] }>(TransactWriteCommand)) expect(sent.TransactItems).toHaveLength(1);
+  });
+
+  it.each(['', 'i#1', 'i 1', 'x'.repeat(41)])('refuses to purge an item with the id %j', async (id) => {
+    await expect(repo.commit(meeting(), 1, [], undefined, [id])).rejects.toBeInstanceOf(InvalidKeyError);
+    expect(ddb.calls()).toHaveLength(0);
+  });
+
+  it('deletes every replay event of a meeting, page by page, and nothing else (N6)', async () => {
+    ddb
+      .on(QueryCommand)
+      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'EVT#00000001' }, { pk: 'M#m1', sk: 'EVT#00000002' }], LastEvaluatedKey: { pk: 'M#m1', sk: 'EVT#00000002' } })
+      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'EVT#00000009' }] });
+    ddb.on(BatchWriteCommand).resolves({});
+    await repo.deleteEvents('m1');
+    const query = {
+      TableName: TABLE,
+      KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+      ExpressionAttributeValues: { ':pk': 'M#m1', ':prefix': 'EVT#' },
+      ProjectionExpression: 'pk, sk',
+      ConsistentRead: true,
+    };
+    expect(inputs(QueryCommand)).toEqual([
+      { ...query, ExclusiveStartKey: undefined },
+      { ...query, ExclusiveStartKey: { pk: 'M#m1', sk: 'EVT#00000002' } },
+    ]);
+    expect(inputs(BatchWriteCommand)).toEqual([
+      { RequestItems: { [TABLE]: [{ DeleteRequest: { Key: { pk: 'M#m1', sk: 'EVT#00000001' } } }, { DeleteRequest: { Key: { pk: 'M#m1', sk: 'EVT#00000002' } } }] } },
+      { RequestItems: { [TABLE]: [{ DeleteRequest: { Key: { pk: 'M#m1', sk: 'EVT#00000009' } } }] } },
+    ]);
+  });
+
+  it('has nothing to delete in an empty replay log, and refuses a hostile meeting id', async () => {
+    ddb.on(QueryCommand).resolves({});
+    await repo.deleteEvents('m1');
+    expect(ddb.commandCalls(BatchWriteCommand)).toHaveLength(0);
+    await expect(repo.deleteEvents('m#1')).rejects.toBeInstanceOf(InvalidKeyError);
+  });
+
+  it('increments a counter atomically and returns the new count (N10b)', async () => {
+    ddb.on(UpdateCommand).resolvesOnce({ Attributes: { n: 1 } }).resolvesOnce({ Attributes: { n: 21 } });
+    expect(await store.increment('pushcount:t1:2026-12-15', 172_800)).toBe(1);
+    expect(await store.increment('pushcount:t1:2026-12-15', 172_800)).toBe(21);
+    expect(inputs(UpdateCommand)[0]).toEqual({
+      TableName: TABLE,
+      Key: { pk: 'CFG', sk: 'pushcount:t1:2026-12-15' },
+      UpdateExpression: 'ADD #n :one SET #ttl = if_not_exists(#ttl, :ttl)',
+      ConditionExpression: 'attribute_not_exists(#ttl) OR #ttl > :now',
+      ExpressionAttributeNames: { '#n': 'n', '#ttl': 'ttl' },
+      ExpressionAttributeValues: { ':one': 1, ':ttl': now + 172_800, ':now': now },
+      ReturnValues: 'UPDATED_NEW',
+    });
+    expect(ddb.commandCalls(PutCommand)).toHaveLength(0);
+  });
+
+  it('starts an expired counter that DynamoDB has not removed yet again at 1', async () => {
+    ddb.on(UpdateCommand).rejects(named('ConditionalCheckFailedException'));
+    ddb.on(PutCommand).resolves({});
+    expect(await store.increment('c', 60)).toBe(1);
+    expect(inputs(PutCommand)).toEqual([{ TableName: TABLE, Item: { pk: 'CFG', sk: 'c', n: 1, ttl: now + 60 } }]);
+  });
+
+  it('rethrows any other failure of a counter and refuses a hostile key', async () => {
+    const boom = named('ProvisionedThroughputExceededException');
+    ddb.on(UpdateCommand).rejects(boom);
+    await expect(store.increment('c', 60)).rejects.toBe(boom);
+    expect(ddb.commandCalls(PutCommand)).toHaveLength(0);
+    await expect(store.increment('a#b', 60)).rejects.toBeInstanceOf(InvalidKeyError);
+  });
+
+  it('does not list counters among the values', async () => {
+    ddb.on(QueryCommand).resolves({ Items: [{ pk: 'CFG', sk: 'push:a', value: 'A' }, { pk: 'CFG', sk: 'push:n', n: 3, ttl: now + 60 }, { pk: 'CFG', sk: 'push:z', value: '' }] });
+    expect(await store.list('push:')).toEqual([
+      { key: 'push:a', value: 'A' },
+      { key: 'push:z', value: '' },
+    ]);
+    ddb.on(GetCommand).resolves({ Item: { pk: 'CFG', sk: 'push:n', n: 3 } });
+    expect(await store.get('push:n')).toBeUndefined();
   });
 });

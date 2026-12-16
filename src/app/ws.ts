@@ -4,24 +4,34 @@
  * `app.disconnect`.
  */
 import { ID_PATTERN, MAX_COORD } from '../core/board.js';
+import { stripInvisible } from '../core/text.js';
 import type { ClientMessage } from '../core/types.js';
 import { ID_FORMAT, MAX_NAME, MAX_PRESENCE_BYTES, MAX_WS_MESSAGE_BYTES, RESERVED_NAME_REPLACEMENT } from './config.js';
 
-/** Control and invisible formatting characters, line / paragraph separators. */
-const UNPRINTABLE = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
-const WHITESPACE = /\s/g;
+/** Everything that is neither a letter, a digit nor the bar (which reads as a capital I). */
+const NOT_GLYPH = /[^\p{L}\p{N}|]/gu;
+/**
+ * What reads as "AI" once folded to lower case: a Latin, Cyrillic (U+0430) or Greek (U+03B1) a, followed by
+ * anything that looks like a capital I: i, l, 1, the bar, the Cyrillic (U+0456) and Greek (U+03B9) i.
+ */
+const READS_AS_AI = /^[a\u0430\u03B1][il1|\u0456\u03B9]$/u;
 
 /**
- * A participant's display name as stored and shown: control / invisible characters removed, trimmed,
- * at most MAX_NAME characters (code points). A name that reads as the reserved author "AI" in any
- * case or width variant (compared after NFKC, ignoring whitespace) is replaced, so that a human
- * can never pass for the AI. Anything that is not a string is ''.
+ * A participant's display name as stored and shown: control / invisible characters removed (the same
+ * set as in card texts, `stripInvisible`), trimmed, at most MAX_NAME characters (code points).
+ * Anything that is not a string is ''.
+ *
+ * Second audit, N7: a name that READS as the reserved author "AI" is replaced, so that a human can
+ * never pass for the AI. It is compared after compatibility decomposition (NFKD: fullwidth and
+ * styled letters, the Roman numeral), without anything that is not a letter, digit or bar
+ * (whitespace, punctuation, combining marks), in lower case, against the confusable set above.
+ * Decision: that also costs the names "Al", "\u0430" and "A.I." - a small price next to a forged author.
  */
 export function displayName(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  const name = [...raw.replace(UNPRINTABLE, '').trim()].slice(0, MAX_NAME).join('').trim();
-  const plain = name.normalize('NFKC').replace(WHITESPACE, '').toUpperCase();
-  return plain === 'AI' ? RESERVED_NAME_REPLACEMENT : name;
+  const name = [...stripInvisible(raw).trim()].slice(0, MAX_NAME).join('').trim();
+  const plain = name.normalize('NFKD').replace(NOT_GLYPH, '').toLowerCase();
+  return READS_AS_AI.test(plain) ? RESERVED_NAME_REPLACEMENT : name;
 }
 
 /** A finite number within the canvas (`Number.isFinite` is false for everything that is not a number). */

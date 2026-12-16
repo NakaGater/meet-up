@@ -14,6 +14,15 @@ export const ORIGIN_HEADER = 'x-origin-verify';
  */
 export const ADMIN_REFUSED = 'admin request refused';
 const ADMIN_PREFIX = '/api/admin/';
+const WEBHOOK_PREFIX = '/webhooks/';
+
+/**
+ * The request path as it may be logged. Second audit, N4: the path of a webhook request ends in a
+ * secret (the token of the webhook URL), so of such a path only the prefix is ever written to a log.
+ */
+export function loggablePath(path: string): string {
+  return path.startsWith(WEBHOOK_PREFIX) ? `${WEBHOOK_PREFIX}*` : path;
+}
 
 const FORBIDDEN: APIGatewayProxyStructuredResultV2 = {
   statusCode: 403,
@@ -55,7 +64,7 @@ export function makeHttpHandler(app: () => Promise<App>, logger: Pick<Logger, 'e
         headers,
         body: event.isBase64Encoded ? Buffer.from(rawBody, 'base64').toString('utf8') : rawBody,
       },
-      (error) => logger.error('http request failed', { path: event.rawPath, error: String(error) }),
+      (error) => logger.error('http request failed', { path: loggablePath(event.rawPath), error: String(error) }),
     );
     if (event.rawPath.startsWith(ADMIN_PREFIX) && (response.status === 401 || response.status === 403)) {
       logger.warn(ADMIN_REFUSED, { status: response.status });

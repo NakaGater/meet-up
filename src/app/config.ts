@@ -41,6 +41,14 @@ export interface AppConfig {
   maxLlmCallsPerMeeting: number;
   /** Whether cursor / selection presence is relayed between the participants of a meeting. */
   presenceEnabled: boolean;
+  /**
+   * Most human ops committed per meeting and second (second audit, N2); further ones are refused with
+   * `rate_limited` (429) until the 1-second window is over. It also bounds how hard people can compete
+   * with the AI for the meeting record, which is what the tick's retry budget is derived from.
+   */
+  maxOpsPerSecond: number;
+  /** Most replay events stored per meeting (second audit, N6); afterwards the snapshot says `historyTruncated`. */
+  maxEventsPerMeeting: number;
 }
 
 export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -62,6 +70,8 @@ export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     maxConnectionsPerMeeting: 50,
     maxLlmCallsPerMeeting: 600,
     presenceEnabled: true,
+    maxOpsPerSecond: 20,
+    maxEventsPerMeeting: 3000,
     ...overrides,
   };
 }
@@ -122,12 +132,28 @@ export const MAX_TITLE = 200;
 export const MAX_COMMIT_ATTEMPTS = 5;
 /** Most summarizer calls of the final pass of a meeting (it ends with what is left unsummarized). */
 export const MAX_FINAL_SUMMARIZE_CALLS = 5;
+/**
+ * AI apply lease (second audit, N2): how long a tick has the board to itself once it took the lease, how
+ * long a writer on behalf of a person waits for a lease to go away before it gives up with `busy`, and how
+ * often it looks again while waiting.
+ */
+export const AI_LOCK_MS = 3000;
+export const LEASE_WAIT_MS = 1500;
+export const LEASE_POLL_MS = 100;
+/** Length of the window of the per-meeting op rate limit (N2). */
+export const OP_WINDOW_MS = 1000;
+/** What `Retry-After` says on a 429 / 503 answer, in seconds. */
+export const RETRY_AFTER_SECONDS = 1;
 /** How many blocks one sweep asks Notion for. */
 export const SWEEP_LIMIT = 20;
 /** Config-store key of the Notion webhook verification token. */
 export const VERIFICATION_TOKEN_KEY = 'notion.verificationToken';
 /** Config-store key holding the ISO time until which a webhook handshake is accepted (SEC-5). */
 export const HANDSHAKE_ARMED_KEY = 'notion.handshakeArmedUntil';
+/** Config-store key of the SHA-256 of the secret path token of the webhook URL (second audit, N4). */
+export const WEBHOOK_PATH_HASH_KEY = 'notion.webhookPathHash';
+/** Webhook events dated further ahead than this are ignored (second audit, N10a). */
+export const WEBHOOK_FUTURE_SECONDS = 600;
 /** How long `webhook-arm` keeps the handshake window open. */
 export const HANDSHAKE_WINDOW_SECONDS = 600;
 /** Webhook events are deduplicated for, and ignored when older than, this long (SEC-5). */
@@ -136,6 +162,9 @@ export const WEBHOOK_REPLAY_SECONDS = 48 * 3600;
 export const WEBHOOK_SEEN_PREFIX = 'whk:';
 export const PUSH_TOKEN_PREFIX = 'push:';
 export const PUSH_USAGE_PREFIX = 'pushuse:';
+/** Config-store counter per push token and UTC day (`pushcount:<id>:<YYYY-MM-DD>`), and how long it lives (N10b). */
+export const PUSH_COUNT_PREFIX = 'pushcount:';
+export const PUSH_COUNT_TTL_SECONDS = 2 * 24 * 3600;
 /** A non-empty admin key shorter than this is refused at startup (SEC-4). */
 export const MIN_ADMIN_KEY_LENGTH = 32;
 /** Meetings one push token may create per UTC day (SEC-4). */
@@ -145,6 +174,20 @@ export const MAX_PUSH_TOKENS = 50;
 export const MAX_TOKEN_LABEL = 100;
 /** Replay events per page of `GET /api/meetings/{id}/events`. */
 export const EVENTS_PAGE_SIZE = 200;
+/**
+ * Second audit, N1: a page of events also ends before its events exceed this many bytes of JSON (it always
+ * holds at least one event), and events are read from the store this many at a time. With MAX_EVENT_BYTES
+ * a response stays below 1.3 MB and a read below 6 MB, whatever the events look like.
+ */
+export const EVENTS_PAGE_BYTES = 1_000_000;
+export const EVENTS_READ_CHUNK = 20;
+/**
+ * A replay event larger than this (JSON bytes) is not stored: the change is, and the history is marked as
+ * truncated. (One event is one row; DynamoDB stores at most 400 KB per row and would reject the whole commit.)
+ */
+export const MAX_EVENT_BYTES = 300_000;
+/** Largest `after` of the events and transcript routes (sequence numbers and revisions are stored as 8 digits). */
+export const MAX_SEQ = 99_999_999;
 /** Transcript segments per page of `GET /api/meetings/{id}/transcript`: the default and the most a client can ask for. */
 export const TRANSCRIPT_PAGE_SIZE = 500;
 export const TRANSCRIPT_MAX_PAGE_SIZE = 1000;

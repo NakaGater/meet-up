@@ -180,6 +180,20 @@ export interface Meeting {
    * records, and for push meetings). Start of the draining phase for late transcripts.
    */
   sourceEndedAt: string;
+  /**
+   * AI apply lease (second audit, N2): ISO time until which the tick that is about to store an AI result
+   * (or the end of the meeting) has the board to itself ('' = no lease). Writers on behalf of people wait
+   * for it; it is cleared by the tick's commit and harmless once expired.
+   */
+  aiLockUntil: string;
+  /** Per-meeting op rate limit (N2): ISO start of the current 1-second window ('' before the first op) ... */
+  opWindowStart: string;
+  /** ... and the human ops committed in that window. */
+  opWindowCount: number;
+  /** Replay events stored since the meeting began or its history was last cleared (N6); capped by config. */
+  eventCount: number;
+  /** ISO time the replay history was last cleared by a key holder ('' = never) (N6). */
+  historyClearedAt: string;
 }
 
 export type MeetingSource =
@@ -327,7 +341,8 @@ export type HumanOp =
 /** Result of applying one op to in-memory state. */
 export type ApplyOutcome =
   | { ok: true; item: BoardItem }
-  | { ok: false; reason: 'not_found' | 'conflict' | 'invalid' | 'locked' | 'duplicate' | 'noop'; current?: BoardItem };
+  /** 'full' (second audit, N1): the board has no room (live-item cap or byte budget). */
+  | { ok: false; reason: 'not_found' | 'conflict' | 'invalid' | 'locked' | 'duplicate' | 'noop' | 'full'; current?: BoardItem };
 
 /* ---------- Wire protocol (server -> browser) ---------- */
 
@@ -344,6 +359,13 @@ export interface BoardSnapshot {
     revision: number;
     createdAt: string;
     endedAt: string;
+    /**
+     * Second audit, N6 (always sent by the server; optional in the type so that older fixtures keep compiling).
+     * True once the replay log reached its cap: later changes are on the board but not in `GET events`.
+     */
+    historyTruncated?: boolean;
+    /** ISO time a key holder last cleared the replay history ('' = never): `GET events` holds nothing older. */
+    historyClearedAt?: string;
   };
   items: BoardItem[];
 }
@@ -358,9 +380,21 @@ export interface BoardPatch {
   items: BoardItem[];
   /** Present when meeting-level fields changed. */
   meeting?: Partial<BoardSnapshot['meeting']>;
+  /**
+   * Second audit, N1: ids of items that were purged for real with this change (old tombstones and what
+   * hung under them). Clients drop them from their board. Absent when nothing was purged.
+   */
+  removed?: string[];
 }
 
-/** One stored board change, for replay (議論の流れ). Folding events 1..n over an empty board yields the board at revision n. */
+/**
+ * One stored board change, for replay (議論の流れ). Folding events 1..n over an empty board yields the board at revision n
+ * as far as replay is concerned. Second audit, N6: commits that only move a card or toggle a stamp store no
+ * event (so revisions of consecutive events may have gaps, and `pos` / `reactions` in a replayed board are
+ * those of the item's last stored event), nothing is stored beyond the per-meeting cap
+ * (`historyTruncated`), and a key holder may clear the log (`historyClearedAt`): after that the events
+ * describe only what changed since.
+ */
 export interface BoardEvent {
   revision: number;
   /** ISO time of the commit. */
@@ -371,6 +405,8 @@ export interface BoardEvent {
   items: BoardItem[];
   /** Meeting-level fields that changed in this commit. */
   meeting?: Partial<BoardSnapshot['meeting']>;
+  /** Ids of items purged for real in this commit (N1): a replay drops them. Absent when none. */
+  removed?: string[];
 }
 
 /** Ephemeral presence relayed between participants (never stored). */

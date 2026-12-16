@@ -4,7 +4,7 @@
  */
 import { validateHumanOp } from '../core/board.js';
 import type { App, IngestSegment } from './app.js';
-import { MAX_BODY_BYTES, MAX_TOKEN_LABEL, TRANSCRIPT_MAX_PAGE_SIZE } from './config.js';
+import { MAX_BODY_BYTES, MAX_SEQ, MAX_TOKEN_LABEL, RETRY_AFTER_SECONDS, TRANSCRIPT_MAX_PAGE_SIZE } from './config.js';
 import { AppError, STATUS_BY_CODE } from './errors.js';
 
 export interface HttpRequest {
@@ -66,11 +66,16 @@ const ok = (data: unknown): Reply => ({ status: 200, data });
 
 const REVISION = /^\d{1,15}$/;
 
-/** The `after` query parameter of the events and transcript routes: a revision / seq (absent = 0, from the start). */
+/**
+ * The `after` query parameter of the events and transcript routes: a revision / seq, 0..MAX_SEQ
+ * (absent = 0, from the start). Second audit, N10c: anything else is `invalid`, so that no number a
+ * store cannot represent as a sort key ever reaches it.
+ */
 function afterRevision(raw: string | undefined): number {
   if (raw === undefined) return 0;
-  if (!REVISION.test(raw)) throw new AppError('invalid', 'invalid after');
-  return Number(raw);
+  const after = Number(raw);
+  if (!REVISION.test(raw) || after > MAX_SEQ) throw new AppError('invalid', 'invalid after');
+  return after;
 }
 
 /** The `limit` query parameter of the transcript route: 1..TRANSCRIPT_MAX_PAGE_SIZE (absent = the default page size). */
@@ -87,9 +92,10 @@ type Handler = (app: App, id: string, key: string | undefined, request: HttpRequ
 const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
   [
     'POST',
-    '/webhooks/notion',
-    async (app, _id, _key, request) =>
-      ok({ ok: true, result: await app.handleWebhook(request.body, request.headers['x-notion-signature']) }),
+    // N4: the last segment is the secret of the webhook URL. A request to any other path is a plain 404.
+    '/webhooks/notion/:token',
+    async (app, token, _key, request) =>
+      ok({ ok: true, result: await app.handleWebhook(token, request.body, request.headers['x-notion-signature']) }),
   ],
   ['GET', '/api/meetings/:id', async (app, id, key) => ok(await app.getSnapshot(id, key))],
   [
@@ -113,7 +119,8 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
       if (!op) throw new AppError('invalid', 'invalid op');
       const result = await app.applyOp(id, key, editor ?? '', op);
       const { reason } = result.outcome as { reason?: string };
-      return { status: reason === 'conflict' ? 409 : reason === 'invalid' ? 400 : 200, data: result };
+      // A refused op is a normal answer with its outcome: 409 when the board's state is the reason, 400 when the op is.
+      return { status: reason === 'conflict' || reason === 'full' ? 409 : reason === 'invalid' ? 400 : 200, data: result };
     },
   ],
   [
@@ -148,6 +155,7 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
       return NO_CONTENT;
     },
   ],
+  ['DELETE', '/api/meetings/:id/events', async (app, id, key) => ok(await app.clearHistory(id, key))],
   ['GET', '/api/admin/setup', async (app, _id, key) => ok(await app.setupInfo(key))],
   ['POST', '/api/admin/webhook-arm', async (app, _id, key) => ok(await app.armWebhook(key))],
   [
@@ -201,15 +209,18 @@ export async function route(app: App, request: HttpRequest, onError?: (error: un
   // No CORS (SEC-6): a preflight is answered, but allows nothing.
   if (request.method === 'OPTIONS') return { status: 204, headers: {}, body: '' };
   let reply: Reply;
+  let headers = JSON_HEADERS;
   try {
     reply = await dispatch(app, request);
   } catch (error) {
     if (error instanceof AppError) {
       reply = { status: STATUS_BY_CODE[error.code], data: { error: error.code, message: error.message } };
+      // N2: both pass by themselves; the client is told when to come back.
+      if (error.code === 'rate_limited' || error.code === 'busy') headers = { ...JSON_HEADERS, 'retry-after': String(RETRY_AFTER_SECONDS) };
     } else {
       onError?.(error);
       reply = { status: 500, data: { error: 'internal' } };
     }
   }
-  return { status: reply.status, headers: JSON_HEADERS, body: reply.data === undefined ? '' : JSON.stringify(reply.data) };
+  return { status: reply.status, headers, body: reply.data === undefined ? '' : JSON.stringify(reply.data) };
 }

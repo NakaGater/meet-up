@@ -161,7 +161,7 @@ describe('MapView: moving around', () => {
     expect(parts('topic').map((rect) => [rect.getAttribute('x'), rect.getAttribute('width'), rect.getAttribute('data-status')])).toEqual(layout.frames.map((frame, index) => [String(frame.x), String(frame.w), ['active', 'pending'][index]]));
     expect(parts('topic').map((rect) => [rect.getAttribute('y'), rect.getAttribute('height')])).toEqual(layout.frames.map((frame) => [String(frame.y), String(frame.h)]));
     expect(parts('card')).toHaveLength(layout.cards.size);
-    const note = layout.cards.get('n1');
+    const note = layout.cards.get('i701');
     expect(parts('card').some((rect) => rect.getAttribute('data-kind') === 'note' && rect.getAttribute('x') === String(note?.x) && rect.getAttribute('y') === String(note?.y) && rect.getAttribute('width') === '224' && rect.getAttribute('height') === '80')).toBe(true);
     const seen = visibleRect(start, SIZE);
     const view = parts('view')[0] as Element;
@@ -199,7 +199,7 @@ describe('MapView: moving around', () => {
     expect(h.region.getAttribute('data-tool')).toBe('hand');
     expect(h.region.getAttribute('data-grab')).toBe('true');
     const start = h.camera();
-    await h.drag(card('選択肢：段階リリース'), inside(h.rect('o2')), inside(h.rect('o2'), 110, 60));
+    await h.drag(card('選択肢：段階リリース'), inside(h.rect('i302')), inside(h.rect('i302'), 110, 60));
     expect(h.ops()).toEqual([]);
     expect(h.camera().x).not.toBeCloseTo(start.x, 0);
     expect(card('選択肢：段階リリース').getAttribute('data-selected')).toBe('false');

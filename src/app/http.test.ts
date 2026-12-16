@@ -28,7 +28,9 @@ function setup() {
     };
     return route(app, request, (error) => errors.push(error));
   };
-  return { ...world, app, call, errors };
+  /** Path of the webhook URL made by the last `arm` (until then: one that does not exist). */
+  const hook = { path: '/webhooks/notion/never-armed' };
+  return { ...world, app, call, errors, hook };
 }
 type World = ReturnType<typeof setup>;
 
@@ -39,10 +41,16 @@ async function pushMeeting(w: World): Promise<{ id: string; key: string }> {
   return { id: meetingId as string, key: url?.split('/').at(-1) as string };
 }
 
-/** An admin arms the handshake, then Notion sends its token. */
-async function handshake(w: World): Promise<HttpResponse> {
-  await w.call('POST', '/api/admin/webhook-arm', { key: ADMIN });
-  return w.call('POST', '/webhooks/notion', { body: { verification_token: TOKEN } });
+/** An admin arms the webhook: the path of the new webhook URL (its last segment is the secret). */
+async function arm(w: World): Promise<string> {
+  const armed = await w.call('POST', '/api/admin/webhook-arm', { key: ADMIN });
+  w.hook.path = new URL((JSON.parse(armed.body) as { webhookUrl: string }).webhookUrl).pathname;
+  return w.hook.path;
+}
+
+/** An admin arms the webhook, then Notion sends its token to the new URL. */
+async function handshake(w: World, token = TOKEN): Promise<HttpResponse> {
+  return w.call('POST', await arm(w), { body: { verification_token: token } });
 }
 
 const json = (response: HttpResponse): unknown => JSON.parse(response.body);
@@ -205,7 +213,7 @@ describe('route: authorization header', () => {
   });
 });
 
-describe('POST /webhooks/notion', () => {
+describe('POST /webhooks/notion/{token}', () => {
   const sign = (body: string): string => `sha256=${createHmac('sha256', TOKEN).update(body).digest('hex')}`;
   const event = JSON.stringify({
     id: 'aaaaaaaa-0000-4000-8000-000000000001',
@@ -222,7 +230,7 @@ describe('POST /webhooks/notion', () => {
     expect(verified.status).toBe(200);
     expect(json(verified)).toEqual({ ok: true, result: 'verification' });
 
-    const accepted = await w.call('POST', '/webhooks/notion', { body: event, headers: { 'x-notion-signature': sign(event) } });
+    const accepted = await w.call('POST', w.hook.path, { body: event, headers: { 'x-notion-signature': sign(event) } });
     expect(accepted.status).toBe(200);
     expect(json(accepted)).toEqual({ ok: true, result: 'page_changed' });
     expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBeDefined();
@@ -230,18 +238,20 @@ describe('POST /webhooks/notion', () => {
 
   it('answers 401 for a handshake nobody armed, however often it is tried', async () => {
     const w = setup();
+    await handshake(w);
+    await w.config.delete('notion.verificationToken');
     for (let n = 0; n < 3; n += 1) {
-      const forged = await w.call('POST', '/webhooks/notion', { body: { verification_token: 'secret_attacker' } });
+      const forged = await w.call('POST', w.hook.path, { body: { verification_token: 'secret_attacker' } });
       expect(forged.status).toBe(401);
       expect(json(forged)).toEqual({ error: 'unauthorized', message: 'unauthorized' });
     }
-    expect(json(await w.call('GET', '/api/admin/setup', { key: ADMIN }))).toEqual({ webhookUrl: 'https://board.example/webhooks/notion' });
+    expect(json(await w.call('GET', '/api/admin/setup', { key: ADMIN }))).toEqual({ webhookPathConfigured: true, verificationTokenStored: false });
   });
 
   it('answers 401 for a forged handshake after the real one', async () => {
     const w = setup();
     await handshake(w);
-    expect((await w.call('POST', '/webhooks/notion', { body: { verification_token: 'secret_attacker' } })).status).toBe(401);
+    expect((await w.call('POST', w.hook.path, { body: { verification_token: 'secret_attacker' } })).status).toBe(401);
     expect(json(await w.call('GET', '/api/admin/setup', { key: ADMIN }))).toHaveProperty('verificationToken', TOKEN);
   });
 
@@ -249,10 +259,10 @@ describe('POST /webhooks/notion', () => {
     const w = setup();
     await handshake(w);
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
-    const unsigned = await w.call('POST', '/webhooks/notion', { body: event });
+    const unsigned = await w.call('POST', w.hook.path, { body: event });
     expect(unsigned.status).toBe(401);
     expect(json(unsigned)).toEqual({ error: 'unauthorized', message: 'unauthorized' });
-    expect((await w.call('POST', '/webhooks/notion', { body: event, headers: { 'x-notion-signature': sign(`${event} `) } })).status).toBe(401);
+    expect((await w.call('POST', w.hook.path, { body: event, headers: { 'x-notion-signature': sign(`${event} `) } })).status).toBe(401);
     expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBeUndefined();
   });
 
@@ -260,9 +270,9 @@ describe('POST /webhooks/notion', () => {
     const w = setup();
     await handshake(w);
     const headers = { 'x-notion-signature': sign(event) };
-    expect(json(await w.call('POST', '/webhooks/notion', { body: event, headers }))).toEqual({ ok: true, result: 'page_changed' });
+    expect(json(await w.call('POST', w.hook.path, { body: event, headers }))).toEqual({ ok: true, result: 'page_changed' });
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
-    const replay = await w.call('POST', '/webhooks/notion', { body: event, headers });
+    const replay = await w.call('POST', w.hook.path, { body: event, headers });
     expect(replay.status).toBe(200);
     expect(json(replay)).toEqual({ ok: true, result: 'ignore' });
     expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBeUndefined();
@@ -270,16 +280,45 @@ describe('POST /webhooks/notion', () => {
 
   it('answers 400 for a body that is not JSON', async () => {
     const w = setup();
-    expect((await w.call('POST', '/webhooks/notion', { body: 'verification_token=x' })).status).toBe(400);
+    await arm(w);
+    expect((await w.call('POST', w.hook.path, { body: 'verification_token=x' })).status).toBe(400);
   });
 
   it('answers 500 so that Notion retries when the page cannot be inspected', async () => {
     const w = setup();
     await handshake(w);
     w.notion.failures.findMeetingBlocks = new Error('notion down');
-    const response = await w.call('POST', '/webhooks/notion', { body: event, headers: { 'x-notion-signature': sign(event) } });
+    const response = await w.call('POST', w.hook.path, { body: event, headers: { 'x-notion-signature': sign(event) } });
     expect(response.status).toBe(500);
     expect(w.errors).toHaveLength(1);
+  });
+
+  it('answers a plain 404 anywhere but at the secret path (second audit, N4)', async () => {
+    const w = setup();
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    await handshake(w);
+    const headers = { 'x-notion-signature': sign(event) };
+    const secret = w.hook.path.split('/').at(-1) as string;
+    const elsewhere = [
+      '/webhooks/notion',
+      '/webhooks/notion/',
+      '/webhooks/notion/guess',
+      `/webhooks/notion/${secret}x`,
+      `/webhooks/notion/${secret}/`,
+      `/webhooks/notion/${secret}/more`,
+      `/webhooks/${secret}`,
+      `/webhooks/other/${secret}`,
+    ];
+    for (const path of elsewhere) {
+      for (const body of [event, JSON.stringify({ verification_token: 'secret_attacker' }), '{oops']) {
+        const response = await w.call('POST', path, { body, headers });
+        expect([path, response.status]).toEqual([path, 404]);
+        expect(json(response)).toEqual({ error: 'not_found', message: 'not_found' });
+      }
+    }
+    expect((await w.call('GET', w.hook.path)).status).toBe(404);
+    expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBeUndefined();
+    expect(json(await w.call('POST', w.hook.path, { body: event, headers }))).toEqual({ ok: true, result: 'page_changed' });
   });
 });
 
@@ -437,7 +476,9 @@ describe('GET /api/admin/setup', () => {
     await handshake(w);
     const response = await w.call('GET', '/api/admin/setup', { key: ADMIN });
     expect(response.status).toBe(200);
-    expect(json(response)).toEqual({ verificationToken: TOKEN, webhookUrl: 'https://board.example/webhooks/notion' });
+    // Second audit, N4: never the webhook URL, whose path is a secret.
+    expect(json(response)).toEqual({ webhookPathConfigured: true, verificationTokenStored: true, verificationToken: TOKEN });
+    expect(response.body).not.toContain(w.hook.path.split('/').at(-1));
     expect((await w.call('GET', '/api/admin/setup', { key: 'guess' })).status).toBe(401);
     expect((await w.call('GET', '/api/admin/setup')).status).toBe(401);
   });
@@ -448,19 +489,20 @@ describe('POST /api/admin/webhook-arm', () => {
     const w = setup();
     expect((await w.call('POST', '/api/admin/webhook-arm', { key: 'guess' })).status).toBe(401);
     expect((await w.call('POST', '/api/admin/webhook-arm')).status).toBe(401);
-    expect((await w.call('POST', '/webhooks/notion', { body: { verification_token: TOKEN } })).status).toBe(401);
+    expect(await w.config.get('notion.webhookPathHash')).toBeUndefined();
 
     const response = await w.call('POST', '/api/admin/webhook-arm', { key: ADMIN });
     expect(response.status).toBe(200);
-    expect(json(response)).toEqual({ armedUntil: '2026-01-01T00:10:00.000Z' });
-    expect((await w.call('POST', '/webhooks/notion', { body: { verification_token: TOKEN } })).status).toBe(200);
+    expect(json(response)).toEqual({ webhookUrl: 'https://board.example/webhooks/notion/id-1', armedUntil: '2026-01-01T00:10:00.000Z' });
+    expect((await w.call('POST', '/webhooks/notion/id-1', { body: { verification_token: TOKEN } })).status).toBe(200);
   });
 
   it('allows replacing the token by arming again', async () => {
     const w = setup();
     await handshake(w);
-    await w.call('POST', '/api/admin/webhook-arm', { key: ADMIN });
-    await w.call('POST', '/webhooks/notion', { body: { verification_token: 'secret_token_2' } });
+    const old = w.hook.path;
+    await handshake(w, 'secret_token_2');
+    expect((await w.call('POST', old, { body: { verification_token: 'secret_attacker' } })).status).toBe(404);
     expect(json(await w.call('GET', '/api/admin/setup', { key: ADMIN }))).toHaveProperty('verificationToken', 'secret_token_2');
   });
 });
@@ -481,6 +523,8 @@ describe('GET /api/meetings/{id}', () => {
         summaryLocked: false,
         nextUp: '',
         aiPaused: '',
+        historyTruncated: false,
+        historyClearedAt: '',
         revision: 0,
         createdAt: '2026-01-01T00:00:00.000Z',
         endedAt: '',
@@ -550,10 +594,10 @@ describe('GET /api/meetings/{id}/events', () => {
     expect(await after('2')).toEqual([3]);
     expect(await after('002')).toEqual([3]);
     expect(await after('3')).toEqual([]);
-    expect(await after('999999999999999')).toEqual([]);
+    expect(await after('99999999')).toEqual([]);
   });
 
-  it.each(['', '-1', '1.5', '1e3', 'abc', ' 1', '1 ', '0x10', '1234567890123456', 'NaN', '1\n'])('answers 400 for after=%j', async (after) => {
+  it.each(['', '-1', '1.5', '1e3', 'abc', ' 1', '1 ', '0x10', '1234567890123456', '100000000', '999999999999999', 'NaN', '1\n'])('answers 400 for after=%j', async (after) => {
     const w = setup();
     const m = await edited(w);
     const response = await w.call('GET', `/api/meetings/${m.id}/events`, { key: m.key, query: { after } });
@@ -652,7 +696,7 @@ describe('GET /api/meetings/{id}/transcript: pages', () => {
     expect(await page(w, m, { limit })).toMatchObject({ status: 400, error: 'invalid limit' });
   });
 
-  it.each([['-1'], ['abc'], [''], ['1.5']])('answers 400 for after=%j', async (after) => {
+  it.each([['-1'], ['abc'], [''], ['1.5'], ['100000000']])('answers 400 for after=%j', async (after) => {
     const w = setup();
     const m = await meetingWithLines(w, 2);
     expect(await page(w, m, { after })).toMatchObject({ status: 400, error: 'invalid after' });
@@ -815,4 +859,76 @@ describe('POST /api/meetings/{id}/end', () => {
     expect((await w.meetings.getMeeting(m.id))?.status).toBe('ended');
   });
 
+});
+
+describe('second audit: what a client has to handle', () => {
+  const note = (text: string, more: Record<string, unknown> = {}) => ({ editor: 'Ann', op: { op: 'add', kind: 'note', text, ...more } });
+
+  it('answers 429 with Retry-After: 1 beyond 20 writes of a meeting per second (N2)', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    for (let n = 0; n < 20; n += 1) expect((await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: note(`n${n}`) })).status).toBe(200);
+    const limited = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: note('one too many') });
+    expect(limited.status).toBe(429);
+    expect(json(limited)).toEqual({ error: 'rate_limited', message: 'rate_limited' });
+    expect(limited.headers).toEqual({
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'retry-after': '1',
+    });
+    w.clock.advance(1);
+    const again = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: note('later') });
+    expect(again.status).toBe(200);
+    expect(again.headers).not.toHaveProperty('retry-after');
+  });
+
+  it('answers 503 with Retry-After: 1 while the AI holds the board for too long (N2)', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const meeting = await w.meetings.getMeeting(m.id);
+    if (!meeting) throw new Error('no meeting');
+    await w.meetings.commit({ ...meeting, writeCount: 1, aiLockUntil: '2026-01-01T00:01:00.000Z' }, 0, []);
+    const busy = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: note('a') });
+    expect(busy.status).toBe(503);
+    expect(json(busy)).toEqual({ error: 'busy', message: 'busy' });
+    expect(busy.headers['retry-after']).toBe('1');
+    // Reading is never held up, and other failures carry no Retry-After.
+    expect((await w.call('GET', `/api/meetings/${m.id}`, { key: m.key })).status).toBe(200);
+    expect((await w.call('GET', `/api/meetings/${m.id}`, { key: 'wrong' })).headers).not.toHaveProperty('retry-after');
+  });
+
+  it('answers 409 with the outcome for an op that does not fit on the board any more (N1)', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const fat = 'あ'.repeat(2000);
+    let last: HttpResponse | undefined;
+    for (let n = 0; n < 150; n += 1) {
+      w.clock.advance(1);
+      last = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: note('あ'.repeat(500), { detail: fat, rationale: fat }) });
+      if (last.status !== 200) break;
+    }
+    expect(last?.status).toBe(409);
+    expect(json(last as HttpResponse)).toEqual({ outcome: { ok: false, reason: 'full' } });
+  });
+
+  it('DELETE /api/meetings/{id}/events clears the history for a key holder (N6)', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: note('a') });
+    expect((await w.call('DELETE', `/api/meetings/${m.id}/events`, { key: 'wrong' })).status).toBe(404);
+    expect((await w.call('DELETE', `/api/meetings/${m.id}/events`)).status).toBe(404);
+    expect((json(await w.call('GET', `/api/meetings/${m.id}/events`, { key: m.key })) as { events: unknown[] }).events).toHaveLength(1);
+
+    w.clock.advance(5);
+    const cleared = await w.call('DELETE', `/api/meetings/${m.id}/events`, { key: m.key });
+    expect(cleared.status).toBe(200);
+    expect(json(cleared)).toEqual({ historyClearedAt: '2026-01-01T00:00:05.000Z' });
+    expect(json(await w.call('GET', `/api/meetings/${m.id}/events`, { key: m.key }))).toEqual({ events: [], more: false });
+    const snapshot = json(await w.call('GET', `/api/meetings/${m.id}`, { key: m.key })) as { items: unknown[]; meeting: Record<string, unknown> };
+    expect(snapshot.items).toHaveLength(1);
+    expect(snapshot.meeting).toMatchObject({ historyClearedAt: '2026-01-01T00:00:05.000Z', historyTruncated: false });
+    // The meeting itself is still deleted at its own route only.
+    expect((await w.call('GET', `/api/meetings/${m.id}`, { key: m.key })).status).toBe(200);
+  });
 });

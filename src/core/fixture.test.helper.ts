@@ -73,6 +73,11 @@ export const meeting: Meeting = {
   sourceEndedAt: '',
   llmCalls: 0,
   calloutBlockIds: [],
+  aiLockUntil: '',
+  opWindowStart: '',
+  opWindowCount: 0,
+  eventCount: 0,
+  historyClearedAt: '',
 };
 
 export function deepFreeze<T>(value: T): T {

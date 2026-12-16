@@ -277,6 +277,8 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
         clock: systemClock,
         ids: randomIds,
         log,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        random: Math.random,
         broadcaster: {
           async send(connectionId, message) {
             const socket = sockets.get(connectionId);
@@ -302,6 +304,9 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     throw error;
   }
 
+  /** Path of the webhook URL the simulated Notion posts to; a URL someone else made is unknown to it (its events are answered 404). */
+  let webhookPath = '/webhooks/notion/unknown';
+
   const onRouteError = (error: unknown): void => {
     // Stryker disable next-line StringLiteral: log text
     log.error('route failed', { error: String(error) });
@@ -309,17 +314,21 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
 
   /**
    * Plays Notion: a signed `page.content_updated` event through the real webhook route. While the
-   * app trusts no webhook secret yet, the handshake comes first; as in production (SEC-5) that
-   * takes an admin who arms the handshake window through the admin route. A secret the app got
-   * from someone else is left alone (the event is then refused, and reported as such).
+   * app trusts no webhook secret yet, the handshake comes first; as in production (SEC-5, N4) that
+   * takes an admin who arms the webhook through the admin route, which makes the webhook URL. A
+   * webhook that someone else set up is left alone (the event is then refused, and reported as such).
    */
   async function deliverWebhook(pageId: string): Promise<unknown> {
     const post = (pathname: string, headers: Record<string, string>, body: string) =>
       route(app, { method: 'POST', path: pathname, query: {}, headers, body }, onRouteError);
     if ((await world.config.get(VERIFICATION_TOKEN_KEY)) === undefined) {
       // Stryker disable next-line StringLiteral: equivalent, the arm route does not read its body
-      await post('/api/admin/webhook-arm', { authorization: `Bearer ${config.adminKey}` }, '');
-      await post('/webhooks/notion', {}, JSON.stringify({ verification_token: webhookSecret }));
+      const armed = await post('/api/admin/webhook-arm', { authorization: `Bearer ${config.adminKey}` }, '');
+      // Arming makes a new webhook URL with a secret path (second audit, N4): "Notion" is given that URL.
+      // (Without an admin key nothing is armed: the event below is then answered 404.)
+      const { webhookUrl } = JSON.parse(armed.body) as { webhookUrl?: string };
+      if (webhookUrl !== undefined) webhookPath = new URL(webhookUrl).pathname;
+      await post(webhookPath, {}, JSON.stringify({ verification_token: webhookSecret }));
     }
     const event = {
       id: randomUUID(),
@@ -337,7 +346,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     };
     const body = JSON.stringify(event);
     const signature = `sha256=${createHmac('sha256', webhookSecret).update(body).digest('hex')}`;
-    const delivered = await post('/webhooks/notion', { 'x-notion-signature': signature }, body);
+    const delivered = await post(webhookPath, { 'x-notion-signature': signature }, body);
     return { event, signature, status: delivered.status, response: JSON.parse(delivered.body) as unknown };
   }
 
@@ -470,10 +479,11 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     let idle = setTimeout(() => webSocket.terminate(), wsIdleMs);
     // A broken client connection must not take the server down.
     webSocket.on('error', () => {});
-    webSocket.on('message', (data) => {
+    webSocket.on('message', (data, isBinary) => {
       clearTimeout(idle);
       idle = setTimeout(() => webSocket.terminate(), wsIdleMs);
-      enqueue(() => app.wsMessage(connectionId, String(data)));
+      // A binary frame ends the connection, as in production (second audit, N9); so does an oversized text frame, in the app.
+      enqueue(() => (isBinary ? app.wsViolation(connectionId) : app.wsMessage(connectionId, String(data))));
     });
     webSocket.on('close', () => {
       // Stryker disable next-line all: equivalent for what anyone sees (terminating a closed socket does nothing); it only frees the timer

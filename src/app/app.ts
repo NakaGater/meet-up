@@ -1,5 +1,31 @@
 /**
  * Application layer: every use case of the system, depending only on ports.
+ *
+ * Second audit (docs-src/CONTRACT-V2.md, "Addendum: second audit"), the parts that live here:
+ *  - N2 writers. Every write to a meeting is an optimistic commit (`tryTransact`). There are two kinds of
+ *    writer. Everything done on behalf of a key holder (`'human'`: ops, ingest, end, clearing the
+ *    history) gets 5 attempts and is rate limited per meeting: at most `maxOpsPerSecond` such
+ *    commits per 1-second window (`Meeting.opWindowStart` / `opWindowCount`, written in the very commit
+ *    they count, so the limit cannot be raced), beyond that `rate_limited` (429, `Retry-After`). It also
+ *    respects the AI apply lease: while `Meeting.aiLockUntil` lies in the future it waits (up to
+ *    LEASE_WAIT_MS) and then gives up with `busy` (503, `Retry-After`).
+ *    The system itself (`'ai'`: the tick, the board link stored at detection, and the rotation of the
+ *    key, which is how access is revoked and must always get through) is not rate limited,
+ *    ignores the lease and retries a lost commit up to `3 * maxOpsPerSecond + 5` times, pausing at most
+ *    `250 / (maxOpsPerSecond + 5)` ms (jittered) in between. Each lost attempt costs the key holders one
+ *    of their rate-limited commits, and at most three windows touch a span of 2 s: as long as one attempt
+ *    (read, write, pause) takes under about 30 ms, they cannot make the tick lose them all. Should it
+ *    lose anyway, nothing breaks: the tick fails, its successor tries again, calls stay counted.
+ *    The tick takes the lease right before it stores an AI result or the end of the meeting, so that
+ *    this one expensive commit (it re-reads the board and applies the result) runs uncontended, and
+ *    clears it in that very commit; a lease left behind by a crashed tick expires after AI_LOCK_MS.
+ *  - N2 budget. An LLM call is counted BEFORE it is made (`reserveCall`); a reservation that cannot be
+ *    stored means no call. Nothing after the call touches the counter, so a lost commit can neither hide a
+ *    call nor count one twice. (A crash between reservation and call counts a call that was not made: the
+ *    budget errs on the side of the owner's money.)
+ *  - N6 history. A commit that only moves a card or toggles a stamp stores no replay event; nor does any
+ *    commit once `maxEventsPerMeeting` events are stored, or whose event would exceed MAX_EVENT_BYTES (which
+ *    marks the history as truncated for good, until it is cleared).
  */
 import { accessFor, hashKey, safeEqual } from '../core/auth.js';
 import { applyAiResult, applyHumanOp } from '../core/board.js';
@@ -44,9 +70,22 @@ import type {
   TranscriptSegment,
 } from '../core/types.js';
 import { toEvent, toPatch, toSnapshot } from '../core/wire.js';
+import type { ViewFlags } from '../core/wire.js';
+import type { BoardPatch } from '../core/types.js';
 import {
+  AI_LOCK_MS,
   DELETED_SOURCE_PREFIX,
+  EVENTS_PAGE_BYTES,
   EVENTS_PAGE_SIZE,
+  EVENTS_READ_CHUNK,
+  LEASE_POLL_MS,
+  LEASE_WAIT_MS,
+  MAX_EVENT_BYTES,
+  OP_WINDOW_MS,
+  PUSH_COUNT_PREFIX,
+  PUSH_COUNT_TTL_SECONDS,
+  WEBHOOK_FUTURE_SECONDS,
+  WEBHOOK_PATH_HASH_KEY,
   HANDSHAKE_ARMED_KEY,
   HANDSHAKE_WINDOW_SECONDS,
   ID_FORMAT,
@@ -91,6 +130,10 @@ export interface Deps {
   clock: Clock;
   ids: IdGenerator;
   log: Logger;
+  /** Resolves after `ms` milliseconds (the pauses between a tick's commit attempts, and the wait for the AI lease). */
+  sleep(ms: number): Promise<void>;
+  /** A number in [0, 1) (jitter of those pauses). */
+  random(): number;
 }
 
 export interface CreatedMeeting {
@@ -113,13 +156,17 @@ export type WebhookResult = 'verification' | 'page_changed' | 'ignore';
 
 export interface App {
   /**
-   * Notion webhook (SEC-5). A handshake (`verification_token`) is accepted only while the window
-   * opened by `armWebhook` is open: it replaces the stored token and closes the window; otherwise
-   * `unauthorized`. Every other body must carry a valid signature of the stored token
-   * (`unauthorized` otherwise). Events that are older than 48 h (or carry no usable timestamp), and
-   * events whose id was already seen within 48 h, are ignored. Throws `invalid` for a body that is not JSON.
+   * Notion webhook (SEC-5; second audit N4, N10a). `pathToken` is the last segment of the URL the
+   * request came to: unless it is the secret token of the current webhook URL (see `armWebhook`;
+   * compared by hash, in constant time) the answer is `not_found`, before anything else is looked at.
+   * A handshake (`verification_token`) is accepted only while the window opened by `armWebhook` is
+   * open and no verification token is stored yet: it stores the token and closes the window;
+   * otherwise `unauthorized`. Every other body must carry a valid signature of the stored token
+   * (`unauthorized` otherwise). Events that are older than 48 h, dated more than 10 minutes ahead
+   * (or carry no usable timestamp), and events whose id was already seen within 48 h, are ignored.
+   * Throws `invalid` for a body that is not JSON.
    */
-  handleWebhook(rawBody: string, signatureHeader: string | undefined): Promise<WebhookResult>;
+  handleWebhook(pathToken: string, rawBody: string, signatureHeader: string | undefined): Promise<WebhookResult>;
   /**
    * Returns the meetings created for the page's live (or just-ended) meeting blocks.
    * `blockIds` are hints (from a webhook) to blocks that may be nested inside the page.
@@ -167,9 +214,23 @@ export interface App {
     after?: number,
     limit?: number,
   ): Promise<{ segments: TranscriptSegment[]; more: boolean }>;
-  /** Replay events with revision > `after`, oldest first, at most EVENTS_PAGE_SIZE; `more` when further ones exist. */
+  /**
+   * Replay events with revision > `after`, oldest first: at most EVENTS_PAGE_SIZE, and the page ends
+   * before its events exceed EVENTS_PAGE_BYTES of JSON (it always holds at least one event when there
+   * is one). `more` when further ones exist: ask again with `after` = the revision of the last event.
+   */
   getEvents(meetingId: string, key: string | undefined, after: number): Promise<{ events: BoardEvent[]; more: boolean }>;
+  /**
+   * `rate_limited` beyond `maxOpsPerSecond` committed ops of the meeting per second; `busy` when the AI
+   * holds the board for longer than a writer waits (second audit, N2). An op refused as 'full' may
+   * still purge old tombstones (N1): that purge is stored and broadcast like any other change.
+   */
   applyOp(meetingId: string, key: string | undefined, editor: string, op: HumanOp): Promise<{ outcome: OpOutcome }>;
+  /**
+   * 履歴を消去 (second audit, N6), with the meeting key: deletes every stored replay event. The board
+   * stays as it is; the snapshot's `historyClearedAt` says since when the history is known.
+   */
+  clearHistory(meetingId: string, key: string | undefined): Promise<{ historyClearedAt: string }>;
   /** `full` when the meeting's transcript cap is reached and not everything could be stored. */
   ingestSegments(meetingId: string, key: string | undefined, segments: IngestSegment[]): Promise<{ accepted: number }>;
   /**
@@ -201,14 +262,25 @@ export interface App {
    * any other that is not `auth`.
    */
   wsMessage(connectionId: string, raw: string): Promise<void>;
-  disconnect(connectionId: string): Promise<void>;
-  setupInfo(adminKey: string | undefined): Promise<{ verificationToken?: string; webhookUrl: string }>;
   /**
-   * Opens the window (HANDSHAKE_WINDOW_SECONDS) in which the next Notion handshake is accepted
-   * and replaces the stored verification token. Do this right before (re-)verifying the
-   * subscription in Notion.
+   * The transport received a frame it does not hand on (binary, or larger than a client ever sends):
+   * the connection is closed, whether or not it had authenticated (second audit, N9).
    */
-  armWebhook(adminKey: string | undefined): Promise<{ armedUntil: string }>;
+  wsViolation(connectionId: string): Promise<void>;
+  disconnect(connectionId: string): Promise<void>;
+  /**
+   * What an admin needs to finish the Notion webhook setup: whether a webhook URL exists (its secret
+   * path is shown only once, by `armWebhook`, and never again), and the verification token Notion
+   * sent in the handshake, for pasting into Notion.
+   */
+  setupInfo(adminKey: string | undefined): Promise<{ webhookPathConfigured: boolean; verificationTokenStored: boolean; verificationToken?: string }>;
+  /**
+   * Creates a NEW webhook URL with a secret random path (N4; only its hash is stored, the previous URL
+   * stops working at once), forgets the stored verification token and opens the window
+   * (HANDSHAKE_WINDOW_SECONDS) in which the one Notion handshake at that URL is accepted. Do this
+   * right before creating / re-verifying the subscription in Notion, and enter the returned URL there.
+   */
+  armWebhook(adminKey: string | undefined): Promise<{ webhookUrl: string; armedUntil: string }>;
   /** A new revocable push token (SEC-4). `token` is shown this once; only its hash is stored. */
   createPushToken(adminKey: string | undefined, label: string): Promise<{ id: string; token: string }>;
   listPushTokens(adminKey: string | undefined): Promise<{ tokens: PushTokenInfo[] }>;
@@ -224,7 +296,17 @@ interface Change {
   meetingChanged: boolean;
   /** Who caused it (stored with the replay event): 'AI' or the editor's display name. */
   by: string;
+  /** Ids of items to delete for real (purged tombstones). */
+  removed?: string[];
+  /** False for a change that is not part of the replay (layout, stamps, clearing the history). Default true. */
+  replay?: boolean;
 }
+
+/** Who writes: the tick (`'ai'`) or anything done on behalf of a person. See the file header (N2). */
+type Writer = 'human' | 'ai';
+
+/** Ops that change neither content nor structure: they are broadcast, but not part of the replay (N6). */
+const LAYOUT_OPS: readonly string[] = ['move', 'unpin', 'react'];
 
 /** Author of everything that no human did (see `displayName`: no human can carry this name). */
 const AI = 'AI';
@@ -233,13 +315,6 @@ interface PushTokenRecord {
   hash: string;
   label: string;
   createdAt: string;
-}
-
-interface PushUsage {
-  /** UTC day (`YYYY-MM-DD`) that `count` belongs to. */
-  day: string;
-  count: number;
-  lastUsedAt: string;
 }
 
 /** Only the kind of failure is logged: messages may quote keys, tokens or meeting content. */
@@ -279,6 +354,9 @@ function isIngestSegment(value: unknown): value is IngestSegment {
 
 export function createApp(deps: Deps, config: AppConfig): App {
   const { meetings, connections, broadcaster, scheduler, notion, summarizer, clock, ids, log } = deps;
+  /** The tick's commit attempts and the longest pause between two of them (see the file header, N2). */
+  const aiAttempts = 3 * config.maxOpsPerSecond + 5;
+  const aiBackoffMs = 250 / (config.maxOpsPerSecond + 5);
   if (config.adminKey !== '' && config.adminKey.length < MIN_ADMIN_KEY_LENGTH) {
     // Stryker disable next-line StringLiteral: prose
     throw new Error(`the admin key must have at least ${MIN_ADMIN_KEY_LENGTH} characters`);
@@ -290,6 +368,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
   const aiPausedOf = (meeting: Meeting): BoardSnapshot['meeting']['aiPaused'] =>
     meeting.llmCalls >= config.maxLlmCallsPerMeeting ? 'budget' : '';
+  const isTruncated = (meeting: Meeting): boolean => meeting.eventCount >= config.maxEventsPerMeeting;
+  const flagsOf = (meeting: Meeting): ViewFlags => ({ aiPaused: aiPausedOf(meeting), historyTruncated: isTruncated(meeting) });
+  /** Whether a tick holds the board right now (an unset or unreadable lease never does). */
+  const leaseActive = (meeting: Meeting): boolean => Date.parse(meeting.aiLockUntil) > nowMs();
 
   /** Sends to each connection; one that is gone is forgotten, a failing send is logged and skipped. */
   async function deliver(targets: Connection[], message: ServerMessage): Promise<void> {
@@ -324,34 +406,78 @@ export function createApp(deps: Deps, config: AppConfig): App {
   }
 
   /**
+   * What a commit of `change` on top of `current` stores and tells the clients. A client-visible
+   * change bumps `revision`; whether it also stores a replay event is decided here (N6).
+   */
+  function prepare(current: Meeting, change: Change, now: string): { next: Meeting; patch: BoardPatch; event?: BoardEvent; visible: boolean } {
+    const merged: Meeting = { ...current, ...change.set, writeCount: current.writeCount + 1, updatedAt: now };
+    const removed = change.removed ?? [];
+    // Running out of LLM budget is something the clients must learn about.
+    const pausedChanged = aiPausedOf(merged) !== aiPausedOf(current);
+    const visible = change.meetingChanged || pausedChanged || change.items.length > 0 || removed.length > 0;
+    const build = (eventCount: number): { next: Meeting; patch: BoardPatch } => {
+      const next: Meeting = { ...merged, eventCount, revision: current.revision + (visible ? 1 : 0) };
+      // So is a history that stops (or starts again) being complete.
+      const meetingChanged = change.meetingChanged || pausedChanged || isTruncated(next) !== isTruncated(current);
+      return { next, patch: toPatch(next, change.items, meetingChanged, flagsOf(next), removed) };
+    };
+    if (!visible || change.replay === false || isTruncated(merged)) return { ...build(merged.eventCount), visible };
+    const recorded = build(merged.eventCount + 1);
+    const event = toEvent(recorded.patch, change.by, now);
+    if (Buffer.byteLength(JSON.stringify(event)) <= MAX_EVENT_BYTES) return { ...recorded, event, visible };
+    // Stryker disable next-line StringLiteral: log text
+    log.warn('replay event too large, history truncated', { meetingId: current.id, revision: recorded.next.revision });
+    return { ...build(config.maxEventsPerMeeting), visible };
+  }
+
+  /**
+   * The rate limit of key holders' writes (N2): the window fields after one more write at `now`.
+   * Throws `rate_limited` when the meeting's current 1-second window is used up.
+   */
+  function countWrite(current: Meeting, now: string): Pick<Meeting, 'opWindowStart' | 'opWindowCount'> {
+    // An unset (or unreadable) window start is never current.
+    const open = Date.parse(now) - Date.parse(current.opWindowStart) < OP_WINDOW_MS;
+    const count = open ? current.opWindowCount : 0;
+    if (count >= config.maxOpsPerSecond) throw new AppError('rate_limited');
+    return { opWindowStart: open ? current.opWindowStart : now, opWindowCount: count + 1 };
+  }
+
+  /**
    * Optimistic read-modify-write of a meeting: `step` sees the fresh meeting and
    * says what to store; on a lost race it is replayed on the newer state.
-   * Only for client-visible changes it bumps `revision`, stores a replay event and
+   * Only for client-visible changes it bumps `revision`, stores a replay event (see `prepare`) and
    * broadcasts a patch to the meeting's (authenticated) connections.
-   * Resolves undefined when the meeting does not exist.
+   * Resolves undefined when the meeting does not exist. `writer`: see the file header (N2).
    */
   async function tryTransact<T>(
     meetingId: string,
     step: (meeting: Meeting) => Promise<Step<T>>,
+    writer: Writer = 'human',
   ): Promise<{ value: T; meeting: Meeting } | undefined> {
-    for (let attempt = 0; attempt < MAX_COMMIT_ATTEMPTS; attempt += 1) {
+    const attempts = writer === 'ai' ? aiAttempts : MAX_COMMIT_ATTEMPTS;
+    let waitedMs = 0;
+    let attempt = 0;
+    while (attempt < attempts) {
       const current = await meetings.getMeeting(meetingId);
       if (!current) return undefined;
-      const { value, change } = await step(current);
-      if (!change) return { value, meeting: current };
+      if (writer === 'human' && leaseActive(current)) {
+        // The AI is about to store its result: stand back for a moment instead of racing it.
+        if (waitedMs >= LEASE_WAIT_MS) break;
+        await deps.sleep(LEASE_POLL_MS);
+        waitedMs += LEASE_POLL_MS;
+        continue;
+      }
+      const { value, change: wanted } = await step(current);
+      if (!wanted) return { value, meeting: current };
       const now = clock.now();
-      const merged: Meeting = { ...current, ...change.set, writeCount: current.writeCount + 1, updatedAt: now };
-      const aiPaused = aiPausedOf(merged);
-      // Running out of LLM budget is something the clients must learn about.
-      const meetingChanged = change.meetingChanged || aiPaused !== aiPausedOf(current);
-      const visible = meetingChanged || change.items.length > 0;
-      const next: Meeting = { ...merged, revision: current.revision + (visible ? 1 : 0) };
-      const patch = toPatch(next, change.items, meetingChanged, aiPaused);
-      const event = visible ? toEvent(patch, change.by, now) : undefined;
-      if (await meetings.commit(next, current.writeCount, change.items, event)) {
+      const change = writer === 'human' ? { ...wanted, set: { ...wanted.set, ...countWrite(current, now) } } : wanted;
+      const { next, patch, event, visible } = prepare(current, change, now);
+      if (await meetings.commit(next, current.writeCount, change.items, event, change.removed ?? [])) {
         if (visible) await deliver(await connections.listConnections(meetingId), patch);
         return { value, meeting: next };
       }
+      attempt += 1;
+      if (writer === 'ai') await deps.sleep(Math.ceil(aiBackoffMs * (0.5 + deps.random() / 2)));
     }
     throw new AppError('busy');
   }
@@ -360,8 +486,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
   async function transact<T>(
     meetingId: string,
     step: (meeting: Meeting) => Promise<Step<T>>,
+    writer: Writer = 'human',
   ): Promise<{ value: T; meeting: Meeting }> {
-    const done = await tryTransact(meetingId, step);
+    const done = await tryTransact(meetingId, step, writer);
     if (!done) throw new AppError('not_found');
     return done;
   }
@@ -413,25 +540,27 @@ export function createApp(deps: Deps, config: AppConfig): App {
     return safeEqual(hashKey(credential), (JSON.parse(raw) as PushTokenRecord).hash) ? id : undefined;
   }
 
-  async function pushUsage(id: string): Promise<PushUsage | undefined> {
-    const raw = await deps.config.get(PUSH_USAGE_PREFIX + id);
-    return raw === undefined ? undefined : (JSON.parse(raw) as PushUsage);
-  }
-
   /**
    * Counts one meeting against the token's quota for the current UTC day (`rate_limited` when used up).
-   * Decision: the counter lives in its own entry, never in the token's, so that a use racing with
-   * the token's deletion cannot write the revoked token back. Read-then-write: two simultaneous
-   * uses may count as one, which a quota against abuse tolerates.
+   * Second audit, N10b: count-then-check on an atomic counter (`pushcount:<id>:<day>`, which expires by
+   * itself), so simultaneous uses cannot slip under the quota. Decision: counter and last-use time
+   * live in their own entries, never in the token's, so that a use racing with the token's deletion
+   * cannot write the revoked token back.
    */
   async function usePushToken(id: string): Promise<void> {
     const now = clock.now();
-    const day = now.slice(0, 10);
-    const usage = await pushUsage(id);
-    const used = usage?.day === day ? usage.count : 0;
-    if (used >= MAX_MEETINGS_PER_TOKEN_PER_DAY) throw new AppError('rate_limited');
-    const next: PushUsage = { day, count: used + 1, lastUsedAt: now };
-    await deps.config.set(PUSH_USAGE_PREFIX + id, JSON.stringify(next));
+    const count = await deps.config.increment(`${PUSH_COUNT_PREFIX}${id}:${now.slice(0, 10)}`, PUSH_COUNT_TTL_SECONDS);
+    if (count > MAX_MEETINGS_PER_TOKEN_PER_DAY) throw new AppError('rate_limited');
+    await deps.config.set(PUSH_USAGE_PREFIX + id, now);
+  }
+
+  /**
+   * When a push token was last used, from its `pushuse:` entry ('' = never). Before the second audit
+   * the entry was a JSON record `{day, count, lastUsedAt}`; such an entry is still understood.
+   */
+  function lastUseOf(entry: string | undefined): string {
+    if (entry === undefined) return '';
+    return entry.startsWith('{') ? String((JSON.parse(entry) as { lastUsedAt?: unknown }).lastUsedAt) : entry;
   }
 
   /** `linkParentId`: where the board link goes in Notion (see `NotionGateway.postBoardLink`). */
@@ -471,6 +600,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
       summarizeFailures: 0,
       lastSummarizeAttemptAt: '',
       sourceEndedAt: '',
+      aiLockUntil: '',
+      opWindowStart: '',
+      opWindowCount: 0,
+      eventCount: 0,
+      historyClearedAt: '',
     };
     if (!(await meetings.createMeeting(meeting, sourceKey))) return undefined;
     const created: CreatedMeeting = { meetingId, url: boardUrl(meetingId, key) };
@@ -479,7 +613,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
         const posted = await notion.postBoardLink(linkParentId, source.blockId, created.url);
         // Remembered so that the callout can be rewritten on rotation and removed on deletion.
         const calloutBlockIds = posted.slice(0, MAX_CALLOUT_BLOCKS);
-        await transact(meetingId, async () => ({ value: undefined, change: quietly({ calloutBlockIds }) }));
+        await transact(meetingId, async () => ({ value: undefined, change: quietly({ calloutBlockIds }) }), 'ai');
       } catch (error) {
         // Stryker disable next-line StringLiteral: log text
         log.warn('posting the board link failed', { meetingId, error: errorName(error) });
@@ -538,11 +672,17 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * `maxTranscriptChars` characters of transcript; segments are stored in order while it is
    * not full (so the character cap can be exceeded by one segment). The moment it becomes
    * full is logged, exactly once per meeting.
+   *
+   * Second audit, N3: the segments are written after the commit, without a condition. Should the
+   * meeting have been deleted in between, they would outlive it (until their TTL): so the meeting is
+   * read again afterwards, and when it is gone the deletion is repeated (it is idempotent) and the
+   * caller gets `not_found`.
    */
   async function recordTranscript(
     meetingId: string,
     source: IngestSegment[],
     title: string,
+    writer: Writer,
     sourceState?: SourceTranscript['state'],
   ): Promise<{ meeting: Meeting; stored: number; refused: number }> {
     const { value, meeting } = await transact(meetingId, async (current) => {
@@ -572,9 +712,13 @@ export function createApp(deps: Deps, config: AppConfig): App {
       if (sourceEndedAt !== current.sourceEndedAt) set.sourceEndedAt = sourceEndedAt;
       if (Object.keys(set).length === 0) return { value: result };
       return { value: result, change: { set, items: [], meetingChanged: titleChanged, by: AI } };
-    });
+    }, writer);
     // The seq range is reserved by the commit above, so concurrent writers never collide.
     await meetings.putSegments(meetingId, value.segments);
+    if (!(await meetings.getMeeting(meetingId))) {
+      await meetings.deleteMeeting(meetingId);
+      throw new AppError('not_found');
+    }
     // Stryker disable next-line StringLiteral: log text
     if (value.filled) log.warn('transcript cap reached, further transcript is not stored', { meetingId });
     return { meeting, stored: value.segments.length, refused: value.refused };
@@ -598,6 +742,26 @@ export function createApp(deps: Deps, config: AppConfig): App {
   const hasBudget = (meeting: Meeting): boolean => meeting.llmCalls < config.maxLlmCallsPerMeeting;
 
   /**
+   * Counts one LLM call against the meeting's budget BEFORE it is made (second audit, N2). Returns the
+   * meeting afterwards, or undefined when no call may be made: the budget is used up, or `wanted`
+   * says the call has become pointless. Rejects (`busy`) when the reservation could not be stored.
+   */
+  async function reserveCall(meetingId: string, wanted: (current: Meeting) => boolean): Promise<Meeting | undefined> {
+    const { value, meeting } = await transact<boolean>(
+      meetingId,
+      async (current) => (hasBudget(current) && wanted(current) ? { value: true, change: quietly({ llmCalls: current.llmCalls + 1 }) } : { value: false }),
+      'ai',
+    );
+    return value ? meeting : undefined;
+  }
+
+  /** Takes the AI apply lease (N2): from now on, and for AI_LOCK_MS at most, people's writes wait. */
+  async function takeLease(meetingId: string): Promise<void> {
+    const aiLockUntil = (): string => new Date(nowMs() + AI_LOCK_MS).toISOString();
+    await transact(meetingId, async () => ({ value: undefined, change: quietly({ aiLockUntil: aiLockUntil() }) }), 'ai');
+  }
+
+  /**
    * One summarizer call for `batch` (the oldest pending segments), folded into the board.
    * Returns the meeting afterwards, or undefined when the batch was not digested.
    *
@@ -606,10 +770,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * skipped for good, so that one indigestible stretch of transcript cannot freeze the board.
    *
    * Decision: when the batch has meanwhile been digested by someone else (two ticks
-   * overlapping despite the lease), this call's outcome is discarded, so the same
-   * transcript is never applied to the board twice.
+   * overlapping despite the lease), no call is made; when that happens during the call, its
+   * outcome is discarded, so the same transcript is never applied to the board twice.
    *
-   * Every call, whatever its outcome, counts against the meeting's LLM budget (`llmCalls`).
+   * Every call, whatever its outcome, counts against the meeting's LLM budget (`llmCalls`): it is
+   * reserved before the call (`reserveCall`). The result is stored under the AI apply lease.
    */
   async function summarizeBatch(
     meeting: Meeting,
@@ -620,6 +785,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     const meetingId = meeting.id;
     const fromSeq = Math.min(...batch.map((s) => s.seq));
     const toSeq = Math.max(...batch.map((s) => s.seq));
+    if (!(await reserveCall(meetingId, (current) => current.summarizedSeq < toSeq))) return undefined;
     let result: AiResult;
     try {
       result = await summarizer.summarize({
@@ -634,43 +800,51 @@ export function createApp(deps: Deps, config: AppConfig): App {
     } catch (error) {
       // Stryker disable next-line StringLiteral: log text
       log.error('summarizer failed', { meetingId, error: errorName(error) });
-      const { value: skipped } = await transact<boolean>(meetingId, async (current) => {
-        const llmCalls = current.llmCalls + 1;
-        if (current.summarizedSeq >= toSeq) return { value: false, change: quietly({ llmCalls }) };
-        const failures = current.summarizeFailures + 1;
-        const skip = failures >= config.maxSummarizeFailures;
-        const set: Partial<Meeting> = { llmCalls, summarizeFailures: skip ? 0 : failures, lastSummarizeAttemptAt: clock.now() };
-        if (skip) set.summarizedSeq = toSeq;
-        return { value: skip, change: quietly(set) };
-      });
+      const { value: skipped } = await transact<boolean>(
+        meetingId,
+        async (current) => {
+          if (current.summarizedSeq >= toSeq) return { value: false };
+          const failures = current.summarizeFailures + 1;
+          const skip = failures >= config.maxSummarizeFailures;
+          const set: Partial<Meeting> = { summarizeFailures: skip ? 0 : failures, lastSummarizeAttemptAt: clock.now() };
+          if (skip) set.summarizedSeq = toSeq;
+          return { value: skip, change: quietly(set) };
+        },
+        'ai',
+      );
       // Stryker disable next-line StringLiteral: log text
       if (skipped) log.error('transcript skipped after repeated summarizer failures', { meetingId, fromSeq, toSeq });
       return undefined;
     }
-    const { meeting: after } = await transact(meetingId, async (current) => {
-      const llmCalls = current.llmCalls + 1;
-      if (current.summarizedSeq >= toSeq) return { value: undefined, change: quietly({ llmCalls }) };
-      const now = clock.now();
-      const applied = applyAiResult(boardOf(current, await meetings.listItems(meetingId)), result, { now });
-      logSkipped(meetingId, applied.skipped);
-      return {
-        value: undefined,
-        change: {
-          set: {
-            summary: applied.state.summary,
-            nextUp: applied.state.nextUp,
-            itemCounter: applied.state.itemCounter,
-            llmCalls,
-            summarizedSeq: toSeq,
-            lastSummarizedAt: now,
-            summarizeFailures: 0,
+    await takeLease(meetingId);
+    const { meeting: after } = await transact(
+      meetingId,
+      async (current) => {
+        if (current.summarizedSeq >= toSeq) return { value: undefined, change: quietly({ aiLockUntil: '' }) };
+        const now = clock.now();
+        const applied = applyAiResult(boardOf(current, await meetings.listItems(meetingId)), result, { now });
+        logSkipped(meetingId, applied.skipped);
+        return {
+          value: undefined,
+          change: {
+            set: {
+              summary: applied.state.summary,
+              nextUp: applied.state.nextUp,
+              itemCounter: applied.state.itemCounter,
+              summarizedSeq: toSeq,
+              lastSummarizedAt: now,
+              summarizeFailures: 0,
+              aiLockUntil: '',
+            },
+            items: applied.changed,
+            removed: applied.purged,
+            meetingChanged: applied.summaryChanged || applied.nextUpChanged,
+            by: AI,
           },
-          items: applied.changed,
-          meetingChanged: applied.summaryChanged || applied.nextUpChanged,
-          by: AI,
-        },
-      };
-    });
+        };
+      },
+      'ai',
+    );
     return after;
   }
 
@@ -703,13 +877,17 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * the message must be dropped (duplicate/stale, unknown or ended meeting).
    */
   async function claimTick(meetingId: string, seq: number): Promise<Meeting | undefined> {
-    const claimed = await tryTransact<boolean | undefined>(meetingId, async (current) => {
-      const now = clock.now();
-      const { tickSeq, tickClaimedAt } = current;
-      const claim = tickClaim({ seq, tickSeq, tickClaimedAt, now }, config.tickLeaseSeconds);
-      if (current.status === 'ended' || claim === 'drop') return UNCHANGED;
-      return { value: true, change: quietly({ tickSeq: seq + 1, tickClaimedAt: now }) };
-    });
+    const claimed = await tryTransact<boolean | undefined>(
+      meetingId,
+      async (current) => {
+        const now = clock.now();
+        const { tickSeq, tickClaimedAt } = current;
+        const claim = tickClaim({ seq, tickSeq, tickClaimedAt, now }, config.tickLeaseSeconds);
+        if (current.status === 'ended' || claim === 'drop') return UNCHANGED;
+        return { value: true, change: quietly({ tickSeq: seq + 1, tickClaimedAt: now }) };
+      },
+      'ai',
+    );
     return claimed?.value ? claimed.meeting : undefined;
   }
 
@@ -738,7 +916,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
           speaker: speaker.slice(0, MAX_SPEAKER),
           text: text.slice(0, MAX_SEGMENT_TEXT),
         }));
-        ({ meeting, stored } = await recordTranscript(meetingId, bounded, source.title.slice(0, MAX_TITLE), sourceState));
+        ({ meeting, stored } = await recordTranscript(meetingId, bounded, source.title.slice(0, MAX_TITLE), 'ai', sourceState));
       }
     }
 
@@ -775,26 +953,32 @@ export function createApp(deps: Deps, config: AppConfig): App {
     }
 
     if (!final) return true;
-    // Nothing was left to digest on this final pass: the model still gets one call to close the board.
-    const closingCalls = digested && hasBudget(meeting) ? 1 : 0;
-    const closing = closingCalls > 0 ? await closingResult(meeting, segments) : NO_OPS;
-    await transact(meetingId, async (current) => {
-      if (current.status === 'ended') return UNCHANGED;
-      // The closing changes and the end reach the clients as one patch.
-      const applied = applyAiResult(boardOf(current, await meetings.listItems(meetingId)), closing, { now });
-      logSkipped(meetingId, applied.skipped);
-      const { summary, nextUp, itemCounter } = applied.state;
-      const llmCalls = current.llmCalls + closingCalls;
-      return {
-        value: undefined,
-        change: {
-          set: { summary, nextUp, itemCounter, llmCalls, status: 'ended', endedAt: now },
-          items: applied.changed,
-          meetingChanged: true,
-          by: AI,
-        },
-      };
-    });
+    // Nothing was left to digest on this final pass: the model still gets one call to close the board
+    // (reserved like every call; none for a meeting that ended meanwhile or has no budget left).
+    const reserved = digested ? await reserveCall(meetingId, (current) => current.status !== 'ended') : undefined;
+    const closing = reserved ? await closingResult(reserved, segments) : NO_OPS;
+    await takeLease(meetingId);
+    await transact(
+      meetingId,
+      async (current) => {
+        if (current.status === 'ended') return { value: undefined, change: quietly({ aiLockUntil: '' }) };
+        // The closing changes and the end reach the clients as one patch.
+        const applied = applyAiResult(boardOf(current, await meetings.listItems(meetingId)), closing, { now });
+        logSkipped(meetingId, applied.skipped);
+        const { summary, nextUp, itemCounter } = applied.state;
+        return {
+          value: undefined,
+          change: {
+            set: { summary, nextUp, itemCounter, status: 'ended', endedAt: now, aiLockUntil: '' },
+            items: applied.changed,
+            removed: applied.purged,
+            meetingChanged: true,
+            by: AI,
+          },
+        };
+      },
+      'ai',
+    );
     return false;
   }
 
@@ -848,7 +1032,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
   }
 
   return {
-    async handleWebhook(rawBody, signatureHeader) {
+    async handleWebhook(pathToken, rawBody, signatureHeader) {
+      // N4: the path is the first secret. Whoever does not know it learns nothing, not even that this is a webhook.
+      const pathHash = await deps.config.get(WEBHOOK_PATH_HASH_KEY);
+      if (pathHash === undefined || !safeEqual(hashKey(pathToken), pathHash)) throw new AppError('not_found');
       let body: unknown;
       try {
         body = JSON.parse(rawBody);
@@ -858,15 +1045,15 @@ export function createApp(deps: Deps, config: AppConfig): App {
       const action = parseWebhook(body);
       const now = nowMs();
       if (action.kind === 'verification') {
-        // SEC-5: no trust on first use. A handshake counts only inside the window an admin opened.
+        // SEC-5: no trust on first use. A handshake counts only inside the window an admin opened,
+        // and only once: the first one takes the (empty) slot, atomically; a second one is refused.
         const armedUntil = await deps.config.get(HANDSHAKE_ARMED_KEY);
-        if (!(Date.parse(String(armedUntil)) > now)) {
+        if (!(Date.parse(String(armedUntil)) > now) || !(await deps.config.setIfAbsent(VERIFICATION_TOKEN_KEY, action.token))) {
           // Stryker disable next-line StringLiteral: log text
-          log.warn('webhook handshake outside the armed window refused');
+          log.warn('webhook handshake refused: not armed, or already verified');
           throw new AppError('unauthorized');
         }
         await deps.config.delete(HANDSHAKE_ARMED_KEY);
-        await deps.config.set(VERIFICATION_TOKEN_KEY, action.token);
         // Stryker disable next-line StringLiteral: log text
         log.info('webhook verification token stored');
         return action.kind;
@@ -876,8 +1063,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
       // Stryker disable next-line ConditionalExpression: equivalent, any other action has no timestamp and is therefore ignored by the age check below
       if (action.kind !== 'page_changed') return action.kind;
       // Replay protection: old events and events seen before are acknowledged and ignored.
+      // N10a: nor is an event from the future accepted, which would otherwise stay replayable for as long as it is "young".
       const ageSeconds = (now - Date.parse(action.timestamp)) / 1000;
-      if (!(ageSeconds <= WEBHOOK_REPLAY_SECONDS)) return 'ignore';
+      if (!(ageSeconds <= WEBHOOK_REPLAY_SECONDS && ageSeconds >= -WEBHOOK_FUTURE_SECONDS)) return 'ignore';
       const seenKey = WEBHOOK_SEEN_PREFIX + action.eventId;
       if (!(await deps.config.setIfAbsent(seenKey, clock.now(), WEBHOOK_REPLAY_SECONDS))) return 'ignore';
       try {
@@ -948,7 +1136,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
     async getSnapshot(meetingId, key) {
       const meeting = await authorize(meetingId, key);
-      return toSnapshot(meeting, await meetings.listItems(meetingId), aiPausedOf(meeting));
+      return toSnapshot(meeting, await meetings.listItems(meetingId), flagsOf(meeting));
     },
 
     async getTranscript(meetingId, key, after = 0, limit = TRANSCRIPT_PAGE_SIZE) {
@@ -967,8 +1155,22 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
     async getEvents(meetingId, key, after) {
       await authorize(meetingId, key);
-      const events = await meetings.listEvents(meetingId, after, EVENTS_PAGE_SIZE + 1);
-      return { events: events.slice(0, EVENTS_PAGE_SIZE), more: events.length > EVENTS_PAGE_SIZE };
+      // N1: read in small chunks, so that neither the answer nor what is held in memory for it grows
+      // beyond EVENTS_PAGE_BYTES plus one chunk (an event is at most MAX_EVENT_BYTES).
+      const events: BoardEvent[] = [];
+      let bytes = 0;
+      let cursor = after;
+      for (;;) {
+        const chunk = await meetings.listEvents(meetingId, cursor, EVENTS_READ_CHUNK);
+        for (const event of chunk) {
+          const size = Buffer.byteLength(JSON.stringify(event));
+          if (events.length >= EVENTS_PAGE_SIZE || (events.length > 0 && bytes + size > EVENTS_PAGE_BYTES)) return { events, more: true };
+          events.push(event);
+          bytes += size;
+          cursor = event.revision;
+        }
+        if (chunk.length < EVENTS_READ_CHUNK) return { events, more: false };
+      }
     },
 
     async applyOp(meetingId, key, editor, op) {
@@ -979,14 +1181,38 @@ export function createApp(deps: Deps, config: AppConfig): App {
         const applied = applyHumanOp(board, op, { now: clock.now(), editor: by });
         const { summary, summaryLocked, itemCounter } = applied.state;
         const meetingChanged = applied.summaryChanged;
-        if (!meetingChanged && applied.changed.length === 0) return { value: applied.outcome };
+        // A refused op can still have purged old tombstones to make room (N1): that is stored, too.
+        if (!meetingChanged && applied.changed.length === 0 && applied.purged.length === 0) return { value: applied.outcome };
         return {
           value: applied.outcome,
-          // The board stores a nameless editor as 'anonymous'; the replay event says the same.
-          change: { set: { summary, summaryLocked, itemCounter }, items: applied.changed, meetingChanged, by: by || 'anonymous' },
+          change: {
+            set: { summary, summaryLocked, itemCounter },
+            items: applied.changed,
+            removed: applied.purged,
+            meetingChanged,
+            // N6: where a card lies and who stamped it is not history (a purge is: replays must forget the item).
+            replay: !LAYOUT_OPS.includes(op.op) || applied.purged.length > 0,
+            // The board stores a nameless editor as 'anonymous'; the replay event says the same.
+            by: by || 'anonymous',
+          },
         };
       });
       return { outcome };
+    },
+
+    async clearHistory(meetingId, key) {
+      await authorize(meetingId, key);
+      const historyClearedAt = clock.now();
+      // First the counter (which also tells the clients), then the rows: an event stored in between is
+      // deleted with them and merely leaves the counter one too high.
+      await transact(meetingId, async () => ({
+        value: undefined,
+        change: { set: { eventCount: 0, historyClearedAt }, items: [], meetingChanged: true, replay: false, by: AI },
+      }));
+      await meetings.deleteEvents(meetingId);
+      // Stryker disable next-line StringLiteral: log text
+      log.info('meeting history cleared', { meetingId });
+      return { historyClearedAt };
     },
 
     async ingestSegments(meetingId, key, segments) {
@@ -996,7 +1222,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       if (!segments.every(isIngestSegment)) throw new AppError('invalid');
       if (meeting.source.type !== 'push') throw new AppError('invalid', 'not a push-source meeting');
       if (meeting.status === 'ended') throw new AppError('conflict', 'meeting ended');
-      const { stored, refused } = await recordTranscript(meetingId, segments, '');
+      const { stored, refused } = await recordTranscript(meetingId, segments, '', 'human');
       if (refused > 0) throw new AppError('full', 'transcript limit reached');
       return { accepted: stored };
     },
@@ -1015,7 +1241,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
     async rotateKeys(meetingId, credential) {
       if (!(await authorizeOwner(meetingId, credential))) throw new AppError('not_found');
       const key = ids.randomId();
-      const { meeting } = await transact(meetingId, async () => ({ value: undefined, change: quietly({ editKeyHash: hashKey(key) }) }));
+      // Revoking a key must not depend on the good will of whoever holds it: like the system's own writes,
+      // the rotation is neither rate limited nor held up by the lease, and it out-retries a stream of ops.
+      const { meeting } = await transact(meetingId, async () => ({ value: undefined, change: quietly({ editKeyHash: hashKey(key) }) }), 'ai');
       const url = boardUrl(meetingId, key);
       // Everyone connected got in with the old key: they have to come back with the new one.
       await drop(await connections.listConnections(meetingId));
@@ -1059,8 +1287,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
     async wsMessage(connectionId, raw) {
       const message = parseClientMessage(raw);
-      // SEC-6: oversized frames cost nothing beyond this check.
-      if (message.type === 'too_large') return;
+      // SEC-6 / N9: an oversized frame costs nothing beyond this check, and the connection.
+      if (message.type === 'too_large') return close(connectionId);
       // Rate limit before any I/O: a flood of presence costs neither a read nor a fan-out.
       if (message.type === 'presence' && !presenceLimiter.allow(connectionId, nowMs())) return;
       const connection = await connections.getConnection(connectionId);
@@ -1072,6 +1300,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
       }
     },
 
+    async wsViolation(connectionId) {
+      await close(connectionId);
+    },
+
     async disconnect(connectionId) {
       const connection = await connections.removeConnection(connectionId);
       if (connection && config.presenceEnabled) await relay(connection, { cursor: null, selection: '', gone: true });
@@ -1080,17 +1312,23 @@ export function createApp(deps: Deps, config: AppConfig): App {
     async setupInfo(adminKey) {
       requireAdmin(adminKey);
       const verificationToken = await deps.config.get(VERIFICATION_TOKEN_KEY);
-      const webhookUrl = `${config.apiBaseUrl || config.publicBaseUrl}/webhooks/notion`;
-      return verificationToken === undefined ? { webhookUrl } : { verificationToken, webhookUrl };
+      const webhookPathConfigured = (await deps.config.get(WEBHOOK_PATH_HASH_KEY)) !== undefined;
+      const info = { webhookPathConfigured, verificationTokenStored: verificationToken !== undefined };
+      return verificationToken === undefined ? info : { ...info, verificationToken };
     },
 
     async armWebhook(adminKey) {
       requireAdmin(adminKey);
+      const pathToken = ids.randomId();
       const armedUntil = new Date(nowMs() + HANDSHAKE_WINDOW_SECONDS * 1000).toISOString();
+      // The new path first: from here on the old URL is dead, whatever else fails.
+      await deps.config.set(WEBHOOK_PATH_HASH_KEY, hashKey(pathToken));
+      await deps.config.delete(VERIFICATION_TOKEN_KEY);
       await deps.config.set(HANDSHAKE_ARMED_KEY, armedUntil, HANDSHAKE_WINDOW_SECONDS);
+      // The path token is a secret: it is returned once, and never logged.
       // Stryker disable next-line StringLiteral: log text
-      log.info('webhook handshake armed', { armedUntil });
-      return { armedUntil };
+      log.info('webhook url renewed, handshake armed', { armedUntil });
+      return { webhookUrl: `${config.apiBaseUrl || config.publicBaseUrl}/webhooks/notion/${pathToken}`, armedUntil };
     },
 
     async createPushToken(adminKey, label) {
@@ -1111,7 +1349,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       for (const { key, value } of await deps.config.list(PUSH_TOKEN_PREFIX)) {
         const id = key.slice(PUSH_TOKEN_PREFIX.length);
         const { label, createdAt } = JSON.parse(value) as PushTokenRecord;
-        tokens.push({ id, label, createdAt, lastUsedAt: (await pushUsage(id))?.lastUsedAt ?? '' });
+        tokens.push({ id, label, createdAt, lastUsedAt: lastUseOf(await deps.config.get(PUSH_USAGE_PREFIX + id)) });
       }
       return { tokens: tokens.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)) };
     },

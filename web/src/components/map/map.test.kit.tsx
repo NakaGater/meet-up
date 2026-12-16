@@ -13,30 +13,31 @@ import type { MapEnv } from './env.js';
 import { MapView } from './MapView.js';
 
 /**
+ * (Ids have the server format `i<n>`: topics i10x, issues i20x, options i30x, pros i40x, con i501, fact i601, note i701, links i80x.)
  * Topic t1 (active): issue q1 (decided: o2) with options o1 [p1, c1] and o2 [p2], loose fact f1.
  * Topic t2: issue q2 (tentative: o3) with options o3, o4; issue q3 with option o5. A pinned note n1. Five relations.
  */
 export const board = (): BoardItem[] => [
-  makeItem({ id: 't1', kind: 'topic', text: 'リリース日', status: 'active', order: 1 }),
-  makeItem({ id: 'q1', kind: 'issue', text: 'いつ出すか', parentId: 't1', status: 'decided', optionMode: 'xor', chosen: ['o2'], rationale: '安全だから', confirmedBy: '鈴木', order: 2 }),
-  makeItem({ id: 'o1', kind: 'option', text: '一斉リリース', parentId: 'q1', status: 'rejected', rejectedReason: '危ない', order: 3 }),
-  makeItem({ id: 'p1', kind: 'pro', text: '露出が大きい', parentId: 'o1', order: 4 }),
-  makeItem({ id: 'c1', kind: 'con', text: 'テストが間に合わない', parentId: 'o1', order: 5 }),
-  makeItem({ id: 'o2', kind: 'option', text: '段階リリース', parentId: 'q1', order: 6 }),
-  makeItem({ id: 'p2', kind: 'pro', text: '影響を抑えられる', parentId: 'o2', order: 7 }),
-  makeItem({ id: 'f1', kind: 'fact', text: '審査は 2 営業日', parentId: 't1', order: 8 }),
-  makeItem({ id: 't2', kind: 'topic', text: '告知', status: 'pending', order: 9 }),
-  makeItem({ id: 'q2', kind: 'issue', text: '告知はいつか', parentId: 't2', status: 'tentative', optionMode: 'any', chosen: ['o3'], order: 10 }),
-  makeItem({ id: 'o3', kind: 'option', text: '事前告知', parentId: 'q2', order: 11 }),
-  makeItem({ id: 'o4', kind: 'option', text: '当日告知', parentId: 'q2', order: 12 }),
-  makeItem({ id: 'q3', kind: 'issue', text: '誰が書くか', parentId: 't2', status: 'diverging', order: 13 }),
-  makeItem({ id: 'o5', kind: 'option', text: '広報', parentId: 'q3', order: 14 }),
-  makeItem({ id: 'n1', kind: 'note', text: '自由なメモ', origin: 'human', pos: { x: 40, y: -120 }, order: 15 }),
-  makeItem({ id: 'l1', kind: 'link', text: '', linkType: 'opposes', from: 'p1', to: 'p2', order: 16 }),
-  makeItem({ id: 'l2', kind: 'link', text: '', linkType: 'supports', from: 'f1', to: 'o2', order: 17 }),
-  makeItem({ id: 'l3', kind: 'link', text: '', linkType: 'blocks', from: 'c1', to: 'o2', order: 18 }),
-  makeItem({ id: 'l4', kind: 'link', text: '', linkType: 'leads', from: 'q1', to: 'q2', order: 19 }),
-  makeItem({ id: 'l5', kind: 'link', text: '', linkType: 'answers', from: 'p2', to: 'c1', order: 20, origin: 'human' }),
+  makeItem({ id: 'i101', kind: 'topic', text: 'リリース日', status: 'active', order: 1 }),
+  makeItem({ id: 'i201', kind: 'issue', text: 'いつ出すか', parentId: 'i101', status: 'decided', optionMode: 'xor', chosen: ['i302'], rationale: '安全だから', confirmedBy: '鈴木', order: 2 }),
+  makeItem({ id: 'i301', kind: 'option', text: '一斉リリース', parentId: 'i201', status: 'rejected', rejectedReason: '危ない', order: 3 }),
+  makeItem({ id: 'i401', kind: 'pro', text: '露出が大きい', parentId: 'i301', order: 4 }),
+  makeItem({ id: 'i501', kind: 'con', text: 'テストが間に合わない', parentId: 'i301', order: 5 }),
+  makeItem({ id: 'i302', kind: 'option', text: '段階リリース', parentId: 'i201', order: 6 }),
+  makeItem({ id: 'i402', kind: 'pro', text: '影響を抑えられる', parentId: 'i302', order: 7 }),
+  makeItem({ id: 'i601', kind: 'fact', text: '審査は 2 営業日', parentId: 'i101', order: 8 }),
+  makeItem({ id: 'i102', kind: 'topic', text: '告知', status: 'pending', order: 9 }),
+  makeItem({ id: 'i202', kind: 'issue', text: '告知はいつか', parentId: 'i102', status: 'tentative', optionMode: 'any', chosen: ['i303'], order: 10 }),
+  makeItem({ id: 'i303', kind: 'option', text: '事前告知', parentId: 'i202', order: 11 }),
+  makeItem({ id: 'i304', kind: 'option', text: '当日告知', parentId: 'i202', order: 12 }),
+  makeItem({ id: 'i203', kind: 'issue', text: '誰が書くか', parentId: 'i102', status: 'diverging', order: 13 }),
+  makeItem({ id: 'i305', kind: 'option', text: '広報', parentId: 'i203', order: 14 }),
+  makeItem({ id: 'i701', kind: 'note', text: '自由なメモ', origin: 'human', pos: { x: 40, y: -120 }, order: 15 }),
+  makeItem({ id: 'i801', kind: 'link', text: '', linkType: 'opposes', from: 'i401', to: 'i402', order: 16 }),
+  makeItem({ id: 'i802', kind: 'link', text: '', linkType: 'supports', from: 'i601', to: 'i302', order: 17 }),
+  makeItem({ id: 'i803', kind: 'link', text: '', linkType: 'blocks', from: 'i501', to: 'i302', order: 18 }),
+  makeItem({ id: 'i804', kind: 'link', text: '', linkType: 'leads', from: 'i201', to: 'i202', order: 19 }),
+  makeItem({ id: 'i805', kind: 'link', text: '', linkType: 'answers', from: 'i402', to: 'i501', order: 20, origin: 'human' }),
 ];
 
 

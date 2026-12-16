@@ -200,3 +200,154 @@ Audit findings H1–H3, M1–M5, L1–L6 → decisions by the lead:
 - SEC-10 Supply chain & privacy. GitHub Actions pinned by commit SHA. Docs must state: which Notion pages are
   processed (exactly those shared with the integration — that sharing is the opt-in), what is sent to the LLM
   provider, retention, how to erase a meeting (SEC-2), region.
+
+## Addendum: second audit
+
+Findings N1–N10 of the second independent audit and what was decided. Where this addendum and the text
+above disagree, the addendum wins. Every decision is also written down as a doc comment next to the code.
+
+### N1 (High) — the board, the history and the prompt are bounded in bytes
+
+- Text hygiene (`src/core/text.ts`, `stripInvisible`): before any length check, human and AI texts lose the
+  C0/C1 controls and DEL, every Unicode format character (Cf: zero-width, bidi controls, BOM, soft hyphen,
+  tags), U+2028/2029, the Hangul fillers U+115F/U+1160/U+3164/U+FFA0 and U+FFFC. Only `detail`, `rationale`
+  and the summary keep `\n`. Lengths are counted after cleaning.
+- `MAX_BOARD_BYTES = 600_000` (UTF-8) over everything stored of the items (texts, evidence, chosen, stamps,
+  names; tombstones included). A human op that would exceed it → outcome `{ok:false, reason:'full'}` (HTTP 409);
+  an AI op is skipped as `full`. `MAX_ITEMS = 600` counts live items only.
+- `MAX_TOMBSTONES = 300`. Beyond it, or when an op needs room, the oldest tombstones are **purged for real**
+  (leaves first, a tombstone only after its hidden dependents), at most `MAX_PURGE_PER_OP = 25` items per
+  apply call (a commit is one DynamoDB transaction). The apply functions return `purged: string[]`;
+  `MeetingRepository.commit(..., removedItemIds?)` deletes them; patches and replay events carry
+  `removed?: string[]`. An op refused as `full` may still purge (refusal with progress): that purge is
+  committed and broadcast, so the next attempt gets further. Purged items are gone from 削除済み.
+- `reconsider` ≤ 300 characters (human and AI).
+- Worst case of a snapshot: (600 + 300 + 25) items × the largest item < 3 MB (asserted in
+  `board.limits.test.ts`), far below the 6 MB Lambda response limit.
+- `GET /events`: at most 200 events AND at most ~1 MB of JSON per page (always at least one event), read
+  from the store in chunks of 20. An event larger than 300 kB is not stored (see N6).
+- Prompt (`src/core/prompt.ts`): per field `text` 200 / `detail` 300 / `rationale` 200 characters (cut with
+  `…`), and the board section ≤ 60,000 characters: finished topics are collapsed oldest first, then the oldest
+  cards are left out with one line `(… N items omitted)`. Deterministic.
+
+### N2 (High) — LLM budget and writer fairness
+
+- A summarizer call is **reserved before it is made**: `llmCalls + 1` is committed first; no commit, no
+  call. Nothing after the call touches the counter, so lost commits can neither hide nor double-count a
+  call (a crash between reservation and call counts a call that was not made: the error is on the cheap side).
+- AI apply lease `Meeting.aiLockUntil` (ISO time, now + 3 s): taken by a small commit right before the AI
+  result or the end of the meeting is stored, cleared by that very commit, harmless after expiry.
+  Writers on behalf of a key holder (ops, ingest, end, clear history) wait for it in 100 ms steps,
+  at most 1.5 s, then get **503 `busy` with `Retry-After: 1`**.
+- Per-meeting write rate limit: `Meeting.opWindowStart` / `opWindowCount`, written in the commit they count;
+  more than `maxOpsPerSecond` (config, default 20) commits of key holders in the 1-second window →
+  **429 `rate_limited` with `Retry-After: 1`**. Moves and stamps count; so do ingest / end / clear history.
+  Key rotation is exempt from both limit and lease (revocation must always get through).
+- The tick (and the system's own bookkeeping) is not rate limited, ignores the lease, and retries a lost
+  commit `3 × maxOpsPerSecond + 5` times (65) with a jittered pause of at most `250 / (maxOpsPerSecond + 5)`
+  ms. With human commits capped at 20 per window, a stream of ops cannot make it lose them all as long as
+  one attempt takes under ~30 ms; if it loses anyway the tick fails, its successor retries, and every call
+  stays counted. Proven against an adversary that commits before every tick commit
+  (`app.audit2.test.ts`). `Deps` gained `sleep(ms)` and `random()`.
+- Recomputed LLM bound per meeting: 600 calls × (board ≤ 60,000 chars + new transcript ≤ 12,000 + context
+  ≤ 12,000 + summary/next-up ≈ 2,500 + system prompt and tool schema ≈ 2,500 tokens) ≈ 600 × ~90,000 input
+  tokens = 54 M tokens, plus 600 × 8,000 output tokens at most. At the Haiku 5.5 proxy prices (0.10 / 0.50
+  USD per M): **≈ 5.4 + 2.4 = 7.8 USD per meeting, worst case** (about 10.5 USD if a character costs 1.5
+  tokens). Typical is 0.08 USD (docs/cost-model.json). Before the cap the board part was unbounded in practice.
+
+### N3 (Medium) — no transcript outlives its meeting
+
+After every `putSegments` (tick and ingest) the meeting is read again; if it is gone, `deleteMeeting(id)`
+runs again (idempotent) and the caller gets `not_found`.
+
+### N4 (Medium) — the webhook URL has a secret path
+
+- `POST /api/admin/webhook-arm` makes a new URL `…/webhooks/notion/<token>` (192 random bits), stores only
+  `hashKey(token)` (`notion.webhookPathHash`), deletes the stored verification token, opens the 10-minute
+  window, and returns `{webhookUrl, armedUntil}` — the only time the URL is shown.
+- `POST /webhooks/notion/{token}`: unknown or missing token → 404 before anything else (constant-time hash
+  compare). Handshake: only at the current path, while armed, and only if no verification token is stored
+  (`setIfAbsent`). Events need the path AND the signature.
+- `GET /api/admin/setup` → `{webhookPathConfigured, verificationTokenStored, verificationToken?}`; no URL.
+- The token is in no log: the http handler logs `/webhooks/*` for such paths, access logs record the route
+  key (the template), WAF sampling and logging are off, there is no `WebhookUrl` stack output.
+- API Gateway route `POST /webhooks/notion/{token}`; CloudFront `/webhooks/*` unchanged; `/dev/webhook` uses
+  the URL arming returns.
+
+### N5 (Medium) — WAF on by default
+
+`wafEnabled` defaults to **true**: per-IP rate-based rules per class (5-minute window: admin 50, webhook 600,
+WebSocket handshake 300, everything else 1000; context `wafAdminRateLimit`, `wafWebhookRateLimit`,
+`wafWsRateLimit`, `wafRateLimit`), `AWSManagedRulesKnownBadInputsRuleSet` in **block**,
+`AWSManagedRulesCommonRuleSet` in **count** (its body-size and XSS rules would refuse the 256 KB ingest and
+ordinary meeting text). Opt out with `-c wafEnabled=false`. Cost: 5 + 6 × 1 = **11 USD/month** + 0.60 USD per
+million requests. `budgetUsd` default raised from 10 to 25 (the idle month is now above 10).
+
+New numbers (Tokyo, list price | after always-free allowances): idle **12.51 | 11.06**, small 14.73 | 13.11,
+medium 25.03 | 22.64, large 84.05 | 77.63 USD/month; per meeting 0.110 / 0.124 / 0.142 USD (unchanged to
+three digits). Without WAF: 1.51 / 3.73 / 14.01 / 72.99 at list price.
+
+### N6 (Medium) — bounded, clearable history
+
+- A commit that only changes `pos` or `reactions` (ops `move`, `unpin`, `react`) stores **no event**; the
+  layout reaches a replay with the card's next real change. Event revisions therefore have gaps.
+- `maxEventsPerMeeting` (config, 3000; `Meeting.eventCount`): beyond it no events are stored. An event over
+  300 kB is not stored either and marks the history truncated for good. The snapshot's meeting view carries
+  `historyTruncated: boolean` (a flip is broadcast in the patch's meeting view).
+- `DELETE /api/meetings/{id}/events` (key holders): deletes every event row, keeps the board, resets the
+  counter, answers `{historyClearedAt}`; the meeting view carries `historyClearedAt` ('' = never).
+  Port: `MeetingRepository.deleteEvents(meetingId)`.
+
+### N7 (Low) — names
+
+`displayName`: invisible characters removed (same set as N1), then the confusable fold: NFKD, everything but
+letters / digits / `|` dropped, lower-cased; `[a а α][i l 1 | і ι]` (Latin, fullwidth and Roman numerals via
+NFKD, Cyrillic, Greek) reads as the reserved "AI" and is replaced. This also costs "Al", "A1", "A.I.".
+A full stamp list (20 names) evicts its oldest name instead of refusing.
+
+### N8 (Low) — guarded options
+
+The AI may not change `text`, `status`, `rejectedReason`, `parentId` of, nor remove, an option that is
+`chosen` by an issue whose status a human locked (skipped as `locked`). `reconsider` is capped (N1).
+
+### N9 (Low) — frames no client sends
+
+A binary, missing or oversized (> 1 KB) WebSocket frame closes the connection: the ws handler calls
+`app.wsViolation(connectionId)`, `app.wsMessage` closes on an oversized text, the dev server does the same.
+
+### N10 (Low)
+
+(a) webhook events dated more than 10 minutes ahead are ignored; (b) push-token quota on an atomic counter:
+`ConfigStore.increment(key, ttlSeconds): Promise<number>` (DynamoDB `ADD`), key `pushcount:<id>:<UTC day>`,
+count-then-check, `pushuse:<id>` holds the last use; (c) `after` of `/events` and `/transcript`: 0..99,999,999,
+else 400; (d) item ids match `/^i[1-9][0-9]{0,8}$/` everywhere (ops, presence `selection`); (e) access logs of
+the HTTP API and the WebSocket stage to CloudWatch (30 days; context `accessLogs`, default true): time, source
+IP (the CloudFront edge), route key, status, latency — never path or query. A WebSocket stage needs the
+region-wide API Gateway account role, which the stack creates and retains.
+
+### Leftovers
+
+- CDK context `llmToolChoice` (`forced` | `auto`) and `llmFinalModel` → `LLM_TOOL_CHOICE` / `LLM_FINAL_MODEL`
+  of the tick function.
+- Presence relay stays. Worst case: every frame costs one ws Lambda invocation, bounded by the WebSocket
+  stage throttle (`wsRateLimit`, 20/s for the whole deployment); a relayed frame costs one message per other
+  connection (`maxConnectionsPerMeeting` 50; ≤ 5 per second per connection are relayed).
+
+  | Connections in the flooded meeting | inbound frames / h (throttle) | relayed messages / h | USD / h |
+  |---|---|---|---|
+  | 8 | 72,000 | 504,000 | 0.78 |
+  | 20 | 72,000 | 1,368,000 | 1.86 |
+  | 50 | 72,000 | 3,528,000 | 4.59 |
+
+  (1.26 USD per million messages + ~0.05 USD/h of Lambda and DynamoDB reads.) It takes a key holder to
+  cause it; `-c presenceEnabled=false` or a lower `wsRateLimit` removes or shrinks it.
+
+### What the web client has to adopt
+
+Types (`src/core/types.ts`, additive): `ApplyOutcome` reason `'full'`; `BoardPatch.removed?`,
+`BoardEvent.removed?` (delete these ids); `BoardSnapshot.meeting.historyTruncated?` / `historyClearedAt?`;
+`Meeting` gained `aiLockUntil`, `opWindowStart`, `opWindowCount`, `eventCount`, `historyClearedAt`.
+API: 429 / 503 with `Retry-After: 1` on every write; 409 with `{outcome:{ok:false,reason:'full'}}`;
+`DELETE /api/meetings/{id}/events`; `webhook-arm` answers `{webhookUrl, armedUntil}` and `setup` no longer has
+`webhookUrl`; event revisions have gaps; moves and stamps are not in the replay; item ids must be `i<n>`
+(fixtures of web tests that use other ids are refused as `invalid` by the shared `applyHumanOp`).

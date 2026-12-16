@@ -784,3 +784,102 @@ describe('createMemoryWorld', () => {
     expect(await world.connections.listConnections('m1')).toEqual([]);
   });
 });
+
+describe('second audit: purged items, clearing the replay log, atomic counters', () => {
+  it('removes purged items in the commit that stores the change; unknown ids are ignored (N1)', async () => {
+    const repo = new MemoryMeetingRepository();
+    await repo.createMeeting(meeting('m1'), undefined);
+    await repo.commit(meeting('m1', { writeCount: 1 }), 0, [item('i1', 1), item('i2', 2), item('i3', 3)]);
+    expect(await repo.commit(meeting('m1', { writeCount: 2 }), 1, [item('i4', 4)], undefined, ['i1', 'i3', 'i99'])).toBe(true);
+    expect((await repo.listItems('m1')).map((i) => i.id)).toEqual(['i2', 'i4']);
+  });
+
+  it('removes nothing when the commit is rejected', async () => {
+    const repo = new MemoryMeetingRepository();
+    await repo.createMeeting(meeting('m1'), undefined);
+    await repo.commit(meeting('m1', { writeCount: 1 }), 0, [item('i1', 1)]);
+    expect(await repo.commit(meeting('m1', { writeCount: 2 }), 0, [], undefined, ['i1'])).toBe(false);
+    expect((await repo.listItems('m1')).map((i) => i.id)).toEqual(['i1']);
+  });
+
+  it('counts removed items against the size of a commit, like stored ones', async () => {
+    const repo = new MemoryMeetingRepository();
+    await repo.createMeeting(meeting('m1'), undefined);
+    const stored = Array.from({ length: 45 }, (_, n) => item(`i${n + 1}`, n + 1));
+    const removed = Array.from({ length: 45 }, (_, n) => `i${n + 100}`);
+    expect(await repo.commit(meeting('m1', { writeCount: 1 }), 0, stored, undefined, removed)).toBe(true);
+    await expect(repo.commit(meeting('m1', { writeCount: 2 }), 1, stored, undefined, [...removed, 'i999'])).rejects.toThrow(`at most ${MAX_ITEMS_PER_COMMIT} items per commit`);
+    expect((await repo.getMeeting('m1'))?.writeCount).toBe(1);
+  });
+
+  it('deletes the replay events of one meeting and nothing else (N6)', async () => {
+    const repo = new MemoryMeetingRepository();
+    await repo.createMeeting(meeting('m1'), undefined);
+    await repo.createMeeting(meeting('m2'), undefined);
+    await repo.commit(meeting('m1', { writeCount: 1, revision: 1 }), 0, [item('i1', 1)], event(1));
+    await repo.commit(meeting('m2', { writeCount: 1, revision: 1 }), 0, [], event(1));
+    await repo.putSegments('m1', [{ seq: 1, sourceId: 's1', speaker: '', text: 't' }]);
+    await repo.deleteEvents('m1');
+    await repo.deleteEvents('m1');
+    await repo.deleteEvents('unknown');
+    expect(await repo.listEvents('m1', 0, 10)).toEqual([]);
+    expect(await repo.listEvents('m2', 0, 10)).toEqual([event(1)]);
+    expect(await repo.listItems('m1')).toHaveLength(1);
+    expect(await repo.listSegments('m1')).toHaveLength(1);
+    expect((await repo.getMeeting('m1'))?.revision).toBe(1);
+    // The log can be written again afterwards.
+    await repo.commit(meeting('m1', { writeCount: 2, revision: 2 }), 1, [], event(2));
+    expect(await repo.listEvents('m1', 0, 10)).toEqual([event(2)]);
+  });
+
+  it('counts atomically per key and starts again once the counter expired (N10b)', async () => {
+    const clock = new FixedClock();
+    const store = new MemoryConfigStore(clock);
+    expect(await store.increment('a', 60)).toBe(1);
+    expect(await store.increment('a', 60)).toBe(2);
+    expect(await store.increment('b', 60)).toBe(1);
+    clock.advance(59);
+    // The expiry is the one of the first count: counting does not extend it.
+    expect(await store.increment('a', 3600)).toBe(3);
+    clock.advance(1);
+    expect(await store.increment('a', 10)).toBe(1);
+    clock.advance(9);
+    expect(await store.increment('a', 10)).toBe(2);
+    clock.advance(1);
+    expect(await store.increment('a', 10)).toBe(1);
+  });
+
+  it('keeps counters and values apart', async () => {
+    const store = new MemoryConfigStore();
+    await store.increment('k', 60);
+    expect(await store.get('k')).toBeUndefined();
+    expect(await store.list('')).toEqual([]);
+    await store.set('k', 'v');
+    expect(await store.increment('k', 60)).toBe(2);
+    expect(await store.get('k')).toBe('v');
+    await store.delete('k');
+    expect(await store.increment('k', 60)).toBe(3);
+  });
+});
+
+describe('createMemoryWorld: time without waiting (second audit)', () => {
+  it('sleeps by moving its clock, and records every pause', async () => {
+    const world = createMemoryWorld();
+    await world.sleep(100);
+    await world.sleep(7);
+    expect(world.sleeps).toEqual([100, 7]);
+    expect(world.clock.now()).toBe('2026-01-01T00:00:00.107Z');
+  });
+
+  it('never jitters: its random number is the largest one', () => {
+    const world = createMemoryWorld();
+    expect(world.random()).toBe(0.999);
+  });
+
+  it('moves a FixedClock by milliseconds', () => {
+    const clock = new FixedClock();
+    clock.advanceMs(1);
+    clock.advanceMs(999);
+    expect(clock.now()).toBe('2026-01-01T00:00:01.000Z');
+  });
+});

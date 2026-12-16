@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { SummarizerInput } from './ports.js';
 import {
   BOARD_TOOL,
+  CUT_MARK,
+  MAX_BOARD_PROMPT_CHARS,
+  PROMPT_DETAIL_CHARS,
+  PROMPT_REASON_CHARS,
+  PROMPT_TEXT_CHARS,
   MAX_TOMBSTONES,
   MAX_WIRE_CHOSEN,
   MAX_WIRE_EVIDENCE,
@@ -646,6 +651,154 @@ describe('buildUserMessage', () => {
       expect(sectionOf(text, 'new_transcript')).toEqual(['[1] 田中: a ＜ b かつ "c" ＞ d\\n']);
       const [line] = board([item('i1', 'fact', '<b>"x"</b>\ty')]);
       expect(JSON.parse(String(line))).toEqual({ id: 'i1', kind: 'fact', text: '＜b＞"x"＜/b＞ y' });
+    });
+  });
+  describe('bounded size (second audit, N1)', () => {
+    const size = (lines: string[]): number => lines.reduce((sum, line) => sum + line.length + 1, 0);
+    const OMITTED = /^\(… (\d+) items omitted\)$/;
+
+    it('exposes the limits', () => {
+      expect([PROMPT_TEXT_CHARS, PROMPT_DETAIL_CHARS, PROMPT_REASON_CHARS, MAX_BOARD_PROMPT_CHARS, CUT_MARK]).toEqual([200, 300, 200, 60_000, '…']);
+    });
+
+    it('cuts long texts for the model, marking the cut, and leaves texts at the limit alone', () => {
+      const long = (c: string, n: number) => c.repeat(n);
+      const lines = tree([
+        item('i1', 'issue', long('t', 201), 'tentative', { detail: long('d', 301), rationale: long('r', 201), chosen: ['i2'] }),
+        item('i2', 'option', long('o', 200), 'rejected', { parentId: 'i1', detail: long('e', 300), rejectedReason: long('x', 201) }),
+        item('i3', 'option', 'short', 'open', { parentId: 'i1', rejectedReason: long('y', 200) }),
+        item('i4', 'issue', 'q', 'diverging', { rationale: long('z', 200) }),
+      ]);
+      expect(lines[0]?.[1]).toMatchObject({ text: `${long('t', 200)}…`, detail: `${long('d', 300)}…`, rationale: `${long('r', 200)}…` });
+      expect(lines[1]?.[1]).toMatchObject({ text: long('o', 200), detail: long('e', 300), rejectedReason: `${long('x', 200)}…` });
+      expect(lines[2]?.[1]).toMatchObject({ text: 'short', rejectedReason: long('y', 200) });
+      expect(lines[3]?.[1]).toMatchObject({ rationale: long('z', 200) });
+    });
+
+    it('cuts the headline of a deleted card and of a collapsed decision too', () => {
+      const items = [
+        item('i1', 'topic', 'done topic', 'done'),
+        item('i2', 'issue', 'q', 'decided', { parentId: 'i1', chosen: ['i3'] }),
+        item('i3', 'option', 'c'.repeat(250), 'open', { parentId: 'i2' }),
+        item('i4', 'fact', 'g'.repeat(250), '', { deleted: true }),
+        item('i5', 'fact', 'h'.repeat(200), '', { deleted: true }),
+      ];
+      const message = buildUserMessage(input({ items })).text;
+      expect(sectionOf(message, 'deleted')).toEqual([`fact: ${'h'.repeat(200)}`, `fact: ${'g'.repeat(200)}…`]);
+      expect(JSON.parse(sectionOf(message, 'board')[1] as string)).toMatchObject({ decision: [`${'c'.repeat(200)}…`] });
+    });
+
+    /** `count` facts of about 1,000 characters each under `parentId`, with orders from `from`. */
+    const facts = (from: number, count: number, parentId = ''): BoardItem[] =>
+      Array.from({ length: count }, (_, n) => item(`i${from + n}`, 'fact', 'x'.repeat(200), '', { detail: 'y'.repeat(300), owner: 'o'.repeat(100), due: 'd'.repeat(100), speaker: 's'.repeat(100), axis: '', reconsider: '', parentId }));
+
+    it('leaves a board that fits the budget exactly as it is', () => {
+      const items = [item('i1', 'topic', 'done', 'done', { evidence: ['s1'] }), ...facts(2, 20, 'i1')];
+      const lines = board(items, { newSegments: [seg(1, 'A', 'x')] });
+      expect(lines).toHaveLength(21);
+      expect(size(lines)).toBeLessThan(MAX_BOARD_PROMPT_CHARS);
+      expect(lines.some((line) => OMITTED.test(line))).toBe(false);
+    });
+
+    it('first collapses done topics that the transcript touches, oldest first and only as many as needed', () => {
+      // Three done topics, all cited by the new transcript (so none is collapsed by itself), ~25,000 characters each.
+      const topic = (n: number): BoardItem[] => [item(`i${n}`, 'topic', `topic ${n}`, 'done', { evidence: ['s1'] }), item(`i${n + 1}`, 'issue', 'q', 'decided', { parentId: `i${n}` }), ...facts(n + 2, 25, `i${n}`)];
+      const items = [...topic(300), ...topic(100), ...topic(200), item('i900', 'topic', 'live', 'active'), ...facts(901, 3, 'i900')];
+      const lines = tree(items, { newSegments: [seg(1, 'A', 'x')] });
+      const topics = lines.filter(([depth]) => depth === 0).map(([, node]) => [node.id, node.collapsed === true]);
+      expect(topics).toEqual([
+        ['i100', true],
+        ['i200', false],
+        ['i300', false],
+        ['i900', false],
+      ]);
+      // The collapsed topic keeps its decision line and nothing else; nothing is omitted.
+      expect(lines.slice(0, 3).map(([depth, node]) => [depth, node.id])).toEqual([
+        [0, 'i100'],
+        [1, 'i101'],
+        [0, 'i200'],
+      ]);
+      expect(lines).toHaveLength(2 + 27 + 27 + 4);
+      const raw = board(items, { newSegments: [seg(1, 'A', 'x')] });
+      expect(size(raw)).toBeLessThanOrEqual(MAX_BOARD_PROMPT_CHARS);
+      expect(raw.some((line) => OMITTED.test(line))).toBe(false);
+    });
+
+    it('collapses every done topic before it omits anything', () => {
+      const topic = (n: number): BoardItem[] => [item(`i${n}`, 'topic', `topic ${n}`, 'done', { evidence: ['s1'] }), ...facts(n + 1, 40, `i${n}`)];
+      const items = [...topic(100), ...topic(200), item('i900', 'topic', 'live', 'active'), ...facts(901, 80, 'i900')];
+      const raw = board(items, { newSegments: [seg(1, 'A', 'x')] });
+      const last = raw.at(-1) as string;
+      expect(last).toMatch(OMITTED);
+      const lines = raw.slice(0, -1).map((line) => JSON.parse(line) as Node);
+      expect(lines.slice(0, 3).map((node) => [node.id, node.collapsed])).toEqual([
+        ['i100', true],
+        ['i200', true],
+        ['i900', undefined],
+      ]);
+      expect(size(raw.slice(0, -1))).toBeLessThanOrEqual(MAX_BOARD_PROMPT_CHARS);
+    });
+
+    it('then omits the oldest cards with everything below them, never a topic while a card is left, and says how many', () => {
+      const items = [
+        item('i1', 'topic', 'live', 'active'),
+        // The oldest card is an issue with an option and an argument: they go together.
+        item('i2', 'issue', 'old question', 'diverging', { parentId: 'i1' }),
+        item('i3', 'option', 'old option', 'open', { parentId: 'i2' }),
+        item('i4', 'pro', 'old argument', '', { parentId: 'i3' }),
+        ...facts(10, 70, 'i1'),
+        item('i500', 'pro', 'late argument of the old option', '', { parentId: 'i3' }),
+        item('i501', 'link', '', '', { from: 'i1', to: 'i79', linkType: 'leads' }),
+      ];
+      const raw = board(items);
+      expect(size(raw.slice(0, -1))).toBeLessThanOrEqual(MAX_BOARD_PROMPT_CHARS);
+      const shown = raw.slice(0, -1).map((line) => (JSON.parse(line) as Node).id as string);
+      const gone = items.map((i) => i.id).filter((id) => !shown.includes(id));
+      // Oldest first: the old issue's whole subtree (also its newest argument), then facts from the oldest on.
+      expect(gone.slice(0, 5)).toEqual(['i2', 'i3', 'i4', 'i10', 'i11']);
+      expect(gone).toContain('i500');
+      expect(gone).toEqual([...gone].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))));
+      expect(shown[0]).toBe('i1');
+      expect(shown.at(-1)).toBe('i501');
+      expect(raw.at(-1)).toBe(`(… ${gone.length} items omitted)`);
+      // Only as many as needed: with the newest omitted card back, the board would be over the budget.
+      const next = items.find((i) => i.id === gone.filter((id) => id !== 'i500').at(-1)) as BoardItem;
+      expect(size(raw.slice(0, -1)) + JSON.stringify(next).length / 2).toBeGreaterThan(MAX_BOARD_PROMPT_CHARS - 1000);
+    });
+
+    it('omits topics, oldest first, once only topics are left', () => {
+      const items = Array.from({ length: 400 }, (_, n) => item(`i${n + 1}`, 'topic', 't'.repeat(200), 'pending', { detail: 'd'.repeat(300) }));
+      const raw = board([...items, item('i900', 'fact', 'the only card')]);
+      const shown = raw.slice(0, -1).map((line) => (JSON.parse(line) as Node).id as string);
+      expect(shown).not.toContain('i900');
+      expect(shown.at(-1)).toBe('i400');
+      const first = Number((shown[0] as string).slice(1));
+      expect(shown).toEqual(Array.from({ length: 400 - first + 1 }, (_, n) => `i${first + n}`));
+      expect(raw.at(-1)).toBe(`(… ${first} items omitted)`);
+      expect(size(raw.slice(0, -1))).toBeLessThanOrEqual(MAX_BOARD_PROMPT_CHARS);
+      expect(size(raw.slice(0, -1))).toBeGreaterThan(MAX_BOARD_PROMPT_CHARS - 600);
+    });
+
+    it('bounds the board of the worst case the store allows, and is deterministic', () => {
+      const worst = Array.from({ length: 600 }, (_, n) =>
+        item(`i${n + 1}`, n % 3 === 0 ? 'topic' : 'issue', '語'.repeat(500), n % 3 === 0 ? 'done' : 'tentative', {
+          parentId: n % 3 === 0 ? '' : `i${n - (n % 3) + 1}`,
+          detail: '細'.repeat(2000),
+          rationale: '理'.repeat(2000),
+          reconsider: '再'.repeat(300),
+          owner: '者'.repeat(100),
+          due: '日'.repeat(100),
+          axis: '軸'.repeat(100),
+          speaker: '話'.repeat(100),
+          evidence: ['s1'],
+        }),
+      );
+      const over = { newSegments: [seg(1, 'A', 'x')] };
+      const raw = board(worst, over);
+      expect(size(raw.slice(0, -1))).toBeLessThanOrEqual(MAX_BOARD_PROMPT_CHARS);
+      expect(raw.at(-1)).toMatch(OMITTED);
+      expect(board([...worst].reverse(), over)).toEqual(raw);
+      expect(buildUserMessage(input({ items: worst, ...over })).text.length).toBeLessThan(MAX_BOARD_PROMPT_CHARS + 1000);
     });
   });
 });

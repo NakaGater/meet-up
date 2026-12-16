@@ -48,7 +48,7 @@ const world = (): Element => screen.getByRole('region', { name: 'マップ' }).f
 
 describe('MapView: first look', () => {
   it('draws without a size, then points the camera as soon as the size and every card are known, without gliding', async () => {
-    const slow = slowEnv('o5');
+    const slow = slowEnv('i305');
     const h = await renderBoard((ctx) => <MapView ctx={ctx} env={slow.env} />, makeSnapshot(board()));
     const region = screen.getByRole('region', { name: 'マップ' });
     const seen = screen.getByRole('group', { name: 'ミニマップ' }).querySelector('[data-part="view"]') as Element;
@@ -69,7 +69,7 @@ describe('MapView: first look', () => {
   it('does not chase a change that arrives before the first look', async () => {
     const slow = slowEnv();
     const h = await renderBoard((ctx) => <MapView ctx={ctx} env={slow.env} />, makeSnapshot(board()));
-    await act(async () => void h.backend.change([makeItem({ id: 'r9', kind: 'risk', text: '新しいリスク', parentId: 'q3', order: 30 })]));
+    await act(async () => void h.backend.change([makeItem({ id: 'i909', kind: 'risk', text: '新しいリスク', parentId: 'i203', order: 30 })]));
     await h.settle();
     expect(placeOf(world())).toEqual({ x: 0, y: 0, k: 1 });
     await slow.resize(SIZE);
@@ -105,7 +105,7 @@ describe('MapView: drawing', () => {
 
   it('marks a rewritten card at once', async () => {
     const h = await showMap(board());
-    const o2 = h.store.getState().board?.items.find((item) => item.id === 'o2');
+    const o2 = h.store.getState().board?.items.find((item) => item.id === 'i302');
     await act(async () => void h.backend.change([{ ...o2, text: '段階的に出す', version: 2 } as ReturnType<typeof makeItem>]));
     await h.settle();
     expect(boxOf('選択肢：段階的に出す').getAttribute('data-pulse')).toBe('changed');
@@ -115,24 +115,24 @@ describe('MapView: drawing', () => {
     const h = await showMap(board());
     const mine = async (id: string, by: string): Promise<number> => {
       const before = h.timers.pending;
-      await act(async () => void h.backend.change([makeItem({ id, kind: 'risk', text: id, parentId: 'q3', order: 40, updatedBy: by })], undefined, by));
+      await act(async () => void h.backend.change([makeItem({ id, kind: 'risk', text: id, parentId: 'i203', order: 40, updatedBy: by })], undefined, by));
       await h.settle();
       return h.timers.pending - before;
     };
-    const quiet = await mine('r1', '田中');
-    expect(await mine('r2', 'AI')).toBe(quiet + 1);
+    const quiet = await mine('i931', '田中');
+    expect(await mine('i932', 'AI')).toBe(quiet + 1);
   });
 
   it('drops the confirmation question of a card when it is dismissed', async () => {
-    const h = await showMap([...board(), makeItem({ id: 'a1', kind: 'action_item', text: '資料を作る', parentId: 't1', status: 'todo', confidence: 'low', order: 40 })]);
+    const h = await showMap([...board(), makeItem({ id: 'i912', kind: 'action_item', text: '資料を作る', parentId: 'i101', status: 'todo', confidence: 'low', order: 40 })]);
     const action = screen.getByText('資料を作る').closest('article') as HTMLElement;
     expect(within(action).getByText('この内容で合っていますか？')).toBeTruthy();
-    await act(async () => h.store.dismissNudge('low_confidence:a1'));
+    await act(async () => h.store.dismissNudge('low_confidence:i912'));
     expect(within(action).queryByText('この内容で合っていますか？')).toBeNull();
   });
 
   it('counts only options on an issue’s plate', async () => {
-    const h = await showMap([...board(), makeItem({ id: 'f9', kind: 'fact', text: '事実', parentId: 'q3', order: 40 })], { meeting: { status: 'ended' } });
+    const h = await showMap([...board(), makeItem({ id: 'i913', kind: 'fact', text: '事実', parentId: 'i203', order: 40 })], { meeting: { status: 'ended' } });
     for (let step = 0; step < 4; step++) await h.user.click(screen.getByRole('button', { name: '縮小' }));
     expect(h.region.getAttribute('data-lod')).toBe('plate');
     expect(screen.getByText('選択肢 1 件を検討中')).toBeTruthy();
@@ -142,7 +142,7 @@ describe('MapView: drawing', () => {
 describe('MapView: camera details', () => {
   it('stays where it is when following is switched off', async () => {
     const h = await showMap(board());
-    h.store.select(['o5']);
+    h.store.select(['i305']);
     await h.tick();
     const there = h.camera();
     expect(follow().getAttribute('aria-pressed')).toBe('true');
@@ -158,7 +158,7 @@ describe('MapView: camera details', () => {
     await h.tick();
     const before = h.camera();
     await h.advance(FOLLOW_QUIET_MS * 2);
-    h.backend.change([makeItem({ id: 'r9', kind: 'risk', text: '新しいリスク', parentId: 'q3', order: 30 })]);
+    h.backend.change([makeItem({ id: 'i909', kind: 'risk', text: '新しいリスク', parentId: 'i203', order: 30 })]);
     await h.tick();
     expect(h.camera()).toEqual(before);
   });
@@ -191,7 +191,7 @@ describe('MapView: camera details', () => {
     key(h, 'ArrowRight', { shiftKey: true });
     await h.tick();
     expect(h.camera()).toEqual(near({ ...before, x: before.x - PAN_STEP }));
-    h.store.select(['q1']);
+    h.store.select(['i201']);
     await h.tick();
     const framed = h.camera();
     key(h, 'ArrowDown', { shiftKey: true });
@@ -219,7 +219,7 @@ describe('MapView: camera details', () => {
   it('does not let the browser scroll when it moves the focus', async () => {
     const h = await full();
     const focus = vi.spyOn(HTMLElement.prototype, 'focus');
-    h.store.select(['p2']);
+    h.store.select(['i402']);
     await h.tick();
     key(h, 'ArrowLeft');
     expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
@@ -245,7 +245,7 @@ describe('MapView: tools in detail', () => {
     const h = await full();
     expect((tool('元に戻す') as HTMLButtonElement).disabled).toBe(true);
     expect((tool('やり直す') as HTMLButtonElement).disabled).toBe(true);
-    const rect = h.rect('f1');
+    const rect = h.rect('i601');
     await h.drag(card('前提・事実：審査は 2 営業日'), inside(rect), inside(rect, 70, 40));
     expect((tool('元に戻す') as HTMLButtonElement).disabled).toBe(false);
     expect((tool('やり直す') as HTMLButtonElement).disabled).toBe(true);
@@ -283,8 +283,8 @@ describe('MapView: tools in detail', () => {
     h.down(h.region, far);
     expect(active()).toBe('select');
     key(h, 'c');
-    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('f1')));
-    h.down(card('選択肢：一斉リリース'), inside(h.rect('o1')));
+    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('i601')));
+    h.down(card('選択肢：一斉リリース'), inside(h.rect('i301')));
     await h.tick();
     await h.user.click(within(screen.getByRole('dialog', { name: '関係の種類' })).getByRole('button', { name: /派生/ }));
     expect(active()).toBe('select');
@@ -300,8 +300,8 @@ describe('MapView: tools in detail', () => {
       },
     });
     key(h, 'c');
-    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('f1')));
-    h.down(card('選択肢：一斉リリース'), inside(h.rect('o1')));
+    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('i601')));
+    h.down(card('選択肢：一斉リリース'), inside(h.rect('i301')));
     await h.tick();
     expect(screen.getByRole('dialog', { name: '関係の種類' })).toBeTruthy();
     h.store.replayTo(1);
@@ -323,16 +323,16 @@ describe('MapView: selection in detail', () => {
     const h = await full();
     await h.user.click(card('賛成の根拠：露出が大きい'));
     const heading = screen.getByRole('heading', { name: 'いつ出すか' });
-    const at = inside(h.rect('q1'));
+    const at = inside(h.rect('i201'));
     h.down(heading, at, { shiftKey: true });
     h.up(at, { shiftKey: true }, heading);
     await h.tick();
     fireEvent.click(screen.getByRole('heading', { name: 'いつ出すか' }), { shiftKey: true });
-    expect(selected(h)).toEqual(['p1', 'q1']);
+    expect(selected(h)).toEqual(['i401', 'i201']);
   });
 
   it('shows no time in the bar of a card without evidence', async () => {
-    const h = await full([...board(), makeItem({ id: 'e1', kind: 'risk', text: '根拠つき', parentId: 't1', evidence: ['s1'], order: 40 })]);
+    const h = await full([...board(), makeItem({ id: 'i911', kind: 'risk', text: '根拠つき', parentId: 'i101', evidence: ['s1'], order: 40 })]);
     await h.user.click(card('リスク：根拠つき'));
     const withEvidence = bar().textContent?.length ?? 0;
     const stamps = within(bar()).getAllByRole('button').length;
@@ -343,11 +343,11 @@ describe('MapView: selection in detail', () => {
 
   it('skips ids that are not on the board when unpinning', async () => {
     const h = await full();
-    h.store.select(['n1', 'gone', 'p1']);
+    h.store.select(['i701', 'gone', 'i401']);
     await h.tick();
     await h.user.click(within(bar()).getByRole('button', { name: '自動配置に戻す' }));
     await h.tick();
-    expect(h.ops()).toEqual([{ op: 'unpin', id: 'n1' }]);
+    expect(h.ops()).toEqual([{ op: 'unpin', id: 'i701' }]);
   });
 
   it('deletes the selected card, not a relation whose details were closed before', async () => {
@@ -361,13 +361,13 @@ describe('MapView: selection in detail', () => {
     await h.user.click(within(screen.getByRole('dialog', { name: '関係' })).getByRole('button', { name: 'この関係を外す' }));
     await h.tick();
     expect(document.activeElement).toBe(h.region);
-    h.store.select(['c1']);
+    h.store.select(['i501']);
     await h.tick();
     key(h, 'Delete');
     await h.tick();
     expect(h.ops()).toEqual([
-      { op: 'delete', id: 'l2', baseVersion: 1 },
-      { op: 'delete', id: 'c1', baseVersion: 1 },
+      { op: 'delete', id: 'i802', baseVersion: 1 },
+      { op: 'delete', id: 'i501', baseVersion: 1 },
     ]);
   });
 
@@ -377,11 +377,11 @@ describe('MapView: selection in detail', () => {
       fireEvent.click(screen.getByRole('button', { name: /^支持/ }));
       if (close === 'esc') key(h, 'Escape');
       else (h.down(h.region, far), h.up(far));
-      h.store.select(['c1']);
+      h.store.select(['i501']);
       await h.tick();
       key(h, 'Delete');
       await h.tick();
-      expect(h.ops()).toEqual([{ op: 'delete', id: 'c1', baseVersion: 1 }]);
+      expect(h.ops()).toEqual([{ op: 'delete', id: 'i501', baseVersion: 1 }]);
       h.unmount();
     }
   });

@@ -36,12 +36,15 @@ export interface MeetingRepository {
    * (whole-board optimistic lock). Succeeds only if the stored
    * `Meeting.writeCount` equals `expectedWriteCount`; otherwise writes nothing
    * and returns false. Callers pass `meeting.writeCount = expectedWriteCount + 1`.
-   * At most 90 items per commit. When `event` is given (every client-visible
-   * commit) it is stored in the same transaction for replay.
+   * At most 90 items per commit (stored and removed together). When `event` is given it is stored in
+   * the same transaction for replay. `removedItemIds` (second audit, N1) are deleted for real in the same
+   * transaction (purged tombstones); an id that is not stored is ignored.
    */
-  commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[], event?: BoardEvent): Promise<boolean>;
+  commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[], event?: BoardEvent, removedItemIds?: string[]): Promise<boolean>;
   /** Replay events with revision > afterRevision, ascending, at most `limit`. */
   listEvents(meetingId: string, afterRevision: number, limit: number): Promise<BoardEvent[]>;
+  /** Deletes every stored replay event of the meeting and nothing else (second audit, N6). Idempotent. */
+  deleteEvents(meetingId: string): Promise<void>;
   /**
    * Hard-deletes everything stored for the meeting (meta, items, segments, events,
    * connections, source binding, live-index row). Idempotent.
@@ -157,6 +160,13 @@ export interface ConfigStore {
   list(prefix: string): Promise<Array<{ key: string; value: string }>>;
   /** Removes the value (no-op when absent). */
   delete(key: string): Promise<void>;
+  /**
+   * Atomic counter (second audit, N10b): adds one to the counter `key` and returns the new count (1 for a
+   * counter that does not exist or has expired). The expiry is set when the counter is created and never
+   * moved. Counters and values live in the same key space but are different things: `get` / `list` do not
+   * see a counter.
+   */
+  increment(key: string, ttlSeconds: number): Promise<number>;
 }
 
 export interface Logger {

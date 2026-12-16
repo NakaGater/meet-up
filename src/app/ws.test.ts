@@ -38,13 +38,51 @@ describe('displayName', () => {
   });
 
   it('leaves names alone that only contain it', () => {
-    for (const name of ['AIko', 'Kai', 'A.I.', 'AI2', 'AI（参加者）', 'A', 'I']) expect(displayName(name)).toBe(name);
+    for (const name of ['AIko', 'Kai', 'AI2', 'AI（参加者）', 'A', 'I', 'Ali', 'Alu', 'IA', 'lA', 'B1', 'Ao', 'AAI', 'AII', '2AI', 'A|I']) {
+      expect(displayName(name)).toBe(name);
+    }
+  });
+
+  describe('look-alikes of the reserved name (second audit, N7)', () => {
+    const cp = (...points: number[]): string => String.fromCodePoint(...points);
+    const A = ['A', 'a', cp(0xff21), cp(0xff41), cp(0x0410), cp(0x0430), cp(0x0391), cp(0x03b1)];
+    const I = ['I', 'i', 'l', 'L', '1', '|', cp(0xff29), cp(0xff49), cp(0x0406), cp(0x0456), cp(0x0399), cp(0x03b9), cp(0x2160), cp(0x2170), cp(0xff11), cp(0xff5c)];
+
+    it('rewrites every pairing of a letter that reads as A with one that reads as I', () => {
+      for (const a of A) {
+        for (const i of I) expect([a + i, displayName(a + i)]).toEqual([a + i, 'AI（参加者）']);
+      }
+    });
+
+    it('is not fooled by invisible characters, punctuation, spaces or combining marks in between', () => {
+      const between = [cp(0x200b), cp(0x3164), cp(0x115f), cp(0xfffc), cp(0x00ad), '.', '-', '_', ' ', cp(0x3000), cp(0x0301), cp(0x00b7)];
+      for (const x of between) {
+        expect([x, displayName(`A${x}I`)]).toEqual([x, 'AI（参加者）']);
+        expect(displayName(`${x}A${x}I${x}`)).toBe('AI（参加者）');
+      }
+      expect(displayName('A.I.')).toBe('AI（参加者）');
+      expect(displayName('[AI]')).toBe('AI（参加者）');
+      // Accented letters decompose to the plain letter and a mark.
+      expect(displayName(cp(0x00c1, 0x00cd))).toBe('AI（参加者）');
+    });
+
+    it('removes the invisible characters of card texts from every name', () => {
+      expect(displayName(`An${cp(0x3164)}n${cp(0x115f)}${cp(0x1160)}${cp(0xfffc)}${cp(0xffa0)}`)).toBe('Ann');
+      expect(displayName(cp(0x3164))).toBe('');
+    });
+
+    it('leaves alone what merely resembles one of the two letters', () => {
+      for (const name of [`A${cp(0x0418)}`, `${cp(0x0414)}I`, `A${cp(0x4e00)}`, `${cp(0x3042)}I`, 'A!', '|A', '1l', 'll']) {
+        expect(displayName(name)).toBe(name);
+      }
+    });
   });
 });
 
 describe('parseClientMessage', () => {
   const auth = { type: 'auth', meetingId: 'm-1', key: 'k', name: 'Ann' };
   const presence = { type: 'presence', cursor: { x: 1, y: 2 }, selection: 'i1' };
+  // (Card ids are `i<n>`, n without leading zero and at most 9 digits: second audit, N10d.)
   const parse = (value: unknown): unknown => parseClientMessage(JSON.stringify(value));
 
   it('accepts an auth message and cleans the name', () => {

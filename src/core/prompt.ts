@@ -115,6 +115,7 @@ Mutual exclusion between options is not a link; it is optionMode "xor".
 - <deleted> lists cards that participants removed on purpose (kind and text). Never add them again, in the same or different words, even when the transcript mentions them again.
 - Remove a card only when the transcript shows it was a mistake of yours or of the speech recognition. Things the group turned down stay on the map as rejected or withdrawn, because the reasoning is part of the record.
 - A done topic shown with "collapsed" is abbreviated to save space: only its decisions are listed. Its other cards still exist. If the discussion returns to one of its issues, update that issue by id.
+- On a very large board long texts are cut (they end in "…") and a last line "(… N items omitted)" says how many older cards were left out to save space. They all still exist unchanged; do not add them again and do not shorten a text because it was shown cut.
 
 # Summary and next step
 - summary: where the meeting stands right now, in a few sentences, in the meeting's language. Rewrite it only when the state has changed materially; otherwise pass null.
@@ -264,6 +265,29 @@ const DECISION_STATUSES: ItemStatus[] = ['tentative', 'decided'];
 
 /** At most this many tombstones are shown to the model (most recently deleted first). */
 export const MAX_TOMBSTONES = 50;
+/**
+ * Second audit, N1: what the model is shown of one card is cut after this many characters (UTF-16 units),
+ * marked with CUT_MARK: headlines (`text`, also in `<deleted>` and in a collapsed decision), `detail`, and
+ * the reasons (`rationale`, `rejectedReason`). The other texts are at most 300 characters as stored.
+ */
+export const PROMPT_TEXT_CHARS = 200;
+export const PROMPT_DETAIL_CHARS = 300;
+export const PROMPT_REASON_CHARS = 200;
+export const CUT_MARK = '…';
+/**
+ * Second audit, N1: budget for the `<board>` section in characters (lines plus their line breaks). A board
+ * that renders larger is reduced deterministically, in this order, each step only as far as needed:
+ *  1. done topics are collapsed (see `buildUserMessage`) even when the transcript at hand touches them,
+ *     oldest (lowest `order`) first;
+ *  2. the oldest cards are omitted, each together with everything below it: first cards that are not
+ *     topics (lowest `order` first; links count as cards), and only when none is left, topics.
+ * One last line `(… N items omitted)` then states how many lines step 2 took away (the line itself is
+ * not counted against the budget). Decision: the audit asked for "oldest loose cards"; taking every
+ * non-topic card (and finally topics) is what makes the bound hold for any board, e.g. one huge active topic.
+ */
+export const MAX_BOARD_PROMPT_CHARS = 60_000;
+
+const clip = (value: string, max: number): string => (value.length > max ? value.slice(0, max) + CUT_MARK : value);
 
 /** Tombstones as one line each (`kind: text`), newest first; links carry no text and are left out. */
 function tombstoneLines(items: BoardItem[]): string[] {
@@ -271,7 +295,13 @@ function tombstoneLines(items: BoardItem[]): string[] {
     .filter((item) => item.deleted && item.text !== '')
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.order - a.order)
     .slice(0, MAX_TOMBSTONES)
-    .map((item) => neutral(`${item.kind}: ${item.text}`));
+    .map((item) => neutral(`${item.kind}: ${clip(item.text, PROMPT_TEXT_CHARS)}`));
+}
+
+/** One rendered line and the card it shows. */
+interface Entry {
+  id: string;
+  line: string;
 }
 
 function boardLines(items: BoardItem[], recent: Set<string>): string[] {
@@ -284,56 +314,91 @@ function boardLines(items: BoardItem[], recent: Set<string>): string[] {
   }
   const childrenOf = (item: BoardItem): BoardItem[] => children.get(item.id) ?? [];
   const subtree = (item: BoardItem): BoardItem[] => [item, ...childrenOf(item).flatMap(subtree)];
-  const line = (item: BoardItem, depth: number, extra: Record<string, unknown> = {}): string =>
-    '  '.repeat(depth) +
-    JSON.stringify(
-      {
-        id: item.id,
-        kind: item.kind,
-        status: item.status,
-        text: item.text,
-        detail: item.detail,
-        owner: item.owner,
-        due: item.due,
-        mode: item.optionMode,
-        axis: item.axis,
-        chosen: item.chosen,
-        rationale: item.rationale,
-        rejectedReason: item.rejectedReason,
-        speaker: item.speaker,
-        plannedMinutes: item.plannedMinutes,
-        type: item.linkType,
-        from: item.from,
-        to: item.to,
-        revisits: item.revisits,
-        reconsider: item.reconsider,
-        lowConfidence: item.confidence === 'low',
-        rejectedBefore: item.rejectedEvidence.length > 0,
-        locked: item.lockedFields,
-        confirmed: item.confirmedBy !== '',
-        ...extra,
-      },
-      compact,
-    );
+  const entry = (item: BoardItem, depth: number, extra: Record<string, unknown> = {}): Entry => ({
+    id: item.id,
+    line:
+      '  '.repeat(depth) +
+      JSON.stringify(
+        {
+          id: item.id,
+          kind: item.kind,
+          status: item.status,
+          text: clip(item.text, PROMPT_TEXT_CHARS),
+          detail: clip(item.detail, PROMPT_DETAIL_CHARS),
+          owner: item.owner,
+          due: item.due,
+          mode: item.optionMode,
+          axis: item.axis,
+          chosen: item.chosen,
+          rationale: clip(item.rationale, PROMPT_REASON_CHARS),
+          rejectedReason: clip(item.rejectedReason, PROMPT_REASON_CHARS),
+          speaker: item.speaker,
+          plannedMinutes: item.plannedMinutes,
+          type: item.linkType,
+          from: item.from,
+          to: item.to,
+          revisits: item.revisits,
+          reconsider: item.reconsider,
+          lowConfidence: item.confidence === 'low',
+          rejectedBefore: item.rejectedEvidence.length > 0,
+          locked: item.lockedFields,
+          confirmed: item.confirmedBy !== '',
+          ...extra,
+        },
+        compact,
+      ),
+  });
+  const isDone = (item: BoardItem): boolean => item.kind === 'topic' && item.status === 'done';
   /** A finished topic nobody touched in the transcript at hand is abbreviated to its decisions. */
-  const isCollapsed = (item: BoardItem): boolean =>
-    item.kind === 'topic' && item.status === 'done' && !subtree(item).some((it) => it.evidence.some((id) => recent.has(id)));
-  const render = (item: BoardItem, depth: number): string[] => {
+  const isCollapsed = (item: BoardItem): boolean => isDone(item) && !subtree(item).some((it) => it.evidence.some((id) => recent.has(id)));
+  const render = (item: BoardItem, depth: number, collapse: boolean): Entry[] => {
     if (item.deleted) return [];
-    if (isCollapsed(item)) {
+    if (collapse) {
       const decisions = childrenOf(item).filter((it) => !it.deleted && DECISION_STATUSES.includes(it.status));
       return [
-        line(item, depth, { collapsed: true }),
+        entry(item, depth, { collapsed: true }),
         ...decisions.map((issue) =>
-          line(issue, depth + 1, { chosen: [], decision: issue.chosen.map((id) => byId.get(id)?.text ?? '').filter(Boolean) }),
+          entry(issue, depth + 1, {
+            chosen: [],
+            decision: issue.chosen.map((id) => clip(byId.get(id)?.text ?? '', PROMPT_TEXT_CHARS)).filter(Boolean),
+          }),
         ),
       ];
     }
-    return [line(item, depth), ...childrenOf(item).flatMap((child) => render(child, depth + 1))];
+    return [entry(item, depth), ...childrenOf(item).flatMap((child) => render(child, depth + 1, false))];
   };
-  const roots = children.get('') ?? [];
+  const unsorted = children.get('') ?? [];
   const rank = (item: BoardItem): number => (item.kind === 'topic' ? 0 : item.kind === 'link' ? 2 : 1);
-  return [0, 1, 2].flatMap((wanted) => roots.filter((item) => rank(item) === wanted)).flatMap((item) => render(item, 0));
+  const roots = [0, 1, 2].flatMap((wanted) => unsorted.filter((item) => rank(item) === wanted));
+  const rendered = roots.map((root) => render(root, 0, isCollapsed(root)));
+
+  /* The budget (N1). Every line costs its length plus one line break. */
+  const cost = (entries: Entry[]): number => entries.reduce((sum, { line }) => sum + line.length + 1, 0);
+  let size = cost(rendered.flat());
+  // 1. Collapse done topics, oldest first (topics come first among the roots, by order).
+  roots.forEach((root, index) => {
+    if (size <= MAX_BOARD_PROMPT_CHARS || !isDone(root)) return;
+    const collapsed = render(root, 0, true);
+    size += cost(collapsed) - cost(rendered[index] as Entry[]);
+    rendered[index] = collapsed;
+  });
+  // 2. Omit the oldest cards with what hangs below them; topics last.
+  const shown = new Map(rendered.flat().map((line) => [line.id, line]));
+  const late = (item: BoardItem): number => (item.kind === 'topic' ? 1 : 0);
+  const candidates = [...shown.keys()].map((id) => byId.get(id) as BoardItem).sort((a, b) => late(a) - late(b) || a.order - b.order);
+  let omitted = 0;
+  for (const candidate of candidates) {
+    if (size <= MAX_BOARD_PROMPT_CHARS) break;
+    for (const { id } of subtree(candidate)) {
+      const line = shown.get(id);
+      if (!line) continue;
+      shown.delete(id);
+      size -= cost([line]);
+      omitted += 1;
+    }
+  }
+  const lines = rendered.flat().filter((line) => shown.get(line.id) === line).map(({ line }) => line);
+  return omitted > 0 ? [...lines, `(${CUT_MARK} ${omitted} items omitted)`] : lines;
 }
 
 export interface UserMessage {
@@ -356,6 +421,8 @@ export interface UserMessage {
  * most MAX_TOMBSTONES. A topic with status 'done' none of whose cards cites a segment of this request
  * (context or new) is collapsed: its own line with `"collapsed":true` followed by one line per
  * tentative/decided issue (with `decision` = texts of the chosen options).
+ * Second audit, N1: long texts are cut for the model (PROMPT_TEXT_CHARS etc., marked with CUT_MARK) and the
+ * board section obeys MAX_BOARD_PROMPT_CHARS (see there for how a larger board is reduced).
  *
  * Transcript: earlier lines as `speaker: text`; new lines as `[n] speaker: text` with n from 1
  * (`?` for an unknown speaker). `segmentIdByIndex` maps n to the segment's sourceId.

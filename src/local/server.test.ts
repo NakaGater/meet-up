@@ -311,7 +311,7 @@ describe('local server: response headers (SEC-6, SEC-7)', () => {
     ['GET', '/api/meetings/ghost', 404],
     ['POST', '/api/meetings', 201],
     ['OPTIONS', '/api/meetings', 204],
-    ['POST', '/webhooks/notion', 401],
+    ['POST', '/webhooks/notion/unknown', 404],
     ['POST', '/dev/meetings', 200],
     ['GET', '/dev/nope', 404],
   ])('puts them on the answer to %s %s (%i), and never a CORS header', async (method, pathname, status) => {
@@ -439,11 +439,18 @@ describe('local server: API', () => {
     }
   });
 
-  it('routes /webhooks requests to the app: an unsigned event is rejected', async () => {
+  it('routes /webhooks requests to the app: an unsigned event is rejected, an unknown path is a 404', async () => {
     const server = await start();
     const event = { type: 'page.content_updated', entity: { id: PAGE, type: 'page' } };
-    expect(await call(server, 'POST', '/webhooks/notion', event)).toMatchObject({ status: 401, json: { error: 'unauthorized' } });
+    const armed = (await call(server, 'POST', '/api/admin/webhook-arm', {}, ADMIN)).json as { webhookUrl: string };
+    expect(armed.webhookUrl).toMatch(new RegExp(`^${server.url}/webhooks/notion/[\\w-]{32}$`));
+    const pathname = new URL(armed.webhookUrl).pathname;
+    expect(await call(server, 'POST', pathname, event)).toMatchObject({ status: 401, json: { error: 'unauthorized' } });
+    expect(await call(server, 'POST', '/webhooks/notion', event)).toMatchObject({ status: 404, json: { error: 'not_found' } });
+    expect(await call(server, 'POST', `${pathname}x`, event)).toMatchObject({ status: 404, json: { error: 'not_found' } });
     expect((await call(server, 'GET', '/webhooks')).status).toBe(404);
+    // The secret path is in no log line.
+    expect(JSON.stringify(server.log.entries)).not.toContain(pathname.split('/').at(-1));
   });
 
   it('answers 413 to a body over 256 KiB without handing it to anyone, and takes one of exactly that size', async () => {
@@ -549,12 +556,13 @@ describe('local server: Notion simulator controls (/dev)', () => {
 
   it('leaves a webhook secret the app got from someone else alone, and reports the rejection', async () => {
     const server = await start();
-    await call(server, 'POST', '/api/admin/webhook-arm', {}, ADMIN);
-    await call(server, 'POST', '/webhooks/notion', { verification_token: 'secret_from_the_real_notion' });
+    const armed = (await call(server, 'POST', '/api/admin/webhook-arm', {}, ADMIN)).json as { webhookUrl: string };
+    await call(server, 'POST', new URL(armed.webhookUrl).pathname, { verification_token: 'secret_from_the_real_notion' });
     const { pageId } = (await call(server, 'POST', '/dev/meetings', {})).json as Record<string, string>;
     const answer = await call(server, 'POST', '/dev/webhook', { pageId });
     expect(answer.status).toBe(200);
-    expect(answer.json).toMatchObject({ status: 401, response: { error: 'unauthorized' } });
+    // The simulator does not know the URL the real Notion was given (second audit, N4).
+    expect(answer.json).toMatchObject({ status: 404, response: { error: 'not_found' } });
     expect(await server.world.config.get('notion.verificationToken')).toBe('secret_from_the_real_notion');
     expect(await server.world.config.get('notion.handshakeArmedUntil')).toBeUndefined();
     expect(server.world.notion.boardLinks).toEqual([]);
@@ -563,8 +571,9 @@ describe('local server: Notion simulator controls (/dev)', () => {
   it('cannot shake hands without an admin key: the event is refused', async () => {
     const server = await start({ config: { adminKey: '' } });
     const { pageId } = (await call(server, 'POST', '/dev/meetings', {})).json as Record<string, string>;
-    expect((await call(server, 'POST', '/dev/webhook', { pageId })).json).toMatchObject({ status: 401 });
+    expect((await call(server, 'POST', '/dev/webhook', { pageId })).json).toMatchObject({ status: 404, response: { error: 'not_found' } });
     expect(await server.world.config.get('notion.verificationToken')).toBeUndefined();
+    expect(await server.world.config.get('notion.webhookPathHash')).toBeUndefined();
   });
 
   it('reports a webhook for a page id the app does not take as ignored', async () => {
@@ -891,17 +900,45 @@ describe('local server: WebSocket', () => {
     }
   });
 
-  it('ends a connection that sends a frame over 32 KiB, and silently drops one of exactly that size', async () => {
+  it('ends a connection that sends a frame over 32 KiB at the transport (1009)', async () => {
     expect(MAX_WS_FRAME_BYTES).toBe(32768);
     const server = await start();
     const meeting = await pushMeeting(server);
     const client = await joined(server, meeting);
-    client.socket.send('x'.repeat(MAX_WS_FRAME_BYTES));
-    await pause(50);
-    expect(client.socket.readyState).toBe(WebSocket.OPEN);
     client.socket.send('x'.repeat(MAX_WS_FRAME_BYTES + 1));
     expect(await client.closed).toBe(1009);
     await vi.waitFor(async () => expect(await server.world.connections.listConnections(meeting.meetingId)).toEqual([]));
+  });
+
+  it('ends a connection that sends a frame larger than any message, as the app decides (second audit, N9)', async () => {
+    const server = await start();
+    const meeting = await pushMeeting(server);
+    const exact = await joined(server, meeting);
+    // Exactly as large as a message may be: malformed, but harmless.
+    exact.socket.send('x'.repeat(1024));
+    await pause(50);
+    expect(exact.socket.readyState).toBe(WebSocket.OPEN);
+    exact.socket.send('x'.repeat(1025));
+    expect(await exact.closed).not.toBe(1009);
+    const large = await joined(server, meeting);
+    large.socket.send('x'.repeat(MAX_WS_FRAME_BYTES));
+    expect(await large.closed).not.toBe(1009);
+    await vi.waitFor(async () => expect(await server.world.connections.listConnections(meeting.meetingId)).toEqual([]));
+  });
+
+  it('ends a connection that sends a binary frame, even one that would be a valid message as text (second audit, N9)', async () => {
+    const server = await start();
+    const meeting = await pushMeeting(server);
+    const client = await joined(server, meeting);
+    const other = await joined(server, meeting);
+    client.socket.send(Buffer.from(JSON.stringify({ type: 'ping' })));
+    await client.closed;
+    await vi.waitFor(async () => expect(await server.world.connections.listConnections(meeting.meetingId)).toHaveLength(1));
+    expect(other.socket.readyState).toBe(WebSocket.OPEN);
+    // A stranger's binary frame is not even counted: the connection just ends.
+    const stranger = await openSocket(server);
+    stranger.socket.send(Buffer.from([1, 2, 3]));
+    await stranger.closed;
   });
 
   it('refuses the handshake on another path', async () => {

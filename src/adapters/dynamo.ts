@@ -11,7 +11,7 @@
  *  UNAUTH#<connId>/ META                 { n, ttl }  messages received before authentication
  *  SRC#<sourceKey>/ META                 { meetingId, ttl? }
  *  LIVE           / <meetingId>          { ttl? }   index of the live meetings (present while status is 'live')
- *  CFG            / <key>                { value, ttl? }
+ *  CFG            / <key>                { value, ttl? }   or, for an atomic counter, { n, ttl }
  *
  * `ttl` (epoch seconds) is the table's time-to-live attribute: DynamoDB deletes the row
  * some time after it. Connections live 24 h; meeting data lives for the retention period.
@@ -186,6 +186,14 @@ const BACK_POINTER = /^(CONN|SRC)#/;
  * whose changed items exceed that together is rejected by DynamoDB as a whole (nothing is
  * written, the error is rethrown).
  */
+const SECOND_AUDIT_DEFAULTS: Pick<Meeting, 'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt'> = {
+  aiLockUntil: '',
+  opWindowStart: '',
+  opWindowCount: 0,
+  eventCount: 0,
+  historyClearedAt: '',
+};
+
 export class DynamoMeetingRepository implements MeetingRepository {
   constructor(
     private readonly doc: DynamoDBDocumentClient,
@@ -196,7 +204,9 @@ export class DynamoMeetingRepository implements MeetingRepository {
 
   async getMeeting(id: string): Promise<Meeting | undefined> {
     const row = await getRow(this.doc, this.table, meetingPk(id));
-    return row?.data as Meeting | undefined;
+    // A meeting stored before the second audit lacks the fields added then: it reads as never
+    // leased, never rate limited, with an empty event count and a history that was never cleared.
+    return row ? { ...SECOND_AUDIT_DEFAULTS, ...(row.data as Meeting) } : undefined;
   }
 
   async createMeeting(meeting: Meeting, sourceKey: string | undefined): Promise<boolean> {
@@ -220,7 +230,7 @@ export class DynamoMeetingRepository implements MeetingRepository {
     return row?.meetingId as string | undefined;
   }
 
-  async commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[], event?: BoardEvent): Promise<boolean> {
+  async commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[], event?: BoardEvent, removedItemIds: string[] = []): Promise<boolean> {
     const pk = meetingPk(meeting.id);
     const expiry = this.expiry(meeting.createdAt);
     const put = (sk: string, data: unknown): { Put: { TableName: string; Item: Row } } => ({
@@ -236,6 +246,8 @@ export class DynamoMeetingRepository implements MeetingRepository {
         },
       },
       ...items.map((item) => put(`ITEM#${keyPart('item id', item.id)}`, item)),
+      // Purged for real (second audit, N1), in the same transaction as the change that purged them.
+      ...removedItemIds.map((id) => ({ Delete: { TableName: this.table, Key: { pk, sk: `ITEM#${keyPart('item id', id)}` } } })),
       ...(event ? [put(`EVT#${seqPart('revision', event.revision)}`, event)] : []),
       // An ended meeting leaves the index of live meetings with the very write that ends it
       // (repeated, harmlessly, by later writes to the ended meeting).
@@ -266,6 +278,30 @@ export class DynamoMeetingRepository implements MeetingRepository {
       startKey = out.LastEvaluatedKey;
     } while (startKey && events.length < limit);
     return events;
+  }
+
+  /** Deletes the replay log, page by page (second audit, N6); the board itself is not touched. */
+  async deleteEvents(meetingId: string): Promise<void> {
+    const pk = meetingPk(meetingId);
+    let startKey: Row | undefined;
+    do {
+      const out = await this.doc.send(
+        new QueryCommand({
+          TableName: this.table,
+          KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+          ExpressionAttributeValues: { ':pk': pk, ':prefix': 'EVT#' },
+          ProjectionExpression: 'pk, sk',
+          ConsistentRead: true,
+          ExclusiveStartKey: startKey,
+        }),
+      );
+      await batchDelete(
+        this.doc,
+        this.table,
+        (out.Items ?? []).map((row) => ({ pk, sk: row.sk as string })),
+      );
+      startKey = out.LastEvaluatedKey;
+    } while (startKey);
   }
 
   /**
@@ -447,11 +483,41 @@ export class DynamoConfigStore implements ConfigStore {
 
   async list(prefix: string): Promise<Array<{ key: string; value: string }>> {
     const rows = await queryAll(this.doc, this.table, CONFIG, keyPart('config key prefix', prefix));
-    return rows.filter((row) => this.isCurrent(row)).map((row) => ({ key: row.sk as string, value: row.value as string }));
+    // Counter rows (see `increment`) share the partition but carry no value.
+    return rows.filter((row) => typeof row.value === 'string' && this.isCurrent(row)).map((row) => ({ key: row.sk as string, value: row.value as string }));
   }
 
   async delete(key: string): Promise<void> {
     await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: CONFIG, sk: keyPart('config key', key) } }));
+  }
+
+  /**
+   * One atomic `ADD` (second audit, N10b). A counter whose `ttl` has passed but which DynamoDB has not
+   * removed yet fails the condition and is started again at 1 (two callers doing that at the same moment
+   * both get 1: an expired counter is rare, and its users tolerate one uncounted use).
+   */
+  async increment(key: string, ttlSeconds: number): Promise<number> {
+    const Key = { pk: CONFIG, sk: keyPart('config key', key) };
+    const now = this.now();
+    const ttl = now + ttlSeconds;
+    try {
+      const out = await this.doc.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key,
+          UpdateExpression: 'ADD #n :one SET #ttl = if_not_exists(#ttl, :ttl)',
+          ConditionExpression: 'attribute_not_exists(#ttl) OR #ttl > :now',
+          ExpressionAttributeNames: { '#n': 'n', '#ttl': 'ttl' },
+          ExpressionAttributeValues: { ':one': 1, ':ttl': ttl, ':now': now },
+          ReturnValues: 'UPDATED_NEW',
+        }),
+      );
+      return out.Attributes?.n as number;
+    } catch (error) {
+      if (!isConditionFailure(error)) throw error;
+    }
+    await this.doc.send(new PutCommand({ TableName: this.table, Item: { ...Key, n: 1, ttl } }));
+    return 1;
   }
 
   private now(): number {

@@ -28,13 +28,19 @@ if (!fs.existsSync(path.join(webDistDir, 'index.html'))) {
 const config = configFromContext(context);
 const account = process.env.CDK_DEFAULT_ACCOUNT;
 
-// Opt-in WAF: a web ACL for CloudFront has to live in us-east-1, whatever the region of the main stack.
+// WAF (on by default, `-c wafEnabled=false` to opt out): a web ACL for CloudFront has to live in us-east-1,
+// whatever the region of the main stack.
 const waf = config.wafEnabled
   ? new MeetUpWafStack(app, 'MeetUpWafStack', {
       description: 'meet-up: WAF web ACL for the CloudFront distribution (us-east-1)',
       env: { account, region: 'us-east-1' },
       crossRegionReferences: true,
-      rateLimit: config.wafRateLimit,
+      rateLimits: {
+        general: config.wafRateLimit,
+        webhook: config.wafWebhookRateLimit,
+        ws: config.wafWsRateLimit,
+        admin: config.wafAdminRateLimit,
+      },
     })
   : undefined;
 

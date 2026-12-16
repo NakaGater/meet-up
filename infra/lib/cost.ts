@@ -36,6 +36,9 @@ export const PRICE_KEYS = [
   'dataTransferOutGb',
   'kmsRequest',
   'eventBridgeScheduledInvocation',
+  'wafWebAclMonth',
+  'wafRuleMonth',
+  'wafRequest',
   'llmInputPerMTok',
   'llmOutputPerMTok',
   'llmCacheReadPerMTok',
@@ -107,6 +110,16 @@ export interface Assumptions {
   sweep: { rateMinutes: number; lambdaSeconds: number; memoryMb: number; ddbReadUnits: number; logKb: number };
   idle: { sqsEmptyReceivesPerMonth: number; kmsRequestsPerMonth: number; s3StorageGb: number; alarms: number; customMetrics: number };
   storage: { ddbKbPerMeetingHour: number; retentionMonths: number; pointInTimeRecovery: boolean };
+  /**
+   * AWS WAF in front of CloudFront (`-c wafEnabled`, on by default): one web ACL with `rules` rules
+   * (a managed rule group counts as one), and every CloudFront request is inspected once.
+   */
+  waf: { enabled: boolean; rules: number };
+  /**
+   * API Gateway access logs (`-c accessLogs`, on by default): one line of `lineKb` per HTTP API
+   * request and per WebSocket route invocation ($connect, $disconnect and every message).
+   */
+  accessLog: { enabled: boolean; lineKb: number };
 }
 
 export interface Scenario {
@@ -151,6 +164,10 @@ export interface Usage {
   dataTransferOutGb: number;
   kmsRequests: number;
   scheduledInvocations: number;
+  /** Web ACLs and rules held for the month, and requests inspected. */
+  wafWebAcls: number;
+  wafRules: number;
+  wafRequests: number;
   llmCalls: number;
   llmInputTokens: number;
   llmCacheReadTokens: number;
@@ -178,6 +195,9 @@ export const USAGE_KEYS = [
   'dataTransferOutGb',
   'kmsRequests',
   'scheduledInvocations',
+  'wafWebAcls',
+  'wafRules',
+  'wafRequests',
   'llmCalls',
   'llmInputTokens',
   'llmCacheReadTokens',
@@ -301,6 +321,12 @@ export function meetingUsage(a: Assumptions, meeting: { durationMinutes: number;
   u.cloudFrontGb += (presenceOut * a.presence.messageKb) / KB_PER_GB;
   u.logsGb += (presenceIn * a.presence.logKb) / KB_PER_GB;
 
+  // --- second audit (N5, N10e): everything that enters through CloudFront is inspected by WAF once
+  // (a WebSocket is one request, its frames are not inspected); API Gateway writes one access-log
+  // line per HTTP request and per WebSocket route invocation.
+  if (a.waf.enabled) u.wafRequests += u.cloudFrontRequests;
+  if (a.accessLog.enabled) u.logsGb += ((httpRequests + wsInvocations + presenceIn) * a.accessLog.lineKb) / KB_PER_GB;
+
   return u;
 }
 
@@ -318,6 +344,10 @@ export function idleUsage(a: Assumptions): Usage {
   u.s3StorageGb += a.idle.s3StorageGb;
   u.alarms += a.idle.alarms;
   u.customMetrics += a.idle.customMetrics;
+  if (a.waf.enabled) {
+    u.wafWebAcls += 1;
+    u.wafRules += a.waf.rules;
+  }
   return u;
 }
 
@@ -346,6 +376,7 @@ export const SERVICES = [
   'SQS',
   'CloudFront',
   'CloudWatch (logs, alarms)',
+  'WAF',
   'Other (S3, KMS, egress, EventBridge)',
 ] as const;
 export type Service = (typeof SERVICES)[number];
@@ -399,6 +430,7 @@ export function priceUsage(usage: Usage, model: Pick<CostModel, 'prices' | 'free
       billable(logsStoredGbMonths, logsAllowanceLeftGb) * p('logsStorageGbMonth') +
       billable(usage.alarms, free('cwAlarms')) * p('cwAlarmMonth') +
       billable(usage.customMetrics, free('cwCustomMetrics')) * p('cwCustomMetricMonth'),
+    WAF: usage.wafWebAcls * p('wafWebAclMonth') + usage.wafRules * p('wafRuleMonth') + usage.wafRequests * p('wafRequest'),
     'Other (S3, KMS, egress, EventBridge)':
       usage.s3StorageGb * p('s3StorageGbMonth') +
       billable(usage.kmsRequests, free('kmsRequests')) * p('kmsRequest') +
@@ -542,6 +574,16 @@ export function costLevers(model: CostModel, scenario: Scenario): Lever[] {
       name: 'Turn presence off (no shared cursors)',
       monthlySaving: saving({ presence: { activeShare: 0 } }),
       note: '-c presenceEnabled=false: no cursor/selection relay; the board itself is unaffected.',
+    },
+    {
+      name: 'Turn AWS WAF off',
+      monthlySaving: saving({ waf: { enabled: false } }),
+      note: '-c wafEnabled=false: no per-IP rate limits and no managed rule groups at the edge; API Gateway throttling (shared by all callers) and the app limits remain.',
+    },
+    {
+      name: 'Turn API Gateway access logs off',
+      monthlySaving: saving({ accessLog: { enabled: false } }),
+      note: '-c accessLogs=false: no record of who called which route when (source IP, route, status, latency).',
     },
     {
       name: 'Turn point-in-time recovery off',

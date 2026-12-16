@@ -73,6 +73,8 @@ async function build(env: NodeJS.ProcessEnv): Promise<Runtime> {
       clock: systemClock,
       ids: randomIds,
       log,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      random: Math.random,
     },
     defaultConfig({
       publicBaseUrl: requireEnv(env, 'PUBLIC_BASE_URL'),

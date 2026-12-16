@@ -25,9 +25,9 @@ describe('MapView: keyboard', () => {
     ['ArrowDown', 'down'],
   ] as const)('moves the selection and the focus to the nearest card with %s', async (name, direction) => {
     const h = await full();
-    h.store.select(['p2']);
+    h.store.select(['i402']);
     await h.tick();
-    const next = navigate(h.layout(), 'p2', direction);
+    const next = navigate(h.layout(), 'i402', direction);
     expect(key(h, name)).toBe(false);
     await h.tick();
     expect(next).not.toBeUndefined();
@@ -39,19 +39,19 @@ describe('MapView: keyboard', () => {
 
   it('stays on the last card in a direction', async () => {
     const h = await full();
-    h.store.select(['n1']);
+    h.store.select(['i701']);
     await h.tick();
-    expect(navigate(h.layout(), 'n1', 'up')).toBeUndefined();
+    expect(navigate(h.layout(), 'i701', 'up')).toBeUndefined();
     key(h, 'ArrowUp');
-    expect(selected(h)).toEqual(['n1']);
+    expect(selected(h)).toEqual(['i701']);
     expect(document.activeElement).toBe(h.region);
   });
 
   it('brings a card the arrows reach off screen into view', async () => {
     const h = await full();
-    h.store.select(['o2']);
+    h.store.select(['i302']);
     await h.tick();
-    let last = 'o2';
+    let last = 'i302';
     for (let step = 0; step < 6; step++) {
       key(h, 'ArrowRight');
       await h.tick();
@@ -80,29 +80,29 @@ describe('MapView: keyboard', () => {
 
   it('nudges the selected cards with shift + arrows and pins them there', async () => {
     const h = await full();
-    h.store.select(['p1', 'q1', 'c1']);
+    h.store.select(['i401', 'i201', 'i501']);
     await h.tick();
-    const p1 = h.rect('p1');
-    const c1 = h.rect('c1');
+    const p1 = h.rect('i401');
+    const c1 = h.rect('i501');
     key(h, 'ArrowRight', { shiftKey: true });
     expect(placeOf(boxOf('賛成の根拠：露出が大きい'))).toEqual({ x: p1.x + NUDGE, y: p1.y, k: 1 });
     await h.tick();
     expect(h.ops()).toEqual([
-      { op: 'move', id: 'p1', pos: { x: p1.x + NUDGE, y: p1.y } },
-      { op: 'move', id: 'c1', pos: { x: c1.x + NUDGE, y: c1.y } },
+      { op: 'move', id: 'i401', pos: { x: p1.x + NUDGE, y: p1.y } },
+      { op: 'move', id: 'i501', pos: { x: c1.x + NUDGE, y: c1.y } },
     ]);
     key(h, 'ArrowUp', { shiftKey: true });
     await h.tick();
     expect(h.ops().slice(2)).toEqual([
-      { op: 'move', id: 'p1', pos: { x: p1.x + NUDGE, y: p1.y - NUDGE } },
-      { op: 'move', id: 'c1', pos: { x: c1.x + NUDGE, y: c1.y - NUDGE } },
+      { op: 'move', id: 'i401', pos: { x: p1.x + NUDGE, y: p1.y - NUDGE } },
+      { op: 'move', id: 'i501', pos: { x: c1.x + NUDGE, y: c1.y - NUDGE } },
     ]);
-    expect(selected(h)).toEqual(['p1', 'q1', 'c1']);
+    expect(selected(h)).toEqual(['i401', 'i201', 'i501']);
   });
 
   it('does not nudge frames', async () => {
     const h = await full();
-    h.store.select(['q1']);
+    h.store.select(['i201']);
     await h.tick();
     key(h, 'ArrowRight', { shiftKey: true });
     await h.tick();
@@ -167,7 +167,7 @@ describe('MapView: keyboard', () => {
     expect(h.region.getAttribute('data-grab')).toBe('false');
     expect(key(h, ' ')).toBe(false);
     expect(h.region.getAttribute('data-grab')).toBe('true');
-    const rect = h.rect('f1');
+    const rect = h.rect('i601');
     const before = h.camera();
     await h.drag(card('前提・事実：審査は 2 営業日'), inside(rect), inside(rect, 60, 40));
     expect(h.camera()).toEqual(near({ x: before.x + 50, y: before.y + 30, k: 1 }));
@@ -183,7 +183,7 @@ describe('MapView: keyboard', () => {
     const h = await full();
     expect(key(h, name)).toBe(true);
     expect(screen.queryByRole('form')).toBeNull();
-    h.store.select(['p1', 'c1']);
+    h.store.select(['i401', 'i501']);
     await h.tick();
     expect(key(h, name)).toBe(false);
     await h.tick();
@@ -192,20 +192,20 @@ describe('MapView: keyboard', () => {
 
   it.each(['Delete', 'Backspace'])('deletes the selected cards with %s', async (name) => {
     const h = await full();
-    h.store.select(['p1', 'c1', 'gone']);
+    h.store.select(['i401', 'i501', 'gone']);
     await h.tick();
     expect(key(h, name)).toBe(false);
     await h.tick();
     expect(h.ops()).toEqual([
-      { op: 'delete', id: 'p1', baseVersion: 1 },
-      { op: 'delete', id: 'c1', baseVersion: 1 },
+      { op: 'delete', id: 'i401', baseVersion: 1 },
+      { op: 'delete', id: 'i501', baseVersion: 1 },
     ]);
     expect(selected(h)).toEqual([]);
   });
 
   it('deletes the selection from the bar of a multi-selection', async () => {
     const h = await full();
-    h.store.select(['p1', 'c1']);
+    h.store.select(['i401', 'i501']);
     await h.tick();
     await h.user.click(within(screen.getByRole('group', { name: '選択中のカード' })).getByRole('button', { name: '削除' }));
     await h.tick();
@@ -215,7 +215,7 @@ describe('MapView: keyboard', () => {
 
   it('clears the selection with Esc', async () => {
     const h = await full();
-    h.store.select(['p1']);
+    h.store.select(['i401']);
     await h.tick();
     key(h, 'Escape');
     expect(selected(h)).toEqual([]);
@@ -225,8 +225,8 @@ describe('MapView: keyboard', () => {
     const h = await full();
     expect(key(h, 'a', { ctrlKey: true })).toBe(false);
     expect(selected(h)).toHaveLength(10);
-    expect(selected(h)).toContain('n1');
-    expect(selected(h)).not.toContain('q1');
+    expect(selected(h)).toContain('i701');
+    expect(selected(h)).not.toContain('i201');
     h.store.select([]);
     key(h, 'A', { metaKey: true });
     expect(selected(h)).toHaveLength(10);
@@ -260,13 +260,13 @@ describe('MapView: keyboard', () => {
     expect(h.region.getAttribute('data-tool')).toBe('select');
     expect(h.region.getAttribute('data-grab')).toBe('false');
     expect(h.camera()).toEqual(before);
-    expect(selected(h)).toEqual(['p1']);
+    expect(selected(h)).toEqual(['i401']);
     expect(h.ops()).toEqual([]);
   });
 
   it('leaves Space, Enter and Delete to a focused control, but still zooms and picks tools from there', async () => {
     const h = await full();
-    h.store.select(['p1']);
+    h.store.select(['i401']);
     await h.tick();
     for (const control of [screen.getByRole('button', { name: '拡大' }), screen.getByRole('button', { name: '全体を表示' })]) {
       expect(key(h, ' ', {}, control)).toBe(true);
@@ -287,14 +287,14 @@ describe('MapView: keyboard', () => {
 
   it('ignores other keys', async () => {
     const h = await full();
-    h.store.select(['p1']);
+    h.store.select(['i401']);
     await h.tick();
     const before = h.camera();
     expect(key(h, 'x')).toBe(true);
     expect(key(h, 'Tab')).toBe(true);
     await h.tick();
     expect(h.camera()).toEqual(before);
-    expect(selected(h)).toEqual(['p1']);
+    expect(selected(h)).toEqual(['i401']);
     expect(h.ops()).toEqual([]);
   });
 
@@ -308,10 +308,10 @@ describe('MapView: keyboard', () => {
         store.replayTo(1);
       },
     });
-    h.store.select(['p2']);
+    h.store.select(['i402']);
     await h.tick();
     key(h, 'ArrowLeft', { shiftKey: true });
-    expect(selected(h)).toEqual([navigate(h.layout(), 'p2', 'left')]);
+    expect(selected(h)).toEqual([navigate(h.layout(), 'i402', 'left')]);
     expect(key(h, 'Delete')).toBe(true);
     await h.tick();
     expect(h.backend.ops).toEqual([]);
@@ -325,7 +325,7 @@ describe('MapView: keyboard focus', () => {
     key(h, 'Tab');
     fireEvent.focusIn(card('選択肢：広報'));
     await h.tick();
-    expect(h.camera()).toEqual(near(focusOn(before, h.rect('o5'), SIZE)));
+    expect(h.camera()).toEqual(near(focusOn(before, h.rect('i305'), SIZE)));
     expect(h.camera()).not.toEqual(near(before));
     expect(h.region.getAttribute('data-glide')).toBe('true');
     expect(follow()).toBe('false');

@@ -10,7 +10,8 @@
     "\"With free tier\" applies only the always-free monthly allowances listed under freeTier, and assumes this is the only workload in the AWS account. 12-month-only allowances (API Gateway, S3) are NOT applied.",
     "Notion API calls are free. AWS Budgets (a plain cost budget with e-mail alerts) and SSM standard parameters are free.",
     "LLM cost uses the Anthropic first-party Claude Haiku 5.5 price as a proxy for Bedrock (see prices.llm*). Bedrock regional / JP-geo endpoints carry a 10% premium over the global endpoint according to Anthropic's Bedrock documentation: set assumptions.llm.endpointPriceMultiplier to 1.1 to model that.",
-    "v2 (2026-12-16): the WebSocket API is an origin of the CloudFront distribution (frames to browsers are CloudFront data transfer, each connection is one CloudFront request); presence relay, replay-event storage, larger LLM prompts (docs/ux.html), point-in-time recovery and CloudWatch alarms are part of the model. Reserved Lambda concurrency, API Gateway throttling, DynamoDB deletion protection and the response-headers policy cost nothing."
+    "v2 (2026-12-16): the WebSocket API is an origin of the CloudFront distribution (frames to browsers are CloudFront data transfer, each connection is one CloudFront request); presence relay, replay-event storage, larger LLM prompts (docs/ux.html), point-in-time recovery and CloudWatch alarms are part of the model. Reserved Lambda concurrency, API Gateway throttling, DynamoDB deletion protection and the response-headers policy cost nothing.",
+    "v2.1 (2026-12-16, second security audit): AWS WAF (web ACL + 6 rules + per-request fee) and API Gateway access logs are on by default and part of the model (assumptions.waf, assumptions.accessLog). WAF adds a fixed 11 USD/month: it is now the largest part of the idle cost and can be turned off with -c wafEnabled=false."
   ],
   "prices": {
     "lambdaArmGbSecond": {
@@ -170,6 +171,30 @@
       "source": "unverified, from memory",
       "asOf": "2026-12-15",
       "note": "EventBridge scheduled rules / AWS-managed events on the default bus are free. Consistent with the Price List (the only per-event SKUs are custom/partner events at 1.00 USD per million), but there is no explicit SKU to verify against."
+    },
+    "wafWebAclMonth": {
+      "value": 5.0,
+      "unit": "USD per web ACL per month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/awswaf/current/index.json (usagetype Global-WebACLV2)",
+      "asOf": "2026-12-16",
+      "note": "AWS WAF for CloudFront (global). Prorated hourly."
+    },
+    "wafRuleMonth": {
+      "value": 1.0,
+      "unit": "USD per rule per month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/awswaf/current/index.json (usagetype Global-RuleV2)",
+      "asOf": "2026-12-16",
+      "note": "Per rule in the web ACL; an AWS managed rule group (free ones: Common, Known bad inputs) counts as one rule. Prorated hourly."
+    },
+    "wafRequest": {
+      "value": 6e-07,
+      "unit": "USD per request",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/awswaf/current/index.json (usagetype Global-RequestV2-Tier1)",
+      "asOf": "2026-12-16",
+      "note": "0.60 USD per million requests inspected, for a web ACL of up to 1,500 WCU with the default body inspection size (16 KB at CloudFront)."
     },
     "llmInputPerMTok": {
       "value": 0.1,
@@ -368,7 +393,7 @@
       "sqsEmptyReceivesPerMonth": 648000,
       "kmsRequestsPerMonth": 1000,
       "s3StorageGb": 0.005,
-      "$comment": "Always-on usage: the Lambda SQS event source long-polls the (mostly empty) tick queue - modelled as 5 pollers x 3 receives/min = 648,000 requests/month; SSM SecureString decrypts on cold starts (~1,000/month); 5 MB of SPA assets in S3; 7 CloudWatch alarms and 1 custom metric (SEC-6; inside the always-free 10 + 10 when this is the only workload of the account). Not modelled because they are below a hundredth of a cent: the CloudFront Function on /ws (0.10 USD per million, one run per WebSocket connect) and SNS e-mails of alarms. NOT included because they are opt-in: AWS WAF (-c wafEnabled=true: 5 USD per web ACL + 1 USD per rule per month + 0.60 USD per million requests, i.e. about 6 USD/month) and a custom domain (Route 53 hosted zone 0.50 USD/month; the ACM certificate is free).",
+      "$comment": "Always-on usage: the Lambda SQS event source long-polls the (mostly empty) tick queue - modelled as 5 pollers x 3 receives/min = 648,000 requests/month; SSM SecureString decrypts on cold starts (~1,000/month); 5 MB of SPA assets in S3; 7 CloudWatch alarms and 1 custom metric (SEC-6; inside the always-free 10 + 10 when this is the only workload of the account). Not modelled because they are below a hundredth of a cent: the CloudFront Function on /ws (0.10 USD per million, one run per WebSocket connect) and SNS e-mails of alarms. AWS WAF is modelled under assumptions.waf. NOT included because it is opt-in: a custom domain (Route 53 hosted zone 0.50 USD/month; the ACM certificate is free).",
       "alarms": 7,
       "customMetrics": 1
     },
@@ -377,6 +402,16 @@
       "retentionMonths": 3,
       "$comment": "Meeting data expires 90 days after the meeting was created (RETENTION_DAYS=90, the stack default), so storage is costed at the steady state of 3 months of meetings. ~600 KB per meeting-hour: ~150 KB of transcript rows (18,000 chars in UTF-8 plus keys and overhead), ~150 KB of board items (v2 items carry more fields; tombstones included) and ~300 KB of replay events (80 AI commits x ~3 KB + 30 human operations x ~2 KB: every event repeats the items it changed). Point-in-time recovery (on by default) is billed on the same table size at prices.ddbPitrGbMonth, without a free allowance.",
       "pointInTimeRecovery": true
+    },
+    "waf": {
+      "enabled": true,
+      "rules": 6,
+      "$comment": "Second audit (N5): AWS WAF is ON by default (-c wafEnabled=false turns it off). One web ACL at CloudFront (5 USD/month) with 6 rules (1 USD/month each): four per-IP rate-based rules (admin, webhook, WebSocket handshake, everything else) and the two free AWS managed rule groups (Known bad inputs: block; Common rule set: count). 11 USD/month whether or not there are meetings, plus 0.60 USD per million requests that reach CloudFront (SPA files, API calls, WebSocket handshakes; WebSocket frames are not inspected). The web ACL uses about 950 of the 1,500 WCU included in the base request price."
+    },
+    "accessLog": {
+      "enabled": true,
+      "lineKb": 0.15,
+      "$comment": "Second audit (N10e): API Gateway access logs are ON by default (-c accessLogs=false turns them off). One JSON line of ~150 bytes (time, source IP, route key, status, latency - never the path or the query string) per HTTP API request and per WebSocket route invocation ($connect, $disconnect, and every message, i.e. every presence message). Priced as CloudWatch Logs ingestion like the Lambda logs; kept 30 days (the cost functions price log storage at the 14-day retention of the Lambda logs: the difference is below a cent per month in every scenario)."
     }
   },
   "scenarios": [

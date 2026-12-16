@@ -10,7 +10,7 @@ import { board, boxOf, card, inside, near, placeOf, showMap, SIZE, type MapHarne
 import { PULSE_MS } from './MapView.js';
 
 const follow = (): HTMLElement => screen.getByRole('button', { name: 'ライブ追従' });
-const added = (over: object = {}): ReturnType<typeof makeItem> => makeItem({ id: 'r9', kind: 'risk', text: '新しいリスク', parentId: 'q3', order: 30, ...over });
+const added = (over: object = {}): ReturnType<typeof makeItem> => makeItem({ id: 'i909', kind: 'risk', text: '新しいリスク', parentId: 'i203', order: 30, ...over });
 const change = async (h: MapHarness, items: Array<ReturnType<typeof makeItem>>, by = 'AI'): Promise<void> => {
   h.backend.change(items, undefined, by);
   await h.tick();
@@ -34,7 +34,7 @@ describe('MapView: what others change', () => {
     const h = await showMap(board());
     await change(h, [added()]);
     await h.advance(1000);
-    const o5 = h.store.getState().board?.items.find((item) => item.id === 'o5');
+    const o5 = h.store.getState().board?.items.find((item) => item.id === 'i305');
     await change(h, [{ ...o5, text: '広報チーム', version: 2 } as ReturnType<typeof makeItem>]);
     expect(boxOf('選択肢：広報チーム').getAttribute('data-pulse')).toBe('changed');
     expect(boxOf('リスク：新しいリスク').getAttribute('data-pulse')).toBe('new');
@@ -79,7 +79,7 @@ describe('MapView: live follow', () => {
     const h = await showMap(board());
     const before = h.camera();
     await change(h, [added()]);
-    const expected = followCamera(h.layout(), ['r9'], { vp: before, size: SIZE, busy: false, lastManualAt: undefined, now: 0 });
+    const expected = followCamera(h.layout(), ['i909'], { vp: before, size: SIZE, busy: false, lastManualAt: undefined, now: 0 });
     expect(expected).not.toBeUndefined();
     expect(h.camera()).toEqual(near(expected as typeof before));
     expect(h.region.getAttribute('data-glide')).toBe('true');
@@ -89,7 +89,7 @@ describe('MapView: live follow', () => {
   it('stays put when the change is already in view', async () => {
     const h = await showMap(board());
     const before = h.camera();
-    const p2 = h.store.getState().board?.items.find((item) => item.id === 'p2');
+    const p2 = h.store.getState().board?.items.find((item) => item.id === 'i402');
     await change(h, [{ ...p2, text: '影響が小さい', version: 2 } as ReturnType<typeof makeItem>]);
     expect(h.camera()).toEqual(before);
   });
@@ -134,22 +134,22 @@ describe('MapView: live follow', () => {
     await change(h, [added()]);
     expect(h.camera()).toEqual(before);
     await h.advance(1);
-    await change(h, [added({ id: 'r10', text: 'もう一つ', order: 31 })]);
+    await change(h, [added({ id: 'i910', text: 'もう一つ', order: 31 })]);
     expect(h.camera()).not.toEqual(before);
   });
 
   it('does not move the canvas under a drag or an open editor', async () => {
     const h = await showMap(board());
     const before = h.camera();
-    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('f1')));
+    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('i601')));
     await change(h, [added()]);
     expect(h.camera()).toEqual(before);
-    h.up(inside(h.rect('f1')));
+    h.up(inside(h.rect('i601')));
     await h.tick();
     expect(h.camera()).toEqual(before);
 
     await h.user.dblClick(card('賛成の根拠：露出が大きい'));
-    await change(h, [added({ id: 'r10', text: 'もう一つ', order: 31 })]);
+    await change(h, [added({ id: 'i910', text: 'もう一つ', order: 31 })]);
     expect(h.camera()).toEqual(before);
   });
 
@@ -159,7 +159,7 @@ describe('MapView: live follow', () => {
     const watch = h.env.watchSize;
     let report: (() => void) | undefined;
     h.env.watchSize = (element, callback) => {
-      if (!element.querySelector('[data-id="r9"]')) return watch(element, callback);
+      if (!element.querySelector('[data-id="i909"]')) return watch(element, callback);
       report = () => callback({ w: 224, h: 200 });
       return () => undefined;
     };
@@ -183,9 +183,9 @@ describe('MapView: a selection made elsewhere', () => {
   it('brings the selected card into view', async () => {
     const h = await showMap(board());
     const before = h.camera();
-    h.store.select(['o5']);
+    h.store.select(['i305']);
     await h.tick();
-    expect(h.camera()).toEqual(near(focusOn(before, h.rect('o5'), SIZE)));
+    expect(h.camera()).toEqual(near(focusOn(before, h.rect('i305'), SIZE)));
     expect(h.camera()).not.toEqual(near(before));
     expect(follow().getAttribute('aria-pressed')).toBe('true');
     expect(h.region.getAttribute('data-glide')).toBe('true');
@@ -193,16 +193,16 @@ describe('MapView: a selection made elsewhere', () => {
 
   it('shows a selected topic whole', async () => {
     const h = await showMap(board());
-    h.store.select(['t2']);
+    h.store.select(['i102']);
     await h.tick();
-    const t2 = h.rect('t2');
+    const t2 = h.rect('i102');
     expect(h.camera()).toEqual(near(fit({ x: t2.x - FRAME_MARGIN, y: t2.y - FRAME_MARGIN, w: t2.w + 2 * FRAME_MARGIN, h: t2.h + 2 * FRAME_MARGIN }, SIZE)));
   });
 
   it('stays put for a visible card, an unknown id, a cleared selection, and for what was selected on the map itself', async () => {
     const h = await showMap(board());
     const before = h.camera();
-    h.store.select(['p2']);
+    h.store.select(['i402']);
     await h.tick();
     h.store.select(['nowhere']);
     await h.tick();
@@ -211,7 +211,7 @@ describe('MapView: a selection made elsewhere', () => {
     expect(h.camera()).toEqual(before);
     // a card half out of view, clicked: it is not pulled under the pointer
     await h.user.click(screen.getByRole('button', { name: /表示倍率/ }));
-    const p1 = h.rect('p1');
+    const p1 = h.rect('i401');
     const vp = h.camera();
     fireEvent.wheel(h.region, { deltaX: p1.x + vp.x + 100, deltaY: 0, clientX: 300, clientY: 300 });
     await h.tick();
@@ -220,12 +220,12 @@ describe('MapView: a selection made elsewhere', () => {
     expect(p1.x + p1.w + there.x).toBeGreaterThan(0);
     await h.user.click(card('賛成の根拠：露出が大きい'));
     await h.tick();
-    expect(h.store.getState().selection).toEqual(['p1']);
+    expect(h.store.getState().selection).toEqual(['i401']);
     expect(h.camera()).toEqual(there);
     // …but the same card selected from elsewhere later is revealed
     h.store.select([]);
     await h.tick();
-    h.store.select(['p1']);
+    h.store.select(['i401']);
     await h.tick();
     expect(h.camera()).not.toEqual(there);
   });
@@ -234,7 +234,7 @@ describe('MapView: a selection made elsewhere', () => {
     const h = await showMap(board());
     await h.user.click(card('賛成の根拠：影響を抑えられる'));
     const before = h.camera();
-    h.store.select(['o5']);
+    h.store.select(['i305']);
     await h.tick();
     expect(h.camera()).not.toEqual(before);
   });
@@ -254,8 +254,8 @@ describe('MapView: presence', () => {
 
   it('shows the others’ pointers at constant size, and what they have selected, in their colour', async () => {
     const h = await showMap(board());
-    h.backend.push({ type: 'presence', peer: 'x1', name: '佐藤', cursor: { x: 300, y: 200 }, selection: 'o2' });
-    h.backend.push({ type: 'presence', peer: 'x2', name: '高橋', cursor: null, selection: 'q3' });
+    h.backend.push({ type: 'presence', peer: 'x1', name: '佐藤', cursor: { x: 300, y: 200 }, selection: 'i302' });
+    h.backend.push({ type: 'presence', peer: 'x2', name: '高橋', cursor: null, selection: 'i203' });
     h.backend.push({ type: 'presence', peer: 'x3', name: '伊藤', cursor: { x: 1, y: 2 }, selection: 'gone' });
     await h.tick();
     const layer = peerLayer(h);
@@ -264,13 +264,13 @@ describe('MapView: presence', () => {
     const names = [...layer.querySelectorAll('span')].map((span) => span.textContent);
     expect(names).toEqual(['佐藤が選択中', '佐藤', '高橋が選択中', '伊藤']);
     const [outline, cursor, issue] = [...layer.children] as HTMLElement[];
-    const o2 = h.rect('o2');
+    const o2 = h.rect('i302');
     expect(placeOf(outline as HTMLElement)).toEqual({ x: o2.x, y: o2.y, k: 1 });
     expect([outline?.style.width, outline?.style.height]).toEqual([`${o2.w}px`, `${o2.h}px`]);
     expect(outline?.style.getPropertyValue('--h')).toBe(String(hueOf('佐藤')));
     expect(placeOf(cursor as HTMLElement)).toEqual(near({ x: 300, y: 200, k: 1 / k }));
     expect(cursor?.style.getPropertyValue('--h')).toBe(String(hueOf('佐藤')));
-    expect(issue?.style.width).toBe(`${h.rect('q3').w}px`);
+    expect(issue?.style.width).toBe(`${h.rect('i203').w}px`);
     expect(issue?.style.getPropertyValue('--h')).toBe(String(hueOf('高橋')));
   });
 });

@@ -11,13 +11,17 @@ export interface StackConfig {
   sweepRateMinutes: number;
   llmProvider: string;
   llmModel?: string;
+  /** `LLM_TOOL_CHOICE` of the tick function: `forced` (the app default) or `auto` (larger models need it). */
+  llmToolChoice?: 'forced' | 'auto';
+  /** `LLM_FINAL_MODEL` of the tick function: a separate model for the closing passes of a meeting. */
+  llmFinalModel?: string;
   bedrockRegion?: string;
   /** Monthly AWS Budgets limit in USD. The budget is only created when `budgetEmail` is set. */
   budgetUsd: number;
   budgetEmail?: string;
   /**
    * API Gateway throttling (requests/second and burst), one class per kind of route (SEC-6):
-   * `http*` = the board API (`/api/*`), `webhook*` = `POST /webhooks/notion`, `admin*` = `/api/admin/*`.
+   * `http*` = the board API (`/api/*`), `webhook*` = `POST /webhooks/notion/{token}`, `admin*` = `/api/admin/*`.
    * A limit is shared by all callers of the route (API Gateway does not throttle per client).
    */
   httpRateLimit: number;
@@ -39,10 +43,25 @@ export interface StackConfig {
   sweepConcurrency: number;
   /** Relay of cursors / selections between participants (`PRESENCE_ENABLED`). */
   presenceEnabled: boolean;
-  /** Attach an AWS WAF web ACL with one rate-based rule to the distribution (about 6 USD/month plus requests). */
+  /**
+   * Attach an AWS WAF web ACL to the distribution (second audit, N5: on by default; 11 USD/month plus
+   * 0.60 USD per million requests): per-IP rate limits per class of path and two AWS managed rule groups.
+   */
   wafEnabled: boolean;
-  /** Requests per 5 minutes per client IP above which WAF blocks that IP. */
+  /**
+   * Requests per 5 minutes from one client IP above which WAF blocks that IP, per class of path:
+   * `wafRateLimit` = everything not named below (the board API and the site), `wafWebhookRateLimit` =
+   * `/webhooks/*`, `wafWsRateLimit` = WebSocket handshakes (`/ws`), `wafAdminRateLimit` = `/api/admin/*`.
+   */
   wafRateLimit: number;
+  wafWebhookRateLimit: number;
+  wafWsRateLimit: number;
+  wafAdminRateLimit: number;
+  /**
+   * API Gateway access logs of the HTTP API and the WebSocket stage to CloudWatch Logs, kept 30 days
+   * (second audit, N10e). On by default. A line holds time, source IP, route key, status and latency.
+   */
+  accessLogs: boolean;
   /** Custom domain of the site, with `certificateArn` (an ACM certificate in us-east-1). Both or neither. */
   domainName?: string;
   certificateArn?: string;
@@ -76,7 +95,8 @@ export const DEFAULT_CONFIG: StackConfig = {
   sweepEnabled: true,
   sweepRateMinutes: 1,
   llmProvider: 'bedrock',
-  budgetUsd: 10,
+  // Above the idle cost with WAF on (about 12.5 USD/month): a budget that alerts every month says nothing.
+  budgetUsd: 25,
   httpRateLimit: 20,
   httpBurstLimit: 50,
   webhookRateLimit: 5,
@@ -90,8 +110,12 @@ export const DEFAULT_CONFIG: StackConfig = {
   tickConcurrency: 10,
   sweepConcurrency: 1,
   presenceEnabled: true,
-  wafEnabled: false,
+  wafEnabled: true,
   wafRateLimit: 1000,
+  wafWebhookRateLimit: 600,
+  wafWsRateLimit: 300,
+  wafAdminRateLimit: 50,
+  accessLogs: true,
   retentionDays: 90,
 };
 
@@ -170,11 +194,21 @@ function regionList(value: unknown, key: string): string[] | undefined {
 }
 
 /** AWS WAF accepts rate limits from 10 to 2,000,000,000 requests per evaluation window. */
-function wafRate(value: unknown, fallback: number): number {
-  const n = positiveInt(value, fallback, 'wafRateLimit');
-  if (n < 10 || n > 2_000_000_000) throw new Error(`context "wafRateLimit" must be from 10 to 2000000000, got ${JSON.stringify(value)}`);
+function wafRate(value: unknown, fallback: number, key = 'wafRateLimit'): number {
+  const n = positiveInt(value, fallback, key);
+  if (n < 10 || n > 2_000_000_000) throw new Error(`context "${key}" must be from 10 to 2000000000, got ${JSON.stringify(value)}`);
   return n;
 }
+
+/** `forced` or `auto` (what the app accepts as LLM_TOOL_CHOICE); unset = undefined. */
+function toolChoice(value: unknown): 'forced' | 'auto' | undefined {
+  const s = optionalString(value);
+  if (s !== undefined && s !== 'forced' && s !== 'auto') throw new Error(`context "llmToolChoice" must be forced or auto, got ${JSON.stringify(value)}`);
+  return s;
+}
+
+/** A model id or inference-profile id / ARN: it ends up in an environment variable, so nothing else is let through. */
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/;
 
 function optionalString(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
@@ -201,6 +235,8 @@ export function configFromContext(get: Lookup): StackConfig {
     sweepRateMinutes: positiveInt(get('sweepRateMinutes'), d.sweepRateMinutes, 'sweepRateMinutes'),
     llmProvider: optionalString(get('llmProvider')) ?? d.llmProvider,
     llmModel: optionalString(get('llmModel')),
+    llmToolChoice: toolChoice(get('llmToolChoice')),
+    llmFinalModel: optionalMatching(get('llmFinalModel'), MODEL_ID, 'a model id', 'llmFinalModel'),
     bedrockRegion: optionalMatching(get('bedrockRegion'), REGION, 'an AWS region', 'bedrockRegion'),
     bedrockRegions: regionList(get('bedrockRegions'), 'bedrockRegions'),
     budgetUsd: positive(get('budgetUsd'), d.budgetUsd, 'budgetUsd'),
@@ -221,6 +257,10 @@ export function configFromContext(get: Lookup): StackConfig {
     presenceEnabled: bool(get('presenceEnabled'), d.presenceEnabled, 'presenceEnabled'),
     wafEnabled: bool(get('wafEnabled'), d.wafEnabled, 'wafEnabled'),
     wafRateLimit: wafRate(get('wafRateLimit'), d.wafRateLimit),
+    wafWebhookRateLimit: wafRate(get('wafWebhookRateLimit'), d.wafWebhookRateLimit, 'wafWebhookRateLimit'),
+    wafWsRateLimit: wafRate(get('wafWsRateLimit'), d.wafWsRateLimit, 'wafWsRateLimit'),
+    wafAdminRateLimit: wafRate(get('wafAdminRateLimit'), d.wafAdminRateLimit, 'wafAdminRateLimit'),
+    accessLogs: bool(get('accessLogs'), d.accessLogs, 'accessLogs'),
     domainName,
     certificateArn,
     retentionDays: nonNegative(get('retentionDays'), d.retentionDays, 'retentionDays'),

@@ -16,6 +16,8 @@ export interface WsApp {
    * frame against an unauthenticated connection and closes it.
    */
   wsMessage(connectionId: string, raw: string): Promise<void>;
+  /** A frame that is not handed on arrived (binary, missing or too large): the app closes the connection (second audit, N9). */
+  wsViolation(connectionId: string): Promise<void>;
   /** The connection closed (whether or not it ever authenticated). */
   disconnect(connectionId: string): Promise<void>;
 }
@@ -23,7 +25,7 @@ export interface WsApp {
 /** Largest client frame that is handed on, in bytes (SEC-6). */
 export const MAX_WS_MESSAGE_BYTES = 1024;
 
-/** The frame's text, or null when it is binary, missing or too large: such frames cost nothing further. */
+/** The frame's text, or null when it is binary, missing or too large: such a frame is never parsed. */
 function frameText(event: WsEvent): string | null {
   const { body } = event;
   if (event.isBase64Encoded || typeof body !== 'string') return null;
@@ -35,9 +37,10 @@ function frameText(event: WsEvent): string | null {
  *  - `$connect`: accepted (200) only when the handshake came through CloudFront (origin secret
  *    header), refused (403) otherwise. Nothing is registered and no credentials are looked at.
  *  - `$disconnect`: tells the app.
- *  - `$default` (every message): binary and oversized frames are dropped without further work
- *    (the app is not even built); every other frame goes to the app as text, which validates it
- *    and counts what an unauthenticated connection sends.
+ *  - `$default` (every message): a binary or oversized frame is not looked at any further and costs
+ *    the sender its connection (`wsViolation`; second audit, N9: no honest client sends one, and a
+ *    connection that only dropped them could keep invoking this function for free); every other
+ *    frame goes to the app as text, which validates it and counts what an unauthenticated connection sends.
  * A failure of the app is logged and answered 200: API Gateway would otherwise send its own
  * error frame to the client.
  */
@@ -52,7 +55,8 @@ export function makeWsHandler(app: () => Promise<WsApp>, logger: Pick<Logger, 'e
         await (await app()).disconnect(connectionId);
       } else {
         const raw = frameText(event);
-        if (raw !== null) await (await app()).wsMessage(connectionId, raw);
+        if (raw === null) await (await app()).wsViolation(connectionId);
+        else await (await app()).wsMessage(connectionId, raw);
       }
     } catch (error) {
       logger.error('websocket route failed', { routeKey, error: String(error) });

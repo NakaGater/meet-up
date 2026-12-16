@@ -9,6 +9,10 @@
  *  - `timeline` reports, per changed item: 'tentative' / 'decided' when an item reaches that status,
  *    'reverted' when it leaves tentative / decided for anything else (including being deleted), and 'topic'
  *    when a topic becomes active. A deleted item counts as having no status.
+ *  - Second audit: ids in an event's `removed` (items purged for real, N1) leave the folded board after the
+ *    event's items were applied; the timeline forgets them without a tick (they were tombstones, or hidden
+ *    below one). Events may have revision gaps and need not start at revision 1 (N6: layout-only commits
+ *    store none, the log is capped and can be cleared), so a fold is "everything the log still knows".
  */
 import type { BoardEvent, BoardItem, BoardSnapshot } from './types.js';
 
@@ -39,6 +43,7 @@ export function foldEvents(events: BoardEvent[], upToRevision = Infinity): Repla
   for (const event of inOrder(events)) {
     if (event.revision > upToRevision) break;
     for (const item of event.items) byId.set(item.id, item);
+    for (const id of event.removed ?? []) byId.delete(id);
     meeting = { ...meeting, ...event.meeting, revision: event.revision };
   }
   return { items: [...byId.values()].sort((a, b) => a.order - b.order), meeting };
@@ -64,6 +69,7 @@ export function timeline(events: BoardEvent[]): TimelineTick[] {
       if (kind) ticks.push({ at: event.at, revision: event.revision, kind, itemId: item.id, text: item.text, by: event.by });
       byId.set(item.id, item);
     }
+    for (const id of event.removed ?? []) byId.delete(id);
   }
   return ticks;
 }

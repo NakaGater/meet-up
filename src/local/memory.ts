@@ -110,16 +110,21 @@ export class MemoryMeetingRepository implements MeetingRepository {
     return this.sources.get(sourceKey);
   }
 
-  async commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[], event?: BoardEvent): Promise<boolean> {
-    if (items.length > MAX_ITEMS_PER_COMMIT) {
+  async commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[], event?: BoardEvent, removedItemIds: string[] = []): Promise<boolean> {
+    if (items.length + removedItemIds.length > MAX_ITEMS_PER_COMMIT) {
       throw new Error(`at most ${MAX_ITEMS_PER_COMMIT} items per commit`);
     }
     if (this.meetings.get(meeting.id)?.writeCount !== expectedWriteCount) return false;
     this.meetings.set(meeting.id, structuredClone(meeting));
     const stored = childMap(this.items, meeting.id);
     for (const item of items) stored.set(item.id, structuredClone(item));
+    for (const id of removedItemIds) stored.delete(id);
     if (event) childMap(this.events, meeting.id).set(event.revision, structuredClone(event));
     return true;
+  }
+
+  async deleteEvents(meetingId: string): Promise<void> {
+    this.events.delete(meetingId);
   }
 
   async listEvents(meetingId: string, afterRevision: number, limit: number): Promise<BoardEvent[]> {
@@ -387,6 +392,7 @@ const wallClock: Clock = { now: () => new Date().toISOString() };
 /** Entries with a TTL expire by `clock` (default: the wall clock) and are then as good as absent. */
 export class MemoryConfigStore implements ConfigStore {
   private readonly values = new Map<string, { value: string; expiresAtMs: number }>();
+  private readonly counters = new Map<string, { count: number; expiresAtMs: number }>();
 
   constructor(private readonly clock: Clock = wallClock) {}
 
@@ -424,6 +430,15 @@ export class MemoryConfigStore implements ConfigStore {
   async delete(key: string): Promise<void> {
     this.values.delete(key);
   }
+
+  async increment(key: string, ttlSeconds: number): Promise<number> {
+    const nowMs = Date.parse(this.clock.now());
+    const current = this.counters.get(key);
+    const live = current && current.expiresAtMs > nowMs ? current : { count: 0, expiresAtMs: nowMs + ttlSeconds * 1000 };
+    const next = { ...live, count: live.count + 1 };
+    this.counters.set(key, next);
+    return next.count;
+  }
 }
 
 /** Clock that only moves when told to. */
@@ -440,6 +455,10 @@ export class FixedClock implements Clock {
 
   advance(seconds: number): void {
     this.ms += seconds * 1000;
+  }
+
+  advanceMs(ms: number): void {
+    this.ms += ms;
   }
 }
 
@@ -483,7 +502,17 @@ export const silentLogger: Logger = { info() {}, warn() {}, error() {} };
 export function createMemoryWorld() {
   const connections = new MemoryConnectionRepository();
   const clock = new FixedClock();
+  /** Every pause the app asked for, in ms. */
+  const sleeps: number[] = [];
   return {
+    sleeps,
+    /** Sleeping takes no real time: it moves the clock. */
+    async sleep(ms: number): Promise<void> {
+      sleeps.push(ms);
+      clock.advanceMs(ms);
+    },
+    /** No jitter: always the longest pause. */
+    random: (): number => 0.999,
     meetings: new MemoryMeetingRepository(connections),
     connections,
     broadcaster: new RecordingBroadcaster(),

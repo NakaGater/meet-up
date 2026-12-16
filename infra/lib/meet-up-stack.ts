@@ -7,6 +7,7 @@ import {
   RemovalPolicy,
   Stack,
   type StackProps,
+  aws_apigateway as apigateway,
   aws_apigatewayv2 as apigwv2,
   aws_apigatewayv2_integrations as integrations,
   aws_budgets as budgets,
@@ -40,6 +41,28 @@ export const WS_PATH = '/ws';
 export const ORIGIN_HEADER = 'x-origin-verify';
 /** Log line the http Lambda writes for an admin request answered 401/403 (src/handlers/http.ts `ADMIN_REFUSED`). */
 export const ADMIN_REFUSED_MESSAGE = 'admin request refused';
+
+/**
+ * API Gateway access-log lines (second audit, N10e): time, source IP, route key, status, latency in ms.
+ * Deliberately WITHOUT `$context.path` and any query string: the webhook path contains a secret. (A
+ * WebSocket API has no `responseLatency`; the time its integration took is what there is.)
+ */
+export const ACCESS_LOG_FORMAT = {
+  http: JSON.stringify({
+    time: '$context.requestTime',
+    ip: '$context.identity.sourceIp',
+    routeKey: '$context.routeKey',
+    status: '$context.status',
+    latencyMs: '$context.responseLatency',
+  }),
+  ws: JSON.stringify({
+    time: '$context.requestTime',
+    ip: '$context.identity.sourceIp',
+    routeKey: '$context.routeKey',
+    status: '$context.status',
+    latencyMs: '$context.integrationLatency',
+  }),
+} as const;
 
 /** Content-Security-Policy of every response (SEC-6). The SPA loads nothing from other origins and uses no inline code. */
 export const CONTENT_SECURITY_POLICY =
@@ -321,6 +344,12 @@ export class MeetUpStack extends Stack {
         : {}),
     };
 
+    // How the model is asked: only the tick function calls it.
+    const tickEnvironment: Record<string, string> = {
+      ...(config.llmToolChoice ? { LLM_TOOL_CHOICE: config.llmToolChoice } : {}),
+      ...(config.llmFinalModel ? { LLM_FINAL_MODEL: config.llmFinalModel } : {}),
+    };
+
     const secretNames: Record<FunctionName, string[]> = {
       ...FUNCTION_SECRETS,
       tick: [...FUNCTION_SECRETS.tick, ...(config.llmProvider === 'anthropic' ? ['anthropic-api-key'] : [])],
@@ -354,7 +383,7 @@ export class MeetUpStack extends Stack {
         logGroup,
         // 0 = no reservation.
         reservedConcurrentExecutions: reserved[name] > 0 ? reserved[name] : undefined,
-        environment: { ...environment, SECRET_NAMES: secretNames[name].join(',') },
+        environment: { ...environment, ...(name === 'tick' ? tickEnvironment : {}), SECRET_NAMES: secretNames[name].join(',') },
         bundling: {
           // Bundle everything (including the AWS SDK) so deployed code matches package-lock.json.
           externalModules: [],
@@ -455,7 +484,9 @@ export class MeetUpStack extends Stack {
     // admin requests never fall into the general class.
     const httpIntegration = new integrations.HttpLambdaIntegration('HttpIntegration', httpFn);
     const ADMIN_ROUTE = '/api/admin/{proxy+}';
-    const WEBHOOK_ROUTE = '/webhooks/notion';
+    // Second audit, N4: the last path segment is the secret of the webhook URL (made by `POST
+    // /api/admin/webhook-arm`). Any other path below /webhooks has no route: API Gateway answers 404 itself.
+    const WEBHOOK_ROUTE = '/webhooks/notion/{token}';
     const classRoutes = [
       ...httpApi.addRoutes({ path: ADMIN_ROUTE, methods: [apigwv2.HttpMethod.ANY], integration: httpIntegration }),
       ...httpApi.addRoutes({ path: WEBHOOK_ROUTE, methods: [apigwv2.HttpMethod.POST], integration: httpIntegration }),
@@ -472,12 +503,37 @@ export class MeetUpStack extends Stack {
     wsApi.addRoute('$connect', { integration: new integrations.WebSocketLambdaIntegration('WsConnect', wsFn) });
     wsApi.addRoute('$disconnect', { integration: new integrations.WebSocketLambdaIntegration('WsDisconnect', wsFn) });
     wsApi.addRoute('$default', { integration: new integrations.WebSocketLambdaIntegration('WsDefault', wsFn) });
-    new apigwv2.WebSocketStage(this, 'WsStage', {
+    const wsStage = new apigwv2.WebSocketStage(this, 'WsStage', {
       webSocketApi: wsApi,
       stageName: WS_STAGE_NAME,
       autoDeploy: true,
       throttle: { rateLimit: config.wsRateLimit, burstLimit: config.wsBurstLimit },
     });
+
+    // ---------------------------------------------------------------- access logs (second audit, N10e)
+    // Who called which route when: one JSON line per HTTP request and per WebSocket route invocation.
+    // NEVER the path or the query string: the path of a webhook request ends in a secret (N4), and
+    // `$context.routeKey` is the route's template (`POST /webhooks/notion/{token}`), not the request's path.
+    if (config.accessLogs) {
+      const accessLogGroup = (id: string): logs.LogGroup =>
+        new logs.LogGroup(this, id, { retention: logs.RetentionDays.ONE_MONTH, removalPolicy: RemovalPolicy.DESTROY });
+      const httpAccessLogs = accessLogGroup('HttpAccessLogs');
+      cfnHttpStage.accessLogSettings = { destinationArn: httpAccessLogs.logGroupArn, format: ACCESS_LOG_FORMAT.http };
+      const wsAccessLogs = accessLogGroup('WsAccessLogs');
+      const cfnWsStage = wsStage.node.defaultChild as apigwv2.CfnStage;
+      cfnWsStage.accessLogSettings = { destinationArn: wsAccessLogs.logGroupArn, format: ACCESS_LOG_FORMAT.ws };
+      // A WebSocket (like a REST) stage writes its logs with the role named in the REGION-WIDE API Gateway
+      // account settings; an HTTP API needs none (it uses vended log delivery). The role and the setting
+      // are kept when the stack is deleted: other APIs of the account in this region may rely on them by then.
+      const pushLogsRole = new iam.Role(this, 'ApiGatewayPushLogsRole', {
+        assumedBy: new iam.ServicePrincipal('apigateway.amazonaws.com'),
+        managedPolicies: [iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AmazonAPIGatewayPushToCloudWatchLogs')],
+      });
+      pushLogsRole.applyRemovalPolicy(RemovalPolicy.RETAIN);
+      const account = new apigateway.CfnAccount(this, 'ApiGatewayAccount', { cloudWatchRoleArn: pushLogsRole.roleArn });
+      account.applyRemovalPolicy(RemovalPolicy.RETAIN);
+      wsStage.node.addDependency(account);
+    }
 
     // ---------------------------------------------------------------- async triggers
     tickFn.addEventSource(
@@ -602,10 +658,8 @@ export class MeetUpStack extends Stack {
 
     // ---------------------------------------------------------------- outputs
     new CfnOutput(this, 'SiteUrl', { value: siteUrl, description: 'Board SPA, API and WebSocket (one origin)' });
-    new CfnOutput(this, 'WebhookUrl', {
-      value: `${siteUrl}/webhooks/notion`,
-      description: 'Register this URL as the Notion webhook subscription',
-    });
+    // No WebhookUrl output any more (second audit, N4): the webhook URL ends in a secret path that only
+    // `POST /api/admin/webhook-arm` hands out; a stack output would publish it to everyone who can read the stack.
     new CfnOutput(this, 'WsUrl', { value: wsUrl, description: 'WebSocket endpoint used by the SPA (through CloudFront)' });
     new CfnOutput(this, 'DistributionDomainName', {
       value: distribution.distributionDomainName,

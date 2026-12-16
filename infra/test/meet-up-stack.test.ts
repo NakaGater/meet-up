@@ -6,8 +6,8 @@ import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { configFromContext, type StackConfig } from '../lib/config.js';
-import { CONTENT_SECURITY_POLICY, MeetUpStack, PERMISSIONS_POLICY } from '../lib/meet-up-stack.js';
-import { MeetUpWafStack } from '../lib/waf-stack.js';
+import { ACCESS_LOG_FORMAT, CONTENT_SECURITY_POLICY, MeetUpStack, PERMISSIONS_POLICY } from '../lib/meet-up-stack.js';
+import { MeetUpWafStack, WAF_PATH_CLASSES } from '../lib/waf-stack.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const infraDir = path.resolve(here, '..');
@@ -189,6 +189,8 @@ describe('MeetUpStack (default configuration)', () => {
         expect(env.RETENTION_DAYS).toBe('90');
         expect(env.PRESENCE_ENABLED).toBe('true');
         expect(env).not.toHaveProperty('LLM_MODEL');
+        expect(env).not.toHaveProperty('LLM_TOOL_CHOICE');
+        expect(env).not.toHaveProperty('LLM_FINAL_MODEL');
         expect(env).not.toHaveProperty('BEDROCK_REGION');
         // Pacing is the app's own default unless a context flag says otherwise.
         expect(env).not.toHaveProperty('POLL_INTERVAL_SECONDS');
@@ -201,13 +203,14 @@ describe('MeetUpStack (default configuration)', () => {
       }
     });
 
-    it('keeps logs for two weeks', () => {
-      const groups = Object.values(template.findResources('AWS::Logs::LogGroup') as Record<string, Resource>);
+    it('keeps function logs for two weeks, and the API access logs for 30 days', () => {
+      const groups = template.findResources('AWS::Logs::LogGroup') as Record<string, Resource>;
       for (const { fn } of Object.values(fns)) {
         const groupId = fn.Properties.LoggingConfig.LogGroup.Ref as string;
-        expect(template.findResources('AWS::Logs::LogGroup')[groupId]!.Properties.RetentionInDays).toBe(14);
+        expect(groups[groupId]!.Properties.RetentionInDays).toBe(14);
       }
-      for (const group of groups) expect(group.Properties.RetentionInDays).toBe(14);
+      const retention = Object.fromEntries(Object.entries(groups).map(([id, group]) => [id.replace(/[0-9A-F]{8}$/, ''), group.Properties.RetentionInDays]));
+      expect(retention).toEqual({ HttpLogs: 14, WsLogs: 14, TickLogs: 14, SweepLogs: 14, DeploySiteLogs: 14, HttpAccessLogs: 30, WsAccessLogs: 30 });
     });
   });
 
@@ -347,7 +350,7 @@ describe('MeetUpStack (default configuration)', () => {
       expect(routes.map((r) => r.Properties.RouteKey).sort()).toEqual([
         'ANY /api/admin/{proxy+}',
         'ANY /api/{proxy+}',
-        'POST /webhooks/notion',
+        'POST /webhooks/notion/{token}',
       ]);
 
       const integrationsById = template.findResources('AWS::ApiGatewayV2::Integration') as Record<string, Resource>;
@@ -368,7 +371,7 @@ describe('MeetUpStack (default configuration)', () => {
         DefaultRouteSettings: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 50 },
         RouteSettings: {
           'ANY /api/admin/{proxy+}': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 5 },
-          'POST /webhooks/notion': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 20 },
+          'POST /webhooks/notion/{token}': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 20 },
         },
       });
     });
@@ -378,7 +381,7 @@ describe('MeetUpStack (default configuration)', () => {
       const dependsOn = Object.values(stages)[0]!.DependsOn as string[];
       const routes = template.findResources('AWS::ApiGatewayV2::Route') as Record<string, Resource>;
       const keys = dependsOn.filter((id) => routes[id]).map((id) => routes[id]!.Properties.RouteKey).sort();
-      expect(keys).toEqual(['ANY /api/admin/{proxy+}', 'POST /webhooks/notion']);
+      expect(keys).toEqual(['ANY /api/admin/{proxy+}', 'POST /webhooks/notion/{token}']);
     });
 
     it('answers no CORS preflight itself (everything is same-origin)', () => {
@@ -747,11 +750,11 @@ describe('MeetUpStack (default configuration)', () => {
   });
 
   describe('outputs', () => {
-    it('exposes SiteUrl, WebhookUrl, WsUrl (same origin), DistributionDomainName and TableName', () => {
+    it('exposes SiteUrl, WsUrl (same origin), DistributionDomainName and TableName, and no webhook URL (its path is a secret: N4)', () => {
       const outputs = template.findOutputs('*') as Record<string, { Value: unknown }>;
-      expect(Object.keys(outputs).sort()).toEqual(['DistributionDomainName', 'SiteUrl', 'TableName', 'WebhookUrl', 'WsUrl']);
+      expect(Object.keys(outputs).sort()).toEqual(['DistributionDomainName', 'SiteUrl', 'TableName', 'WsUrl']);
+      expect(JSON.stringify(outputs)).not.toContain('webhooks');
       expect(render(outputs.SiteUrl!.Value)).toBe('https://${Distribution.DomainName}');
-      expect(render(outputs.WebhookUrl!.Value)).toBe('https://${Distribution.DomainName}/webhooks/notion');
       expect(render(outputs.WsUrl!.Value)).toBe('wss://${Distribution.DomainName}/ws');
       expect(render(outputs.DistributionDomainName!.Value)).toBe('${Distribution.DomainName}');
       expect(render(outputs.TableName!.Value)).toBe('${Table}');
@@ -825,7 +828,7 @@ describe('MeetUpStack configuration flags', () => {
         StageName: '$default',
         RouteSettings: {
           'ANY /api/admin/{proxy+}': { ThrottlingRateLimit: 0.5, ThrottlingBurstLimit: 3 },
-          'POST /webhooks/notion': { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 4 },
+          'POST /webhooks/notion/{token}': { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 4 },
         },
       },
     );
@@ -856,7 +859,6 @@ describe('MeetUpStack configuration flags', () => {
     });
     const outputs = template.findOutputs('*') as Record<string, { Value: unknown }>;
     expect(outputs.SiteUrl!.Value).toBe('https://board.example.com');
-    expect(outputs.WebhookUrl!.Value).toBe('https://board.example.com/webhooks/notion');
     expect(outputs.WsUrl!.Value).toBe('wss://board.example.com/ws');
     expect(render(outputs.DistributionDomainName!.Value)).toBe('${Distribution.DomainName}');
     for (const { fn } of Object.values(appFunctions(template))) {
@@ -864,30 +866,165 @@ describe('MeetUpStack configuration flags', () => {
     }
   });
 
-  it('a web ACL (wafEnabled) is attached to the distribution', () => {
+  it('a web ACL is attached to the distribution when its ARN is given', () => {
     const arn = 'arn:aws:wafv2:us-east-1:111111111111:global/webacl/meet-up/abc';
     expect(distributionConfig(synth({ wafEnabled: true }, 'ap-northeast-1', arn)).WebACLId).toBe(arn);
   });
 
-  it('the WAF stack holds one CloudFront web ACL that blocks an IP above the rate limit and allows everything else', () => {
+  describe('the WAF stack (second audit, N5)', () => {
     const app = new App();
-    const stack = new MeetUpWafStack(app, 'Waf', { env: { account: '111111111111', region: 'us-east-1' }, rateLimit: 750 });
-    const template = Template.fromStack(stack);
-    template.resourceCountIs('AWS::WAFv2::WebACL', 1);
-    template.hasResourceProperties('AWS::WAFv2::WebACL', {
-      Scope: 'CLOUDFRONT',
-      DefaultAction: { Allow: {} },
-      Rules: [
-        {
-          Name: 'RateLimitPerIp',
-          Priority: 0,
-          Action: { Block: {} },
-          Statement: { RateBasedStatement: { Limit: 750, AggregateKeyType: 'IP' } },
-          VisibilityConfig: Match.objectLike({ CloudWatchMetricsEnabled: true }),
-        },
-      ],
+    const stack = new MeetUpWafStack(app, 'Waf', {
+      env: { account: '111111111111', region: 'us-east-1' },
+      rateLimits: { general: 750, webhook: 400, ws: 200, admin: 20 },
     });
-    expect(stack.resolve(stack.webAclArn)).toEqual({ 'Fn::GetAtt': [expect.stringMatching(/^WebAcl/), 'Arn'] });
+    const template = Template.fromStack(stack);
+    const acl = (): Record<string, any> => Object.values(template.findResources('AWS::WAFv2::WebACL') as Record<string, Resource>)[0]!.Properties;
+    const rule = (name: string): Record<string, any> => (acl().Rules as Array<Record<string, any>>).find((r) => r.Name === name)!;
+    const startsWith = (prefix: string) => ({
+      ByteMatchStatement: {
+        FieldToMatch: { UriPath: {} },
+        PositionalConstraint: 'STARTS_WITH',
+        SearchString: prefix,
+        TextTransformations: [{ Priority: 0, Type: 'NONE' }],
+      },
+    });
+
+    it('holds one CloudFront web ACL that allows by default', () => {
+      template.resourceCountIs('AWS::WAFv2::WebACL', 1);
+      expect(acl()).toMatchObject({ Scope: 'CLOUDFRONT', DefaultAction: { Allow: {} } });
+      expect(stack.resolve(stack.webAclArn)).toEqual({ 'Fn::GetAtt': [expect.stringMatching(/^WebAcl/), 'Arn'] });
+    });
+
+    it('has six rules with distinct priorities, in this order', () => {
+      expect((acl().Rules as Array<Record<string, any>>).map((r) => [r.Priority, r.Name])).toEqual([
+        [0, 'RateLimitAdminPerIp'],
+        [1, 'RateLimitWebhookPerIp'],
+        [2, 'RateLimitWsPerIp'],
+        [3, 'RateLimitPerIp'],
+        [4, 'AWSManagedRulesKnownBadInputsRuleSet'],
+        [5, 'AWSManagedRulesCommonRuleSet'],
+      ]);
+    });
+
+    it.each([
+      ['RateLimitAdminPerIp', 20, '/api/admin/'],
+      ['RateLimitWebhookPerIp', 400, '/webhooks/'],
+      ['RateLimitWsPerIp', 200, '/ws'],
+    ])('%s blocks an IP above %i requests per 5 minutes to %s', (name, limit, prefix) => {
+      expect(rule(name)).toMatchObject({
+        Action: { Block: {} },
+        Statement: {
+          RateBasedStatement: { Limit: limit, AggregateKeyType: 'IP', EvaluationWindowSec: 300, ScopeDownStatement: startsWith(prefix) },
+        },
+      });
+    });
+
+    it('the general rate limit covers exactly what the three classes do not', () => {
+      expect(WAF_PATH_CLASSES).toEqual({ admin: '/api/admin/', webhook: '/webhooks/', ws: '/ws' });
+      expect(rule('RateLimitPerIp')).toMatchObject({
+        Action: { Block: {} },
+        Statement: {
+          RateBasedStatement: {
+            Limit: 750,
+            AggregateKeyType: 'IP',
+            EvaluationWindowSec: 300,
+            ScopeDownStatement: {
+              NotStatement: { Statement: { OrStatement: { Statements: [startsWith('/api/admin/'), startsWith('/webhooks/'), startsWith('/ws')] } } },
+            },
+          },
+        },
+      });
+    });
+
+    it('blocks the known bad inputs, and only counts the common rule set (it would refuse the transcript ingest)', () => {
+      expect(rule('AWSManagedRulesKnownBadInputsRuleSet')).toMatchObject({
+        OverrideAction: { None: {} },
+        Statement: { ManagedRuleGroupStatement: { VendorName: 'AWS', Name: 'AWSManagedRulesKnownBadInputsRuleSet' } },
+      });
+      expect(rule('AWSManagedRulesCommonRuleSet')).toMatchObject({
+        OverrideAction: { Count: {} },
+        Statement: { ManagedRuleGroupStatement: { VendorName: 'AWS', Name: 'AWSManagedRulesCommonRuleSet' } },
+      });
+      for (const name of ['AWSManagedRulesKnownBadInputsRuleSet', 'AWSManagedRulesCommonRuleSet']) expect(rule(name)).not.toHaveProperty('Action');
+    });
+
+    it('never samples requests (a sampled webhook request would record the secret path), and logs nowhere', () => {
+      const configs = [acl().VisibilityConfig, ...(acl().Rules as Array<Record<string, any>>).map((r) => r.VisibilityConfig)];
+      expect(configs).toHaveLength(7);
+      for (const config of configs) expect(config).toMatchObject({ SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true });
+      expect(new Set(configs.map((c) => c.MetricName)).size).toBe(7);
+      template.resourceCountIs('AWS::WAFv2::LoggingConfiguration', 0);
+    });
+  });
+
+  describe('API Gateway access logs (second audit, N10e)', () => {
+    const stages = (template: Template): Record<string, Record<string, any>> =>
+      Object.fromEntries(
+        Object.values(template.findResources('AWS::ApiGatewayV2::Stage') as Record<string, Resource>).map((stage) => [stage.Properties.StageName, stage]),
+      );
+
+    it('are on by default: both stages log JSON lines to their own 30-day log group', () => {
+      const template = synth();
+      const byName = stages(template);
+      const groups = template.findResources('AWS::Logs::LogGroup') as Record<string, Resource>;
+      for (const [stageName, groupName, format] of [
+        ['$default', 'HttpAccessLogs', ACCESS_LOG_FORMAT.http],
+        ['prod', 'WsAccessLogs', ACCESS_LOG_FORMAT.ws],
+      ] as const) {
+        const settings = byName[stageName]!.Properties.AccessLogSettings;
+        expect(settings.Format).toBe(format);
+        const groupId = settings.DestinationArn['Fn::GetAtt'][0] as string;
+        expect(groupId).toMatch(new RegExp(`^${groupName}`));
+        expect(groups[groupId]!.Properties.RetentionInDays).toBe(30);
+      }
+    });
+
+    it('log time, source IP, route key, status and latency - never the path, the query string or a header', () => {
+      expect(JSON.parse(ACCESS_LOG_FORMAT.http)).toEqual({
+        time: '$context.requestTime',
+        ip: '$context.identity.sourceIp',
+        routeKey: '$context.routeKey',
+        status: '$context.status',
+        latencyMs: '$context.responseLatency',
+      });
+      expect(JSON.parse(ACCESS_LOG_FORMAT.ws)).toEqual({
+        time: '$context.requestTime',
+        ip: '$context.identity.sourceIp',
+        routeKey: '$context.routeKey',
+        status: '$context.status',
+        latencyMs: '$context.integrationLatency',
+      });
+      for (const format of Object.values(ACCESS_LOG_FORMAT)) {
+        expect(format).not.toMatch(/path|query|header|authoriz|body|domain/i);
+      }
+    });
+
+    it('give API Gateway the role a WebSocket stage needs to write logs, kept when the stack goes', () => {
+      const template = synth();
+      const accounts = template.findResources('AWS::ApiGateway::Account') as Record<string, Resource>;
+      expect(Object.keys(accounts)).toHaveLength(1);
+      const [accountId, account] = Object.entries(accounts)[0]!;
+      expect(account.DeletionPolicy).toBe('Retain');
+      const roleId = account.Properties.CloudWatchRoleArn['Fn::GetAtt'][0] as string;
+      const role = (template.findResources('AWS::IAM::Role') as Record<string, Resource>)[roleId]!;
+      expect(role.DeletionPolicy).toBe('Retain');
+      expect(role.Properties.AssumeRolePolicyDocument.Statement).toEqual([
+        { Action: 'sts:AssumeRole', Effect: 'Allow', Principal: { Service: 'apigateway.amazonaws.com' } },
+      ]);
+      expect(role.Properties.ManagedPolicyArns.map(render)).toEqual([
+        'arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonAPIGatewayPushToCloudWatchLogs',
+      ]);
+      expect(stages(template).prod!.DependsOn).toContain(accountId);
+    });
+
+    it('are off with accessLogs=false: no access-log group, no account setting, no role', () => {
+      const template = synth({ accessLogs: false });
+      for (const stage of Object.values(stages(template))) expect(stage.Properties).not.toHaveProperty('AccessLogSettings');
+      template.resourceCountIs('AWS::ApiGateway::Account', 0);
+      const groups = Object.keys(template.findResources('AWS::Logs::LogGroup'));
+      expect(groups.filter((id) => id.includes('AccessLogs'))).toEqual([]);
+      expect(Object.keys(template.findResources('AWS::IAM::Role')).filter((id) => id.startsWith('ApiGatewayPushLogsRole'))).toEqual([]);
+    });
   });
 
   it('bedrockRegion / bedrockRegions pin the Bedrock policy to those regions', () => {
@@ -961,6 +1098,18 @@ describe('MeetUpStack configuration flags', () => {
     }
   });
 
+  it('how the model is asked (llmToolChoice, llmFinalModel) reaches the tick function, and only it', () => {
+    const fns = appFunctions(synth({ llmToolChoice: 'auto', llmFinalModel: 'anthropic.claude-sonnet-5' }));
+    expect(fns.tick.fn.Properties.Environment.Variables).toMatchObject({ LLM_TOOL_CHOICE: 'auto', LLM_FINAL_MODEL: 'anthropic.claude-sonnet-5' });
+    for (const name of ['http', 'ws', 'sweep'] as const) {
+      expect(fns[name].fn.Properties.Environment.Variables).not.toHaveProperty('LLM_TOOL_CHOICE');
+      expect(fns[name].fn.Properties.Environment.Variables).not.toHaveProperty('LLM_FINAL_MODEL');
+    }
+    const one = appFunctions(synth({ llmToolChoice: 'forced' })).tick.fn.Properties.Environment.Variables;
+    expect(one.LLM_TOOL_CHOICE).toBe('forced');
+    expect(one).not.toHaveProperty('LLM_FINAL_MODEL');
+  });
+
   it('throttle limits are configurable', () => {
     synth({ httpRateLimit: 5, httpBurstLimit: 10 }).hasResourceProperties('AWS::ApiGatewayV2::Stage', {
       StageName: '$default',
@@ -986,9 +1135,9 @@ describe('MeetUpStack configuration flags', () => {
     });
   });
 
-  it('the default budget limit is 10 USD', () => {
+  it('the default budget limit is 25 USD (above the idle cost with WAF on)', () => {
     synth({ budgetEmail: 'ops@example.com' }).hasResourceProperties('AWS::Budgets::Budget', {
-      Budget: Match.objectLike({ BudgetLimit: { Amount: 10, Unit: 'USD' } }),
+      Budget: Match.objectLike({ BudgetLimit: { Amount: 25, Unit: 'USD' } }),
     });
   });
 
@@ -1012,8 +1161,10 @@ describe('configFromContext', () => {
       sweepRateMinutes: 1,
       llmProvider: 'bedrock',
       llmModel: undefined,
+      llmToolChoice: undefined,
+      llmFinalModel: undefined,
       bedrockRegion: undefined,
-      budgetUsd: 10,
+      budgetUsd: 25,
       budgetEmail: undefined,
       httpRateLimit: 20,
       httpBurstLimit: 50,
@@ -1028,8 +1179,13 @@ describe('configFromContext', () => {
       tickConcurrency: 10,
       sweepConcurrency: 1,
       presenceEnabled: true,
-      wafEnabled: false,
+      // Second audit, N5 / N10e: WAF and access logs are on unless switched off.
+      wafEnabled: true,
       wafRateLimit: 1000,
+      wafWebhookRateLimit: 600,
+      wafWsRateLimit: 300,
+      wafAdminRateLimit: 50,
+      accessLogs: true,
       domainName: undefined,
       certificateArn: undefined,
       alarmEmail: undefined,
@@ -1101,8 +1257,14 @@ describe('configFromContext', () => {
       from({
         pointInTimeRecovery: 'false',
         presenceEnabled: 'false',
-        wafEnabled: 'true',
+        wafEnabled: 'false',
         wafRateLimit: '300',
+        wafWebhookRateLimit: '10',
+        wafWsRateLimit: 2_000_000_000,
+        wafAdminRateLimit: '11',
+        accessLogs: 'false',
+        llmToolChoice: ' auto ',
+        llmFinalModel: 'arn:aws:bedrock:us-west-2:111111111111:inference-profile/us.anthropic.claude-sonnet-5',
         httpConcurrency: '0',
         tickConcurrency: '4',
         webhookRateLimit: '2.5',
@@ -1115,8 +1277,14 @@ describe('configFromContext', () => {
     ).toMatchObject({
       pointInTimeRecovery: false,
       presenceEnabled: false,
-      wafEnabled: true,
+      wafEnabled: false,
       wafRateLimit: 300,
+      wafWebhookRateLimit: 10,
+      wafWsRateLimit: 2_000_000_000,
+      wafAdminRateLimit: 11,
+      accessLogs: false,
+      llmToolChoice: 'auto',
+      llmFinalModel: 'arn:aws:bedrock:us-west-2:111111111111:inference-profile/us.anthropic.claude-sonnet-5',
       httpConcurrency: 0,
       tickConcurrency: 4,
       webhookRateLimit: 2.5,
@@ -1166,6 +1334,18 @@ describe('configFromContext', () => {
     ['wafEnabled', 'on'],
     ['wafRateLimit', '9'],
     ['wafRateLimit', '2.5'],
+    ['wafRateLimit', '2000000001'],
+    ['wafWebhookRateLimit', '9'],
+    ['wafWsRateLimit', '0'],
+    ['wafAdminRateLimit', '2000000001'],
+    ['wafAdminRateLimit', 'many'],
+    ['accessLogs', 'yes'],
+    ['llmToolChoice', 'required'],
+    ['llmToolChoice', 'AUTO'],
+    ['llmFinalModel', 'claude haiku'],
+    ['llmFinalModel', 'x"; rm -rf /'],
+    ['llmFinalModel', '-leading-dash'],
+    ['llmFinalModel', `a${'b'.repeat(256)}`],
     ['httpConcurrency', '-1'],
     ['tickConcurrency', '1.5'],
     ['adminRateLimit', '0'],

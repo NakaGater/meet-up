@@ -99,3 +99,36 @@ describe('timeline', () => {
     ]);
   });
 });
+
+describe('second audit: purged items and a partial log', () => {
+  it('drops purged items from the folded board, after the items of that event were applied', () => {
+    const events: BoardEvent[] = [
+      event(1, [card({ id: 'i1' }), card({ id: 'i2' }), card({ id: 'i3' })]),
+      { ...event(4, [card({ id: 'i2', deleted: true, version: 2 }), card({ id: 'i4' })]), removed: ['i1', 'i2', 'i99'] },
+      event(7, [card({ id: 'i5' })]),
+    ];
+    expect(foldEvents(events).items.map((i) => i.id)).toEqual(['i3', 'i4', 'i5']);
+    expect(foldEvents(events, 3).items.map((i) => i.id)).toEqual(['i1', 'i2', 'i3']);
+    expect(foldEvents(events, 4).items.map((i) => i.id)).toEqual(['i3', 'i4']);
+    expect(foldEvents(events).meeting).toEqual({ revision: 7 });
+  });
+
+  it('brings a purged id back only if a later event stores it again', () => {
+    const events: BoardEvent[] = [event(1, [card({ id: 'i1' })]), { ...event(2, []), removed: ['i1'] }, event(3, [card({ id: 'i1', text: 'again' })])];
+    expect(foldEvents(events, 2).items).toEqual([]);
+    expect(foldEvents(events).items.map((i) => i.text)).toEqual(['again']);
+  });
+
+  it('forgets purged items in the timeline without a tick', () => {
+    const events: BoardEvent[] = [
+      event(1, [issue('i1', 'decided')]),
+      { ...event(2, []), removed: ['i1'] },
+      event(3, [issue('i1', 'decided')]),
+      event(4, [issue('i1', 'decided', { version: 2 })]),
+    ];
+    expect(timeline(events).map((t) => [t.revision, t.kind])).toEqual([
+      [1, 'decided'],
+      [3, 'decided'],
+    ]);
+  });
+});

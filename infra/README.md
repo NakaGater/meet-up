@@ -1,6 +1,6 @@
 # meet-up infrastructure (AWS CDK v2)
 
-One stack, `MeetUpStack`, fully serverless and pay-per-use. Default region `ap-northeast-1`
+The main stack, `MeetUpStack`, fully serverless and pay-per-use, plus (by default) `MeetUpWafStack` in us-east-1. Default region `ap-northeast-1`
 (it follows `CDK_DEFAULT_REGION` / your AWS profile; nothing is region-specific).
 
 | Resource | Notes |
@@ -8,15 +8,16 @@ One stack, `MeetUpStack`, fully serverless and pay-per-use. Default region `ap-n
 | DynamoDB table | `pk`/`sk`, on-demand, TTL attribute `ttl`, **retained** on stack deletion, **deletion protection on**, **PITR on** (`-c pointInTimeRecovery=false`) |
 | SQS tick queue + DLQ | SSE, visibility 210 s (> tick timeout 180 s and > the app tick lease of 150 s), `maxReceiveCount` 3 |
 | 4 Lambdas (Node.js 22, arm64) | `http` 256 MB/15 s, `ws` 256 MB/10 s, `tick` 512 MB/180 s, `sweep` 256 MB/30 s; esbuild bundles of `../src/handlers/*.ts`; logs kept 2 weeks; reserved concurrency 20 / 20 / 10 / 1 |
-| HTTP API | `ANY /api/{proxy+}`, `ANY /api/admin/{proxy+}`, `POST /webhooks/notion` -> `http`; one throttling class per route |
-| WebSocket API | `$connect`, `$disconnect`, `$default` -> `ws`; stage `prod`; throttled |
+| HTTP API | `ANY /api/{proxy+}`, `ANY /api/admin/{proxy+}`, `POST /webhooks/notion/{token}` -> `http` (the token is the secret of the webhook URL; any other path below `/webhooks` is a 404 from API Gateway itself); one throttling class per route; access logs (30 days) |
+| WebSocket API | `$connect`, `$disconnect`, `$default` -> `ws`; stage `prod`; throttled; access logs (30 days) |
 | EventBridge rule | `rate(1 minute)` -> `sweep`: detects meetings a webhook missed and repairs dead tick chains (`-c sweepEnabled=false`, `-c sweepRateMinutes=5`) |
 | S3 + CloudFront | private bucket (OAC); **one origin for everything**: `/api/*`, `/webhooks/*` -> HTTP API, `/ws` -> WebSocket API, the rest -> S3; security headers on every behaviour; `PriceClass_200` |
 | CloudWatch alarms | DLQ not empty, errors of each Lambda, refused admin requests, 4xx burst; e-mail through SNS with `-c alarmEmail=you@example.com` |
-| AWS Budgets | monthly cost budget, only with `-c budgetEmail=you@example.com` (`-c budgetUsd=10`) |
-| AWS WAF (opt-in) | `-c wafEnabled=true`: second stack `MeetUpWafStack` in us-east-1 with one per-IP rate rule (about 6 USD/month) |
+| AWS Budgets | monthly cost budget, only with `-c budgetEmail=you@example.com` (`-c budgetUsd=25`) |
+| AWS WAF (**on by default**) | second stack `MeetUpWafStack` in us-east-1: per-IP rate limits per class of path + two AWS managed rule groups; **11 USD/month** + 0.60 USD per million requests; `-c wafEnabled=false` to opt out |
 
-Outputs: `SiteUrl`, `WebhookUrl`, `WsUrl`, `DistributionDomainName`, `TableName` (and `AlarmTopicArn` with `alarmEmail`).
+Outputs: `SiteUrl`, `WsUrl`, `DistributionDomainName`, `TableName` (and `AlarmTopicArn` with `alarmEmail`).
+There is no `WebhookUrl` output: the webhook URL ends in a secret path that only `POST /api/admin/webhook-arm` hands out (runbook step 5).
 Stack parameter: `OriginSecret` (NoEcho; see "Origin secret").
 
 Design notes
@@ -121,6 +122,8 @@ variable); expect 403s during the few minutes in between.
 |---|---|---|
 | `llmProvider` | `bedrock` | `LLM_PROVIDER` (`bedrock` or `anthropic`) |
 | `llmModel` | unset | `LLM_MODEL` (app default: `anthropic.claude-haiku-5-5` / `claude-haiku-5-5`) |
+| `llmToolChoice` | unset (app default `forced`) | `LLM_TOOL_CHOICE` of the tick function: `forced` or `auto`. Larger models (with extended thinking) need `auto` |
+| `llmFinalModel` | unset | `LLM_FINAL_MODEL` of the tick function: a separate (larger) model for the closing passes of a meeting. With Bedrock it must be callable in the configured region(s) |
 | `bedrockRegion` | unset | `BEDROCK_REGION` (app default: the Lambda's region) |
 | `sweepEnabled` / `sweepRateMinutes` | `true` / `1` | periodic sweep: Notion detection **and tick-chain recovery** (see below) |
 | `pollIntervalSeconds` | unset (app default `15`) | `POLL_INTERVAL_SECONDS`: seconds between two polls of a live meeting. Whole number, 5–900 (900 s is the longest SQS delay) |
@@ -128,17 +131,57 @@ variable); expect 403s during the few minutes in between.
 | `summarizeMaxWaitSeconds` | unset (app default `45`) | `SUMMARIZE_MAX_WAIT_SECONDS`: longest wait before a smaller backlog is summarized. Whole number, 1–3600 |
 | `pointInTimeRecovery` | `true` | DynamoDB PITR (billed on table size; `false` to switch off) |
 | `presenceEnabled` | `true` | `PRESENCE_ENABLED`: relay of cursors / selections between participants |
-| `budgetUsd` / `budgetEmail` | `10` / unset | AWS Budgets alert at 80% actual and 100% forecast (recommended) |
+| `budgetUsd` / `budgetEmail` | `25` / unset | AWS Budgets alert at 80% actual and 100% forecast (recommended) |
 | `alarmEmail` | unset | SNS e-mail for the CloudWatch alarms (confirm the subscription mail) |
 | `httpRateLimit` / `httpBurstLimit` | `20` / `50` | throttling of the board API (`/api/*`) |
-| `webhookRateLimit` / `webhookBurstLimit` | `5` / `20` | throttling of `POST /webhooks/notion` |
+| `webhookRateLimit` / `webhookBurstLimit` | `5` / `20` | throttling of `POST /webhooks/notion/{token}` |
 | `adminRateLimit` / `adminBurstLimit` | `1` / `5` | throttling of `/api/admin/*` |
 | `wsRateLimit` / `wsBurstLimit` | `20` / `50` | WebSocket throttling (handshakes and messages) |
 | `httpConcurrency` / `wsConcurrency` / `tickConcurrency` / `sweepConcurrency` | `20` / `20` / `10` / `1` | reserved concurrency per Lambda; `0` = none |
-| `wafEnabled` / `wafRateLimit` | `false` / `1000` | AWS WAF web ACL on the distribution: blocks an IP above `wafRateLimit` requests per 5 minutes. **About 6 USD/month** (5 web ACL + 1 rule) plus 0.60 USD per million requests. Deploys `MeetUpWafStack` in us-east-1 (bootstrap that region too) |
+| `wafEnabled` | `true` | AWS WAF web ACL on the distribution (see "AWS WAF" below). **11 USD/month** (5 web ACL + 6 rules) plus 0.60 USD per million requests. Deploys `MeetUpWafStack` in us-east-1 (bootstrap that region too). `false` = no web ACL, one stack |
+| `wafRateLimit` / `wafWebhookRateLimit` / `wafWsRateLimit` / `wafAdminRateLimit` | `1000` / `600` / `300` / `50` | requests per 5 minutes from one IP above which WAF blocks that IP: everything else (board API, site) / `/webhooks/*` / WebSocket handshakes (`/ws`) / `/api/admin/*`. 10 to 2,000,000,000 |
+| `accessLogs` | `true` | API Gateway access logs of the HTTP API and the WebSocket stage (see "Access logs" below); `false` to switch off |
 | `domainName` + `certificateArn` | unset | custom domain with an ACM certificate from us-east-1; minimum TLS 1.2 (`TLSv1.2_2021`). Both or neither |
 | `bedrockRegions` | unset (= `bedrockRegion`, else the stack region) | comma-separated regions the tick role may call Bedrock in |
 | `allowMissingWeb` | `false` | synthesize with a placeholder page when `dist/web` is not built |
+
+### AWS WAF (on by default)
+
+API Gateway throttling is shared by all callers of a route: one address can use it all up. The web ACL in
+front of CloudFront adds per-client limits and filters. Rules in order:
+
+| # | Rule | Action |
+|---|---|---|
+| 0-2 | rate limit per IP for `/api/admin/*` (50 / 5 min), `/webhooks/*` (600), `/ws` handshakes (300) | block |
+| 3 | rate limit per IP for everything else (1000 / 5 min) | block |
+| 4 | `AWSManagedRulesKnownBadInputsRuleSet` (Log4j/JNDI strings, exploit probes) | **block** |
+| 5 | `AWSManagedRulesCommonRuleSet` | **count only** |
+
+The common rule set only counts because several of its rules match this API by design: `SizeRestrictions_BODY`
+refuses bodies over 8 KB (the transcript ingest sends up to 256 KB), and the XSS / generic body rules match
+ordinary meeting prose and quoted code. Its matches are CloudWatch metrics (`MeetUpAWSManagedRulesCommonRuleSet`);
+switch single rules to block per deployment once you have looked at them. Several people behind one NAT
+address share one rate limit: raise `wafRateLimit` / `wafWsRateLimit` for a large office.
+
+Sampled requests and WAF logging are **off on purpose**: both record full request URIs, and the path of a
+webhook request ends in a secret. Opting out (`-c wafEnabled=false`) saves 11 USD/month and leaves the
+shared API Gateway throttles, reserved concurrency and the app's own limits (per-meeting write rate, LLM
+budget, connection caps) as the only protection against a flood from a single address.
+
+### Access logs (on by default)
+
+Both API stages write one JSON line per request / route invocation to their own CloudWatch log group
+(`HttpAccessLogs`, `WsAccessLogs`, kept 30 days): `time`, `ip`, `routeKey`, `status`, `latencyMs`. Never the
+path or the query string - `routeKey` is the route's template (`POST /webhooks/notion/{token}`), so the
+webhook secret cannot end up there. Notes:
+
+- `ip` is the address API Gateway saw, i.e. a **CloudFront edge**, not the viewer (HTTP API access logs
+  cannot log a header such as `X-Forwarded-For`). They still give per-route volume, status and latency over time.
+- A WebSocket stage can only log through the role in the **region-wide API Gateway account settings**. The
+  stack creates that role (`AmazonAPIGatewayPushToCloudWatchLogs`) and sets it (`AWS::ApiGateway::Account`);
+  both are **retained** when the stack is deleted. If the account already uses its own role there, this
+  replaces it with an equivalent one; deploy with `-c accessLogs=false` if that is not wanted.
+- Cost: about 150 bytes per line at CloudWatch Logs ingestion prices (cents per month in every scenario).
 
 ### Pacing (`pollIntervalSeconds`, `summarizeMinChars`, `summarizeMaxWaitSeconds`)
 
@@ -237,30 +280,39 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
    ```
 
    Later deployments: plain `npx cdk deploy ...` (CloudFormation keeps the previous `OriginSecret`).
-   With `-c wafEnabled=true` there are two stacks: `npx cdk deploy --all --parameters MeetUpStack:OriginSecret=...`
-   (and `npx cdk bootstrap aws://<account>/us-east-1` once).
-   Note the outputs `SiteUrl` and `WebhookUrl`, confirm the SNS/Budgets subscription e-mails, and run the smoke
+   There are two stacks (WAF is on by default): `npx cdk deploy --all --parameters MeetUpStack:OriginSecret=...`
+   (and `npx cdk bootstrap aws://<account>/us-east-1` once). With `-c wafEnabled=false` there is only `MeetUpStack`.
+   Note the output `SiteUrl`, confirm the SNS/Budgets subscription e-mails, and run the smoke
    tests under "UNVERIFIED".
 
 5. **Notion integration**
    - Create an internal integration at notion.so/profile/integrations with *read content*, *insert content*
      capabilities; its secret is `/meet-up/notion-token`. Share the pages/teamspaces that hold meeting notes
      with the integration.
-   - In the integration's **Webhooks** tab add a subscription for `WebhookUrl`
-     (`https://<cloudfront-domain>/webhooks/notion`), events `page.created` and `page.content_updated`.
-   - Notion sends a one-time verification request. The app accepts it only inside a 10-minute window that
-     the operator opens (there is no trust on first use). Open the window, let Notion send the request,
-     then read the token back and paste it into Notion's "Verify" dialog:
+   - Make the webhook URL. Its last path segment is a random secret: the app stores only its hash,
+     answers 404 at every other path, and shows the URL **once**, in the answer to this call. Arming also
+     opens the 10-minute window in which the one verification request of Notion is accepted (there is no
+     trust on first use):
 
      ```sh
      ADMIN=$(aws ssm get-parameter --with-decryption --name /meet-up/admin-key --query Parameter.Value --output text)
      curl -s -X POST -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/webhook-arm"
-     # ... add the subscription in Notion now ...
-     curl -s -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/setup"
-     # -> {"verificationToken":"secret_...","webhookUrl":"https://.../webhooks/notion"}
+     # -> {"webhookUrl":"https://<site>/webhooks/notion/<secret>","armedUntil":"..."}
      ```
 
-     Arming again later allows the token to be replaced (e.g. after re-creating the subscription).
+   - In the integration's **Webhooks** tab add a subscription for that `webhookUrl`, events `page.created`
+     and `page.content_updated`. Notion sends its verification request; read the token back and paste it
+     into Notion's "Verify" dialog:
+
+     ```sh
+     curl -s -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/setup"
+     # -> {"webhookPathConfigured":true,"verificationTokenStored":true,"verificationToken":"secret_..."}
+     ```
+
+     Treat the webhook URL like a password (it is in no log, stack output or later API answer). Arming
+     again makes a NEW URL, kills the old one at once and forgets the stored verification token: do it
+     only to re-create the subscription, and enter the new URL in Notion. From then on an event needs both
+     the secret path and Notion's signature.
 
    - Start an AI Meeting Notes recording on a shared page: within about a minute a "ライブ議事ボード" callout
      with the board link appears on the page (one link: whoever has it can read and edit).
@@ -306,10 +358,14 @@ Headline numbers of the v2 model (Tokyo, list prices, 60-minute meetings; `npm r
 
 | Scenario | per meeting (marginal) | month, list | month, after always-free allowances |
 |---|---|---|---|
-| idle (0 meetings) | - | $1.51 | $0.06 |
-| small (20 meetings, 6 participants) | $0.110 | $3.72 | $2.11 |
-| medium (100 meetings, 8 participants) | $0.124 | $13.98 | $11.63 |
-| large (500 meetings, 10 participants) | $0.142 | $72.78 | $66.57 |
+| idle (0 meetings) | - | $12.51 | $11.06 |
+| small (20 meetings, 6 participants) | $0.110 | $14.73 | $13.11 |
+| medium (100 meetings, 8 participants) | $0.124 | $25.03 | $22.64 |
+| large (500 meetings, 10 participants) | $0.142 | $84.05 | $77.63 |
+
+Of every month, **$11.00 is AWS WAF** (web ACL $5 + 6 rules; on by default since the second security audit).
+With `-c wafEnabled=false` the months are $1.51 / $3.73 / $14.01 / $72.99 at list price. API Gateway access
+logs (also on by default) are the difference to the earlier numbers: under half a cent per meeting.
 
 What changed against v1 (medium went from $0.050 to $0.124 per meeting): the LLM prompt of the discussion map
 is about twice as large ($0.041 -> $0.082 per meeting; estimate from `docs/ux.html`, not measured); presence
@@ -317,5 +373,4 @@ is about twice as large ($0.041 -> $0.082 per meeting; estimate from `docs/ux.ht
 with 8 participants and grows with the square of the audience (`-c presenceEnabled=false` removes it); replay
 events double the write units of a commit and triple the stored size; WebSocket frames now leave through
 CloudFront; point-in-time recovery adds $0.228 per GB-month of table; 7 alarms + 1 custom metric add $1.00 per
-month at list price (free within the first 10 + 10 of an account). Not in the model: WAF (opt-in, about
-6 USD/month) and a custom domain.
+month at list price (free within the first 10 + 10 of an account). Not in the model: a custom domain.

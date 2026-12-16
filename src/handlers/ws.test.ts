@@ -27,6 +27,7 @@ function setup(options: { fail?: Error; originSecret?: string } = {}) {
       appBuilt++;
       return {
         wsMessage: (connectionId, message) => record('message', connectionId, message),
+        wsViolation: (connectionId) => record('violation', connectionId),
         disconnect: (connectionId) => record('disconnect', connectionId),
       };
     },
@@ -71,20 +72,20 @@ describe('ws handler: messages', () => {
     expect(calls).toEqual([['message', 'conn-1', body]]);
   });
 
-  it('accepts a frame of exactly 1 KB and drops one byte more, counted in bytes not characters', async () => {
-    const { run, calls, appBuilt } = setup();
+  it('accepts a frame of exactly 1 KB and reports one byte more as a violation, counted in bytes not characters', async () => {
+    const { run, calls } = setup();
+    const kinds = (): unknown[] => calls.map((call) => call[0]);
     await run(event('$default', { body: 'x'.repeat(1024) }));
-    expect(calls).toHaveLength(1);
+    expect(kinds()).toEqual(['message']);
     await run(event('$default', { body: 'x'.repeat(1025) }));
-    expect(calls).toHaveLength(1);
+    expect(kinds()).toEqual(['message', 'violation']);
     // 400 characters, 1200 bytes
     const wide = 'あ'.repeat(400);
     await run(event('$default', { body: wide }));
-    expect(calls).toHaveLength(1);
+    expect(kinds()).toEqual(['message', 'violation', 'violation']);
     // 341 characters, 1023 bytes
     await run(event('$default', { body: 'あ'.repeat(341) }));
-    expect(calls).toHaveLength(2);
-    expect(appBuilt()).toBe(2);
+    expect(kinds()).toEqual(['message', 'violation', 'violation', 'message']);
     expect(MAX_WS_MESSAGE_BYTES).toBe(1024);
   });
 
@@ -98,15 +99,20 @@ describe('ws handler: messages', () => {
     expect(calls).toEqual([['message', 'conn-1', body]]);
   });
 
-  it('drops a frame without a body and a binary frame, without building the app', async () => {
-    const { run, calls, errors, appBuilt } = setup();
-    await run(event('$default'));
+  it('never hands on a frame without a body or a binary frame: the app is told to close the connection (second audit, N9)', async () => {
+    const { run, calls, errors } = setup();
+    expect(await run(event('$default'))).toEqual({ statusCode: 200 });
     await run(event('$default', { body: Buffer.from('{"type":"auth"}').toString('base64'), isBase64Encoded: true }));
     await run(event('$default', { body: '{"type":"auth"}', isBase64Encoded: true }));
     await run(event('$default', { body: null as unknown as string }));
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(Array.from({ length: 4 }, () => ['violation', 'conn-1']));
     expect(errors).toEqual([]);
-    expect(appBuilt()).toBe(0);
+  });
+
+  it('logs a violation it could not report, and still answers 200', async () => {
+    const { run, errors } = setup({ fail: new Error('dynamo down') });
+    expect(await run(event('$default', { body: 'x'.repeat(1025) }))).toEqual({ statusCode: 200 });
+    expect(errors).toEqual([{ message: 'websocket route failed', data: { routeKey: '$default', error: 'Error: dynamo down' } }]);
   });
 
   it('treats any other route like a message', async () => {

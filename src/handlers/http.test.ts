@@ -2,7 +2,7 @@ import type { APIGatewayProxyEventV2 } from 'aws-lambda';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App } from '../app/app.js';
 import type { HttpRequest, HttpResponse } from '../app/http.js';
-import { ADMIN_REFUSED, ORIGIN_HEADER, cameThroughCloudFront, handler, lowerCaseHeaders, makeHttpHandler } from './http.js';
+import { ADMIN_REFUSED, ORIGIN_HEADER, cameThroughCloudFront, handler, loggablePath, lowerCaseHeaders, makeHttpHandler } from './http.js';
 
 // The composition root needs AWS; the entrypoint export is wired to it and only checked for existence here.
 vi.mock('./bootstrap.js', () => ({
@@ -113,6 +113,32 @@ describe('http handler', () => {
     const result = await run(event());
     expect(result.statusCode).toBe(500);
     expect(errors).toEqual([{ message: 'http request failed', data: { path: '/api/meetings/m1', error: 'Error: dynamo down' } }]);
+  });
+
+  it('never logs the path of a webhook request, which ends in the secret of the webhook URL (second audit, N4)', async () => {
+    const { run, errors, warnings } = setup();
+    router.route.mockImplementation(async (_app, _request, onError) => {
+      onError(new Error('notion down'));
+      return { status: 500, headers: {}, body: '{"error":"internal"}' };
+    });
+    await run(event({ method: 'POST', rawPath: '/webhooks/notion/s3cret-path-token' }));
+    await run(event({ method: 'POST', rawPath: '/webhooks/s3cret-path-token' }));
+    expect(errors).toEqual([
+      { message: 'http request failed', data: { path: '/webhooks/*', error: 'Error: notion down' } },
+      { message: 'http request failed', data: { path: '/webhooks/*', error: 'Error: notion down' } },
+    ]);
+    expect(JSON.stringify([errors, warnings])).not.toContain('s3cret');
+    // The router still gets the real path.
+    expect(routed()[0]?.path).toBe('/webhooks/notion/s3cret-path-token');
+  });
+
+  it('says which paths may be logged as they are', () => {
+    expect(loggablePath('/api/meetings/m1/ops')).toBe('/api/meetings/m1/ops');
+    expect(loggablePath('/webhooks/notion/abc')).toBe('/webhooks/*');
+    expect(loggablePath('/webhooks/')).toBe('/webhooks/*');
+    // Only a path that starts with the prefix is a webhook path.
+    expect(loggablePath('/api/webhooks/x')).toBe('/api/webhooks/x');
+    expect(loggablePath('/webhooks')).toBe('/webhooks');
   });
 
   it('exports the Lambda entrypoint', () => {

@@ -30,9 +30,9 @@ describe('MapView: selecting', () => {
     const h = await full();
     expect(screen.queryByRole('group', { name: '選択中のカード' })).toBeNull();
     await h.user.click(card('賛成の根拠：露出が大きい'));
-    expect(selected(h)).toEqual(['p1']);
+    expect(selected(h)).toEqual(['i401']);
     expect(card('賛成の根拠：露出が大きい').getAttribute('data-selected')).toBe('true');
-    const rect = h.rect('p1');
+    const rect = h.rect('i401');
     const vp = h.camera();
     expect(bar().style.left).toBe(`${vp.x + rect.x + rect.w / 2}px`);
     expect(bar().style.top).toBe(`${vp.y + rect.y - 12}px`);
@@ -43,34 +43,34 @@ describe('MapView: selecting', () => {
   });
 
   it('offers the evidence of a card that has some', async () => {
-    const h = await showMap([...board(), makeItem({ id: 'e1', kind: 'risk', text: '根拠つき', parentId: 't1', evidence: ['s1'], order: 40 })]);
+    const h = await showMap([...board(), makeItem({ id: 'i911', kind: 'risk', text: '根拠つき', parentId: 'i101', evidence: ['s1'], order: 40 })]);
     await h.user.click(card('リスク：根拠つき'));
     expect(within(bar()).getByRole('button', { name: /根拠の発話を見る/ })).toBeTruthy();
   });
 
   it('toggles cards in and out of the selection with shift, and collapses to one card on a plain click', async () => {
     const h = await full();
-    click(h, card('賛成の根拠：露出が大きい'), inside(h.rect('p1')));
-    click(h, card('懸念・反対：テストが間に合わない'), inside(h.rect('c1')), { shiftKey: true });
-    click(h, card('前提・事実：審査は 2 営業日'), inside(h.rect('f1')), { shiftKey: true });
-    expect(selected(h)).toEqual(['p1', 'c1', 'f1']);
+    click(h, card('賛成の根拠：露出が大きい'), inside(h.rect('i401')));
+    click(h, card('懸念・反対：テストが間に合わない'), inside(h.rect('i501')), { shiftKey: true });
+    click(h, card('前提・事実：審査は 2 営業日'), inside(h.rect('i601')), { shiftKey: true });
+    expect(selected(h)).toEqual(['i401', 'i501', 'i601']);
     expect(within(bar()).getByText('3 件選択')).toBeTruthy();
     expect(within(bar()).queryByRole('toolbar')).toBeNull();
-    click(h, card('懸念・反対：テストが間に合わない'), inside(h.rect('c1')), { shiftKey: true });
-    expect(selected(h)).toEqual(['p1', 'f1']);
-    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('f1')));
-    expect(selected(h)).toEqual(['p1', 'f1']);
-    h.up(inside(h.rect('f1')));
-    expect(selected(h)).toEqual(['f1']);
+    click(h, card('懸念・反対：テストが間に合わない'), inside(h.rect('i501')), { shiftKey: true });
+    expect(selected(h)).toEqual(['i401', 'i601']);
+    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('i601')));
+    expect(selected(h)).toEqual(['i401', 'i601']);
+    h.up(inside(h.rect('i601')));
+    expect(selected(h)).toEqual(['i601']);
   });
 
   it('selects an issue or a topic by its header, with shift adding to the selection', async () => {
     const h = await full();
     await h.user.click(card('賛成の根拠：露出が大きい'));
     fireEvent.click(screen.getByRole('heading', { name: 'いつ出すか' }), { shiftKey: true });
-    expect(selected(h)).toEqual(['p1', 'q1']);
+    expect(selected(h)).toEqual(['i401', 'i201']);
     fireEvent.click(screen.getByRole('heading', { name: 'リリース日' }));
-    expect(selected(h)).toEqual(['t1']);
+    expect(selected(h)).toEqual(['i101']);
     expect(within(bar()).getByRole('toolbar', { name: 'カードの操作' })).toBeTruthy();
   });
 
@@ -81,7 +81,7 @@ describe('MapView: selecting', () => {
     fireEvent.pointerDown(h.region, { pointerId: 1, button: 0, ...where });
     fireEvent.pointerMove(h.region, { pointerId: 1, clientX: where.clientX + 30, clientY: where.clientY });
     fireEvent.pointerUp(h.region, { pointerId: 1, clientX: where.clientX + 30, clientY: where.clientY });
-    expect(selected(h)).toEqual(['p1']);
+    expect(selected(h)).toEqual(['i401']);
     click(h, h.region, far);
     expect(selected(h)).toEqual([]);
     expect(screen.queryByRole('group', { name: '選択中のカード' })).toBeNull();
@@ -92,14 +92,14 @@ describe('MapView: selecting', () => {
     await h.user.click(card('賛成の根拠：露出が大きい'));
     h.down(h.region, far);
     fireEvent.pointerCancel(h.region, { pointerId: 1, ...h.client(far) });
-    expect(selected(h)).toEqual(['p1']);
+    expect(selected(h)).toEqual(['i401']);
   });
 
   it('selects the cards a shift-drag on the canvas touches, adding to the selection', async () => {
     const h = await full();
     await h.user.click(card('前提・事実：審査は 2 営業日'));
-    const o1 = h.rect('o1');
-    const c1 = h.rect('c1');
+    const o1 = h.rect('i301');
+    const c1 = h.rect('i501');
     const from = { x: o1.x - 10, y: o1.y - 10 };
     const to = { x: o1.x + 50, y: c1.y + 5 };
     h.down(h.region, from, { shiftKey: true });
@@ -109,20 +109,20 @@ describe('MapView: selecting', () => {
     expect(['x', 'y', 'width', 'height'].map((name) => Number(band.getAttribute(name)))).toEqual([from.x, from.y, 60, c1.y + 15 - o1.y].map((n) => expect.closeTo(n, 1)));
     h.up(to, { shiftKey: true });
     await h.tick();
-    expect(selected(h)).toEqual(['f1', 'o1', 'p1', 'c1']);
+    expect(selected(h)).toEqual(['i601', 'i301', 'i401', 'i501']);
     expect(h.region.querySelector('[data-part="marquee"]')).toBeNull();
   });
 
   it('selects nothing on a shift-press that does not move, and leaves the selection alone', async () => {
     const h = await full();
     await h.user.click(card('前提・事実：審査は 2 営業日'));
-    click(h, h.region, inside(h.rect('o1')), { shiftKey: true });
-    expect(selected(h)).toEqual(['f1']);
+    click(h, h.region, inside(h.rect('i301')), { shiftKey: true });
+    expect(selected(h)).toEqual(['i601']);
   });
 
   it('drops a selection rectangle whose pointer is cancelled', async () => {
     const h = await full();
-    const o1 = h.rect('o1');
+    const o1 = h.rect('i301');
     h.down(h.region, { x: o1.x - 10, y: o1.y - 10 }, { shiftKey: true });
     h.move({ x: o1.x + 50, y: o1.y + 50 }, { shiftKey: true });
     fireEvent.pointerCancel(h.region, { pointerId: 1, ...h.client({ x: o1.x + 50, y: o1.y + 50 }) });
@@ -134,8 +134,8 @@ describe('MapView: selecting', () => {
   it('does not treat a press on a control inside a card as a press on the card', async () => {
     const h = await full();
     const confirm = within(screen.getByRole('group', { name: '論点：告知はいつか' })).getByRole('button', { name: '確定' });
-    h.down(confirm, inside(h.rect('q2')));
-    h.move(inside(h.rect('q2'), 80, 80));
+    h.down(confirm, inside(h.rect('i202')));
+    h.move(inside(h.rect('i202'), 80, 80));
     await h.tick();
     expect(h.env.captured).toEqual([]);
     expect(selected(h)).toEqual([]);
@@ -145,11 +145,11 @@ describe('MapView: selecting', () => {
 describe('MapView: moving cards', () => {
   it('previews the drag once per frame and pins the card where it is dropped', async () => {
     const h = await full();
-    const rect = h.rect('f1');
+    const rect = h.rect('i601');
     const article = card('前提・事実：審査は 2 営業日');
     const frames = h.env.requested;
     h.down(article, inside(rect));
-    expect(selected(h)).toEqual(['f1']);
+    expect(selected(h)).toEqual(['i601']);
     h.move(inside(rect, 40, 25));
     h.move(inside(rect, 70.4, 45.6));
     expect(h.env.requested).toBe(frames + 1);
@@ -167,46 +167,46 @@ describe('MapView: moving cards', () => {
     expect(placeOf(boxOf('前提・事実：審査は 2 営業日'))).toEqual({ x: Math.round(rect.x + 60.4), y: Math.round(rect.y + 35.6), k: 1 });
     expect(boxOf('前提・事実：審査は 2 営業日').getAttribute('data-dragging')).toBe('false');
     await h.tick();
-    expect(h.ops()).toEqual([{ op: 'move', id: 'f1', pos: { x: Math.round(rect.x + 60.4), y: Math.round(rect.y + 35.6) } }]);
+    expect(h.ops()).toEqual([{ op: 'move', id: 'i601', pos: { x: Math.round(rect.x + 60.4), y: Math.round(rect.y + 35.6) } }]);
     expect(placeOf(boxOf('前提・事実：審査は 2 営業日'))).toEqual({ x: Math.round(rect.x + 60.4), y: Math.round(rect.y + 35.6), k: 1 });
     expect(within(card('前提・事実：審査は 2 営業日')).getByText('位置固定')).toBeTruthy();
-    expect(selected(h)).toEqual(['f1']);
+    expect(selected(h)).toEqual(['i601']);
   });
 
   it('moves by world distance when zoomed', async () => {
     const h = await showMap(board());
     const k = h.camera().k;
     expect(k).not.toBe(1);
-    const rect = h.rect('f1');
+    const rect = h.rect('i601');
     const from = h.client(inside(rect));
     fireEvent.pointerDown(card('前提・事実：審査は 2 営業日'), { pointerId: 1, button: 0, ...from });
     fireEvent.pointerMove(h.region, { pointerId: 1, clientX: from.clientX + 70, clientY: from.clientY + 35 });
     await h.tick();
     fireEvent.pointerUp(h.region, { pointerId: 1, clientX: from.clientX + 70, clientY: from.clientY + 35 });
     await h.tick();
-    expect(h.ops()).toEqual([{ op: 'move', id: 'f1', pos: { x: Math.round(rect.x + 70 / k), y: Math.round(rect.y + 35 / k) } }]);
+    expect(h.ops()).toEqual([{ op: 'move', id: 'i601', pos: { x: Math.round(rect.x + 70 / k), y: Math.round(rect.y + 35 / k) } }]);
   });
 
   it('returns the card to auto-layout with 自動配置に戻す', async () => {
     const h = await full();
-    const rect = h.rect('f1');
+    const rect = h.rect('i601');
     await h.drag(card('前提・事実：審査は 2 営業日'), inside(rect), inside(rect, 70, 40));
     expect(h.ops().map((op) => (op as { op: string }).op)).toEqual(['move']);
     await h.user.click(within(bar()).getByRole('button', { name: '自動配置に戻す' }));
     await h.tick();
-    expect(h.ops().at(-1)).toEqual({ op: 'unpin', id: 'f1' });
+    expect(h.ops().at(-1)).toEqual({ op: 'unpin', id: 'i601' });
     expect(placeOf(boxOf('前提・事実：審査は 2 営業日'))).toEqual({ x: rect.x, y: rect.y, k: 1 });
     expect(within(card('前提・事実：審査は 2 営業日')).queryByText('位置固定')).toBeNull();
   });
 
   it('moves the whole selection together', async () => {
     const h = await full();
-    const p1 = h.rect('p1');
-    const c1 = h.rect('c1');
+    const p1 = h.rect('i401');
+    const c1 = h.rect('i501');
     click(h, card('賛成の根拠：露出が大きい'), inside(p1));
     click(h, card('懸念・反対：テストが間に合わない'), inside(c1), { shiftKey: true });
     fireEvent.click(screen.getByRole('heading', { name: 'いつ出すか' }), { shiftKey: true });
-    const gap = { x: h.rect('q1').x + h.rect('q1').w - 30, y: c1.y + 40 };
+    const gap = { x: h.rect('i201').x + h.rect('i201').w - 30, y: c1.y + 40 };
     h.down(card('懸念・反対：テストが間に合わない'), inside(c1));
     h.move({ x: gap.x, y: gap.y });
     await h.tick();
@@ -216,27 +216,27 @@ describe('MapView: moving cards', () => {
     const dx = gap.x - (c1.x + 10);
     const dy = gap.y - (c1.y + 10);
     expect(h.ops()).toEqual([
-      { op: 'move', id: 'p1', pos: { x: p1.x + dx, y: p1.y + dy } },
-      { op: 'move', id: 'c1', pos: { x: c1.x + dx, y: c1.y + dy } },
+      { op: 'move', id: 'i401', pos: { x: p1.x + dx, y: p1.y + dy } },
+      { op: 'move', id: 'i501', pos: { x: c1.x + dx, y: c1.y + dy } },
     ]);
-    expect(selected(h)).toEqual(['p1', 'c1', 'q1']);
+    expect(selected(h)).toEqual(['i401', 'i501', 'i201']);
   });
 
   it('unpins every pinned card of a multi-selection, and offers that only when one is pinned', async () => {
     const h = await full();
-    click(h, card('賛成の根拠：露出が大きい'), inside(h.rect('p1')));
-    click(h, card('懸念・反対：テストが間に合わない'), inside(h.rect('c1')), { shiftKey: true });
+    click(h, card('賛成の根拠：露出が大きい'), inside(h.rect('i401')));
+    click(h, card('懸念・反対：テストが間に合わない'), inside(h.rect('i501')), { shiftKey: true });
     expect(within(bar()).queryByRole('button', { name: '自動配置に戻す' })).toBeNull();
-    click(h, card('メモ：自由なメモ'), inside(h.rect('n1')), { shiftKey: true });
+    click(h, card('メモ：自由なメモ'), inside(h.rect('i701')), { shiftKey: true });
     await h.user.click(within(bar()).getByRole('button', { name: '自動配置に戻す' }));
     await h.tick();
-    expect(h.ops()).toEqual([{ op: 'unpin', id: 'n1' }]);
+    expect(h.ops()).toEqual([{ op: 'unpin', id: 'i701' }]);
   });
 
   it('puts the card back when the server refuses the move', async () => {
     const h = await full();
     h.backend.fail.ops = 500;
-    const rect = h.rect('f1');
+    const rect = h.rect('i601');
     await h.drag(card('前提・事実：審査は 2 営業日'), inside(rect), inside(rect, 70, 40));
     expect(h.ops()).toHaveLength(1);
     expect(placeOf(boxOf('前提・事実：審査は 2 営業日'))).toEqual({ x: rect.x, y: rect.y, k: 1 });
@@ -250,8 +250,8 @@ describe('MapView: moving cards', () => {
       if (init.method === 'POST') await new Promise<void>((resolve) => (answer = resolve));
       return original(url, init);
     };
-    const f1 = h.rect('f1');
-    const p2 = h.rect('p2');
+    const f1 = h.rect('i601');
+    const p2 = h.rect('i402');
     h.down(card('前提・事実：審査は 2 営業日'), inside(f1));
     h.move(inside(f1, 70, 40));
     h.up(inside(f1, 70, 40));
@@ -269,12 +269,12 @@ describe('MapView: moving cards', () => {
     answer();
     await h.tick();
     expect(placeOf(boxOf('前提・事実：審査は 2 営業日'))).toEqual({ x: f1.x + 60, y: f1.y + 30, k: 1 });
-    expect(h.ops()).toEqual([{ op: 'move', id: 'f1', pos: { x: f1.x + 60, y: f1.y + 30 } }]);
+    expect(h.ops()).toEqual([{ op: 'move', id: 'i601', pos: { x: f1.x + 60, y: f1.y + 30 } }]);
   });
 
   it('sends nothing when the drag is cancelled, and drops the selection of nothing', async () => {
     const h = await full();
-    const rect = h.rect('f1');
+    const rect = h.rect('i601');
     h.down(card('前提・事実：審査は 2 営業日'), inside(rect));
     h.move(inside(rect, 300, 200));
     await h.tick();
@@ -282,25 +282,25 @@ describe('MapView: moving cards', () => {
     await h.tick();
     expect(h.ops()).toEqual([]);
     expect(placeOf(boxOf('前提・事実：審査は 2 営業日'))).toEqual({ x: rect.x, y: rect.y, k: 1 });
-    expect(selected(h)).toEqual(['f1']);
+    expect(selected(h)).toEqual(['i601']);
   });
 
   it('does not drag while a card is being edited', async () => {
     const h = await full();
     await h.user.dblClick(card('賛成の根拠：露出が大きい'));
     expect(screen.getByRole('form', { name: '賛成の根拠を編集' })).toBeTruthy();
-    const rect = h.rect('f1');
+    const rect = h.rect('i601');
     await h.drag(card('前提・事実：審査は 2 営業日'), inside(rect), inside(rect, 300, 200));
     expect(h.ops()).toEqual([]);
     expect(screen.queryByRole('group', { name: '選択中のカード' })).toBeNull();
     // and a press inside the editor is the editor's business
-    h.down(screen.getByLabelText('内容'), inside(h.rect('p1')));
-    expect(selected(h)).toEqual(['f1']);
+    h.down(screen.getByLabelText('内容'), inside(h.rect('i401')));
+    expect(selected(h)).toEqual(['i601']);
   });
 
   it('does not drag a card that a shift-click just took out of the selection', async () => {
     const h = await full();
-    const rect = h.rect('f1');
+    const rect = h.rect('i601');
     click(h, card('前提・事実：審査は 2 営業日'), inside(rect));
     await h.drag(card('前提・事実：審査は 2 営業日'), inside(rect), inside(rect, 300, 200), { shiftKey: true });
     expect(h.ops()).toEqual([]);
@@ -311,8 +311,8 @@ describe('MapView: moving cards', () => {
 describe('MapView: dropping a card on another parent', () => {
   it('attaches an argument to the option it is dropped on, without pinning it', async () => {
     const h = await full();
-    const p1 = h.rect('p1');
-    const target = inside(h.rect('o2'), 30, 30);
+    const p1 = h.rect('i401');
+    const target = inside(h.rect('i302'), 30, 30);
     h.down(card('賛成の根拠：露出が大きい'), inside(p1));
     h.move(target);
     await h.tick();
@@ -321,34 +321,34 @@ describe('MapView: dropping a card on another parent', () => {
     expect(screen.getByRole('group', { name: '論点：いつ出すか' }).getAttribute('data-drop')).toBe('false');
     h.up(target);
     await h.tick();
-    expect(h.ops()).toEqual([{ op: 'update', id: 'p1', baseVersion: 1, fields: { parentId: 'o2' } }]);
+    expect(h.ops()).toEqual([{ op: 'update', id: 'i401', baseVersion: 1, fields: { parentId: 'i302' } }]);
     expect(boxOf('選択肢：段階リリース').getAttribute('data-drop')).toBe('false');
-    expect(placeOf(boxOf('賛成の根拠：露出が大きい'))).toEqual({ x: h.rect('p1').x, y: h.rect('p1').y, k: 1 });
-    expect(placeOf(boxOf('賛成の根拠：露出が大きい')).x).toBe(h.rect('o2').x);
+    expect(placeOf(boxOf('賛成の根拠：露出が大きい'))).toEqual({ x: h.rect('i401').x, y: h.rect('i401').y, k: 1 });
+    expect(placeOf(boxOf('賛成の根拠：露出が大きい')).x).toBe(h.rect('i302').x);
   });
 
   it('also unpins a pinned card that is attached to an option', async () => {
-    const items = board().map((item) => (item.id === 'p1' ? { ...item, pos: { x: -300, y: 300 } } : item));
+    const items = board().map((item) => (item.id === 'i401' ? { ...item, pos: { x: -300, y: 300 } } : item));
     const h = await showMap(items);
     await h.user.click(screen.getByRole('button', { name: /表示倍率/ }));
-    await h.drag(card('賛成の根拠：露出が大きい'), { x: -290, y: 310 }, inside(h.rect('o2'), 30, 30));
+    await h.drag(card('賛成の根拠：露出が大きい'), { x: -290, y: 310 }, inside(h.rect('i302'), 30, 30));
     expect(h.ops()).toEqual([
-      { op: 'update', id: 'p1', baseVersion: 1, fields: { parentId: 'o2' } },
-      { op: 'unpin', id: 'p1' },
+      { op: 'update', id: 'i401', baseVersion: 1, fields: { parentId: 'i302' } },
+      { op: 'unpin', id: 'i401' },
     ]);
   });
 
   it('re-parents and pins a card dropped into another issue or topic, marking the frame while over it', async () => {
     const h = await full();
-    const f1 = h.rect('f1');
-    const q2 = h.rect('q2');
+    const f1 = h.rect('i601');
+    const q2 = h.rect('i202');
     const target = { x: q2.x + q2.w - 20, y: q2.y + 20 };
     h.down(card('前提・事実：審査は 2 営業日'), inside(f1));
     h.move(target);
     await h.tick();
     expect(screen.getByRole('group', { name: '論点：告知はいつか' }).getAttribute('data-drop')).toBe('true');
     expect(screen.getByRole('group', { name: '議題：告知' }).getAttribute('data-drop')).toBe('false');
-    h.move({ x: h.rect('t2').x + 8, y: h.rect('t2').y + 8 });
+    h.move({ x: h.rect('i102').x + 8, y: h.rect('i102').y + 8 });
     await h.tick();
     expect(screen.getByRole('group', { name: '論点：告知はいつか' }).getAttribute('data-drop')).toBe('false');
     expect(screen.getByRole('group', { name: '議題：告知' }).getAttribute('data-drop')).toBe('true');
@@ -357,16 +357,16 @@ describe('MapView: dropping a card on another parent', () => {
     h.up(target);
     await h.tick();
     expect(h.ops()).toEqual([
-      { op: 'update', id: 'f1', baseVersion: 1, fields: { parentId: 'q2' } },
-      { op: 'move', id: 'f1', pos: { x: f1.x + target.x - f1.x - 10, y: f1.y + target.y - f1.y - 10 } },
+      { op: 'update', id: 'i601', baseVersion: 1, fields: { parentId: 'i202' } },
+      { op: 'move', id: 'i601', pos: { x: f1.x + target.x - f1.x - 10, y: f1.y + target.y - f1.y - 10 } },
     ]);
     expect(screen.getByRole('group', { name: '論点：告知はいつか' }).getAttribute('data-drop')).toBe('false');
   });
 
   it('only pins a card that stays inside its own frame', async () => {
     const h = await full();
-    const p1 = h.rect('p1');
-    const q1 = h.rect('q1');
+    const p1 = h.rect('i401');
+    const q1 = h.rect('i201');
     await h.drag(card('賛成の根拠：露出が大きい'), inside(p1), { x: q1.x + q1.w - 20, y: q1.y + 20 });
     expect(h.ops().map((op) => (op as { op: string }).op)).toEqual(['move']);
   });
@@ -380,11 +380,11 @@ describe('MapView: sticky notes', () => {
     expect(tool('付箋').getAttribute('aria-pressed')).toBe('true');
     expect(tool('選択').getAttribute('aria-pressed')).toBe('false');
     expect(hint()).toBe('付箋を置く場所をクリックしてください（Esc で中止）');
-    const t2 = h.rect('t2');
+    const t2 = h.rect('i102');
     const at = { x: t2.x + 8.3, y: t2.y + 8.7 };
     h.down(screen.getByRole('group', { name: '議題：告知' }), at);
     await h.tick();
-    expect(h.ops()).toEqual([{ op: 'add', kind: 'note', text: 'メモ', parentId: 't2', pos: { x: Math.round(at.x - 112), y: Math.round(at.y - 28) } }]);
+    expect(h.ops()).toEqual([{ op: 'add', kind: 'note', text: 'メモ', parentId: 'i102', pos: { x: Math.round(at.x - 112), y: Math.round(at.y - 28) } }]);
     const added = h.store.getState().board?.items.at(-1);
     expect(selected(h)).toEqual([added?.id]);
     expect(screen.getByRole('form', { name: 'メモを編集' })).toBeTruthy();
@@ -396,10 +396,10 @@ describe('MapView: sticky notes', () => {
   it('gives the note the issue it is placed in, even over a card’s gap, and no parent on the open canvas', async () => {
     const h = await full();
     await h.user.click(tool('付箋'));
-    const q2 = h.rect('q2');
-    h.down(screen.getByRole('group', { name: '論点：告知はいつか' }), inside(h.rect('o3'), 5, 5));
+    const q2 = h.rect('i202');
+    h.down(screen.getByRole('group', { name: '論点：告知はいつか' }), inside(h.rect('i303'), 5, 5));
     await h.tick();
-    expect(h.ops().at(-1)).toMatchObject({ parentId: 'q2' });
+    expect(h.ops().at(-1)).toMatchObject({ parentId: 'i202' });
     expect(q2.w).toBeGreaterThan(0);
     await h.user.keyboard('{Escape}');
     await h.user.click(tool('付箋'));
@@ -411,7 +411,7 @@ describe('MapView: sticky notes', () => {
   it('does not add a note on top of a card, and keeps the tool', async () => {
     const h = await full();
     await h.user.click(tool('付箋'));
-    h.down(card('選択肢：段階リリース'), inside(h.rect('o2')));
+    h.down(card('選択肢：段階リリース'), inside(h.rect('i302')));
     await h.tick();
     expect(h.ops()).toEqual([]);
     expect(selected(h)).toEqual([]);
@@ -420,7 +420,7 @@ describe('MapView: sticky notes', () => {
 
   it('adds a note on a double click on the empty canvas only', async () => {
     const h = await full();
-    fireEvent.dblClick(screen.getByRole('group', { name: '議題：告知' }), h.client(inside(h.rect('t2'))));
+    fireEvent.dblClick(screen.getByRole('group', { name: '議題：告知' }), h.client(inside(h.rect('i102'))));
     await h.tick();
     expect(h.ops()).toEqual([]);
     fireEvent.dblClick(h.region, h.client(far));
@@ -450,7 +450,7 @@ describe('MapView: sticky notes', () => {
 describe('MapView: connecting cards', () => {
   const connect = async (h: MapHarness): Promise<void> => {
     await h.user.click(tool('線'));
-    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('f1')));
+    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('i601')));
     await h.tick();
   };
 
@@ -460,14 +460,14 @@ describe('MapView: connecting cards', () => {
     expect(tool('線').getAttribute('aria-pressed')).toBe('true');
     expect(hint()).toBe('つなぐ元のカードをクリックしてください（Esc で中止）');
     expect(boxOf('選択肢：段階リリース').hasAttribute('data-offered')).toBe(false);
-    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('f1')));
+    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('i601')));
     await h.tick();
     expect(hint()).toBe('つなぐ先のカードをクリックしてください（Esc で中止）');
     expect(selected(h)).toEqual([]);
     expect(boxOf('選択肢：一斉リリース').getAttribute('data-offered')).toBe('true');
     expect(boxOf('前提・事実：審査は 2 営業日').getAttribute('data-offered')).toBe('true');
-    const press = h.client(inside(h.rect('o1')));
-    h.down(card('選択肢：一斉リリース'), inside(h.rect('o1')));
+    const press = h.client(inside(h.rect('i301')));
+    h.down(card('選択肢：一斉リリース'), inside(h.rect('i301')));
     await h.tick();
     const dialog = screen.getByRole('dialog', { name: '関係の種類' });
     const anchor = popAnchor({ x: press.clientX - ORIGIN.x, y: press.clientY - ORIGIN.y }, SIZE);
@@ -483,7 +483,7 @@ describe('MapView: connecting cards', () => {
     expect(screen.queryByRole('group', { name: '選択中のカード' })).toBeNull();
     await h.user.click(within(dialog).getByRole('button', { name: /ブロック/ }));
     await h.tick();
-    expect(h.ops()).toEqual([{ op: 'add', kind: 'link', from: 'f1', to: 'o1', linkType: 'blocks' }]);
+    expect(h.ops()).toEqual([{ op: 'add', kind: 'link', from: 'i601', to: 'i301', linkType: 'blocks' }]);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(tool('線').getAttribute('aria-pressed')).toBe('false');
     expect(hint()).toBe('');
@@ -491,18 +491,18 @@ describe('MapView: connecting cards', () => {
   });
 
   it('does not offer relation types that already join the two cards, nor targets with none left', async () => {
-    const all = (['opposes', 'blocks', 'leads', 'answers'] as const).map((linkType, index) => makeItem({ id: `x${index}`, kind: 'link', text: '', linkType, from: 'f1', to: 'o2', order: 50 + index }));
-    const h = await showMap([...board(), ...all, makeItem({ id: 'x9', kind: 'link', text: '', linkType: 'supports', from: 'f1', to: 'o1', order: 60 })]);
+    const all = (['opposes', 'blocks', 'leads', 'answers'] as const).map((linkType, index) => makeItem({ id: `i92${index}`, kind: 'link', text: '', linkType, from: 'i601', to: 'i302', order: 50 + index }));
+    const h = await showMap([...board(), ...all, makeItem({ id: 'i929', kind: 'link', text: '', linkType: 'supports', from: 'i601', to: 'i301', order: 60 })]);
     await connect(h);
     expect(boxOf('選択肢：段階リリース').getAttribute('data-offered')).toBe('false');
     expect(boxOf('選択肢：一斉リリース').getAttribute('data-offered')).toBe('true');
-    h.down(card('選択肢：段階リリース'), inside(h.rect('o2')));
+    h.down(card('選択肢：段階リリース'), inside(h.rect('i302')));
     await h.tick();
     expect(screen.queryByRole('dialog')).toBeNull();
-    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('f1')));
+    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('i601')));
     await h.tick();
     expect(screen.queryByRole('dialog')).toBeNull();
-    h.down(card('選択肢：一斉リリース'), inside(h.rect('o1')));
+    h.down(card('選択肢：一斉リリース'), inside(h.rect('i301')));
     await h.tick();
     expect(within(screen.getByRole('dialog', { name: '関係の種類' })).getAllByRole('button').map((choice) => choice.querySelector('b')?.textContent)).toEqual(['対立', 'ブロック', '派生', '応答']);
   });
@@ -520,9 +520,9 @@ describe('MapView: connecting cards', () => {
     h.move({ x: 720.5, y: 95 });
     expect(h.env.requested).toBe(frames + 1);
     await h.tick();
-    const centre = centerOf(h.rect('f1'));
+    const centre = centerOf(h.rect('i601'));
     expect(rubber()?.getAttribute('d')).toBe(`M${centre.x},${centre.y} L720.5,95`);
-    h.down(card('選択肢：一斉リリース'), inside(h.rect('o1')));
+    h.down(card('選択肢：一斉リリース'), inside(h.rect('i301')));
     await h.tick();
     expect(rubber()).toBeUndefined();
   });
@@ -530,12 +530,12 @@ describe('MapView: connecting cards', () => {
   it('links issues and topics too', async () => {
     const h = await full();
     await h.user.click(tool('線'));
-    h.down(screen.getByRole('heading', { name: '誰が書くか' }), inside(h.rect('q3')));
-    h.down(screen.getByRole('heading', { name: 'リリース日' }), inside(h.rect('t1'), 10, -30));
+    h.down(screen.getByRole('heading', { name: '誰が書くか' }), inside(h.rect('i203')));
+    h.down(screen.getByRole('heading', { name: 'リリース日' }), inside(h.rect('i101'), 10, -30));
     await h.tick();
     await h.user.click(within(screen.getByRole('dialog', { name: '関係の種類' })).getByRole('button', { name: /派生/ }));
     await h.tick();
-    expect(h.ops()).toEqual([{ op: 'add', kind: 'link', from: 'q3', to: 't1', linkType: 'leads' }]);
+    expect(h.ops()).toEqual([{ op: 'add', kind: 'link', from: 'i203', to: 'i101', linkType: 'leads' }]);
   });
 
   it('starts from the selected card, also from the selection bar', async () => {
@@ -544,7 +544,7 @@ describe('MapView: connecting cards', () => {
     await h.user.click(within(bar()).getByRole('button', { name: '他のカードとつなぐ' }));
     expect(tool('線').getAttribute('aria-pressed')).toBe('true');
     expect(hint()).toBe('つなぐ先のカードをクリックしてください（Esc で中止）');
-    h.down(card('選択肢：一斉リリース'), inside(h.rect('o1')));
+    h.down(card('選択肢：一斉リリース'), inside(h.rect('i301')));
     await h.tick();
     expect(screen.getByRole('dialog', { name: '関係の種類' })).toBeTruthy();
   });
@@ -552,7 +552,7 @@ describe('MapView: connecting cards', () => {
   it('closes the dialog with Esc, then leaves the tool with Esc; a click on the empty canvas or on the tool leaves it too', async () => {
     const h = await full();
     await connect(h);
-    h.down(card('選択肢：一斉リリース'), inside(h.rect('o1')));
+    h.down(card('選択肢：一斉リリース'), inside(h.rect('i301')));
     await h.tick();
     await h.user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -579,7 +579,7 @@ describe('MapView: connecting cards', () => {
     await connect(h);
     h.move({ x: 700, y: 90 });
     await h.tick();
-    h.down(card('選択肢：一斉リリース'), inside(h.rect('o1')));
+    h.down(card('選択肢：一斉リリース'), inside(h.rect('i301')));
     await h.tick();
     await h.user.click(tool('選択'));
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -618,7 +618,7 @@ describe('MapView: relations', () => {
     expect(document.activeElement).toBe(remove);
     await h.user.click(remove);
     await h.tick();
-    expect(h.ops()).toEqual([{ op: 'delete', id: 'l1', baseVersion: 1 }]);
+    expect(h.ops()).toEqual([{ op: 'delete', id: 'i801', baseVersion: 1 }]);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByRole('button', { name: /^対立/ })).toBeNull();
   });
@@ -661,13 +661,13 @@ describe('MapView: relations', () => {
     h.region.focus();
     await h.user.keyboard('{Delete}');
     await h.tick();
-    expect(h.ops()).toEqual([{ op: 'delete', id: 'l2', baseVersion: 1 }]);
+    expect(h.ops()).toEqual([{ op: 'delete', id: 'i802', baseVersion: 1 }]);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('follows the relation while it reroutes during a drag', async () => {
     const h = await full();
-    const f1 = h.rect('f1');
+    const f1 = h.rect('i601');
     const before = screen.getByRole('button', { name: /^支持/ }).querySelector('path')?.getAttribute('d');
     h.down(card('前提・事実：審査は 2 営業日'), inside(f1));
     h.move(inside(f1, 300, 100));
@@ -695,14 +695,14 @@ describe('MapView: replay is read-only', () => {
 
   it('selects but does not move, add, connect or delete', async () => {
     const h = await replaying();
-    const rect = h.rect('f1');
+    const rect = h.rect('i601');
     await h.drag(card('前提・事実：審査は 2 営業日'), inside(rect), inside(rect, 300, 200));
     expect(placeOf(boxOf('前提・事実：審査は 2 営業日'))).toEqual({ x: rect.x, y: rect.y, k: 1 });
     expect(h.env.captured).toEqual([]);
-    expect(selected(h)).toEqual(['f1']);
+    expect(selected(h)).toEqual(['i601']);
     expect(within(bar()).queryByRole('button', { name: '他のカードとつなぐ' })).toBeNull();
     expect(within(bar()).queryByRole('toolbar')).toBeNull();
-    click(h, card('賛成の根拠：露出が大きい'), inside(h.rect('p1')), { shiftKey: true });
+    click(h, card('賛成の根拠：露出が大きい'), inside(h.rect('i401')), { shiftKey: true });
     expect(within(bar()).getByText('2 件選択')).toBeTruthy();
     expect(within(bar()).queryByRole('button')).toBeNull();
     fireEvent.dblClick(h.region, h.client(far));
@@ -718,7 +718,7 @@ describe('MapView: replay is read-only', () => {
     expect(h.region.getAttribute('data-tool')).toBe('select');
     await h.tick();
     expect(h.backend.ops).toEqual([]);
-    expect(selected(h)).toEqual(['f1', 'p1']);
+    expect(selected(h)).toEqual(['i601', 'i401']);
   });
 
   it('shows a relation’s details without the way to remove it', async () => {
@@ -757,7 +757,7 @@ describe('MapView: popovers near the edges', () => {
   it('opens a relation’s details above it near the bottom edge and keeps it inside the canvas sideways', async () => {
     const h = await full();
     const routes = routeEdges(viewOf(h.store.getState().board?.items ?? []), h.layout());
-    const at = routes.find((route) => route.id === 'l2')?.labelPoint ?? { x: 0, y: 0 };
+    const at = routes.find((route) => route.id === 'i802')?.labelPoint ?? { x: 0, y: 0 };
     // bring the relation's middle to the bottom-left corner
     const vp = h.camera();
     fireEvent.wheel(h.region, { deltaX: at.x + vp.x - 20, deltaY: at.y + vp.y - (SIZE.h - 30) });
@@ -771,12 +771,12 @@ describe('MapView: popovers near the edges', () => {
 
   it('opens the relation picker above the pointer near the bottom edge', async () => {
     const h = await full();
-    const o1 = h.rect('o1');
+    const o1 = h.rect('i301');
     const vp = h.camera();
     fireEvent.wheel(h.region, { deltaX: 0, deltaY: o1.y + vp.y - (SIZE.h - 60) });
     await h.tick();
     await h.user.click(tool('線'));
-    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('f1')));
+    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('i601')));
     h.down(card('選択肢：一斉リリース'), inside(o1));
     await h.tick();
     expect(screen.getByRole('dialog', { name: '関係の種類' }).getAttribute('data-up')).toBe('true');
@@ -786,7 +786,7 @@ describe('MapView: popovers near the edges', () => {
 describe('MapView: editing in view', () => {
   it('keeps the card being edited in view when its editor makes it taller', async () => {
     const h = await full();
-    const p1 = h.rect('p1');
+    const p1 = h.rect('i401');
     const vp = h.camera();
     // the card sits just above the bottom edge
     fireEvent.wheel(h.region, { deltaX: 0, deltaY: p1.y + p1.h + vp.y - (SIZE.h - 5) });
@@ -795,7 +795,7 @@ describe('MapView: editing in view', () => {
     await h.user.dblClick(card('賛成の根拠：露出が大きい'));
     await h.tick();
     expect(h.camera()).toEqual(before);
-    h.env.heights.set('p1', 260);
+    h.env.heights.set('i401', 260);
     await h.tick();
     const grown = { ...p1, h: 260 };
     expect(h.camera()).toEqual(near(focusOn(before, grown, SIZE)));
@@ -806,23 +806,23 @@ describe('MapView: editing in view', () => {
     const away = h.camera();
     await h.tick();
     expect(h.camera()).toEqual(away);
-    h.env.heights.set('p1', 300);
+    h.env.heights.set('i401', 300);
     await h.tick();
     expect(h.camera()).not.toEqual(away);
   });
 
   it('does the same for the next card that is edited', async () => {
     const h = await full();
-    h.store.startEdit('o5');
+    h.store.startEdit('i305');
     await h.tick();
     const there = h.camera();
-    h.store.startEdit('n1');
+    h.store.startEdit('i701');
     await h.tick();
     expect(h.camera()).not.toEqual(there);
     h.store.stopEdit();
     await h.tick();
     const after = h.camera();
-    h.store.startEdit('n1');
+    h.store.startEdit('i701');
     await h.tick();
     expect(h.camera()).toEqual(after);
   });

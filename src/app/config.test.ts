@@ -21,6 +21,8 @@ describe('defaultConfig', () => {
       maxTranscriptChars: 2000000,
       maxConnectionsPerMeeting: 50,
       maxLlmCallsPerMeeting: 600,
+      maxOpsPerSecond: 20,
+      maxEventsPerMeeting: 3000,
       presenceEnabled: true,
     });
   });

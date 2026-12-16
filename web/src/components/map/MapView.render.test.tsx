@@ -41,10 +41,10 @@ describe('MapView: what is drawn', () => {
   it('feeds measured heights back into the layout', async () => {
     const h = await showMap(board());
     const before = placeOf(boxOf('懸念・反対：テストが間に合わない')).y;
-    h.env.heights.set('p1', 200);
+    h.env.heights.set('i401', 200);
     await h.tick();
     expect(placeOf(boxOf('懸念・反対：テストが間に合わない')).y).toBe(before + 120);
-    expect(placeOf(boxOf('懸念・反対：テストが間に合わない')).y).toBe(h.rect('c1').y);
+    expect(placeOf(boxOf('懸念・反対：テストが間に合わない')).y).toBe(h.rect('i501').y);
   });
 
   it('draws a frame per topic with its header and a frame per issue with header and decision footer', async () => {
@@ -60,7 +60,7 @@ describe('MapView: what is drawn', () => {
     expect(topic.style.height).toBe(`${frame.h}px`);
 
     const issue = screen.getByRole('group', { name: '論点：いつ出すか' });
-    const rect = h.rect('q1');
+    const rect = h.rect('i201');
     expect(placeOf(issue)).toEqual({ x: rect.x, y: rect.y, k: 1 });
     expect(issue.style.width).toBe(`${rect.w}px`);
     expect(issue.style.height).toBe(`${rect.h}px`);
@@ -70,7 +70,7 @@ describe('MapView: what is drawn', () => {
     expect(within(issue).getByText('鈴木が確定')).toBeTruthy();
     expect(within(issue).getByText('理由：安全だから')).toBeTruthy();
     const footer = within(issue).getByText('理由：安全だから').closest('[style]') as HTMLElement;
-    const found = layout.issues.find((candidate) => candidate.id === 'q1');
+    const found = layout.issues.find((candidate) => candidate.id === 'i201');
     expect(footer.style.top).toBe(`${(found?.footer.y ?? 0) - rect.y}px`);
     expect(within(screen.getByRole('group', { name: '論点：告知はいつか' })).getByText('これは決定で合っていますか？')).toBeTruthy();
     expect(within(screen.getByRole('group', { name: '論点：誰が書くか' })).queryByText('決定')).toBeNull();
