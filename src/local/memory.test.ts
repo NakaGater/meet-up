@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import type { BoardItem, BoardPatch, Meeting } from '../core/types.js';
+import { describe, expect, it, vi } from 'vitest';
+import { card, meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
+import type { Connection, SummarizerInput } from '../core/ports.js';
+import type { BoardEvent, BoardItem, BoardPatch, Meeting } from '../core/types.js';
 import {
   FakeNotion,
   FixedClock,
@@ -15,58 +17,20 @@ import {
   createMemoryWorld,
   silentLogger,
 } from './memory.js';
-import type { SummarizerInput } from '../core/ports.js';
 
 function meeting(id: string, overrides: Partial<Meeting> = {}): Meeting {
-  return {
-    id,
-    title: 'Weekly',
-    status: 'live',
-    source: { type: 'push' },
-    editKeyHash: 'e',
-    viewKeyHash: 'v',
-    summary: '',
-    summaryLocked: false,
-    revision: 0,
-    writeCount: 0,
-    summarizedSeq: 0,
-    lastSeq: 0,
-    itemCounter: 0,
-    createdAt: 't0',
-    updatedAt: 't0',
-    lastTranscriptAt: 't0',
-    lastSummarizedAt: '',
-    endedAt: '',
-    tickSeq: 0,
-    tickClaimedAt: '',
-    endRequested: false,
-    summarizeFailures: 0,
-    lastSummarizeAttemptAt: '',
-    sourceEndedAt: '',
-    ...overrides,
-  };
+  return { ...fixtureMeeting, id, title: 'Weekly', status: 'live', source: { type: 'push' }, revision: 0, writeCount: 0, ...overrides };
 }
 
 function item(id: string, order: number, overrides: Partial<BoardItem> = {}): BoardItem {
-  return {
-    id,
-    kind: 'topic',
-    text: id,
-    detail: '',
-    status: 'active',
-    owner: '',
-    due: '',
-    topicId: '',
-    origin: 'ai',
-    lockedFields: [],
-    deleted: false,
-    version: 1,
-    updatedAt: 't0',
-    updatedBy: 'AI',
-    order,
-    ...overrides,
-  };
+  return card({ id, order, ...overrides });
 }
+
+function event(revision: number, overrides: Partial<BoardEvent> = {}): BoardEvent {
+  return { revision, at: 't0', by: 'AI', items: [], ...overrides };
+}
+
+const connection = (connectionId: string, meetingId: string): Connection => ({ connectionId, meetingId, peer: `peer-${connectionId}`, name: connectionId });
 
 describe('MemoryMeetingRepository', () => {
   it('stores a created meeting and returns it by id', async () => {
@@ -202,18 +166,159 @@ describe('MemoryMeetingRepository', () => {
   });
 });
 
+describe('MemoryMeetingRepository: events', () => {
+  it('stores the event of a commit and lists events by revision', async () => {
+    const repo = new MemoryMeetingRepository();
+    await repo.createMeeting(meeting('m1'), undefined);
+    expect(await repo.listEvents('m1', 0, 10)).toEqual([]);
+    await repo.commit(meeting('m1', { writeCount: 1 }), 0, []);
+    await repo.commit(meeting('m1', { writeCount: 2, revision: 2 }), 1, [item('i2', 2)], event(2, { items: [item('i2', 2)] }));
+    await repo.commit(meeting('m1', { writeCount: 3, revision: 1 }), 2, [], event(1, { by: 'Ann', meeting: { summary: 's' } }));
+    await repo.commit(meeting('m1', { writeCount: 4, revision: 3 }), 3, [], event(3));
+    expect(await repo.listEvents('m1', 0, 10)).toEqual([
+      event(1, { by: 'Ann', meeting: { summary: 's' } }),
+      event(2, { items: [item('i2', 2)] }),
+      event(3),
+    ]);
+    expect(await repo.listEvents('other', 0, 10)).toEqual([]);
+  });
+
+  it('lists the events after a revision, up to the limit', async () => {
+    const repo = new MemoryMeetingRepository();
+    await repo.createMeeting(meeting('m1'), undefined);
+    for (let revision = 1; revision <= 5; revision += 1) {
+      await repo.commit(meeting('m1', { writeCount: revision, revision }), revision - 1, [], event(revision));
+    }
+    const revisions = async (after: number, limit: number): Promise<number[]> => (await repo.listEvents('m1', after, limit)).map((e) => e.revision);
+    expect(await revisions(0, 2)).toEqual([1, 2]);
+    expect(await revisions(2, 2)).toEqual([3, 4]);
+    expect(await revisions(4, 2)).toEqual([5]);
+    expect(await revisions(5, 2)).toEqual([]);
+    expect(await revisions(3, 0)).toEqual([]);
+  });
+
+  it('stores no event for a rejected commit', async () => {
+    const repo = new MemoryMeetingRepository();
+    await repo.createMeeting(meeting('m1'), undefined);
+    expect(await repo.commit(meeting('m1', { writeCount: 5 }), 4, [], event(1))).toBe(false);
+    expect(await repo.listEvents('m1', 0, 10)).toEqual([]);
+  });
+
+  it('never shares an event with its callers', async () => {
+    const repo = new MemoryMeetingRepository();
+    await repo.createMeeting(meeting('m1'), undefined);
+    const stored = event(1);
+    await repo.commit(meeting('m1', { writeCount: 1 }), 0, [], stored);
+    stored.by = 'mutated';
+    (await repo.listEvents('m1', 0, 1))[0]!.by = 'mutated read';
+    expect((await repo.listEvents('m1', 0, 1))[0]?.by).toBe('AI');
+  });
+});
+
+describe('MemoryMeetingRepository: deleteMeeting', () => {
+  async function filled(): Promise<{ repo: MemoryMeetingRepository; connections: MemoryConnectionRepository }> {
+    const connections = new MemoryConnectionRepository();
+    const repo = new MemoryMeetingRepository(connections);
+    for (const id of ['m1', 'm2']) {
+      await repo.createMeeting(meeting(id), `notion:block-of-${id}`);
+      await repo.commit(meeting(id, { writeCount: 1, revision: 1 }), 0, [item('i1', 1)], event(1));
+      await repo.putSegments(id, [{ seq: 1, sourceId: 'a', speaker: '', text: 'hello' }]);
+      await connections.addConnection(connection(`c-${id}`, id));
+    }
+    return { repo, connections };
+  }
+
+  it('removes everything stored for the meeting, and nothing else', async () => {
+    const { repo, connections } = await filled();
+    await repo.deleteMeeting('m1');
+
+    expect(await repo.getMeeting('m1')).toBeUndefined();
+    expect(await repo.listItems('m1')).toEqual([]);
+    expect(await repo.listSegments('m1')).toEqual([]);
+    expect(await repo.listEvents('m1', 0, 10)).toEqual([]);
+    expect(await repo.findMeetingIdBySource('notion:block-of-m1')).toBeUndefined();
+    expect(await repo.listLiveMeetingIds()).toEqual(['m2']);
+    expect(await connections.listConnections('m1')).toEqual([]);
+    expect(await connections.getConnection('c-m1')).toBeUndefined();
+
+    expect(await repo.getMeeting('m2')).toBeDefined();
+    expect(await repo.listItems('m2')).toHaveLength(1);
+    expect(await repo.listSegments('m2')).toHaveLength(1);
+    expect(await repo.listEvents('m2', 0, 10)).toHaveLength(1);
+    expect(await repo.findMeetingIdBySource('notion:block-of-m2')).toBe('m2');
+    expect(await connections.listConnections('m2')).toEqual([connection('c-m2', 'm2')]);
+  });
+
+  it('is idempotent, and frees the id and the source for a new meeting', async () => {
+    const { repo } = await filled();
+    await repo.deleteMeeting('m1');
+    await repo.deleteMeeting('m1');
+    await repo.deleteMeeting('never-existed');
+    expect(await repo.commit(meeting('m1', { writeCount: 2 }), 1, [item('i9', 9)], event(2))).toBe(false);
+    expect(await repo.listItems('m1')).toEqual([]);
+    expect(await repo.listEvents('m1', 0, 10)).toEqual([]);
+    expect(await repo.createMeeting(meeting('m1'), 'notion:block-of-m1')).toBe(true);
+    expect(await repo.listItems('m1')).toEqual([]);
+  });
+
+  it('works without a connection repository attached', async () => {
+    const repo = new MemoryMeetingRepository();
+    await repo.createMeeting(meeting('m1'), undefined);
+    await repo.deleteMeeting('m1');
+    expect(await repo.getMeeting('m1')).toBeUndefined();
+  });
+
+});
+
 describe('MemoryConnectionRepository', () => {
   it('lists the connections of a meeting until they are removed', async () => {
     const repo = new MemoryConnectionRepository();
-    await repo.addConnection('m1', 'c1');
-    await repo.addConnection('m1', 'c2');
-    await repo.addConnection('m2', 'c3');
-    expect(await repo.listConnections('m1')).toEqual(['c1', 'c2']);
-    expect(await repo.listConnections('m2')).toEqual(['c3']);
-    await repo.removeConnection('c1');
-    await repo.removeConnection('never-existed');
-    expect(await repo.listConnections('m1')).toEqual(['c2']);
+    await repo.addConnection(connection('c1', 'm1'));
+    await repo.addConnection(connection('c2', 'm1'));
+    await repo.addConnection(connection('c3', 'm2'));
+    expect(await repo.listConnections('m1')).toEqual([connection('c1', 'm1'), connection('c2', 'm1')]);
+    expect(await repo.listConnections('m2')).toEqual([connection('c3', 'm2')]);
+    expect(await repo.removeConnection('c1')).toEqual(connection('c1', 'm1'));
+    expect(await repo.removeConnection('c1')).toBeUndefined();
+    expect(await repo.removeConnection('never-existed')).toBeUndefined();
+    expect(await repo.listConnections('m1')).toEqual([connection('c2', 'm1')]);
     expect(await repo.listConnections('nobody')).toEqual([]);
+  });
+
+  it('finds a connection by its id', async () => {
+    const repo = new MemoryConnectionRepository();
+    await repo.addConnection(connection('c1', 'm1'));
+    expect(await repo.getConnection('c1')).toEqual(connection('c1', 'm1'));
+    expect(await repo.getConnection('c2')).toBeUndefined();
+  });
+
+  it('never shares a connection with its callers', async () => {
+    const repo = new MemoryConnectionRepository();
+    const added = connection('c1', 'm1');
+    await repo.addConnection(added);
+    added.name = 'mutated';
+    (await repo.getConnection('c1'))!.name = 'mutated read';
+    (await repo.listConnections('m1'))[0]!.name = 'mutated list';
+    expect((await repo.getConnection('c1'))?.name).toBe('c1');
+  });
+
+  it('counts the messages of each unauthenticated connection', async () => {
+    const repo = new MemoryConnectionRepository();
+    expect(await repo.countUnauthenticated('c1')).toBe(1);
+    expect(await repo.countUnauthenticated('c1')).toBe(2);
+    expect(await repo.countUnauthenticated('c2')).toBe(1);
+    expect(await repo.countUnauthenticated('c1')).toBe(3);
+  });
+
+  it('forgets all connections of a meeting at once', async () => {
+    const repo = new MemoryConnectionRepository();
+    await repo.addConnection(connection('c1', 'm1'));
+    await repo.addConnection(connection('c2', 'm2'));
+    await repo.addConnection(connection('c3', 'm1'));
+    repo.removeMeeting('m1');
+    expect(await repo.listConnections('m1')).toEqual([]);
+    expect(await repo.listConnections('m2')).toEqual([connection('c2', 'm2')]);
+    expect(await repo.getConnection('c3')).toBeUndefined();
   });
 });
 
@@ -225,12 +330,14 @@ describe('RecordingBroadcaster', () => {
     const first = patch(1);
     expect(await broadcaster.send('c1', first)).toBe(true);
     expect(await broadcaster.send('c2', patch(2))).toBe(true);
+    expect(await broadcaster.send('c2', { type: 'auth_ok', peer: 'p' })).toBe(true);
     first.revision = 99;
     expect(broadcaster.sent).toEqual([
       { connectionId: 'c1', message: patch(1) },
       { connectionId: 'c2', message: patch(2) },
+      { connectionId: 'c2', message: { type: 'auth_ok', peer: 'p' } },
     ]);
-    expect(broadcaster.messagesFor('c2')).toEqual([patch(2)]);
+    expect(broadcaster.messagesFor('c2')).toEqual([patch(2), { type: 'auth_ok', peer: 'p' }]);
     expect(broadcaster.messagesFor('c3')).toEqual([]);
   });
 
@@ -241,11 +348,31 @@ describe('RecordingBroadcaster', () => {
     expect(broadcaster.sent).toEqual([]);
   });
 
+  it('closes a connection once: it is gone from then on', async () => {
+    const broadcaster = new RecordingBroadcaster();
+    await broadcaster.close('c1');
+    await broadcaster.close('c1');
+    await broadcaster.close('c2');
+    expect(broadcaster.closed).toEqual(['c1', 'c2']);
+    expect(await broadcaster.send('c1', patch(1))).toBe(false);
+    expect(await broadcaster.send('c3', patch(1))).toBe(true);
+  });
+
+  it('does not record closing a connection that was gone already', async () => {
+    const broadcaster = new RecordingBroadcaster();
+    broadcaster.gone.add('c1');
+    await broadcaster.close('c1');
+    expect(broadcaster.closed).toEqual([]);
+  });
+
   it('rejects with the injected failure', async () => {
     const broadcaster = new RecordingBroadcaster();
     broadcaster.failWith = new Error('socket exploded');
     await expect(broadcaster.send('c1', patch(1))).rejects.toThrow('socket exploded');
+    await expect(broadcaster.close('c1')).rejects.toThrow('socket exploded');
     expect(broadcaster.sent).toEqual([]);
+    expect(broadcaster.closed).toEqual([]);
+    expect(broadcaster.gone.size).toBe(0);
   });
 });
 
@@ -359,32 +486,76 @@ describe('FakeNotion', () => {
     expect(() => notion.editTranscript('b1', 'b1-s7', 'x')).toThrow('unknown transcript segment b1-s7');
   });
 
-  it('records posted board links', async () => {
+  it('records posted board links and returns the ids of their callout blocks', async () => {
     const notion = new FakeNotion();
     notion.addMeetingBlock({ pageId: 'p1', blockId: 'b1', parentId: 'column-1' });
-    const links = { editUrl: 'https://board/#/m/1/k', viewUrl: 'https://board/#/m/1/v' };
-    await notion.postBoardLink('column-1', 'b1', links);
-    await notion.postBoardLink('p9', 'unknown-block', { editUrl: 'e', viewUrl: 'v' });
+    const ids = await notion.postBoardLink('column-1', 'b1', 'https://board/#/m/1/k');
+    expect(ids).toEqual(['callout-1']);
+    ids.push('mutated');
+    expect(await notion.postBoardLink('p9', 'unknown-block', 'u')).toEqual(['callout-2']);
     expect(notion.boardLinks).toEqual([
-      { pageId: 'p1', parentId: 'column-1', blockId: 'b1', editUrl: 'https://board/#/m/1/k', viewUrl: 'https://board/#/m/1/v' },
-      { pageId: '', parentId: 'p9', blockId: 'unknown-block', editUrl: 'e', viewUrl: 'v' },
+      { pageId: 'p1', parentId: 'column-1', blockId: 'b1', url: 'https://board/#/m/1/k', calloutBlockIds: ['callout-1'] },
+      { pageId: '', parentId: 'p9', blockId: 'unknown-block', url: 'u', calloutBlockIds: ['callout-2'] },
     ]);
-    await expect(notion.postBoardLink('', 'b1', links)).rejects.toThrow('cannot post a board link without a parent');
+    await expect(notion.postBoardLink('', 'b1', 'x')).rejects.toThrow('cannot post a board link without a parent');
     expect(notion.boardLinks).toHaveLength(2);
+    expect(notion.calls).toEqual([
+      { method: 'postBoardLink', parentId: 'column-1', blockId: 'b1', url: 'https://board/#/m/1/k' },
+      { method: 'postBoardLink', parentId: 'p9', blockId: 'unknown-block', url: 'u' },
+    ]);
+    // The next callout gets the next id, failed attempts aside.
+    expect(await notion.postBoardLink('p1', 'b1', 'again')).toEqual(['callout-3']);
+  });
+
+  it('rewrites the link of the callouts it is given, and only of those', async () => {
+    const notion = new FakeNotion();
+    await notion.postBoardLink('p1', 'b1', 'old-1');
+    await notion.postBoardLink('p2', 'b2', 'old-2');
+    const ids = ['callout-2', 'unknown'];
+    await notion.updateBoardLink(ids, 'new-2');
+    ids.length = 0;
+    expect(notion.boardLinks.map((link) => link.url)).toEqual(['old-1', 'new-2']);
+    expect(notion.calls.at(-1)).toEqual({ method: 'updateBoardLink', calloutBlockIds: ['callout-2', 'unknown'], url: 'new-2' });
+    await notion.updateBoardLink([], 'nothing');
+    expect(notion.boardLinks.map((link) => link.url)).toEqual(['old-1', 'new-2']);
+  });
+
+  it('removes the callouts it is given and ignores missing ones', async () => {
+    const notion = new FakeNotion();
+    await notion.postBoardLink('p1', 'b1', 'u1');
+    await notion.postBoardLink('p2', 'b2', 'u2');
+    const ids = ['callout-1', 'unknown'];
+    await notion.removeBoardLink(ids);
+    ids.length = 0;
+    expect(notion.boardLinks.map((link) => link.url)).toEqual(['u2']);
+    await notion.removeBoardLink(['callout-1']);
+    await notion.removeBoardLink([]);
+    expect(notion.boardLinks.map((link) => link.url)).toEqual(['u2']);
+    expect(notion.calls.slice(2)).toEqual([
+      { method: 'removeBoardLink', calloutBlockIds: ['callout-1', 'unknown'] },
+      { method: 'removeBoardLink', calloutBlockIds: ['callout-1'] },
+      { method: 'removeBoardLink', calloutBlockIds: [] },
+    ]);
   });
 
   it('fails the scripted method until the failure is cleared', async () => {
     const notion = new FakeNotion();
     notion.addMeetingBlock({ pageId: 'p1', blockId: 'b1' });
+    await notion.postBoardLink('p1', 'b1', 'u');
     notion.failures.listRecentMeetingBlocks = new Error('list down');
     notion.failures.findMeetingBlocks = new Error('find down');
     notion.failures.fetchTranscript = new Error('fetch down');
     notion.failures.postBoardLink = new Error('post down');
+    notion.failures.updateBoardLink = new Error('update down');
+    notion.failures.removeBoardLink = new Error('remove down');
     await expect(notion.listRecentMeetingBlocks(5)).rejects.toThrow('list down');
     await expect(notion.findMeetingBlocks('p1')).rejects.toThrow('find down');
     await expect(notion.fetchTranscript('b1')).rejects.toThrow('fetch down');
-    await expect(notion.postBoardLink('p1', 'b1', { editUrl: 'e', viewUrl: 'v' })).rejects.toThrow('post down');
-    expect(notion.boardLinks).toEqual([]);
+    await expect(notion.postBoardLink('p1', 'b1', 'x')).rejects.toThrow('post down');
+    await expect(notion.updateBoardLink(['callout-1'], 'x')).rejects.toThrow('update down');
+    await expect(notion.removeBoardLink(['callout-1'])).rejects.toThrow('remove down');
+    expect(notion.boardLinks).toEqual([{ pageId: 'p1', parentId: 'p1', blockId: 'b1', url: 'u', calloutBlockIds: ['callout-1'] }]);
+    expect(notion.calls).toHaveLength(1);
     delete notion.failures.fetchTranscript;
     expect((await notion.fetchTranscript('b1')).state).toBe('in_progress');
   });
@@ -394,6 +565,7 @@ describe('ScriptedSummarizer', () => {
   const input = (title: string): SummarizerInput => ({
     meetingTitle: title,
     summary: '',
+    nextUp: '',
     items: [],
     contextSegments: [],
     newSegments: [],
@@ -454,6 +626,90 @@ describe('MemoryConfigStore', () => {
     expect(await store.setIfAbsent('k', 'two')).toBe(true);
     expect(await store.get('k')).toBe('two');
   });
+
+  it('sets and replaces a value', async () => {
+    const store = new MemoryConfigStore();
+    await store.set('k', 'one');
+    await store.set('k', 'two');
+    expect(await store.get('k')).toBe('two');
+    expect(await store.setIfAbsent('k', 'three')).toBe(false);
+  });
+
+  it('lists the entries under a prefix, by key', async () => {
+    const store = new MemoryConfigStore();
+    await store.set('push:b', '2');
+    await store.set('push:a', '1');
+    await store.set('pushuse:a', 'x');
+    await store.set('other', 'y');
+    expect(await store.list('push:')).toEqual([
+      { key: 'push:a', value: '1' },
+      { key: 'push:b', value: '2' },
+    ]);
+    expect(await store.list('nothing')).toEqual([]);
+    expect(await store.list('')).toHaveLength(4);
+  });
+
+  it('expires an entry when its TTL has passed', async () => {
+    const clock = new FixedClock();
+    const store = new MemoryConfigStore(clock);
+    await store.set('short', 's', 10);
+    await store.set('long', 'l', 20);
+    await store.set('forever', 'f');
+    clock.advance(9.999);
+    expect(await store.get('short')).toBe('s');
+    expect(await store.list('')).toHaveLength(3);
+    clock.advance(0.001);
+    expect(await store.get('short')).toBeUndefined();
+    expect(await store.list('')).toEqual([
+      { key: 'forever', value: 'f' },
+      { key: 'long', value: 'l' },
+    ]);
+    clock.advance(1_000_000);
+    expect(await store.list('')).toEqual([{ key: 'forever', value: 'f' }]);
+    expect(await store.get('forever')).toBe('f');
+  });
+
+  it('treats an expired entry as absent when setting', async () => {
+    const clock = new FixedClock();
+    const store = new MemoryConfigStore(clock);
+    expect(await store.setIfAbsent('k', 'one', 10)).toBe(true);
+    clock.advance(5);
+    expect(await store.setIfAbsent('k', 'two', 10)).toBe(false);
+    clock.advance(5);
+    expect(await store.setIfAbsent('k', 'three', 10)).toBe(true);
+    // The TTL of the new entry counts from when it was written.
+    clock.advance(9);
+    expect(await store.get('k')).toBe('three');
+    clock.advance(1);
+    expect(await store.get('k')).toBeUndefined();
+  });
+
+  it('gives a replaced entry the TTL of the replacement', async () => {
+    const clock = new FixedClock();
+    const store = new MemoryConfigStore(clock);
+    await store.set('k', 'short', 10);
+    await store.set('k', 'forever');
+    clock.advance(100);
+    expect(await store.get('k')).toBe('forever');
+    await store.set('k', 'short again', 10);
+    clock.advance(10);
+    expect(await store.get('k')).toBeUndefined();
+  });
+
+  it('runs on the wall clock unless given another', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-05-01T00:00:00.000Z'));
+      const store = new MemoryConfigStore();
+      await store.set('k', 'v', 60);
+      vi.setSystemTime(new Date('2026-05-01T00:00:59.999Z'));
+      expect(await store.get('k')).toBe('v');
+      vi.setSystemTime(new Date('2026-05-01T00:01:00.000Z'));
+      expect(await store.get('k')).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('FixedClock', () => {
@@ -513,5 +769,18 @@ describe('createMemoryWorld', () => {
     expect(a.clock.now()).toBe('2026-01-01T00:00:00.000Z');
     expect(a.ids.randomId()).toBe('id-1');
     expect(a.log.entries).toEqual([]);
+  });
+
+  it('wires the stores of one world together', async () => {
+    const world = createMemoryWorld();
+    // The config store expires entries by the world's clock.
+    await world.config.set('k', 'v', 10);
+    world.clock.advance(10);
+    expect(await world.config.get('k')).toBeUndefined();
+    // Deleting a meeting forgets its connections.
+    await world.meetings.createMeeting(meeting('m1'), undefined);
+    await world.connections.addConnection(connection('c1', 'm1'));
+    await world.meetings.deleteMeeting('m1');
+    expect(await world.connections.listConnections('m1')).toEqual([]);
   });
 });

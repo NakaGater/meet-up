@@ -6,7 +6,7 @@ import { defaultConfig, MAX_BODY_BYTES } from './config.js';
 import { route } from './http.js';
 import type { HttpRequest, HttpResponse } from './http.js';
 
-const ADMIN = 'admin-secret';
+const ADMIN = 'admin-secret-0123456789-0123456789';
 const PAGE = '11111111-2222-4333-8444-555555555555';
 const TOKEN = 'secret_token_1';
 
@@ -14,11 +14,15 @@ function setup() {
   const world = createMemoryWorld();
   const app = createApp(world, defaultConfig({ publicBaseUrl: 'https://board.example', adminKey: ADMIN }));
   const errors: unknown[] = [];
-  const call = (method: string, path: string, options: { key?: string; body?: unknown; headers?: Record<string, string | undefined> } = {}): Promise<HttpResponse> => {
+  const call = (
+    method: string,
+    path: string,
+    options: { key?: string; body?: unknown; headers?: Record<string, string | undefined>; query?: Record<string, string | undefined> } = {},
+  ): Promise<HttpResponse> => {
     const request: HttpRequest = {
       method,
       path,
-      query: {},
+      query: options.query ?? {},
       headers: { ...(options.key === undefined ? {} : { authorization: `Bearer ${options.key}` }), ...options.headers },
       body: options.body === undefined ? '' : typeof options.body === 'string' ? options.body : JSON.stringify(options.body),
     };
@@ -28,29 +32,26 @@ function setup() {
 }
 type World = ReturnType<typeof setup>;
 
-async function pushMeeting(w: World): Promise<{ id: string; editKey: string; viewKey: string }> {
+async function pushMeeting(w: World): Promise<{ id: string; key: string }> {
   const response = await w.call('POST', '/api/meetings', { key: ADMIN, body: { title: 'Standup' } });
-  const { meetingId, editUrl, viewUrl } = JSON.parse(response.body) as Record<string, string>;
+  const { meetingId, url } = JSON.parse(response.body) as Record<string, string>;
   w.scheduler.drain();
-  return { id: meetingId as string, editKey: editUrl?.split('/').at(-1) as string, viewKey: viewUrl?.split('/').at(-1) as string };
+  return { id: meetingId as string, key: url?.split('/').at(-1) as string };
+}
+
+/** An admin arms the handshake, then Notion sends its token. */
+async function handshake(w: World): Promise<HttpResponse> {
+  await w.call('POST', '/api/admin/webhook-arm', { key: ADMIN });
+  return w.call('POST', '/webhooks/notion', { body: { verification_token: TOKEN } });
 }
 
 const json = (response: HttpResponse): unknown => JSON.parse(response.body);
 const addTopic = { editor: 'Ann', op: { op: 'add', kind: 'topic', text: '予算' } };
 
 describe('route: transport', () => {
-  it('answers CORS preflights for any path', async () => {
+  it('answers a preflight with nothing: no CORS header, for any path', async () => {
     const w = setup();
-    expect(await w.call('OPTIONS', '/api/meetings/anything/ops')).toEqual({
-      status: 204,
-      headers: {
-        'access-control-allow-origin': '*',
-        'access-control-allow-methods': 'GET,POST,OPTIONS',
-        'access-control-allow-headers': 'authorization,content-type',
-        'access-control-max-age': '86400',
-      },
-      body: '',
-    });
+    expect(await w.call('OPTIONS', '/api/meetings/anything/ops', { headers: { origin: 'https://evil.example' } })).toEqual({ status: 204, headers: {}, body: '' });
   });
 
   it('answers a preflight regardless of its body size', async () => {
@@ -58,17 +59,29 @@ describe('route: transport', () => {
     expect((await w.call('OPTIONS', '/x', { body: 'x'.repeat(MAX_BODY_BYTES + 1) })).status).toBe(204);
   });
 
-  it('sends JSON with CORS and no-store headers', async () => {
+  it('sends JSON that may not be cached or sniffed, and no CORS header', async () => {
     const w = setup();
-    const response = await w.call('GET', '/api/admin/setup', { key: ADMIN });
+    const response = await w.call('GET', '/api/admin/setup', { key: ADMIN, headers: { origin: 'https://evil.example' } });
     expect(response.headers).toEqual({
-      'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'GET,POST,OPTIONS',
-      'access-control-allow-headers': 'authorization,content-type',
-      'access-control-max-age': '86400',
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
     });
+  });
+
+  it('sends no CORS header with errors either', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const responses = [
+      await w.call('GET', '/api/meetings/ghost', { key: 'k' }),
+      await w.call('GET', '/api/admin/setup'),
+      await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: '{' }),
+      await w.call('DELETE', `/api/meetings/${m.id}`, { key: m.key }),
+    ];
+    expect(responses.map((r) => r.status)).toEqual([404, 401, 400, 204]);
+    for (const response of responses) {
+      expect(Object.keys(response.headers).filter((name) => name.startsWith('access-control'))).toEqual([]);
+    }
   });
 
   it.each([
@@ -78,6 +91,12 @@ describe('route: transport', () => {
     ['GET', '/webhooks/notion'],
     ['POST', '/api/admin/setup'],
     ['DELETE', '/api/admin/setup'],
+    ['POST', '/api/admin/webhook-reset'],
+    ['GET', '/api/admin/webhook-arm'],
+    ['DELETE', '/api/admin/push-tokens'],
+    ['POST', '/api/admin/push-tokens/x'],
+    ['GET', '/api/meetings/x/rotate-keys'],
+    ['DELETE', '/api/meetings/x/ops'],
     ['GET', '/api/admin/setup/extra'],
     ['GET', '/prefix/api/admin/setup'],
   ])('answers 404 for %s %s', async (method, path) => {
@@ -85,22 +104,21 @@ describe('route: transport', () => {
     const response = await w.call(method, path, { key: ADMIN, body: {} });
     expect(response.status).toBe(404);
     expect(json(response)).toEqual({ error: 'not_found', message: 'not_found' });
-    expect(response.headers['access-control-allow-origin']).toBe('*');
   });
 
   it('does not match longer or differently-ended meeting paths', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    expect((await w.call('GET', `/api/meetings/${m.id}/transcript/more`, { key: m.editKey })).status).toBe(404);
-    expect((await w.call('GET', `/api/meetings/${m.id}/unknown`, { key: m.editKey })).status).toBe(404);
-    expect((await w.call('POST', `/api/meetings/${m.id}`, { key: m.editKey, body: {} })).status).toBe(404);
+    expect((await w.call('GET', `/api/meetings/${m.id}/transcript/more`, { key: m.key })).status).toBe(404);
+    expect((await w.call('GET', `/api/meetings/${m.id}/unknown`, { key: m.key })).status).toBe(404);
+    expect((await w.call('POST', `/api/meetings/${m.id}`, { key: m.key, body: {} })).status).toBe(404);
   });
 
   it('rejects bodies over 256 KB', async () => {
     const w = setup();
     const m = await pushMeeting(w);
     const body = JSON.stringify(addTopic);
-    const tooBig = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body: body.padEnd(MAX_BODY_BYTES + 1) });
+    const tooBig = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: body.padEnd(MAX_BODY_BYTES + 1) });
     expect(tooBig.status).toBe(413);
     expect(json(tooBig)).toEqual({ error: 'too_large', message: 'too_large' });
     expect(await w.meetings.listItems(m.id)).toEqual([]);
@@ -113,7 +131,7 @@ describe('route: transport', () => {
     const body = JSON.stringify(addTopic);
     const padded = body.padEnd(MAX_BODY_BYTES - (Buffer.byteLength(body) - body.length));
     expect(Buffer.byteLength(padded)).toBe(MAX_BODY_BYTES);
-    expect((await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body: padded })).status).toBe(200);
+    expect((await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: padded })).status).toBe(200);
   });
 
   it('measures the body in bytes, not characters', async () => {
@@ -121,7 +139,7 @@ describe('route: transport', () => {
     const m = await pushMeeting(w);
     const body = JSON.stringify({ editor: 'あ'.repeat(MAX_BODY_BYTES / 3), op: addTopic.op });
     expect(body.length).toBeLessThan(MAX_BODY_BYTES);
-    expect((await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body })).status).toBe(413);
+    expect((await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body })).status).toBe(413);
   });
 
   it('answers 500 and reports unexpected failures', async () => {
@@ -130,7 +148,7 @@ describe('route: transport', () => {
     w.meetings.listItems = async () => {
       throw new Error('database down');
     };
-    const response = await w.call('GET', `/api/meetings/${m.id}`, { key: m.editKey });
+    const response = await w.call('GET', `/api/meetings/${m.id}`, { key: m.key });
     expect(response.status).toBe(500);
     expect(json(response)).toEqual({ error: 'internal' });
     expect(w.errors).toEqual([new Error('database down')]);
@@ -155,7 +173,7 @@ describe('route: transport', () => {
     const w = setup();
     const m = await pushMeeting(w);
     w.meetings.commit = async () => false;
-    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body: addTopic });
+    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: addTopic });
     expect(response.status).toBe(503);
     expect(json(response)).toEqual({ error: 'busy', message: 'busy' });
   });
@@ -168,7 +186,7 @@ describe('route: authorization header', () => {
   ])('accepts %s', async (_name, header) => {
     const w = setup();
     const m = await pushMeeting(w);
-    const response = await w.call('GET', `/api/meetings/${m.id}`, { headers: { authorization: header(m.viewKey) } });
+    const response = await w.call('GET', `/api/meetings/${m.id}`, { headers: { authorization: header(m.key) } });
     expect(response.status).toBe(200);
   });
 
@@ -182,20 +200,25 @@ describe('route: authorization header', () => {
   ])('treats %s as no key', async (_name, header) => {
     const w = setup();
     const m = await pushMeeting(w);
-    const headers = header ? { authorization: header(m.viewKey) } : {};
+    const headers = header ? { authorization: header(m.key) } : {};
     expect((await w.call('GET', `/api/meetings/${m.id}`, { headers })).status).toBe(404);
   });
 });
 
 describe('POST /webhooks/notion', () => {
   const sign = (body: string): string => `sha256=${createHmac('sha256', TOKEN).update(body).digest('hex')}`;
-  const event = JSON.stringify({ type: 'page.created', entity: { id: PAGE, type: 'page' } });
+  const event = JSON.stringify({
+    id: 'aaaaaaaa-0000-4000-8000-000000000001',
+    timestamp: '2026-01-01T00:00:00.000Z',
+    type: 'page.created',
+    entity: { id: PAGE, type: 'page' },
+  });
 
-  it('completes the handshake and then accepts signed events', async () => {
+  it('completes an armed handshake and then accepts signed events', async () => {
     const w = setup();
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
 
-    const verified = await w.call('POST', '/webhooks/notion', { body: { verification_token: TOKEN } });
+    const verified = await handshake(w);
     expect(verified.status).toBe(200);
     expect(json(verified)).toEqual({ ok: true, result: 'verification' });
 
@@ -205,14 +228,43 @@ describe('POST /webhooks/notion', () => {
     expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBeDefined();
   });
 
+  it('answers 401 for a handshake nobody armed, however often it is tried', async () => {
+    const w = setup();
+    for (let n = 0; n < 3; n += 1) {
+      const forged = await w.call('POST', '/webhooks/notion', { body: { verification_token: 'secret_attacker' } });
+      expect(forged.status).toBe(401);
+      expect(json(forged)).toEqual({ error: 'unauthorized', message: 'unauthorized' });
+    }
+    expect(json(await w.call('GET', '/api/admin/setup', { key: ADMIN }))).toEqual({ webhookUrl: 'https://board.example/webhooks/notion' });
+  });
+
+  it('answers 401 for a forged handshake after the real one', async () => {
+    const w = setup();
+    await handshake(w);
+    expect((await w.call('POST', '/webhooks/notion', { body: { verification_token: 'secret_attacker' } })).status).toBe(401);
+    expect(json(await w.call('GET', '/api/admin/setup', { key: ADMIN }))).toHaveProperty('verificationToken', TOKEN);
+  });
+
   it('answers 401 for an unsigned or wrongly signed event', async () => {
     const w = setup();
-    await w.call('POST', '/webhooks/notion', { body: { verification_token: TOKEN } });
+    await handshake(w);
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     const unsigned = await w.call('POST', '/webhooks/notion', { body: event });
     expect(unsigned.status).toBe(401);
     expect(json(unsigned)).toEqual({ error: 'unauthorized', message: 'unauthorized' });
     expect((await w.call('POST', '/webhooks/notion', { body: event, headers: { 'x-notion-signature': sign(`${event} `) } })).status).toBe(401);
+    expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBeUndefined();
+  });
+
+  it('acknowledges a replayed event without acting on it', async () => {
+    const w = setup();
+    await handshake(w);
+    const headers = { 'x-notion-signature': sign(event) };
+    expect(json(await w.call('POST', '/webhooks/notion', { body: event, headers }))).toEqual({ ok: true, result: 'page_changed' });
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    const replay = await w.call('POST', '/webhooks/notion', { body: event, headers });
+    expect(replay.status).toBe(200);
+    expect(json(replay)).toEqual({ ok: true, result: 'ignore' });
     expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBeUndefined();
   });
 
@@ -223,7 +275,7 @@ describe('POST /webhooks/notion', () => {
 
   it('answers 500 so that Notion retries when the page cannot be inspected', async () => {
     const w = setup();
-    await w.call('POST', '/webhooks/notion', { body: { verification_token: TOKEN } });
+    await handshake(w);
     w.notion.failures.findMeetingBlocks = new Error('notion down');
     const response = await w.call('POST', '/webhooks/notion', { body: event, headers: { 'x-notion-signature': sign(event) } });
     expect(response.status).toBe(500);
@@ -236,11 +288,7 @@ describe('POST /api/meetings', () => {
     const w = setup();
     const response = await w.call('POST', '/api/meetings', { key: ADMIN, body: { title: 'Standup' } });
     expect(response.status).toBe(201);
-    expect(json(response)).toEqual({
-      meetingId: 'id-1',
-      editUrl: 'https://board.example/#/m/id-1/id-2',
-      viewUrl: 'https://board.example/#/m/id-1/id-3',
-    });
+    expect(json(response)).toEqual({ meetingId: 'id-1', url: 'https://board.example/#/m/id-1/id-2' });
     expect((await w.meetings.getMeeting('id-1'))?.title).toBe('Standup');
   });
 
@@ -252,7 +300,7 @@ describe('POST /api/meetings', () => {
     expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBe('id-1');
   });
 
-  it('answers 401 without the admin key', async () => {
+  it('answers 401 without the admin key or a push token', async () => {
     const w = setup();
     expect((await w.call('POST', '/api/meetings', { key: 'guess', body: {} })).status).toBe(401);
     expect((await w.call('POST', '/api/meetings', { body: {} })).status).toBe(401);
@@ -264,6 +312,12 @@ describe('POST /api/meetings', () => {
     expect((await w.call('POST', '/api/meetings', { key: ADMIN, body: { notionPage: PAGE } })).status).toBe(404);
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     expect((await w.call('POST', '/api/meetings', { key: ADMIN, body: { notionPage: PAGE } })).status).toBe(201);
+    expect((await w.call('POST', '/api/meetings', { key: ADMIN, body: { notionPage: PAGE } })).status).toBe(409);
+  });
+
+  it('answers 409 for a Notion page whose meeting is neither running nor just over', async () => {
+    const w = setup();
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk', state: 'not_started' });
     expect((await w.call('POST', '/api/meetings', { key: ADMIN, body: { notionPage: PAGE } })).status).toBe(409);
   });
 
@@ -285,10 +339,102 @@ describe('POST /api/meetings', () => {
   });
 });
 
+describe('push tokens', () => {
+  async function newToken(w: World, label = 'recorder'): Promise<{ id: string; token: string }> {
+    const response = await w.call('POST', '/api/admin/push-tokens', { key: ADMIN, body: { label } });
+    expect(response.status).toBe(201);
+    return json(response) as { id: string; token: string };
+  }
+
+  it('are created, listed and deleted by the admin', async () => {
+    const w = setup();
+    const made = await newToken(w, '会議室A');
+    expect(made).toEqual({ id: 'id-1', token: 'id-1.id-2' });
+
+    const listed = await w.call('GET', '/api/admin/push-tokens', { key: ADMIN });
+    expect(listed.status).toBe(200);
+    expect(json(listed)).toEqual({ tokens: [{ id: 'id-1', label: '会議室A', createdAt: '2026-01-01T00:00:00.000Z', lastUsedAt: '' }] });
+
+    const deleted = await w.call('DELETE', '/api/admin/push-tokens/id-1', { key: ADMIN });
+    expect(deleted).toMatchObject({ status: 204, body: '' });
+    expect(json(await w.call('GET', '/api/admin/push-tokens', { key: ADMIN }))).toEqual({ tokens: [] });
+    // Idempotent.
+    expect((await w.call('DELETE', '/api/admin/push-tokens/id-1', { key: ADMIN })).status).toBe(204);
+  });
+
+  it('answer 401 to anyone but the admin, a push token included', async () => {
+    const w = setup();
+    const made = await newToken(w);
+    for (const key of [undefined, 'guess', made.token]) {
+      expect((await w.call('POST', '/api/admin/push-tokens', { key, body: { label: 'x' } })).status).toBe(401);
+      expect((await w.call('GET', '/api/admin/push-tokens', { key })).status).toBe(401);
+      expect((await w.call('DELETE', `/api/admin/push-tokens/${made.id}`, { key })).status).toBe(401);
+    }
+    expect(json(await w.call('GET', '/api/admin/push-tokens', { key: ADMIN }))).toMatchObject({ tokens: [{ id: made.id }] });
+  });
+
+  it.each([
+    ['broken JSON', '{'],
+    ['a missing label', {}],
+    ['a non-string label', { label: ['x'] }],
+    ['a label of 101 characters', { label: 'x'.repeat(101) }],
+  ])('answer 400 for %s', async (_name, body) => {
+    const w = setup();
+    const response = await w.call('POST', '/api/admin/push-tokens', { key: ADMIN, body });
+    expect(response.status).toBe(400);
+    expect(json(response)).toEqual({ error: 'invalid', message: _name === 'broken JSON' ? 'body is not JSON' : 'invalid label' });
+    expect(json(await w.call('GET', '/api/admin/push-tokens', { key: ADMIN }))).toEqual({ tokens: [] });
+  });
+
+  it('accept a label of exactly 100 characters, and an empty one', async () => {
+    const w = setup();
+    await newToken(w, 'x'.repeat(100));
+    await newToken(w, '');
+    expect(json(await w.call('GET', '/api/admin/push-tokens', { key: ADMIN }))).toMatchObject({ tokens: [{ label: 'x'.repeat(100) }, { label: '' }] });
+  });
+
+  it('create push meetings by title, and nothing else', async () => {
+    const w = setup();
+    const { token } = await newToken(w);
+    const created = await w.call('POST', '/api/meetings', { key: token, body: { title: 'Standup' } });
+    expect(created.status).toBe(201);
+    const { meetingId, url } = json(created) as { meetingId: string; url: string };
+    expect(await w.meetings.getMeeting(meetingId)).toMatchObject({ title: 'Standup', source: { type: 'push' } });
+    // The meeting's own key does the rest; the token does not.
+    expect((await w.call('GET', `/api/meetings/${meetingId}`, { key: url.split('/').at(-1) })).status).toBe(200);
+    expect((await w.call('GET', `/api/meetings/${meetingId}`, { key: token })).status).toBe(404);
+    expect((await w.call('GET', '/api/admin/setup', { key: token })).status).toBe(401);
+    expect((await w.call('POST', '/api/admin/webhook-arm', { key: token })).status).toBe(401);
+    expect((await w.call('DELETE', `/api/meetings/${meetingId}`, { key: token })).status).toBe(404);
+
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    const forbidden = await w.call('POST', '/api/meetings', { key: token, body: { notionPage: PAGE } });
+    expect(forbidden.status).toBe(403);
+    expect(json(forbidden)).toEqual({ error: 'forbidden', message: 'forbidden' });
+    expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBeUndefined();
+  });
+
+  it('answer 429 beyond 20 meetings a day', async () => {
+    const w = setup();
+    const { token } = await newToken(w);
+    for (let n = 0; n < 20; n += 1) expect((await w.call('POST', '/api/meetings', { key: token, body: {} })).status).toBe(201);
+    const limited = await w.call('POST', '/api/meetings', { key: token, body: {} });
+    expect(limited.status).toBe(429);
+    expect(json(limited)).toEqual({ error: 'rate_limited', message: 'rate_limited' });
+  });
+
+  it('answer 401 once deleted', async () => {
+    const w = setup();
+    const { id, token } = await newToken(w);
+    await w.call('DELETE', `/api/admin/push-tokens/${id}`, { key: ADMIN });
+    expect((await w.call('POST', '/api/meetings', { key: token, body: {} })).status).toBe(401);
+  });
+});
+
 describe('GET /api/admin/setup', () => {
   it('shows the setup info to the admin only', async () => {
     const w = setup();
-    await w.call('POST', '/webhooks/notion', { body: { verification_token: TOKEN } });
+    await handshake(w);
     const response = await w.call('GET', '/api/admin/setup', { key: ADMIN });
     expect(response.status).toBe(200);
     expect(json(response)).toEqual({ verificationToken: TOKEN, webhookUrl: 'https://board.example/webhooks/notion' });
@@ -297,44 +443,169 @@ describe('GET /api/admin/setup', () => {
   });
 });
 
-describe('POST /api/admin/webhook-reset', () => {
-  it('lets the admin, and only the admin, forget the verification token', async () => {
+describe('POST /api/admin/webhook-arm', () => {
+  it('lets the admin, and only the admin, open the handshake window', async () => {
     const w = setup();
-    await w.call('POST', '/webhooks/notion', { body: { verification_token: TOKEN } });
-    expect((await w.call('POST', '/api/admin/webhook-reset', { key: 'guess' })).status).toBe(401);
-    expect((await w.call('POST', '/api/admin/webhook-reset')).status).toBe(401);
-    expect((await w.call('GET', '/api/admin/webhook-reset', { key: ADMIN })).status).toBe(404);
-    expect(json(await w.call('GET', '/api/admin/setup', { key: ADMIN }))).toHaveProperty('verificationToken', TOKEN);
+    expect((await w.call('POST', '/api/admin/webhook-arm', { key: 'guess' })).status).toBe(401);
+    expect((await w.call('POST', '/api/admin/webhook-arm')).status).toBe(401);
+    expect((await w.call('POST', '/webhooks/notion', { body: { verification_token: TOKEN } })).status).toBe(401);
 
-    const response = await w.call('POST', '/api/admin/webhook-reset', { key: ADMIN });
-
+    const response = await w.call('POST', '/api/admin/webhook-arm', { key: ADMIN });
     expect(response.status).toBe(200);
-    expect(json(response)).toEqual({ ok: true });
-    expect(json(await w.call('GET', '/api/admin/setup', { key: ADMIN }))).toEqual({
-      webhookUrl: 'https://board.example/webhooks/notion',
-    });
+    expect(json(response)).toEqual({ armedUntil: '2026-01-01T00:10:00.000Z' });
+    expect((await w.call('POST', '/webhooks/notion', { body: { verification_token: TOKEN } })).status).toBe(200);
+  });
+
+  it('allows replacing the token by arming again', async () => {
+    const w = setup();
+    await handshake(w);
+    await w.call('POST', '/api/admin/webhook-arm', { key: ADMIN });
     await w.call('POST', '/webhooks/notion', { body: { verification_token: 'secret_token_2' } });
     expect(json(await w.call('GET', '/api/admin/setup', { key: ADMIN }))).toHaveProperty('verificationToken', 'secret_token_2');
   });
 });
 
 describe('GET /api/meetings/{id}', () => {
-  it('returns the snapshot for either key', async () => {
+  it('returns the snapshot for the key', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    const response = await w.call('GET', `/api/meetings/${m.id}`, { key: m.viewKey });
+    const response = await w.call('GET', `/api/meetings/${m.id}`, { key: m.key });
     expect(response.status).toBe(200);
-    expect(json(response)).toMatchObject({ access: 'view', items: [], meeting: { id: m.id, title: 'Standup', revision: 0 } });
-    expect(json(await w.call('GET', `/api/meetings/${m.id}`, { key: m.editKey }))).toMatchObject({ access: 'edit' });
+    expect(json(response)).toEqual({
+      items: [],
+      meeting: {
+        id: m.id,
+        title: 'Standup',
+        status: 'live',
+        summary: '',
+        summaryLocked: false,
+        nextUp: '',
+        aiPaused: '',
+        revision: 0,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        endedAt: '',
+      },
+    });
   });
 
-  it('answers the same 404 for a wrong key and an unknown meeting', async () => {
+  it('answers the same 404 for a wrong key and an unknown meeting, on every meeting route', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    const wrongKey = await w.call('GET', `/api/meetings/${m.id}`, { key: 'wrong' });
-    const unknown = await w.call('GET', '/api/meetings/ghost', { key: m.editKey });
-    expect(wrongKey.status).toBe(404);
-    expect(unknown).toEqual(wrongKey);
+    const routes: Array<[string, string, unknown?]> = [
+      ['GET', ''],
+      ['GET', '/transcript'],
+      ['GET', '/events'],
+      ['POST', '/ops', addTopic],
+      ['POST', '/segments', { segments: [] }],
+      ['POST', '/end'],
+      ['POST', '/rotate-keys'],
+      ['DELETE', ''],
+    ];
+    for (const [method, suffix, body] of routes) {
+      const wrongKey = await w.call(method, `/api/meetings/${m.id}${suffix}`, { key: 'wrong', body });
+      const noKey = await w.call(method, `/api/meetings/${m.id}${suffix}`, { body });
+      const unknown = await w.call(method, `/api/meetings/ghost${suffix}`, { key: m.key, body });
+      expect(wrongKey.status).toBe(404);
+      expect(json(wrongKey)).toEqual({ error: 'not_found', message: 'not_found' });
+      expect(unknown).toEqual(wrongKey);
+      expect(noKey).toEqual(wrongKey);
+    }
+    expect(await w.meetings.getMeeting(m.id)).toMatchObject({ status: 'live', revision: 0, endRequested: false });
+  });
+});
+
+describe('GET /api/meetings/{id}/events', () => {
+  async function edited(w: World): Promise<{ id: string; key: string }> {
+    const m = await pushMeeting(w);
+    for (const text of ['予算', '日程', '体制']) {
+      await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: { editor: 'Ann', op: { op: 'add', kind: 'topic', text } } });
+    }
+    return m;
+  }
+
+  it('returns the replay events from the start', async () => {
+    const w = setup();
+    const m = await edited(w);
+    const response = await w.call('GET', `/api/meetings/${m.id}/events`, { key: m.key });
+    expect(response.status).toBe(200);
+    expect(json(response)).toMatchObject({
+      more: false,
+      events: [
+        { revision: 1, by: 'Ann', at: '2026-01-01T00:00:00.000Z', items: [{ text: '予算' }] },
+        { revision: 2, items: [{ text: '日程' }] },
+        { revision: 3, items: [{ text: '体制' }] },
+      ],
+    });
+  });
+
+  it('returns only the events after the given revision', async () => {
+    const w = setup();
+    const m = await edited(w);
+    const after = async (value: string): Promise<unknown> => {
+      const response = await w.call('GET', `/api/meetings/${m.id}/events`, { key: m.key, query: { after: value } });
+      expect(response.status).toBe(200);
+      return (json(response) as { events: Array<{ revision: number }> }).events.map((e) => e.revision);
+    };
+    expect(await after('0')).toEqual([1, 2, 3]);
+    expect(await after('2')).toEqual([3]);
+    expect(await after('002')).toEqual([3]);
+    expect(await after('3')).toEqual([]);
+    expect(await after('999999999999999')).toEqual([]);
+  });
+
+  it.each(['', '-1', '1.5', '1e3', 'abc', ' 1', '1 ', '0x10', '1234567890123456', 'NaN', '1\n'])('answers 400 for after=%j', async (after) => {
+    const w = setup();
+    const m = await edited(w);
+    const response = await w.call('GET', `/api/meetings/${m.id}/events`, { key: m.key, query: { after } });
+    expect(response.status).toBe(400);
+    expect(json(response)).toEqual({ error: 'invalid', message: 'invalid after' });
+  });
+});
+
+describe('POST /api/meetings/{id}/rotate-keys', () => {
+  it('returns the new link once and kills the old key', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const response = await w.call('POST', `/api/meetings/${m.id}/rotate-keys`, { key: m.key });
+    expect(response.status).toBe(200);
+    const { url } = json(response) as { url: string };
+    expect(json(response)).toEqual({ url: `https://board.example/#/m/${m.id}/id-3` });
+    expect((await w.call('GET', `/api/meetings/${m.id}`, { key: m.key })).status).toBe(404);
+    expect((await w.call('POST', `/api/meetings/${m.id}/rotate-keys`, { key: m.key })).status).toBe(404);
+    expect((await w.call('GET', `/api/meetings/${m.id}`, { key: url.split('/').at(-1) })).status).toBe(200);
+  });
+
+  it('works with the admin key, but answers 404 for a meeting that does not exist', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    expect((await w.call('POST', `/api/meetings/${m.id}/rotate-keys`, { key: ADMIN })).status).toBe(200);
+    expect((await w.call('GET', `/api/meetings/${m.id}`, { key: m.key })).status).toBe(404);
+    expect((await w.call('POST', '/api/meetings/ghost/rotate-keys', { key: ADMIN })).status).toBe(404);
+  });
+});
+
+describe('DELETE /api/meetings/{id}', () => {
+  it('erases the meeting and answers 204 with an empty body', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: addTopic });
+    const response = await w.call('DELETE', `/api/meetings/${m.id}`, { key: m.key });
+    expect(response).toMatchObject({ status: 204, body: '' });
+    expect(await w.meetings.getMeeting(m.id)).toBeUndefined();
+    expect(await w.meetings.listItems(m.id)).toEqual([]);
+    expect(await w.meetings.listEvents(m.id, 0, 10)).toEqual([]);
+    expect((await w.call('GET', `/api/meetings/${m.id}`, { key: m.key })).status).toBe(404);
+    // The key is gone with the meeting.
+    expect((await w.call('DELETE', `/api/meetings/${m.id}`, { key: m.key })).status).toBe(404);
+  });
+
+  it('is idempotent for the admin', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    expect((await w.call('DELETE', `/api/meetings/${m.id}`, { key: ADMIN })).status).toBe(204);
+    expect((await w.call('DELETE', `/api/meetings/${m.id}`, { key: ADMIN })).status).toBe(204);
+    expect((await w.call('DELETE', '/api/meetings/ghost', { key: ADMIN })).status).toBe(204);
+    expect(await w.meetings.getMeeting(m.id)).toBeUndefined();
   });
 });
 
@@ -342,8 +613,8 @@ describe('GET /api/meetings/{id}/transcript', () => {
   it('returns the current segments', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.editKey, body: { segments: [{ sourceId: 'a', speaker: '', text: 'hello' }] } });
-    const response = await w.call('GET', `/api/meetings/${m.id}/transcript`, { key: m.viewKey });
+    await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.key, body: { segments: [{ sourceId: 'a', speaker: '', text: 'hello' }] } });
+    const response = await w.call('GET', `/api/meetings/${m.id}/transcript`, { key: m.key });
     expect(response.status).toBe(200);
     expect(json(response)).toEqual({ segments: [{ seq: 1, sourceId: 'a', speaker: '', text: 'hello' }] });
     expect((await w.call('GET', `/api/meetings/${m.id}/transcript`, { key: 'wrong' })).status).toBe(404);
@@ -354,7 +625,7 @@ describe('POST /api/meetings/{id}/ops', () => {
   it('applies an edit and returns its outcome', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body: addTopic });
+    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: addTopic });
     expect(response.status).toBe(200);
     expect(json(response)).toMatchObject({ outcome: { ok: true, item: { id: 'i1', text: '予算', updatedBy: 'Ann' } } });
     expect(await w.meetings.listItems(m.id)).toHaveLength(1);
@@ -363,7 +634,7 @@ describe('POST /api/meetings/{id}/ops', () => {
   it('accepts an edit without an editor name', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body: { op: addTopic.op } });
+    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: { op: addTopic.op } });
     expect(response.status).toBe(200);
     expect(json(response)).toMatchObject({ outcome: { ok: true, item: { updatedBy: 'anonymous' } } });
   });
@@ -371,7 +642,7 @@ describe('POST /api/meetings/{id}/ops', () => {
   it('answers 200 with the outcome for an edit that changes nothing', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body: { editor: 'Ann', op: { op: 'unlock_summary' } } });
+    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: { editor: 'Ann', op: { op: 'unlock_summary' } } });
     expect(response.status).toBe(200);
     expect(json(response)).toEqual({ outcome: { ok: false, reason: 'noop' } });
   });
@@ -379,10 +650,10 @@ describe('POST /api/meetings/{id}/ops', () => {
   it('answers 409 with the current item on a version conflict', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body: addTopic });
+    await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: addTopic });
     const update = (text: string) => ({ editor: 'Bob', op: { op: 'update', id: 'i1', baseVersion: 1, fields: { text } } });
-    await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body: update('予算案') });
-    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body: update('費用') });
+    await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: update('予算案') });
+    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: update('費用') });
     expect(response.status).toBe(409);
     expect(json(response)).toMatchObject({ outcome: { ok: false, reason: 'conflict', current: { text: '予算案', version: 2 } } });
   });
@@ -390,7 +661,7 @@ describe('POST /api/meetings/{id}/ops', () => {
   it('answers 400 with the outcome for a semantically invalid edit', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body: { editor: 'Ann', op: { op: 'set_summary', summary: '   ' } } });
+    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: { editor: 'Ann', op: { op: 'set_summary', summary: '   ' } } });
     expect(response.status).toBe(400);
     expect(json(response)).toEqual({ outcome: { ok: false, reason: 'invalid' } });
   });
@@ -404,19 +675,31 @@ describe('POST /api/meetings/{id}/ops', () => {
   ])('answers 400 for %s', async (_name, body, message) => {
     const w = setup();
     const m = await pushMeeting(w);
-    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.editKey, body });
+    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body });
     expect(response.status).toBe(400);
     expect(json(response)).toEqual({ error: 'invalid', message });
     expect(await w.meetings.listItems(m.id)).toEqual([]);
   });
 
-  it('answers 403 for the view key and 404 for a wrong key', async () => {
+  it('accepts the discussion-map ops', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    const forbidden = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.viewKey, body: addTopic });
-    expect(forbidden.status).toBe(403);
-    expect(json(forbidden)).toEqual({ error: 'forbidden', message: 'forbidden' });
-    expect((await w.call('POST', `/api/meetings/${m.id}/ops`, { key: 'wrong', body: addTopic })).status).toBe(404);
+    const post = async (op: unknown): Promise<HttpResponse> => w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: { editor: 'Ann', op } });
+    expect((await post({ op: 'add', kind: 'issue', text: 'いつ出すか' })).status).toBe(200);
+    expect((await post({ op: 'add', kind: 'option', text: '金曜', parentId: 'i1' })).status).toBe(200);
+    expect((await post({ op: 'update', id: 'i1', baseVersion: 1, fields: { status: 'tentative', chosen: 'i2' } })).status).toBe(200);
+    expect(json(await post({ op: 'confirm', id: 'i1', baseVersion: 2 }))).toMatchObject({ outcome: { ok: true, item: { status: 'decided', confirmedBy: 'Ann' } } });
+    expect(json(await post({ op: 'move', id: 'i2', pos: { x: 5, y: 6 } }))).toMatchObject({ outcome: { ok: true, item: { pos: { x: 5, y: 6 } } } });
+    expect(json(await post({ op: 'react', id: 'i2', stamp: 'like', on: true }))).toMatchObject({ outcome: { item: { reactions: { like: ['Ann'] } } } });
+    expect((await post({ op: 'move', id: 'i2', pos: { x: 1e9, y: 0 } })).status).toBe(400);
+    expect((await post({ op: 'confirm', id: 'i1', baseVersion: 1 })).status).toBe(409);
+  });
+
+  it('never lets an editor sign as the AI', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const response = await w.call('POST', `/api/meetings/${m.id}/ops`, { key: m.key, body: { editor: 'ＡＩ', op: addTopic.op } });
+    expect(json(response)).toMatchObject({ outcome: { ok: true, item: { updatedBy: 'AI（参加者）' } } });
   });
 });
 
@@ -426,7 +709,7 @@ describe('POST /api/meetings/{id}/segments', () => {
   it('stores pushed segments and reports how many were accepted', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    const response = await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.editKey, body: { segments: segments(3) } });
+    const response = await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.key, body: { segments: segments(3) } });
     expect(response.status).toBe(200);
     expect(json(response)).toEqual({ accepted: 3 });
     expect(await w.meetings.listSegments(m.id)).toHaveLength(3);
@@ -435,7 +718,7 @@ describe('POST /api/meetings/{id}/segments', () => {
   it('answers 413 for more than 200 segments', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    expect((await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.editKey, body: { segments: segments(201) } })).status).toBe(413);
+    expect((await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.key, body: { segments: segments(201) } })).status).toBe(413);
   });
 
   it.each([
@@ -445,22 +728,32 @@ describe('POST /api/meetings/{id}/segments', () => {
   ])('answers 400 for %s', async (_name, body) => {
     const w = setup();
     const m = await pushMeeting(w);
-    expect((await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.editKey, body })).status).toBe(400);
+    expect((await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.key, body })).status).toBe(400);
   });
 
-  it('answers 403 for the view key and 404 for a wrong key', async () => {
-    const w = setup();
-    const m = await pushMeeting(w);
-    expect((await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.viewKey, body: { segments: segments(1) } })).status).toBe(403);
-    expect((await w.call('POST', `/api/meetings/${m.id}/segments`, { key: 'wrong', body: { segments: segments(1) } })).status).toBe(404);
+  it('answers 409 "full" once the transcript cap of the meeting is reached', async () => {
+    const world = createMemoryWorld();
+    const app = createApp(world, defaultConfig({ adminKey: ADMIN, maxSegmentsPerMeeting: 2 }));
+    const created = await app.createMeetingManually(ADMIN, {});
+    const request = (count: number): HttpRequest => ({
+      method: 'POST',
+      path: `/api/meetings/${created.meetingId}/segments`,
+      query: {},
+      headers: { authorization: `Bearer ${created.url.split('/').at(-1)}` },
+      body: JSON.stringify({ segments: segments(count) }),
+    });
+    expect((await route(app, request(2))).status).toBe(200);
+    const full = await route(app, request(3));
+    expect(full.status).toBe(409);
+    expect(JSON.parse(full.body)).toEqual({ error: 'full', message: 'transcript limit reached' });
   });
 
   it('answers 409 once the meeting has ended', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.call('POST', `/api/meetings/${m.id}/end`, { key: m.editKey });
+    await w.call('POST', `/api/meetings/${m.id}/end`, { key: m.key });
     for (const wake of w.scheduler.drain()) await w.app.tick(wake.meetingId, wake.seq);
-    expect((await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.editKey, body: { segments: segments(1) } })).status).toBe(409);
+    expect((await w.call('POST', `/api/meetings/${m.id}/segments`, { key: m.key, body: { segments: segments(1) } })).status).toBe(409);
   });
 });
 
@@ -468,7 +761,7 @@ describe('POST /api/meetings/{id}/end', () => {
   it('accepts the request to end the meeting without needing a body; the woken tick ends it', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    const response = await w.call('POST', `/api/meetings/${m.id}/end`, { key: m.editKey });
+    const response = await w.call('POST', `/api/meetings/${m.id}/end`, { key: m.key });
     expect(response.status).toBe(200);
     expect(json(response)).toEqual({ ok: true });
     expect(await w.meetings.getMeeting(m.id)).toMatchObject({ status: 'live', endRequested: true });
@@ -478,11 +771,4 @@ describe('POST /api/meetings/{id}/end', () => {
     expect((await w.meetings.getMeeting(m.id))?.status).toBe('ended');
   });
 
-  it('answers 403 for the view key and 404 for a wrong key', async () => {
-    const w = setup();
-    const m = await pushMeeting(w);
-    expect((await w.call('POST', `/api/meetings/${m.id}/end`, { key: m.viewKey })).status).toBe(403);
-    expect((await w.call('POST', `/api/meetings/${m.id}/end`, { key: 'wrong' })).status).toBe(404);
-    expect((await w.meetings.getMeeting(m.id))?.status).toBe('live');
-  });
 });

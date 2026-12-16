@@ -14,20 +14,21 @@ it('detects a recording on the page, creates a board, pushes lines and shows the
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     requests.push({ url, auth: (init.headers as Record<string, string>).authorization!, body: JSON.parse(String(init.body)) });
     return url.endsWith('/api/meetings')
-      ? new Response(JSON.stringify({ meetingId: 'm1', editUrl: 'https://b.test/#/m/m1/ek', viewUrl: 'https://b.test/#/m/m1/vk' }), { status: 201 })
+      ? new Response(JSON.stringify({ meetingId: 'm1', url: 'https://b.test/#/m/m1/ek' }), { status: 201 })
       : new Response('{"accepted":1}', { status: 200 });
   });
   vi.stubGlobal('chrome', {
     storage: {
       local: {
         get: async () => ({
-          settings: { apiBase: 'https://api.test/', adminKey: 'admin', selectors: { root: '.m', recording: '.rec', line: '.l', title: '' } },
+          settings: { apiBase: 'https://api.test/', pushToken: 'push-token', selectors: { root: '.m', recording: '.rec', line: '.l', title: '' } },
         }),
       },
     },
     runtime: {
+      id: 'this-extension',
       onMessage: { addListener: (listener: (typeof listeners)[number]) => listeners.push(listener) },
-      sendMessage: (message: unknown) => new Promise((resolve) => listeners[0]!(message, {}, resolve)),
+      sendMessage: (message: unknown) => new Promise((resolve) => listeners[0]!(message, { id: 'this-extension' }, resolve)),
     },
   });
   document.title = 'Sync';
@@ -42,7 +43,7 @@ it('detects a recording on the page, creates a board, pushes lines and shows the
   await vi.advanceTimersByTimeAsync(1500);
 
   expect(requests).toEqual([
-    { url: 'https://api.test/api/meetings', auth: 'Bearer admin', body: { title: 'Sync' } },
+    { url: 'https://api.test/api/meetings', auth: 'Bearer push-token', body: { title: 'Sync' } },
     { url: 'https://api.test/api/meetings/m1/segments', auth: 'Bearer ek', body: { segments: [{ sourceId: 'b1', speaker: 'Alice', text: 'hi' }] } },
   ]);
   const panel = document.getElementById('meetup-panel')!;

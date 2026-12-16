@@ -14,8 +14,10 @@ export interface Selectors {
 }
 
 export interface Settings {
+  /** Origin of the board deployment (the site URL; no path). */
   apiBase: string;
-  adminKey: string;
+  /** Revocable push token (SEC-4). The admin key is never stored in the extension. */
+  pushToken: string;
   selectors: Selectors;
 }
 
@@ -37,7 +39,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const s = Object(r.selectors) as Record<string, unknown>;
   return {
     apiBase: str(r.apiBase, '').replace(/\/+$/, ''),
-    adminKey: str(r.adminKey, ''),
+    pushToken: str(r.pushToken, ''),
     selectors: {
       root: str(s.root, DEFAULT_SELECTORS.root),
       recording: str(s.recording, '') || DEFAULT_SELECTORS.recording,
@@ -47,12 +49,25 @@ export function normalizeSettings(raw: unknown): Settings {
   };
 }
 
-/** Host-permission match pattern for the API origin (ports are not allowed in match patterns). '' if invalid. */
+/** Hosts a plain-http board may live on (the local dev server). Everything else must be https. */
+const LOOPBACK = new Set(['localhost', '127.0.0.1']);
+
+/**
+ * The origin the push token may be sent to: `https://host[:port]`, or `http://` on
+ * localhost / 127.0.0.1. '' when `apiBase` is not such a URL (the token would travel in
+ * clear text, or the value is not a URL at all).
+ */
+export function apiOrigin(apiBase: string): string {
+  if (!URL.canParse(apiBase)) return '';
+  const url = new URL(apiBase);
+  const safe = url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname));
+  return safe ? url.origin : '';
+}
+
+/** Host-permission match pattern for the API origin (ports are not allowed in match patterns). '' if not an acceptable origin. */
 export function originPattern(apiBase: string): string {
-  try {
-    const url = new URL(apiBase);
-    return `${url.protocol}//${url.hostname}/*`;
-  } catch {
-    return '';
-  }
+  const origin = apiOrigin(apiBase);
+  if (origin === '') return '';
+  const url = new URL(origin);
+  return `${url.protocol}//${url.hostname}/*`;
 }

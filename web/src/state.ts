@@ -1,107 +1,242 @@
-import type { BoardItem, BoardPatch, BoardSnapshot, ItemKind } from '../../src/core/types.js';
+/**
+ * Client state as a pure reducer. The store (store.ts) owns one `AppState`, feeds it server data and UI
+ * intents, and components read it. Rules:
+ *  - snapshot: replaces the live board unless it is older than what we have;
+ *  - patch: ignored when stale (revision <= local) or for another meeting; otherwise merged item by item
+ *    (an older item version never replaces a newer one). `patchEffect` tells the store whether revisions
+ *    were skipped (gap → re-fetch the snapshot);
+ *  - events: kept sorted and unique by revision, for the timeline and replay;
+ *  - replay cursor: `replayAt` null = live; a revision = the board folded from the events up to it
+ *    (read-only). `shownBoard` is what every view renders.
+ */
+import { foldEvents } from '../../src/core/replay.js';
+import type { BoardEvent, BoardItem, BoardPatch, BoardSnapshot, PresenceMessage, TranscriptSegment } from '../../src/core/types.js';
 
-export const KINDS: ItemKind[] = ['topic', 'decision', 'open_question', 'action_item'];
+export type PanelName = 'inbox' | 'transcript' | '';
+export type Phase = 'loading' | 'ready' | 'notfound' | 'error' | 'deleted';
+export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error';
 
-export const KIND_LABEL: Record<ItemKind, string> = {
-  topic: '進捗',
-  decision: '決定事項',
-  open_question: '未決事項',
-  action_item: 'アクションアイテム',
-};
-
-/** Status vocabulary per kind, in display order. */
-export const STATUS_LABELS: Record<ItemKind, Record<string, string>> = {
-  topic: { pending: '未着手', active: '議論中', done: '完了' },
-  decision: { decided: '決定' },
-  open_question: { open: '未決', resolved: '解決済み' },
-  action_item: { todo: '未完了', done: '完了' },
-};
-
-export const ORIGIN_LABEL: Record<BoardItem['origin'], string> = { ai: 'AI作成', human: '手動追加' };
-
-export function statusLabel(kind: ItemKind, status: string): string {
-  return STATUS_LABELS[kind][status] ?? status;
+/** Another participant, as last heard over the socket. */
+export interface Peer {
+  peer: string;
+  name: string;
+  cursor: { x: number; y: number } | null;
+  selection: string;
+  /** Local clock (ms) of the last message. */
+  seenAt: number;
 }
 
-/** `label: value`, or nothing when there is no value. */
-export function labeled(label: string, value: string): string {
-  return value ? `${label}: ${value}` : '';
+export interface Notice {
+  id: number;
+  /** 'info' is announced politely (role=status); 'alert' interrupts (role=alert: conflicts, failures). */
+  tone: 'info' | 'alert';
+  text: string;
+  /** Offer 「元に戻す」 next to the message. */
+  undo: boolean;
 }
 
-/** A freshly fetched snapshot replaces local state unless it is older than what we already have. */
-export function applySnapshot(prev: BoardSnapshot | undefined, next: BoardSnapshot): BoardSnapshot {
-  return prev && next.meeting.revision < prev.meeting.revision ? prev : next;
+export interface AppState {
+  phase: Phase;
+  /** The live board; undefined until the first snapshot. */
+  board: BoardSnapshot | undefined;
+  connected: boolean;
+  /** 'full' when the meeting has too many connections: the page works without live updates. */
+  realtime: 'on' | 'full';
+  events: BoardEvent[];
+  eventsStatus: LoadStatus;
+  replayAt: number | null;
+  transcript: TranscriptSegment[];
+  transcriptStatus: LoadStatus;
+  /** Selected card ids (first = primary). */
+  selection: string[];
+  /** Card whose inline editor is open ('' none). */
+  editing: string;
+  panel: PanelName;
+  /** Issue pinned in the focus view ('' = follow the discussion). */
+  focusPin: string;
+  peers: Peer[];
+  /** Nudge ids this user dismissed. */
+  dismissed: string[];
+  notices: Notice[];
+  canUndo: boolean;
+  canRedo: boolean;
+  /** This user's display name. */
+  name: string;
+}
+
+export type Action =
+  | { type: 'snapshot'; snapshot: BoardSnapshot }
+  | { type: 'patch'; patch: BoardPatch }
+  | { type: 'item'; item: BoardItem }
+  | { type: 'phase'; phase: Phase }
+  | { type: 'connected'; connected: boolean }
+  | { type: 'realtime_full' }
+  | { type: 'events'; events: BoardEvent[] }
+  | { type: 'events_status'; status: LoadStatus }
+  | { type: 'transcript'; segments: TranscriptSegment[] }
+  | { type: 'transcript_status'; status: LoadStatus }
+  | { type: 'replay'; revision: number | null }
+  | { type: 'select'; ids: string[] }
+  | { type: 'edit'; id: string }
+  | { type: 'panel'; panel: PanelName }
+  | { type: 'pin'; id: string }
+  | { type: 'presence'; message: PresenceMessage; at: number }
+  | { type: 'expire_peers'; before: number }
+  | { type: 'dismissed'; ids: string[] }
+  | { type: 'notify'; notice: Notice }
+  | { type: 'close_notice'; id: number }
+  | { type: 'history'; canUndo: boolean; canRedo: boolean }
+  | { type: 'name'; name: string };
+
+/** Notices shown at once (oldest dropped). */
+export const MAX_NOTICES = 3;
+/** Participants tracked at once (the server caps connections per meeting at 50). */
+export const MAX_PEERS = 50;
+
+export function initialState(name: string, dismissed: string[]): AppState {
+  return {
+    phase: 'loading',
+    board: undefined,
+    connected: false,
+    realtime: 'on',
+    events: [],
+    eventsStatus: 'idle',
+    replayAt: null,
+    transcript: [],
+    transcriptStatus: 'idle',
+    selection: [],
+    editing: '',
+    panel: '',
+    focusPin: '',
+    peers: [],
+    dismissed,
+    notices: [],
+    canUndo: false,
+    canRedo: false,
+    name,
+  };
 }
 
 /** Upserts one item by id; an older version never replaces a newer one. */
-export function mergeItem(state: BoardSnapshot, item: BoardItem): BoardSnapshot {
-  const existing = state.items.find((i) => i.id === item.id);
-  if (!existing) return { ...state, items: [...state.items, item] };
-  if (item.version < existing.version) return state;
-  return { ...state, items: state.items.map((i) => (i === existing ? item : i)) };
+export function mergeItem(board: BoardSnapshot, item: BoardItem): BoardSnapshot {
+  const existing = board.items.find((candidate) => candidate.id === item.id);
+  if (!existing) return { ...board, items: [...board.items, item] };
+  if (item.version < existing.version) return board;
+  return { ...board, items: board.items.map((candidate) => (candidate === existing ? item : candidate)) };
 }
+
+/** 'stale' = nothing to do, 'apply' = the next revision, 'gap' = apply it but revisions were skipped. */
+export function patchEffect(board: BoardSnapshot, patch: BoardPatch): 'stale' | 'apply' | 'gap' {
+  const local = board.meeting.revision;
+  if (patch.meetingId !== board.meeting.id || patch.revision <= local) return 'stale';
+  return patch.revision === local + 1 ? 'apply' : 'gap';
+}
+
+function applyPatch(board: BoardSnapshot, patch: BoardPatch): BoardSnapshot {
+  if (patchEffect(board, patch) === 'stale') return board;
+  const merged = patch.items.reduce(mergeItem, board);
+  return { ...merged, meeting: { ...board.meeting, ...patch.meeting, revision: patch.revision } };
+}
+
+function mergeEvents(known: BoardEvent[], incoming: BoardEvent[]): BoardEvent[] {
+  const byRevision = new Map(known.map((event) => [event.revision, event]));
+  for (const event of incoming) byRevision.set(event.revision, event);
+  return [...byRevision.values()].sort((a, b) => a.revision - b.revision);
+}
+
+function applyPresence(peers: Peer[], message: PresenceMessage, at: number): Peer[] {
+  const others = peers.filter((peer) => peer.peer !== message.peer);
+  if (message.gone) return others;
+  const { peer, name, cursor, selection } = message;
+  return [...others, { peer, name, cursor, selection, seenAt: at }].slice(-MAX_PEERS);
+}
+
+function withBoard(state: AppState, change: (board: BoardSnapshot) => BoardSnapshot): AppState {
+  if (!state.board) return state;
+  const board = change(state.board);
+  return board === state.board ? state : { ...state, board };
+}
+
+export function reduce(state: AppState, action: Action): AppState {
+  switch (action.type) {
+    case 'snapshot': {
+      const stale = state.board !== undefined && action.snapshot.meeting.revision < state.board.meeting.revision;
+      return { ...state, phase: 'ready', board: stale ? state.board : action.snapshot };
+    }
+    case 'patch':
+      return withBoard(state, (board) => applyPatch(board, action.patch));
+    case 'item':
+      return withBoard(state, (board) => mergeItem(board, action.item));
+    case 'phase':
+      return { ...state, phase: action.phase };
+    case 'connected':
+      // Whoever we knew may have left while we were away; they announce themselves again.
+      return { ...state, connected: action.connected, peers: [] };
+    case 'realtime_full':
+      return { ...state, connected: false, realtime: 'full' };
+    case 'events':
+      return { ...state, events: mergeEvents(state.events, action.events), eventsStatus: 'ready' };
+    case 'events_status':
+      return { ...state, eventsStatus: action.status };
+    case 'transcript':
+      return { ...state, transcript: action.segments, transcriptStatus: 'ready' };
+    case 'transcript_status':
+      return { ...state, transcriptStatus: action.status };
+    case 'replay':
+      // The past is read-only: an open editor is closed when leaving the present.
+      return { ...state, replayAt: action.revision, editing: action.revision === null ? state.editing : '' };
+    case 'select':
+      return { ...state, selection: [...new Set(action.ids)] };
+    case 'edit':
+      return { ...state, editing: state.replayAt === null ? action.id : '' };
+    case 'panel':
+      return { ...state, panel: action.panel };
+    case 'pin':
+      return { ...state, focusPin: action.id };
+    case 'presence':
+      return { ...state, peers: applyPresence(state.peers, action.message, action.at) };
+    case 'expire_peers':
+      return { ...state, peers: state.peers.filter((peer) => peer.seenAt >= action.before) };
+    case 'dismissed':
+      return { ...state, dismissed: action.ids };
+    case 'notify':
+      return { ...state, notices: [...state.notices, action.notice].slice(-MAX_NOTICES) };
+    case 'close_notice':
+      return { ...state, notices: state.notices.filter((notice) => notice.id !== action.id) };
+    case 'history':
+      return { ...state, canUndo: action.canUndo, canRedo: action.canRedo };
+    case 'name':
+      return { ...state, name: action.name };
+  }
+}
+
+export function isReplay(state: AppState): boolean {
+  return state.replayAt !== null;
+}
+
+/** Highest event revision known (0 when none). */
+export function lastEventRevision(state: AppState): number {
+  return state.events.at(-1)?.revision ?? 0;
+}
+
+/** The event the replay cursor rests on (the last one at or before it), if any. */
+export function replayEvent(state: AppState): BoardEvent | undefined {
+  const cursor = state.replayAt ?? -1;
+  return state.events.findLast((event) => event.revision <= cursor);
+}
+
+let memo: { board: BoardSnapshot; events: BoardEvent[]; at: number; shown: BoardSnapshot } | undefined;
 
 /**
- * Applies a pushed patch. Stale patches (revision <= local) leave the state untouched (same reference).
- * `gap` tells the caller that revisions were skipped and a snapshot must be re-fetched.
+ * The board every view renders: the live one, or — while replaying — the one folded from the events up to
+ * the cursor (meeting fields the events never carried keep their live value). Stable for unchanged input.
  */
-export function applyPatch(state: BoardSnapshot, patch: BoardPatch): { state: BoardSnapshot; gap: boolean } {
-  const local = state.meeting.revision;
-  if (patch.revision <= local) return { state, gap: false };
-  const merged = patch.items.reduce(mergeItem, state);
-  return {
-    state: { ...merged, meeting: { ...state.meeting, ...patch.meeting, revision: patch.revision } },
-    gap: patch.revision > local + 1,
-  };
-}
-
-/** Live (non-deleted) items of one kind in board order. */
-export function itemsOfKind(state: BoardSnapshot, kind: ItemKind): BoardItem[] {
-  return state.items.filter((i) => i.kind === kind && !i.deleted).sort((a, b) => a.order - b.order);
-}
-
-/** Deleted items (tombstones) of every kind in board order; they can be restored. */
-export function deletedItems(state: BoardSnapshot): BoardItem[] {
-  return state.items.filter((i) => i.deleted).sort((a, b) => a.order - b.order);
-}
-
-export function progress(state: BoardSnapshot): { done: number; total: number } {
-  const topics = itemsOfKind(state, 'topic');
-  return { done: topics.filter((t) => t.status === 'done').length, total: topics.length };
-}
-
-/** Name of the live topic an item is attached to ('' when none). */
-export function topicName(state: BoardSnapshot, topicId: string): string {
-  return itemsOfKind(state, 'topic').find((t) => t.id === topicId)?.text ?? '';
-}
-
-const CLOSED = ['done', 'resolved'];
-
-function markdownLine(state: BoardSnapshot, item: BoardItem): string {
-  const box = item.kind === 'decision' ? '' : CLOSED.includes(item.status) ? '[x] ' : '[ ] ';
-  const meta = [
-    item.kind === 'topic' ? statusLabel(item.kind, item.status) : labeled('トピック', topicName(state, item.topicId)),
-    labeled('担当', item.owner),
-    labeled('期限', item.due),
-  ]
-    .filter((part) => part)
-    .join(' / ');
-  return `- ${box}${item.text}${meta && `（${meta}）`}${item.detail && `\n  ${item.detail}`}`;
-}
-
-/** The whole board as a Markdown document. */
-export function toMarkdown(state: BoardSnapshot): string {
-  const { done, total } = progress(state);
-  const section = (kind: ItemKind, suffix: string): string[] => {
-    const lines = itemsOfKind(state, kind).map((item) => markdownLine(state, item));
-    return [`## ${KIND_LABEL[kind]}${suffix}`, lines.join('\n') || '（なし）', ''];
-  };
-  return [
-    `# ${state.meeting.title}`,
-    '',
-    '## 全体サマリー',
-    state.meeting.summary || '（なし）',
-    '',
-    ...KINDS.flatMap((kind) => section(kind, kind === 'topic' ? `（${done}/${total} 完了）` : '')),
-  ].join('\n');
+export function shownBoard(state: AppState): BoardSnapshot | undefined {
+  const { board, events, replayAt } = state;
+  if (!board || replayAt === null) return board;
+  if (memo?.board !== board || memo.events !== events || memo.at !== replayAt) {
+    const folded = foldEvents(events, replayAt);
+    memo = { board, events, at: replayAt, shown: { meeting: { ...board.meeting, ...folded.meeting }, items: folded.items } };
+  }
+  return memo.shown;
 }

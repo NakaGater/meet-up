@@ -16,46 +16,79 @@ import {
 } from '../adapters/dynamo.js';
 import { HttpNotionGateway } from '../adapters/notion-http.js';
 import { SqsTickScheduler } from '../adapters/sqs.js';
-import { loadSecrets } from '../adapters/ssm.js';
+import { loadSecrets, parseSecretNames } from '../adapters/ssm.js';
 import { jsonLogger, memoizeAsync, randomIds, requireEnv, systemClock } from '../adapters/system.js';
 import { createApp, type App } from '../app/app.js';
 import { defaultConfig, tuningFromEnv } from '../app/config.js';
+import type { Summarizer } from '../core/ports.js';
 
 export const log = jsonLogger((line) => console.log(line));
 
-async function buildApp(env: NodeJS.ProcessEnv): Promise<App> {
+/**
+ * Environment (set per function by the CDK stack):
+ *  TABLE_NAME, TICK_QUEUE_URL, WS_ENDPOINT, PUBLIC_BASE_URL   wiring (required)
+ *  SSM_PREFIX            prefix of the SecureString parameters (default `/meet-up/`)
+ *  SECRET_NAMES          comma-separated secrets THIS function loads (SEC-8): http `admin-key,notion-token,origin-secret`,
+ *                        ws `origin-secret`, tick `notion-token[,anthropic-api-key]`, sweep `notion-token`
+ *  PRESENCE_ENABLED      `false` turns the relay of cursors/selections off (default on)
+ *  RETENTION_DAYS, LLM_PROVIDER, LLM_MODEL, BEDROCK_REGION, POLL_INTERVAL_SECONDS, SUMMARIZE_MIN_CHARS,
+ *  SUMMARIZE_MAX_WAIT_SECONDS   as before
+ */
+interface Runtime {
+  app: App;
+  /** '' in the functions that are not reachable from outside (tick, sweep). */
+  originSecret: string;
+}
+
+async function build(env: NodeJS.ProcessEnv): Promise<Runtime> {
   const table = requireEnv(env, 'TABLE_NAME');
-  const secrets = await loadSecrets(new SSMClient({}), env.SSM_PREFIX || '/meet-up/');
+  // Only what this function needs; an admin key or origin secret shorter than 32 characters is a startup error.
+  const secrets = await loadSecrets(new SSMClient({}), env.SSM_PREFIX || '/meet-up/', parseSecretNames(env.SECRET_NAMES));
   const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
-  const llm = createLlmClient({ ...env, ANTHROPIC_API_KEY: secrets.anthropicApiKey });
-  return createApp(
+  // The model client is built on first use: only the tick function summarizes (and holds the provider's key).
+  let summarizer: Summarizer | undefined;
+  const getSummarizer = (): Summarizer => {
+    if (!summarizer) {
+      const llm = createLlmClient({ ...env, ANTHROPIC_API_KEY: secrets['anthropic-api-key'] });
+      summarizer = new ClaudeSummarizer(llm.client, llm.model);
+    }
+    return summarizer;
+  };
+  const app = createApp(
     {
       meetings: new DynamoMeetingRepository(doc, table, systemClock, retentionSeconds(env.RETENTION_DAYS)),
       connections: new DynamoConnectionRepository(doc, table, systemClock),
-      config: new DynamoConfigStore(doc, table),
+      config: new DynamoConfigStore(doc, table, systemClock),
       broadcaster: new ApiGatewayBroadcaster(
         new ApiGatewayManagementApiClient({ endpoint: managementEndpoint(requireEnv(env, 'WS_ENDPOINT')) }),
       ),
       scheduler: new SqsTickScheduler(new SQSClient({}), requireEnv(env, 'TICK_QUEUE_URL')),
       notion: new HttpNotionGateway({
-        token: secrets.notionToken,
+        // '' in the ws function, which never calls Notion.
+        token: secrets['notion-token'] ?? '',
         fetch,
         sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       }),
-      summarizer: new ClaudeSummarizer(llm.client, llm.model),
+      summarizer: { summarize: (input) => getSummarizer().summarize(input) },
       clock: systemClock,
       ids: randomIds,
       log,
     },
     defaultConfig({
       publicBaseUrl: requireEnv(env, 'PUBLIC_BASE_URL'),
-      apiBaseUrl: env.API_BASE_URL || '',
-      adminKey: secrets.adminKey,
+      // '' (admin endpoints off) in every function but http.
+      adminKey: secrets['admin-key'] ?? '',
+      presenceEnabled: env.PRESENCE_ENABLED !== 'false',
       // Deploy-time tuning (POLL_INTERVAL_SECONDS, SUMMARIZE_MIN_CHARS, SUMMARIZE_MAX_WAIT_SECONDS).
       ...tuningFromEnv(env, log),
     }),
   );
+  return { app, originSecret: secrets['origin-secret'] ?? '' };
 }
 
-/** The app wired to the real adapters; built once per Lambda container (retried if building fails). */
-export const getApp: () => Promise<App> = memoizeAsync(() => buildApp(process.env));
+/** Everything wired to the real adapters; built once per Lambda container (retried if building fails). */
+const getRuntime: () => Promise<Runtime> = memoizeAsync(() => build(process.env));
+
+export const getApp = async (): Promise<App> => (await getRuntime()).app;
+/** The secret CloudFront presents in `x-origin-verify` ('' where none is loaded: nothing passes the check). */
+export const getOriginSecret = async (): Promise<string> => (await getRuntime()).originSecret;

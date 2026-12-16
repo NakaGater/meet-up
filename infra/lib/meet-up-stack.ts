@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import {
   Aws,
   CfnOutput,
+  CfnParameter,
   Duration,
   RemovalPolicy,
   Stack,
@@ -9,8 +10,11 @@ import {
   aws_apigatewayv2 as apigwv2,
   aws_apigatewayv2_integrations as integrations,
   aws_budgets as budgets,
+  aws_certificatemanager as acm,
   aws_cloudfront as cloudfront,
   aws_cloudfront_origins as origins,
+  aws_cloudwatch as cloudwatch,
+  aws_cloudwatch_actions as cloudwatchActions,
   aws_dynamodb as dynamodb,
   aws_events as events,
   aws_events_targets as targets,
@@ -21,6 +25,8 @@ import {
   aws_logs as logs,
   aws_s3 as s3,
   aws_s3_deployment as s3deploy,
+  aws_sns as sns,
+  aws_sns_subscriptions as subscriptions,
   aws_sqs as sqs,
 } from 'aws-cdk-lib';
 import type { Construct } from 'constructs';
@@ -28,6 +34,21 @@ import { DEFAULT_CONFIG, type StackConfig } from './config.js';
 
 export const SSM_PREFIX = '/meet-up/';
 export const WS_STAGE_NAME = 'prod';
+/** Path of the WebSocket endpoint on the site origin (the SPA connects to `wss://<site>/ws`). */
+export const WS_PATH = '/ws';
+/** Header CloudFront adds to every origin request; the http and ws Lambdas refuse requests without it (src/handlers/http.ts). */
+export const ORIGIN_HEADER = 'x-origin-verify';
+/** Log line the http Lambda writes for an admin request answered 401/403 (src/handlers/http.ts `ADMIN_REFUSED`). */
+export const ADMIN_REFUSED_MESSAGE = 'admin request refused';
+
+/** Content-Security-Policy of every response (SEC-6). The SPA loads nothing from other origins and uses no inline code. */
+export const CONTENT_SECURITY_POLICY =
+  "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
+  "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+/** The board needs no device or browser feature beyond the defaults (the clipboard-write of "copy link" is not policy-controlled). */
+export const PERMISSIONS_POLICY =
+  'accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), ' +
+  'microphone=(), midi=(), payment=(), usb=(), browsing-topics=()';
 
 export interface MeetUpStackProps extends StackProps {
   /** Directory holding `http.ts`, `ws.ts`, `tick.ts`, `sweep.ts` (each exporting `handler`). */
@@ -40,16 +61,29 @@ export interface MeetUpStackProps extends StackProps {
   /** Built SPA directory (the output of `node scripts/build-web.mjs`, i.e. `dist/web`). */
   readonly webDistDir: string;
   readonly config?: Partial<StackConfig>;
+  /** ARN of a WAF web ACL with scope CLOUDFRONT (it lives in us-east-1; see `MeetUpWafStack`). */
+  readonly webAclArn?: string;
 }
 
 type FunctionName = 'http' | 'ws' | 'tick' | 'sweep';
 
 const FUNCTION_SPECS: Record<FunctionName, { memoryMb: number; timeoutSeconds: number; description: string }> = {
   http: { memoryMb: 256, timeoutSeconds: 15, description: 'meet-up REST API + Notion webhook' },
-  ws: { memoryMb: 256, timeoutSeconds: 10, description: 'meet-up WebSocket connect/disconnect' },
+  ws: { memoryMb: 256, timeoutSeconds: 10, description: 'meet-up WebSocket handshake, auth and presence relay' },
   // Must cover the slowest tick: one Claude call may take 2 x 60 s (client timeout, one retry), plus Notion.
   tick: { memoryMb: 512, timeoutSeconds: 180, description: 'meet-up per-meeting poll + summarize tick' },
   sweep: { memoryMb: 256, timeoutSeconds: 30, description: 'meet-up periodic sweep: Notion detection + tick chain repair' },
+};
+
+/**
+ * The secrets each function loads (its `SECRET_NAMES`) and may read (its SSM policy): nothing more (SEC-8).
+ * `anthropic-api-key` is added to tick when the Anthropic API is the provider.
+ */
+const FUNCTION_SECRETS: Record<FunctionName, string[]> = {
+  http: ['admin-key', 'notion-token', 'origin-secret'],
+  ws: ['origin-secret'],
+  tick: ['notion-token'],
+  sweep: ['notion-token'],
 };
 
 /** Item-level DynamoDB actions the adapters use. No Scan, no table administration. */
@@ -76,6 +110,8 @@ export class MeetUpStack extends Stack {
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
       timeToLiveAttribute: 'ttl',
       pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: config.pointInTimeRecovery },
+      // The table cannot be deleted (console, CLI or a stack change) until this is switched off by hand.
+      deletionProtection: true,
       removalPolicy: RemovalPolicy.RETAIN,
     });
 
@@ -98,16 +134,33 @@ export class MeetUpStack extends Stack {
       deadLetterQueue: { queue: tickDlq, maxReceiveCount: 3 },
     });
 
+    // ---------------------------------------------------------------- origin secret (SEC-6)
+    // CloudFront presents this value to both APIs in `x-origin-verify`; the Lambdas compare it with the
+    // SSM SecureString `<prefix>origin-secret`. It is a NoEcho stack parameter because a CloudFront header
+    // value must be a plain string at deploy time, and this keeps it out of the synthesized template,
+    // cdk.out, git and the CloudFormation console/API (see README "Origin secret" for the alternatives).
+    const originSecret = new CfnParameter(this, 'OriginSecret', {
+      type: 'String',
+      noEcho: true,
+      minLength: 32,
+      maxLength: 128,
+      allowedPattern: '^[A-Za-z0-9_-]+$',
+      constraintDescription: 'must be 32-128 characters of A-Z a-z 0-9 _ -',
+      description: `Same value as the SSM SecureString ${SSM_PREFIX}origin-secret (deploy with --parameters OriginSecret=...).`,
+    });
+    const originHeaders = { [ORIGIN_HEADER]: originSecret.valueAsString };
+
     // ---------------------------------------------------------------- APIs (created before the
     // Lambdas so their URLs can go into the environment; routes are attached further down)
     const httpApi = new apigwv2.HttpApi(this, 'HttpApi', {
       description: 'meet-up REST API + Notion webhook',
       createDefaultStage: false,
     });
-    new apigwv2.HttpStage(this, 'HttpStage', {
+    const httpStage = new apigwv2.HttpStage(this, 'HttpStage', {
       httpApi,
       stageName: '$default',
       autoDeploy: true,
+      // The board API class; the webhook and admin classes are set per route further down.
       throttle: { rateLimit: config.httpRateLimit, burstLimit: config.httpBurstLimit },
     });
 
@@ -115,7 +168,6 @@ export class MeetUpStack extends Stack {
       description: 'meet-up board push channel',
     });
     const wsHost = `${wsApi.apiId}.execute-api.${Aws.REGION}.${Aws.URL_SUFFIX}`;
-    const wsUrl = `wss://${wsHost}/${WS_STAGE_NAME}`;
     const wsManagementEndpoint = `https://${wsHost}/${WS_STAGE_NAME}`;
 
     // ---------------------------------------------------------------- web hosting
@@ -128,8 +180,33 @@ export class MeetUpStack extends Stack {
       autoDeleteObjects: true,
     });
 
+    // Security headers on every response of every behaviour (SEC-6). No CORS section: everything is same-origin.
+    const securityHeadersBehavior: cloudfront.ResponseSecurityHeadersBehavior = {
+      contentSecurityPolicy: { contentSecurityPolicy: CONTENT_SECURITY_POLICY, override: true },
+      strictTransportSecurity: { accessControlMaxAge: Duration.days(730), includeSubdomains: true, override: true },
+      contentTypeOptions: { override: true },
+      referrerPolicy: { referrerPolicy: cloudfront.HeadersReferrerPolicy.NO_REFERRER, override: true },
+      frameOptions: { frameOption: cloudfront.HeadersFrameOption.DENY, override: true },
+    };
+    const permissionsPolicy = { header: 'Permissions-Policy', value: PERMISSIONS_POLICY, override: true };
+    const siteHeaders = new cloudfront.ResponseHeadersPolicy(this, 'SiteHeaders', {
+      comment: 'meet-up: security headers (static site)',
+      securityHeadersBehavior,
+      customHeadersBehavior: { customHeaders: [permissionsPolicy] },
+    });
+    // API answers carry meeting content: additionally never stored by browsers or intermediaries.
+    const apiHeaders = new cloudfront.ResponseHeadersPolicy(this, 'ApiHeaders', {
+      comment: 'meet-up: security headers + no-store (API, webhook, WebSocket)',
+      securityHeadersBehavior,
+      customHeadersBehavior: {
+        customHeaders: [permissionsPolicy, { header: 'Cache-Control', value: 'no-store', override: true }],
+      },
+    });
+
     const apiOrigin = new origins.HttpOrigin(`${httpApi.apiId}.execute-api.${Aws.REGION}.${Aws.URL_SUFFIX}`, {
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
+      originSslProtocols: [cloudfront.OriginSslPolicy.TLS_V1_2],
+      customHeaders: originHeaders,
     });
     // Same-origin API for the SPA: never cached, every viewer header except Host forwarded
     // (Authorization and X-Notion-Signature must reach the Lambda untouched).
@@ -139,10 +216,65 @@ export class MeetUpStack extends Stack {
       allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
       cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
       originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+      responseHeadersPolicy: apiHeaders,
       compress: true,
     };
+
+    // WebSocket API as a third origin: `wss://<site>/ws` -> `wss://<api>.execute-api.../prod/`.
+    // The stage is the origin path; a CloudFront Function maps the viewer path to `/` (an API Gateway
+    // WebSocket endpoint has no paths below its stage) and drops any query string (credentials never
+    // travel in the URL: authentication is the first message). Only the handshake headers are forwarded.
+    const wsOrigin = new origins.HttpOrigin(wsHost, {
+      originPath: `/${WS_STAGE_NAME}`,
+      protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
+      originSslProtocols: [cloudfront.OriginSslPolicy.TLS_V1_2],
+      customHeaders: originHeaders,
+      // Longest allowed without a quota increase: an idle WebSocket must not be cut sooner than necessary.
+      readTimeout: Duration.seconds(60),
+    });
+    const wsOriginRequestPolicy = new cloudfront.OriginRequestPolicy(this, 'WsOriginRequestPolicy', {
+      comment: 'meet-up: WebSocket handshake headers only (no Host, no cookies, no query string)',
+      headerBehavior: cloudfront.OriginRequestHeaderBehavior.allowList(
+        'Sec-WebSocket-Key',
+        'Sec-WebSocket-Version',
+        'Sec-WebSocket-Protocol',
+        'Sec-WebSocket-Accept',
+        'Sec-WebSocket-Extensions',
+      ),
+      cookieBehavior: cloudfront.OriginRequestCookieBehavior.none(),
+      queryStringBehavior: cloudfront.OriginRequestQueryStringBehavior.none(),
+    });
+    const wsRewrite = new cloudfront.Function(this, 'WsRewrite', {
+      comment: 'meet-up: /ws -> stage root of the WebSocket API, query string dropped',
+      runtime: cloudfront.FunctionRuntime.JS_2_0,
+      code: cloudfront.FunctionCode.fromInline(
+        "function handler(event) { var request = event.request; request.uri = '/'; request.querystring = {}; return request; }",
+      ),
+    });
+    const wsBehavior: cloudfront.BehaviorOptions = {
+      origin: wsOrigin,
+      viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+      allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
+      cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+      originRequestPolicy: wsOriginRequestPolicy,
+      responseHeadersPolicy: apiHeaders,
+      compress: false,
+      functionAssociations: [{ function: wsRewrite, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }],
+    };
+
+    const customDomain =
+      config.domainName && config.certificateArn
+        ? {
+            domainNames: [config.domainName],
+            certificate: acm.Certificate.fromCertificateArn(this, 'SiteCertificate', config.certificateArn),
+            // Only possible with a custom certificate: the default *.cloudfront.net certificate is fixed at TLSv1.
+            minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021,
+          }
+        : {};
     const distribution = new cloudfront.Distribution(this, 'Distribution', {
-      comment: 'meet-up SPA + same-origin API',
+      comment: 'meet-up SPA + same-origin API + WebSocket',
+      ...customDomain,
+      webAclId: props.webAclArn,
       // PriceClass_100 has no Asian edge locations (NA + Europe + Israel only), so Japanese viewers
       // would be served from the US. PriceClass_200 is the cheapest class with Japanese edges.
       priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
@@ -156,15 +288,18 @@ export class MeetUpStack extends Stack {
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
         allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
         cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
-        responseHeadersPolicy: cloudfront.ResponseHeadersPolicy.SECURITY_HEADERS,
+        responseHeadersPolicy: siteHeaders,
         compress: true,
       },
       additionalBehaviors: {
         '/api/*': apiBehavior,
         '/webhooks/*': apiBehavior,
+        [WS_PATH]: wsBehavior,
       },
     });
-    const siteUrl = `https://${distribution.distributionDomainName}`;
+    const siteHost = config.domainName ?? distribution.distributionDomainName;
+    const siteUrl = `https://${siteHost}`;
+    const wsUrl = `wss://${siteHost}${WS_PATH}`;
 
     // ---------------------------------------------------------------- Lambdas
     const environment: Record<string, string> = {
@@ -175,6 +310,7 @@ export class MeetUpStack extends Stack {
       SSM_PREFIX,
       LLM_PROVIDER: config.llmProvider,
       RETENTION_DAYS: String(config.retentionDays),
+      PRESENCE_ENABLED: String(config.presenceEnabled),
       ...(config.llmModel ? { LLM_MODEL: config.llmModel } : {}),
       ...(config.bedrockRegion ? { BEDROCK_REGION: config.bedrockRegion } : {}),
       // App pacing: only set when given, so the app's own defaults stay the single source of truth.
@@ -185,6 +321,18 @@ export class MeetUpStack extends Stack {
         : {}),
     };
 
+    const secretNames: Record<FunctionName, string[]> = {
+      ...FUNCTION_SECRETS,
+      tick: [...FUNCTION_SECRETS.tick, ...(config.llmProvider === 'anthropic' ? ['anthropic-api-key'] : [])],
+    };
+    const reserved: Record<FunctionName, number> = {
+      http: config.httpConcurrency,
+      ws: config.wsConcurrency,
+      tick: config.tickConcurrency,
+      sweep: config.sweepConcurrency,
+    };
+    const logGroups = {} as Record<FunctionName, logs.LogGroup>;
+
     const makeFunction = (name: FunctionName): nodejs.NodejsFunction => {
       const spec = FUNCTION_SPECS[name];
       const construct = name.charAt(0).toUpperCase() + name.slice(1);
@@ -192,6 +340,7 @@ export class MeetUpStack extends Stack {
         retention: logs.RetentionDays.TWO_WEEKS,
         removalPolicy: RemovalPolicy.DESTROY,
       });
+      logGroups[name] = logGroup;
       return new nodejs.NodejsFunction(this, `${construct}Fn`, {
         description: spec.description,
         entry: path.join(props.handlersDir, `${name}.ts`),
@@ -203,7 +352,9 @@ export class MeetUpStack extends Stack {
         memorySize: spec.memoryMb,
         timeout: Duration.seconds(spec.timeoutSeconds),
         logGroup,
-        environment,
+        // 0 = no reservation.
+        reservedConcurrentExecutions: reserved[name] > 0 ? reserved[name] : undefined,
+        environment: { ...environment, SECRET_NAMES: secretNames[name].join(',') },
         bundling: {
           // Bundle everything (including the AWS SDK) so deployed code matches package-lock.json.
           externalModules: [],
@@ -220,17 +371,17 @@ export class MeetUpStack extends Stack {
     const allFns = [httpFn, wsFn, tickFn, sweepFn];
 
     // ---------------------------------------------------------------- IAM (least privilege)
-    for (const fn of allFns) {
+    const functions: Record<FunctionName, nodejs.NodejsFunction> = { http: httpFn, ws: wsFn, tick: tickFn, sweep: sweepFn };
+    for (const [name, fn] of Object.entries(functions) as Array<[FunctionName, nodejs.NodejsFunction]>) {
       table.grant(fn, ...TABLE_RW_ACTIONS);
       fn.addToRolePolicy(
         new iam.PolicyStatement({
-          sid: 'ReadConfigParameters',
-          actions: ['ssm:GetParameter', 'ssm:GetParameters', 'ssm:GetParametersByPath'],
-          resources: [
-            // GetParametersByPath authorises against the path itself, GetParameter against each leaf.
-            this.formatArn({ service: 'ssm', resource: 'parameter', resourceName: 'meet-up' }),
-            this.formatArn({ service: 'ssm', resource: 'parameter', resourceName: 'meet-up/*' }),
-          ],
+          sid: 'ReadOwnSecrets',
+          // Exactly the parameters this function loads, by name; no listing by path.
+          actions: ['ssm:GetParameters'],
+          resources: secretNames[name].map((secret) =>
+            this.formatArn({ service: 'ssm', resource: 'parameter', resourceName: `${SSM_PREFIX.replace(/^\/|\/$/g, '')}/${secret}` }),
+          ),
         }),
       );
       fn.addToRolePolicy(
@@ -247,7 +398,8 @@ export class MeetUpStack extends Stack {
       );
     }
     for (const fn of [httpFn, tickFn, sweepFn]) tickQueue.grantSendMessages(fn);
-    for (const fn of [httpFn, tickFn]) {
+    // Board patches (http, tick), auth answers and presence relay (ws), dropping connections (http: key rotation, deletion).
+    for (const fn of [httpFn, wsFn, tickFn]) {
       fn.addToRolePolicy(
         new iam.PolicyStatement({
           sid: 'PushToBoardConnections',
@@ -263,37 +415,59 @@ export class MeetUpStack extends Stack {
       );
     }
     // Claude via Bedrock: tick only (the http Lambda never calls the model: ending a meeting only
-    // wakes the tick chain). Both Bedrock endpoints are covered (bedrock-runtime InvokeModel
-    // and the Messages-API "bedrock-mantle" endpoint), scoped to Anthropic models/inference profiles.
-    tickFn.addToRolePolicy(
-      new iam.PolicyStatement({
-        sid: 'InvokeClaudeOnBedrock',
-        actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-        resources: [
-          `arn:${Aws.PARTITION}:bedrock:*::foundation-model/anthropic.*`,
-          `arn:${Aws.PARTITION}:bedrock:*:${Aws.ACCOUNT_ID}:inference-profile/*anthropic.*`,
-        ],
-      }),
-    );
-    tickFn.addToRolePolicy(
-      new iam.PolicyStatement({
-        sid: 'InvokeClaudeOnBedrockMantle',
-        actions: ['bedrock-mantle:CreateInference'],
-        resources: [
-          `arn:${Aws.PARTITION}:bedrock:*::foundation-model/anthropic.*`,
-          `arn:${Aws.PARTITION}:bedrock-mantle:*:*:*anthropic.*`,
-        ],
-      }),
-    );
+    // wakes the tick chain), only when Bedrock is the provider, and only in the configured region(s)
+    // of this account (SEC-8). Foundation models are AWS-owned resources (no account in their ARN);
+    // inference profiles belong to this account. Both Bedrock endpoints are covered (bedrock-runtime
+    // InvokeModel and the Messages-API "bedrock-mantle" endpoint).
+    if (config.llmProvider === 'bedrock') {
+      const regions = config.bedrockRegions ?? [config.bedrockRegion ?? this.region];
+      const foundationModels = regions.map((region) => `arn:${Aws.PARTITION}:bedrock:${region}::foundation-model/anthropic.*`);
+      tickFn.addToRolePolicy(
+        new iam.PolicyStatement({
+          sid: 'InvokeClaudeOnBedrock',
+          actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+          resources: [
+            ...foundationModels,
+            ...regions.map((region) => `arn:${Aws.PARTITION}:bedrock:${region}:${Aws.ACCOUNT_ID}:inference-profile/*anthropic.*`),
+          ],
+        }),
+      );
+      tickFn.addToRolePolicy(
+        new iam.PolicyStatement({
+          sid: 'InvokeClaudeOnBedrockMantle',
+          actions: ['bedrock-mantle:CreateInference'],
+          resources: [
+            ...foundationModels,
+            // The resource form of this endpoint could not be checked against a live account (README "UNVERIFIED"):
+            // both the AWS-owned and the account-owned spelling are allowed, in the configured region(s) only.
+            ...regions.flatMap((region) => [
+              `arn:${Aws.PARTITION}:bedrock-mantle:${region}::*anthropic.*`,
+              `arn:${Aws.PARTITION}:bedrock-mantle:${region}:${Aws.ACCOUNT_ID}:*anthropic.*`,
+            ]),
+          ],
+        }),
+      );
+    }
 
     // ---------------------------------------------------------------- routes
+    // Three throttling classes on the HTTP API (SEC-6): the board API (stage default), the webhook and
+    // the admin endpoints (stricter, per route). `/api/admin/{proxy+}` is the more specific route, so
+    // admin requests never fall into the general class.
     const httpIntegration = new integrations.HttpLambdaIntegration('HttpIntegration', httpFn);
+    const ADMIN_ROUTE = '/api/admin/{proxy+}';
+    const WEBHOOK_ROUTE = '/webhooks/notion';
+    const classRoutes = [
+      ...httpApi.addRoutes({ path: ADMIN_ROUTE, methods: [apigwv2.HttpMethod.ANY], integration: httpIntegration }),
+      ...httpApi.addRoutes({ path: WEBHOOK_ROUTE, methods: [apigwv2.HttpMethod.POST], integration: httpIntegration }),
+    ];
     httpApi.addRoutes({ path: '/api/{proxy+}', methods: [apigwv2.HttpMethod.ANY], integration: httpIntegration });
-    httpApi.addRoutes({
-      path: '/webhooks/notion',
-      methods: [apigwv2.HttpMethod.POST],
-      integration: httpIntegration,
-    });
+    const cfnHttpStage = httpStage.node.defaultChild as apigwv2.CfnStage;
+    cfnHttpStage.routeSettings = {
+      [`ANY ${ADMIN_ROUTE}`]: { ThrottlingRateLimit: config.adminRateLimit, ThrottlingBurstLimit: config.adminBurstLimit },
+      [`POST ${WEBHOOK_ROUTE}`]: { ThrottlingRateLimit: config.webhookRateLimit, ThrottlingBurstLimit: config.webhookBurstLimit },
+    };
+    // Route settings may only name routes that exist.
+    for (const route of classRoutes) httpStage.node.addDependency(route);
 
     wsApi.addRoute('$connect', { integration: new integrations.WebSocketLambdaIntegration('WsConnect', wsFn) });
     wsApi.addRoute('$disconnect', { integration: new integrations.WebSocketLambdaIntegration('WsDisconnect', wsFn) });
@@ -307,7 +481,13 @@ export class MeetUpStack extends Stack {
 
     // ---------------------------------------------------------------- async triggers
     tickFn.addEventSource(
-      new eventSources.SqsEventSource(tickQueue, { batchSize: 1, reportBatchItemFailures: true }),
+      new eventSources.SqsEventSource(tickQueue, {
+        batchSize: 1,
+        reportBatchItemFailures: true,
+        // Never hand the function more messages than its reserved concurrency: a throttled delivery counts
+        // as a receive and would push healthy ticks towards the DLQ (SQS allows 2 at the least).
+        maxConcurrency: config.tickConcurrency >= 2 ? config.tickConcurrency : undefined,
+      }),
     );
     if (config.sweepEnabled) {
       new events.Rule(this, 'SweepSchedule', {
@@ -322,9 +502,10 @@ export class MeetUpStack extends Stack {
       destinationBucket: siteBucket,
       sources: [
         // The local build writes its own config.json; the deployed one is generated below.
-        s3deploy.Source.asset(props.webDistDir, { exclude: ['config.json'] }),
-        // apiBaseUrl '' = same origin (CloudFront routes /api/* to the HTTP API).
-        s3deploy.Source.jsonData('config.json', { apiBaseUrl: '', wsUrl }),
+        // Source maps are never deployed (SEC-6), whatever the build emitted.
+        s3deploy.Source.asset(props.webDistDir, { exclude: ['config.json', '*.map'] }),
+        // Both empty = same origin: the API under /api, the WebSocket at wss://<site>/ws.
+        s3deploy.Source.jsonData('config.json', { apiBaseUrl: '', wsUrl: '' }),
       ],
       // Short TTL for everything: safe without content-hashed file names, still absorbs bursts.
       cacheControl: [s3deploy.CacheControl.fromString('public, max-age=300')],
@@ -335,6 +516,57 @@ export class MeetUpStack extends Stack {
         removalPolicy: RemovalPolicy.DESTROY,
       }),
     });
+
+    // ---------------------------------------------------------------- alarms (SEC-6)
+    // Always created (they are the operator's dashboard); they notify by e-mail when `alarmEmail` is set.
+    const alarmTopic = config.alarmEmail ? new sns.Topic(this, 'AlarmTopic', { enforceSSL: true }) : undefined;
+    if (alarmTopic && config.alarmEmail) alarmTopic.addSubscription(new subscriptions.EmailSubscription(config.alarmEmail));
+    const fiveMinutes = Duration.minutes(5);
+    const alarm = (id: string, description: string, metric: cloudwatch.IMetric, threshold: number): void => {
+      const created = new cloudwatch.Alarm(this, id, {
+        alarmDescription: description,
+        metric,
+        threshold,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        evaluationPeriods: 1,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      });
+      if (alarmTopic) created.addAlarmAction(new cloudwatchActions.SnsAction(alarmTopic));
+    };
+    alarm(
+      'TickDlqNotEmptyAlarm',
+      'A tick failed three times and was moved to the dead-letter queue.',
+      tickDlq.metricApproximateNumberOfMessagesVisible({ period: fiveMinutes, statistic: 'Maximum' }),
+      1,
+    );
+    for (const [name, fn] of Object.entries(functions)) {
+      alarm(
+        `${name.charAt(0).toUpperCase()}${name.slice(1)}ErrorsAlarm`,
+        `The ${name} function failed (unhandled error, timeout or out of memory).`,
+        fn.metricErrors({ period: fiveMinutes, statistic: 'Sum' }),
+        1,
+      );
+    }
+    const adminRefused = new logs.MetricFilter(this, 'AdminRefusedFilter', {
+      logGroup: logGroups.http,
+      filterPattern: logs.FilterPattern.stringValue('$.message', '=', ADMIN_REFUSED_MESSAGE),
+      metricNamespace: 'MeetUp',
+      metricName: 'AdminRequestsRefused',
+      metricValue: '1',
+      defaultValue: 0,
+    });
+    alarm(
+      'AdminRefusedAlarm',
+      'Five or more admin requests were answered 401/403 within five minutes (wrong or guessed admin key).',
+      adminRefused.metric({ period: fiveMinutes, statistic: 'Sum' }),
+      5,
+    );
+    alarm(
+      'ApiClientErrorsAlarm',
+      'Many 4xx answers from the HTTP API within five minutes (refused, throttled or malformed requests).',
+      httpApi.metricClientError({ period: fiveMinutes, statistic: 'Sum' }),
+      200,
+    );
 
     // ---------------------------------------------------------------- cost guard
     if (config.budgetEmail) {
@@ -369,12 +601,17 @@ export class MeetUpStack extends Stack {
     }
 
     // ---------------------------------------------------------------- outputs
-    new CfnOutput(this, 'SiteUrl', { value: siteUrl, description: 'Board SPA (CloudFront)' });
+    new CfnOutput(this, 'SiteUrl', { value: siteUrl, description: 'Board SPA, API and WebSocket (one origin)' });
     new CfnOutput(this, 'WebhookUrl', {
       value: `${siteUrl}/webhooks/notion`,
       description: 'Register this URL as the Notion webhook subscription',
     });
-    new CfnOutput(this, 'WsUrl', { value: wsUrl, description: 'WebSocket endpoint used by the SPA' });
+    new CfnOutput(this, 'WsUrl', { value: wsUrl, description: 'WebSocket endpoint used by the SPA (through CloudFront)' });
+    new CfnOutput(this, 'DistributionDomainName', {
+      value: distribution.distributionDomainName,
+      description: 'CloudFront domain (target of the DNS record when a custom domain is used)',
+    });
     new CfnOutput(this, 'TableName', { value: table.tableName });
+    if (alarmTopic) new CfnOutput(this, 'AlarmTopicArn', { value: alarmTopic.topicArn });
   }
 }

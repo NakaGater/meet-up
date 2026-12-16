@@ -16,12 +16,39 @@ transcript lines from the page, and pushes them to the backend's push-ingestion 
 
 | When | Call |
 | --- | --- |
-| recording indicator appears | `POST {apiBase}/api/meetings` (Bearer admin key, `{title}`) -> a push-source board |
-| transcript lines appear / change | `POST {apiBase}/api/meetings/{id}/segments` (Bearer edit key, <= 200 segments per request, only new or changed lines) |
-| indicator gone for 60 s | `POST {apiBase}/api/meetings/{id}/end` |
+| recording indicator appears | `POST {board URL}/api/meetings` (Bearer **push token**, `{title}`) -> a push-source board |
+| transcript lines appear / change | `POST {board URL}/api/meetings/{id}/segments` (Bearer meeting key, <= 200 segments per request, only new or changed lines) |
+| indicator gone for 60 s | `POST {board URL}/api/meetings/{id}/end` (Bearer meeting key) |
 
 A small panel in the bottom-right corner of the Notion page shows the status, the last error and
-the board link (open / copy edit link / copy view link).
+the board link (open / copy). There is one link per meeting: whoever has it can read and edit the board.
+
+## Credentials (least privilege)
+
+The extension never holds the deployment's admin key. It uses a **push token**: a revocable credential
+that can do exactly one thing, create a push-source board (title only, at most 20 per token per day).
+The operator creates one per person/browser and can list and revoke them:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $ADMIN" -H 'content-type: application/json' \
+  -d '{"label":"alice-laptop"}' "$SITE_URL/api/admin/push-tokens"     # -> {"id":"...","token":"..."}  (shown once)
+curl -s -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/push-tokens"
+curl -s -X DELETE -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/push-tokens/<id>"
+```
+
+The meeting key the backend returns for a board the extension created is kept in memory only (it is the
+same key as in the board link) and authorises pushing lines to, and ending, that one meeting.
+
+The background service worker is the only part that talks to the backend, and it is not a general
+fetch proxy:
+
+- it serves only messages from this extension's own contexts (`sender.id === chrome.runtime.id`);
+- it relays only the three calls above: the path must be exactly `/api/meetings` or
+  `/api/meetings/<id>/(segments|end)` with `<id>` matching `[A-Za-z0-9_-]{1,64}`;
+- the push token is attached to `POST /api/meetings` only; the two per-meeting calls must carry a
+  well-formed meeting key and never receive the push token;
+- the URL is built with `new URL(path, origin)` on the configured origin and must stay on that origin;
+- the board URL must be `https://` (plain `http://` only for `localhost` / `127.0.0.1`).
 
 ## Install ("Load unpacked")
 
@@ -33,9 +60,11 @@ node extension/build.mjs    # bundles into extension/dist
 1. Open `chrome://extensions`, enable **Developer mode**.
 2. **Load unpacked** -> select the `extension/dist` directory.
 3. Open the extension's **Details -> Extension options** and set
-   - **API base URL** — the HTTP API origin of your meet-up deployment (`http://localhost:<port>` for the local dev server),
-   - **Admin key** — the deployment's admin key.
-4. Press **Save** and accept the permission prompt for the API origin (the extension only asks for
+   - **Board URL** — the site URL of your meet-up deployment (the `SiteUrl` stack output, e.g.
+     `https://d1234abcd.cloudfront.net`; `http://localhost:<port>` for the local dev server). The API is
+     served on the same origin; the raw API Gateway endpoint does not answer.
+   - **Push token** — a token from the operator (see "Credentials"). Not the admin key.
+4. Press **Save** and accept the permission prompt for that origin (the extension only asks for
    that one origin, on demand; nothing but `storage` and the Notion hosts is granted at install).
 5. Reload any open Notion tabs. Settings are read when a tab loads.
 
@@ -84,8 +113,10 @@ Details that matter when choosing the line selector:
 - If the tab is closed mid-meeting the board is not ended by the extension; the backend's idle
   timeout ends it.
 - A pause longer than 60 s ends the board; resuming creates a new one (with the full transcript).
-- The admin key is kept in `chrome.storage.local` of the browser profile. Requests are made by
-  the background service worker and only to the configured API base.
+- The push token is kept in `chrome.storage.local` of the browser profile (not synced). Requests are
+  made by the background service worker and only to the configured board origin. If a browser profile
+  is lost or shared, revoke its token. Settings saved by an older version of the extension (which
+  asked for the admin key) are ignored: save the options again, and rotate that admin key.
 
 ## Layout
 
@@ -93,9 +124,9 @@ Details that matter when choosing the line selector:
 manifest.json     MV3 manifest (storage + notion hosts; API origin is an optional host permission)
 options.html      options page          panel.css   floating panel styles
 build.mjs         esbuild -> dist/
-src/config.ts     settings model, default selectors, normalisation, permission pattern
+src/config.ts     settings model, default selectors, normalisation, accepted origin, permission pattern
 src/extract.ts    DOM + selectors -> {recording, title, segments}
-src/api.ts        relay (background, injected fetch) + typed API client (content script)
+src/api.ts        relay (background: sender check, path allow-list, same-origin URL) + typed API client (content script)
 src/session.ts    state machine: create once -> push new/changed (<=200) -> end once, with retry
 src/coalesce.ts   burst-collapsing trigger for the MutationObserver
 src/panel.ts      floating status panel

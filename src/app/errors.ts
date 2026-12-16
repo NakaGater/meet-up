@@ -6,6 +6,9 @@ export type AppErrorCode =
   | 'not_found'
   | 'conflict'
   | 'too_large'
+  /** A per-meeting cap is reached (SEC-1). */
+  | 'full'
+  | 'rate_limited'
   | 'busy';
 
 export const STATUS_BY_CODE: Record<AppErrorCode, number> = {
@@ -15,6 +18,8 @@ export const STATUS_BY_CODE: Record<AppErrorCode, number> = {
   not_found: 404,
   conflict: 409,
   too_large: 413,
+  full: 409,
+  rate_limited: 429,
   busy: 503,
 };
 

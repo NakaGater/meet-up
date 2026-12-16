@@ -1,8 +1,9 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { hashKey } from '../core/auth.js';
-import type { AiResult, BoardItem, Meeting } from '../core/types.js';
-import { createMemoryWorld } from '../local/memory.js';
+import { foldEvents } from '../core/replay.js';
+import type { AiResult, BoardItem, BoardPatch, Meeting } from '../core/types.js';
+import { createMemoryWorld, MemoryMeetingRepository } from '../local/memory.js';
 import { createApp } from './app.js';
 import type { CreatedMeeting } from './app.js';
 import { defaultConfig, MAX_SEGMENTS_PER_INGEST, MAX_SEGMENT_TEXT, MAX_SOURCE_ID, MAX_SPEAKER, MAX_TITLE } from './config.js';
@@ -10,7 +11,7 @@ import type { AppConfig } from './config.js';
 import { AppError } from './errors.js';
 
 const T0 = '2026-01-01T00:00:00.000Z';
-const ADMIN = 'admin-secret';
+const ADMIN = 'admin-secret-0123456789-0123456789';
 const PAGE = '11111111-2222-4333-8444-555555555555';
 const TOKEN = 'secret_token_1';
 
@@ -23,14 +24,13 @@ type World = ReturnType<typeof setup>;
 
 interface Handle {
   id: string;
-  editKey: string;
-  viewKey: string;
+  key: string;
 }
 
 function handle(created: CreatedMeeting | undefined): Handle {
   if (!created) throw new Error('expected a meeting to be created');
   const keyOf = (url: string): string => url.slice(url.lastIndexOf('/') + 1);
-  return { id: created.meetingId, editKey: keyOf(created.editUrl), viewKey: keyOf(created.viewUrl) };
+  return { id: created.meetingId, key: keyOf(created.url) };
 }
 
 /** A live meeting detected from a Notion page; the initial tick is taken off the queue. */
@@ -55,9 +55,20 @@ async function tick(w: World, id: string): Promise<void> {
 
 /** Ends the meeting the way an editor does: the request, then the tick it wakes. */
 async function endNow(w: World, m: Handle): Promise<void> {
-  await w.app.endMeeting(m.id, m.editKey);
+  await w.app.endMeeting(m.id, m.key);
   await tick(w, m.id);
   w.scheduler.drain();
+}
+
+/** Nothing is stored for the meeting any more, in any repository. */
+async function expectErased(w: World, id: string, sourceKey?: string): Promise<void> {
+  expect(await w.meetings.getMeeting(id)).toBeUndefined();
+  expect(await w.meetings.listItems(id)).toEqual([]);
+  expect(await w.meetings.listSegments(id)).toEqual([]);
+  expect(await w.meetings.listEvents(id, 0, 10)).toEqual([]);
+  expect(await w.meetings.listLiveMeetingIds()).not.toContain(id);
+  expect(await w.connections.listConnections(id)).toEqual([]);
+  if (sourceKey !== undefined) expect(await w.meetings.findMeetingIdBySource(sourceKey)).toBeUndefined();
 }
 
 /** ISO time `seconds` after the start of the test clock. */
@@ -120,33 +131,137 @@ function sign(body: string, token = TOKEN): string {
   return `sha256=${createHmac('sha256', token).update(body).digest('hex')}`;
 }
 
-function pageEvent(type = 'page.content_updated', pageId = PAGE, data: unknown = {}): string {
-  return JSON.stringify({ id: 'evt-1', type, entity: { id: pageId, type: 'page' }, data });
+const EVENT_ID = 'aaaaaaaa-0000-4000-8000-000000000001';
+
+function pageEvent(type = 'page.content_updated', pageId = PAGE, data: unknown = {}, more: Record<string, unknown> = {}): string {
+  return JSON.stringify({ id: EVENT_ID, timestamp: T0, type, entity: { id: pageId, type: 'page' }, data, ...more });
 }
 
+/** An admin opens the handshake window, then Notion sends its token. */
 async function handshake(w: World, token = TOKEN): Promise<void> {
+  await w.app.armWebhook(ADMIN);
   await w.app.handleWebhook(JSON.stringify({ verification_token: token }), undefined);
 }
 
-const addDecision = (text: string): AiResult => ({ ops: [{ op: 'add', kind: 'decision', text }] });
+/** Opens and authenticates a WebSocket connection; its `auth_ok` reply is taken off the record. */
+async function connect(w: World, m: Handle, connectionId: string, name = connectionId): Promise<string> {
+  await w.app.wsMessage(connectionId, JSON.stringify({ type: 'auth', meetingId: m.id, key: m.key, name }));
+  const reply = w.broadcaster.sent.pop();
+  if (reply?.connectionId !== connectionId || reply.message.type !== 'auth_ok') throw new Error('expected auth_ok');
+  return reply.message.peer;
+}
+
+const patchesFor = (w: World, connectionId: string): BoardPatch[] =>
+  w.broadcaster.messagesFor(connectionId).filter((message) => message.type === 'patch');
+
+const addDecision = (text: string): AiResult => ({ ops: [{ op: 'add', kind: 'fact', text }] });
 const chars = (n: number): string => 'あ'.repeat(n);
 
-describe('Notion webhook', () => {
-  it('stores the verification token of the first handshake', async () => {
+const HOURS = 3600;
+const NESTED = 'bbbbbbbb-0000-4000-8000-000000000002';
+
+describe('Notion webhook: handshake', () => {
+  const hello = (token: string): string => JSON.stringify({ verification_token: token });
+
+  it('refuses a handshake that no admin armed, and stores nothing', async () => {
     const w = setup();
-    expect(await w.app.handleWebhook(JSON.stringify({ verification_token: TOKEN }), undefined)).toBe('verification');
-    expect(await w.config.get('notion.verificationToken')).toBe(TOKEN);
-    expect(w.log.entries).toMatchObject([{ level: 'info', data: { stored: true } }]);
+    await expectAppError(w.app.handleWebhook(hello(TOKEN), undefined), 'unauthorized');
+    expect(await w.config.get('notion.verificationToken')).toBeUndefined();
+    expect(w.log.entries).toMatchObject([{ level: 'warn' }]);
+    // Not even the refusal quotes the token.
+    expect(JSON.stringify(w.log.entries)).not.toContain(TOKEN);
   });
 
-  it('never replaces the token on a later handshake', async () => {
+  it('requires the admin key to arm', async () => {
+    const w = setup();
+    await expectAppError(w.app.armWebhook('nope'), 'unauthorized');
+    await expectAppError(w.app.armWebhook(undefined), 'unauthorized');
+    await expectAppError(w.app.handleWebhook(hello(TOKEN), undefined), 'unauthorized');
+  });
+
+  it('opens a ten-minute window when armed', async () => {
+    const w = setup();
+    expect(await w.app.armWebhook(ADMIN)).toEqual({ armedUntil: at(600) });
+    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { armedUntil: at(600) } }]);
+  });
+
+  it('accepts the handshake inside the window and stores its token', async () => {
+    const w = setup();
+    await w.app.armWebhook(ADMIN);
+    w.clock.advance(599);
+    expect(await w.app.handleWebhook(hello(TOKEN), undefined)).toBe('verification');
+    expect(await w.config.get('notion.verificationToken')).toBe(TOKEN);
+    expect(JSON.stringify(w.log.entries)).not.toContain(TOKEN);
+    expect(w.log.entries.map((entry) => entry.level)).toEqual(['info', 'info']);
+  });
+
+  it('closes the window with the first handshake: a second one is forged', async () => {
     const w = setup();
     await handshake(w);
-    expect(await w.app.handleWebhook(JSON.stringify({ verification_token: 'secret_attacker' }), undefined)).toBe('verification');
+    await expectAppError(w.app.handleWebhook(hello('secret_attacker'), undefined), 'unauthorized');
     expect(await w.config.get('notion.verificationToken')).toBe(TOKEN);
-    expect(w.log.entries.at(-1)).toMatchObject({ level: 'info', data: { stored: false } });
+    expect(await w.config.get('notion.handshakeArmedUntil')).toBeUndefined();
   });
 
+  it('refuses a handshake once the window has passed', async () => {
+    const w = setup();
+    await w.app.armWebhook(ADMIN);
+    w.clock.advance(600);
+    await expectAppError(w.app.handleWebhook(hello(TOKEN), undefined), 'unauthorized');
+    expect(await w.config.get('notion.verificationToken')).toBeUndefined();
+  });
+
+  it('judges the window by its own time, even when the store has not expired the entry yet', async () => {
+    const w = setup();
+    // A store whose TTL is lazy still holds the entry at the moment the window ends.
+    await w.config.set('notion.handshakeArmedUntil', at(600));
+    w.clock.advance(600);
+    await expectAppError(w.app.handleWebhook(hello(TOKEN), undefined), 'unauthorized');
+    await w.config.set('notion.handshakeArmedUntil', 'garbage');
+    await expectAppError(w.app.handleWebhook(hello(TOKEN), undefined), 'unauthorized');
+    await w.config.set('notion.handshakeArmedUntil', at(601));
+    expect(await w.app.handleWebhook(hello(TOKEN), undefined)).toBe('verification');
+  });
+
+  it('lets the window expire in the store by itself', async () => {
+    const w = setup();
+    await w.app.armWebhook(ADMIN);
+    w.clock.advance(599);
+    expect(await w.config.get('notion.handshakeArmedUntil')).toBe(at(600));
+    w.clock.advance(1);
+    expect(await w.config.get('notion.handshakeArmedUntil')).toBeUndefined();
+  });
+
+  it('replaces the stored token when armed again (rotation)', async () => {
+    const w = setup();
+    await handshake(w);
+    await handshake(w, 'secret_token_2');
+    expect(await w.config.get('notion.verificationToken')).toBe('secret_token_2');
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    const body = pageEvent();
+    await expectAppError(w.app.handleWebhook(body, sign(body, TOKEN)), 'unauthorized');
+    expect(await w.app.handleWebhook(body, sign(body, 'secret_token_2'))).toBe('page_changed');
+  });
+
+  it('keeps verifying events with the old token while a new window is merely open', async () => {
+    const w = setup();
+    await handshake(w);
+    await w.app.armWebhook(ADMIN);
+    const body = pageEvent();
+    expect(await w.app.handleWebhook(body, sign(body))).toBe('page_changed');
+  });
+
+  it('ignores an absurdly long token even inside the window', async () => {
+    const w = setup();
+    await w.app.armWebhook(ADMIN);
+    const body = hello('x'.repeat(513));
+    await expectAppError(w.app.handleWebhook(body, undefined), 'unauthorized');
+    expect(await w.config.get('notion.verificationToken')).toBeUndefined();
+    expect(await w.config.get('notion.handshakeArmedUntil')).toBe(at(600));
+  });
+});
+
+describe('Notion webhook: events', () => {
   it('creates a meeting for a signed page change', async () => {
     const w = setup();
     await handshake(w);
@@ -160,14 +275,15 @@ describe('Notion webhook', () => {
   it('finds a meeting block nested deep in the page through the blocks the event names', async () => {
     const w = setup();
     await handshake(w);
-    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'nested', parentId: 'column-1' });
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: NESTED, parentId: 'column-1' });
     const unhinted = pageEvent();
     await w.app.handleWebhook(unhinted, sign(unhinted));
-    expect(await w.meetings.findMeetingIdBySource('notion:nested')).toBeUndefined();
+    expect(await w.meetings.findMeetingIdBySource(`notion:${NESTED}`)).toBeUndefined();
 
-    const body = pageEvent('page.content_updated', PAGE, { updated_blocks: [{ id: 'nested', type: 'block' }] });
+    const hints = { updated_blocks: [{ id: NESTED.replaceAll('-', '').toUpperCase(), type: 'block' }] };
+    const body = pageEvent('page.content_updated', PAGE, hints, { id: 'aaaaaaaa-0000-4000-8000-000000000009' });
     await w.app.handleWebhook(body, sign(body));
-    expect(await w.meetings.findMeetingIdBySource('notion:nested')).toBe('id-1');
+    expect(await w.meetings.findMeetingIdBySource(`notion:${NESTED}`)).toBe('id-1');
   });
 
   it('rejects events before any handshake happened', async () => {
@@ -190,6 +306,17 @@ describe('Notion webhook', () => {
     expect(await w.meetings.findMeetingIdBySource('notion:blk')).toBeUndefined();
   });
 
+  it('checks the signature before anything else: an unsigned replay or stale event is not even acknowledged', async () => {
+    const w = setup();
+    await handshake(w);
+    const stale = pageEvent('page.content_updated', PAGE, {}, { timestamp: '2020-01-01T00:00:00.000Z' });
+    await expectAppError(w.app.handleWebhook(stale, 'sha256=00'), 'unauthorized');
+    // ...and a rejected event leaves no trace that could make the genuine one look like a replay.
+    const body = pageEvent();
+    await expectAppError(w.app.handleWebhook(body, 'sha256=00'), 'unauthorized');
+    expect(await w.app.handleWebhook(body, sign(body))).toBe('page_changed');
+  });
+
   it('acknowledges signed events it does not care about', async () => {
     const w = setup();
     await handshake(w);
@@ -198,6 +325,78 @@ describe('Notion webhook', () => {
     const body = JSON.stringify({ type: 'comment.created', entity: { id: PAGE, type: 'page' } });
     expect(await w.app.handleWebhook(body, sign(body))).toBe('ignore');
     expect(w.scheduler.ticks).toEqual([]);
+  });
+
+  it('acts on a replayed event only once', async () => {
+    const w = setup();
+    await handshake(w);
+    const body = pageEvent();
+    expect(await w.app.handleWebhook(body, sign(body))).toBe('page_changed');
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    expect(await w.app.handleWebhook(body, sign(body))).toBe('ignore');
+    expect(w.scheduler.ticks).toEqual([]);
+    // The same id written differently is the same event.
+    const shouted = pageEvent('page.content_updated', PAGE, {}, { id: EVENT_ID.toUpperCase() });
+    expect(await w.app.handleWebhook(shouted, sign(shouted))).toBe('ignore');
+  });
+
+  it('remembers an event id for 48 hours', async () => {
+    const w = setup();
+    await handshake(w);
+    const body = pageEvent();
+    await w.app.handleWebhook(body, sign(body));
+    w.clock.advance(48 * HOURS - 1);
+    expect(await w.config.get(`whk:${EVENT_ID}`)).toBe(T0);
+    w.clock.advance(1);
+    expect(await w.config.get(`whk:${EVENT_ID}`)).toBeUndefined();
+  });
+
+  it('ignores an event older than 48 hours, and one without a usable timestamp', async () => {
+    const w = setup();
+    await handshake(w);
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    w.clock.advance(48 * HOURS + 1);
+    const old = pageEvent();
+    expect(await w.app.handleWebhook(old, sign(old))).toBe('ignore');
+    for (const timestamp of [undefined, '', 'yesterday', 5]) {
+      const body = pageEvent('page.content_updated', PAGE, {}, { timestamp });
+      expect(await w.app.handleWebhook(body, sign(body))).toBe('ignore');
+    }
+    expect(w.scheduler.ticks).toEqual([]);
+    // Ignored events are not remembered either.
+    expect(await w.config.get(`whk:${EVENT_ID}`)).toBeUndefined();
+  });
+
+  it('still accepts an event that is exactly 48 hours old', async () => {
+    const w = setup();
+    await handshake(w);
+    w.clock.advance(48 * HOURS);
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    const body = pageEvent();
+    expect(await w.app.handleWebhook(body, sign(body))).toBe('page_changed');
+    expect(w.scheduler.ticks).toHaveLength(1);
+  });
+
+  it('ignores events whose ids are not UUIDs', async () => {
+    const w = setup();
+    await handshake(w);
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    w.notion.failures.findMeetingBlocks = new Error('must not be called');
+    for (const body of [pageEvent('page.content_updated', '../../etc'), pageEvent('page.content_updated', PAGE, {}, { id: 'whk:x' })]) {
+      expect(await w.app.handleWebhook(body, sign(body))).toBe('ignore');
+    }
+  });
+
+  it('lets Notion retry an event whose processing failed', async () => {
+    const w = setup();
+    await handshake(w);
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    w.notion.failures.findMeetingBlocks = new Error('notion 500');
+    const body = pageEvent();
+    expect(await failure(w.app.handleWebhook(body, sign(body)))).toBe(w.notion.failures.findMeetingBlocks);
+    delete w.notion.failures.findMeetingBlocks;
+    expect(await w.app.handleWebhook(body, sign(body))).toBe('page_changed');
+    expect(w.scheduler.ticks).toHaveLength(1);
   });
 
   it('rejects a body that is not JSON', async () => {
@@ -215,9 +414,7 @@ describe('meeting detection', () => {
 
     const created = await w.app.detectPage(PAGE);
 
-    expect(created).toEqual([
-      { meetingId: 'id-1', editUrl: 'https://board.example/#/m/id-1/id-2', viewUrl: 'https://board.example/#/m/id-1/id-3' },
-    ]);
+    expect(created).toEqual([{ meetingId: 'id-1', url: 'https://board.example/#/m/id-1/id-2' }]);
     const now = '2026-01-01T00:01:00.000Z';
     expect(await stored(w, 'id-1')).toEqual({
       id: 'id-1',
@@ -225,11 +422,14 @@ describe('meeting detection', () => {
       status: 'live',
       source: { type: 'notion', pageId: PAGE, blockId: 'blk' },
       editKeyHash: hashKey('id-2'),
-      viewKeyHash: hashKey('id-3'),
       summary: '',
       summaryLocked: false,
+      nextUp: '',
+      llmCalls: 0,
+      calloutBlockIds: ['callout-1'],
       revision: 0,
-      writeCount: 0,
+      // Remembering the posted callout is bookkeeping: one write, nothing a client sees.
+      writeCount: 1,
       summarizedSeq: 0,
       lastSeq: 0,
       itemCounter: 0,
@@ -247,19 +447,14 @@ describe('meeting detection', () => {
     });
   });
 
-  it('posts the edit link and the view-only link into the Notion page and schedules the first tick immediately', async () => {
+  it('posts the single board link into the Notion page and schedules the first tick immediately', async () => {
     const w = setup();
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     await w.app.detectPage(PAGE);
     expect(w.notion.boardLinks).toEqual([
-      {
-        pageId: PAGE,
-        parentId: PAGE,
-        blockId: 'blk',
-        editUrl: 'https://board.example/#/m/id-1/id-2',
-        viewUrl: 'https://board.example/#/m/id-1/id-3',
-      },
+      { pageId: PAGE, parentId: PAGE, blockId: 'blk', url: 'https://board.example/#/m/id-1/id-2', calloutBlockIds: ['callout-1'] },
     ]);
+    expect(await w.meetings.listEvents('id-1', 0, 10)).toEqual([]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: 'id-1', delaySeconds: 0, seq: 0 }]);
   });
 
@@ -273,7 +468,7 @@ describe('meeting detection', () => {
     expect(w.scheduler.ticks).toHaveLength(1);
     // No creation was even attempted: the next meeting gets the very next ids.
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'later' });
-    expect(await w.app.detectPage(PAGE)).toMatchObject([{ meetingId: 'id-4' }]);
+    expect(await w.app.detectPage(PAGE)).toMatchObject([{ meetingId: 'id-3' }]);
   });
 
   it('does nothing when a concurrent detection wins the creation race', async () => {
@@ -293,7 +488,7 @@ describe('meeting detection', () => {
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'idle', state: 'not_started' });
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'evening' });
     const created = await w.app.detectPage(PAGE);
-    expect(created.map((c) => c.meetingId)).toEqual(['id-1', 'id-4']);
+    expect(created.map((c) => c.meetingId)).toEqual(['id-1', 'id-3']);
     expect(w.notion.boardLinks.map((l) => l.blockId)).toEqual(['morning', 'evening']);
   });
 
@@ -364,13 +559,30 @@ describe('meeting detection', () => {
     expect(await w.app.detectPage(PAGE)).toHaveLength(1);
     expect((await stored(w, 'id-1')).status).toBe('live');
     expect(w.scheduler.ticks).toEqual([{ meetingId: 'id-1', delaySeconds: 0, seq: 0 }]);
-    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: 'id-1', error: 'Error: notion 500' } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: 'id-1', error: 'Error' } }]);
   });
 
   it('logs nothing when everything works', async () => {
     const w = setup();
     await notionMeeting(w);
     expect(w.log.entries).toEqual([]);
+  });
+
+  it('remembers at most ten callout blocks', async () => {
+    const w = setup();
+    w.notion.postBoardLink = async () => Array.from({ length: 12 }, (_, n) => `block-${n}`);
+    const m = await notionMeeting(w);
+    expect((await stored(w, m.id)).calloutBlockIds).toEqual(Array.from({ length: 10 }, (_, n) => `block-${n}`));
+  });
+
+  it('logs only that something failed when what was thrown is not an error', async () => {
+    const w = setup();
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    w.notion.postBoardLink = async () => {
+      throw 'a string with a secret';
+    };
+    await w.app.detectPage(PAGE);
+    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: 'id-1', error: 'unknown' } }]);
   });
 
   it('caps the stored title', async () => {
@@ -382,11 +594,7 @@ describe('meeting detection', () => {
   it('ensures a meeting for a single block and reports what it created', async () => {
     const w = setup();
     const block = { pageId: PAGE, blockId: 'blk', parentId: PAGE, title: 'T', state: 'in_progress' as const, transcriptBlockId: '', lastActivityAt: '' };
-    expect(await w.app.ensureMeetingForBlock(block)).toEqual({
-      meetingId: 'id-1',
-      editUrl: 'https://board.example/#/m/id-1/id-2',
-      viewUrl: 'https://board.example/#/m/id-1/id-3',
-    });
+    expect(await w.app.ensureMeetingForBlock(block)).toEqual({ meetingId: 'id-1', url: 'https://board.example/#/m/id-1/id-2' });
     expect(await w.app.ensureMeetingForBlock(block)).toBeUndefined();
   });
 
@@ -405,11 +613,14 @@ describe('meeting detection', () => {
 });
 
 describe('manual meeting creation', () => {
-  it('requires the admin key', async () => {
+  it('requires the admin key or a push token', async () => {
     const w = setup();
     await expectAppError(w.app.createMeetingManually('wrong', {}), 'unauthorized');
     await expectAppError(w.app.createMeetingManually(undefined, {}), 'unauthorized');
     await expectAppError(w.app.createMeetingManually('', {}), 'unauthorized');
+    await expectAppError(w.app.createMeetingManually(ADMIN.slice(0, -1), {}), 'unauthorized');
+    await expectAppError(w.app.createMeetingManually(`${ADMIN}x`, {}), 'unauthorized');
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
   });
 
   it('is disabled when no admin key is configured', async () => {
@@ -418,17 +629,19 @@ describe('manual meeting creation', () => {
     await expectAppError(w.app.setupInfo(''), 'unauthorized');
   });
 
+  it('refuses to start with an admin key that is too short to be a secret', () => {
+    const world = createMemoryWorld();
+    expect(() => createApp(world, defaultConfig({ adminKey: 'x'.repeat(31) }))).toThrow(/admin key/);
+    expect(() => createApp(world, defaultConfig({ adminKey: 'x'.repeat(32) }))).not.toThrow();
+  });
+
   it('creates a push-source meeting when no Notion page is given', async () => {
     const w = setup();
     const created = await w.app.createMeetingManually(ADMIN, { title: '  Standup  ' });
-    expect(created).toEqual({
-      meetingId: 'id-1',
-      editUrl: 'https://board.example/#/m/id-1/id-2',
-      viewUrl: 'https://board.example/#/m/id-1/id-3',
-    });
-    expect(await stored(w, 'id-1')).toMatchObject({ title: 'Standup', source: { type: 'push' }, status: 'live' });
+    expect(created).toEqual({ meetingId: 'id-1', url: 'https://board.example/#/m/id-1/id-2' });
+    expect(await stored(w, 'id-1')).toMatchObject({ title: 'Standup', source: { type: 'push' }, status: 'live', calloutBlockIds: [], writeCount: 0 });
     expect(w.scheduler.ticks).toEqual([{ meetingId: 'id-1', delaySeconds: 0, seq: 0 }]);
-    expect(w.notion.boardLinks).toEqual([]);
+    expect(w.notion.calls).toEqual([]);
   });
 
   it('creates an untitled push-source meeting', async () => {
@@ -437,16 +650,14 @@ describe('manual meeting creation', () => {
     expect((await stored(w, 'id-1')).title).toBe('');
   });
 
-  it('binds a Notion page given as URL, whatever state its block is in', async () => {
+  it('binds a recording Notion page given as URL', async () => {
     const w = setup();
-    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk', title: 'Planning', state: 'not_started' });
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk', title: 'Planning' });
     const url = `https://www.notion.so/acme/Planning-${PAGE.replaceAll('-', '')}`;
     const created = await w.app.createMeetingManually(ADMIN, { notionPage: url });
     expect(created.meetingId).toBe('id-1');
     expect(await stored(w, 'id-1')).toMatchObject({ title: 'Planning', source: { type: 'notion', pageId: PAGE, blockId: 'blk' } });
-    expect(w.notion.boardLinks).toEqual([
-      { pageId: PAGE, parentId: PAGE, blockId: 'blk', editUrl: created.editUrl, viewUrl: created.viewUrl },
-    ]);
+    expect(w.notion.boardLinks).toEqual([{ pageId: PAGE, parentId: PAGE, blockId: 'blk', url: created.url, calloutBlockIds: ['callout-1'] }]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: 'id-1', delaySeconds: 0, seq: 0 }]);
   });
 
@@ -483,24 +694,197 @@ describe('manual meeting creation', () => {
 
   it('picks the recording block among the blocks without a board', async () => {
     const w = setup();
-    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'done', state: 'ended' });
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'done', state: 'ended', lastActivityAt: T0 });
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'running-1' });
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'running-2' });
-    await w.app.detectPage(PAGE); // boards for running-1 (id-1) and running-2 (id-4)
-    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'running-3' });
+    w.meetings.findMeetingIdBySource = async (sourceKey) => (sourceKey === 'notion:running-1' ? 'taken' : undefined);
     const created = await w.app.createMeetingManually(ADMIN, { notionPage: PAGE });
-    expect(await w.meetings.findMeetingIdBySource('notion:running-3')).toBe(created.meetingId);
+    w.meetings.findMeetingIdBySource = MemoryMeetingRepository.prototype.findMeetingIdBySource;
+    expect(await w.meetings.findMeetingIdBySource('notion:running-2')).toBe(created.meetingId);
     expect(await w.meetings.findMeetingIdBySource('notion:done')).toBeUndefined();
   });
 
-  it('falls back to the first block without a board when none is recording', async () => {
-    const w = setup();
-    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'old-1', state: 'ended' });
-    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'old-2', state: 'ended' });
+  it('takes a block that ended recently when none is recording', async () => {
+    const w = setup({ recentlyEndedWindowSeconds: 600 });
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'old-1', state: 'ended', lastActivityAt: T0 });
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'old-2', state: 'ended', lastActivityAt: T0 });
+    w.clock.advance(600);
     const first = await w.app.createMeetingManually(ADMIN, { notionPage: PAGE });
     const second = await w.app.createMeetingManually(ADMIN, { notionPage: PAGE });
     expect(await w.meetings.findMeetingIdBySource('notion:old-1')).toBe(first.meetingId);
     expect(await w.meetings.findMeetingIdBySource('notion:old-2')).toBe(second.meetingId);
+  });
+
+  it('never binds a block that is not recording and did not end recently, whatever else is on the page', async () => {
+    const w = setup({ recentlyEndedWindowSeconds: 600 });
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'idle', state: 'not_started', lastActivityAt: T0 });
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'long-ago', state: 'ended', lastActivityAt: T0 });
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'undated', state: 'ended' });
+    w.clock.advance(601);
+    await expectAppError(w.app.createMeetingManually(ADMIN, { notionPage: PAGE }), 'conflict');
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+    expect(w.notion.calls).toEqual([]);
+  });
+});
+
+describe('push tokens', () => {
+  async function token(w: World, label = 'recorder'): Promise<{ id: string; token: string }> {
+    return w.app.createPushToken(ADMIN, label);
+  }
+
+  it('are managed with the admin key only', async () => {
+    const w = setup();
+    const made = await token(w);
+    for (const key of [undefined, 'nope', made.token]) {
+      await expectAppError(w.app.createPushToken(key, 'x'), 'unauthorized');
+      await expectAppError(w.app.listPushTokens(key), 'unauthorized');
+      await expectAppError(w.app.deletePushToken(key, made.id), 'unauthorized');
+    }
+    expect((await w.app.listPushTokens(ADMIN)).tokens).toHaveLength(1);
+  });
+
+  it('hands the token out once and stores only its hash', async () => {
+    const w = setup();
+    w.clock.advance(5);
+    expect(await token(w, '  会議室A  ')).toEqual({ id: 'id-1', token: 'id-1.id-2' });
+    expect(JSON.parse((await w.config.get('push:id-1')) as string)).toEqual({ hash: hashKey('id-1.id-2'), label: '会議室A', createdAt: at(5) });
+    expect(JSON.stringify(await w.config.list(''))).not.toContain('id-2');
+    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { id: 'id-1' } }]);
+  });
+
+  it('caps the label', async () => {
+    const w = setup();
+    await token(w, 'x'.repeat(150));
+    expect((await w.app.listPushTokens(ADMIN)).tokens[0]?.label).toBe('x'.repeat(100));
+  });
+
+  it('lists ids, labels and times, oldest first, never the secret', async () => {
+    const w = setup();
+    const first = await token(w, 'first');
+    const twin = await token(w, 'twin of first');
+    w.clock.advance(10);
+    const second = await token(w, 'second');
+    w.clock.advance(10);
+    await w.app.createMeetingManually(second.token, { title: 'x' });
+    const listed = await w.app.listPushTokens(ADMIN);
+    expect(listed).toEqual({
+      tokens: [
+        { id: first.id, label: 'first', createdAt: T0, lastUsedAt: '' },
+        { id: twin.id, label: 'twin of first', createdAt: T0, lastUsedAt: '' },
+        { id: second.id, label: 'second', createdAt: at(10), lastUsedAt: at(20) },
+      ],
+    });
+    expect(JSON.stringify(listed)).not.toContain(second.token);
+  });
+
+  it('orders tokens made at the same instant by id', async () => {
+    const w = setup();
+    // The store lists keys in its own order; the answer must not depend on it.
+    await w.config.set('push:b', JSON.stringify({ hash: 'h', label: 'B', createdAt: T0 }));
+    await w.config.set('push:a', JSON.stringify({ hash: 'h', label: 'A', createdAt: T0 }));
+    await w.config.set('push:c', JSON.stringify({ hash: 'h', label: 'C', createdAt: '2025-01-01T00:00:00.000Z' }));
+    w.config.list = async () => [
+      { key: 'push:b', value: (await w.config.get('push:b')) as string },
+      { key: 'push:a', value: (await w.config.get('push:a')) as string },
+      { key: 'push:c', value: (await w.config.get('push:c')) as string },
+    ];
+    expect((await w.app.listPushTokens(ADMIN)).tokens.map((t) => t.id)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('creates push meetings, title only', async () => {
+    const w = setup();
+    const { token: pushToken } = await token(w);
+    const created = await w.app.createMeetingManually(pushToken, { title: ' Standup ' });
+    expect(await stored(w, created.meetingId)).toMatchObject({ title: 'Standup', source: { type: 'push' } });
+    // The token is not a meeting key and not an admin key.
+    await expectAppError(w.app.getSnapshot(created.meetingId, pushToken), 'not_found');
+    await expectAppError(w.app.setupInfo(pushToken), 'unauthorized');
+    await expectAppError(w.app.rotateKeys(created.meetingId, pushToken), 'not_found');
+    await expectAppError(w.app.deleteMeeting(created.meetingId, pushToken), 'not_found');
+  });
+
+  it('may not bind Notion pages, and such an attempt costs no quota', async () => {
+    const w = setup();
+    const { id, token: pushToken } = await token(w);
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    await expectAppError(w.app.createMeetingManually(pushToken, { notionPage: PAGE }), 'forbidden');
+    await expectAppError(w.app.createMeetingManually(pushToken, { notionPage: PAGE, title: 'x' }), 'forbidden');
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+    expect(await w.config.get(`pushuse:${id}`)).toBeUndefined();
+  });
+
+  it('rejects a token with a wrong secret, an unknown id or a hostile shape', async () => {
+    const w = setup();
+    const { id, token: pushToken } = await token(w);
+    const gets: string[] = [];
+    const get = w.config.get.bind(w.config);
+    w.config.get = async (key) => {
+      gets.push(key);
+      return get(key);
+    };
+    for (const bad of [`${id}.wrong`, id, `${id}.`, `ghost.${pushToken.split('.')[1]}`, `.${pushToken}`, `${pushToken}.x`, `${pushToken}x`, '__proto__.x', 'a/b.c', `${'x'.repeat(65)}.y`]) {
+      await expectAppError(w.app.createMeetingManually(bad, { title: 'x' }), 'unauthorized');
+    }
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+    // Only well-formed ids are ever looked up.
+    expect(new Set(gets)).toEqual(new Set([`push:${id}`, 'push:ghost', 'push:__proto__']));
+  });
+
+  it('stops working the moment it is deleted', async () => {
+    const w = setup();
+    const keep = await token(w, 'keep');
+    const gone = await token(w, 'gone');
+    await w.app.createMeetingManually(gone.token, {});
+    w.log.entries.length = 0;
+    await w.app.deletePushToken(ADMIN, gone.id);
+    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { id: gone.id } }]);
+    await expectAppError(w.app.createMeetingManually(gone.token, {}), 'unauthorized');
+    expect((await w.app.listPushTokens(ADMIN)).tokens.map((t) => t.id)).toEqual([keep.id]);
+    expect((await w.config.list('push')).map((entry) => entry.key)).toEqual([`push:${keep.id}`]);
+    await w.app.createMeetingManually(keep.token, {});
+  });
+
+  it('deletes idempotently and touches nothing for an id it never handed out', async () => {
+    const w = setup();
+    const made = await token(w);
+    w.log.entries.length = 0;
+    await w.app.deletePushToken(ADMIN, 'ghost');
+    await w.app.deletePushToken(ADMIN, 'ghost');
+    const deleted: string[] = [];
+    w.config.delete = async (key) => void deleted.push(key);
+    await w.app.deletePushToken(ADMIN, '../notion.verificationToken');
+    await w.app.deletePushToken(ADMIN, '');
+    expect(deleted).toEqual([]);
+    expect(w.log.entries).toHaveLength(2);
+    expect((await w.app.listPushTokens(ADMIN)).tokens.map((t) => t.id)).toEqual([made.id]);
+  });
+
+  it('allows 20 meetings per token per UTC day', async () => {
+    const w = setup();
+    w.clock.advance(23 * HOURS);
+    const one = await token(w, 'one');
+    const two = await token(w, 'two');
+    for (let n = 0; n < 20; n += 1) await w.app.createMeetingManually(one.token, {});
+    await expectAppError(w.app.createMeetingManually(one.token, {}), 'rate_limited');
+    expect(await w.meetings.listLiveMeetingIds()).toHaveLength(20);
+    // Another token has its own quota, and the admin none.
+    await w.app.createMeetingManually(two.token, {});
+    await w.app.createMeetingManually(ADMIN, {});
+    w.clock.advance(HOURS - 1);
+    await expectAppError(w.app.createMeetingManually(one.token, {}), 'rate_limited');
+    // A new UTC day.
+    w.clock.advance(1);
+    await w.app.createMeetingManually(one.token, {});
+    expect(JSON.parse((await w.config.get(`pushuse:${one.id}`)) as string)).toEqual({ day: '2026-01-02', count: 1, lastUsedAt: at(24 * HOURS) });
+  });
+
+  it('allows at most 50 tokens to exist', async () => {
+    const w = setup();
+    for (let n = 0; n < 50; n += 1) await token(w, `t${n}`);
+    expect(await failure(token(w, 'one too many'))).toMatchObject({ code: 'full', message: 'too many push tokens' });
+    await w.app.deletePushToken(ADMIN, 'id-1');
+    await token(w, 'fits again');
+    expect((await w.app.listPushTokens(ADMIN)).tokens).toHaveLength(50);
   });
 });
 
@@ -526,45 +910,6 @@ describe('setup info', () => {
   });
 });
 
-describe('webhook reset', () => {
-  it('requires the admin key', async () => {
-    const w = setup();
-    await handshake(w);
-    await expectAppError(w.app.resetWebhook('nope'), 'unauthorized');
-    await expectAppError(w.app.resetWebhook(undefined), 'unauthorized');
-    expect(await w.config.get('notion.verificationToken')).toBe(TOKEN);
-  });
-
-  it('forgets the verification token so that the next handshake is accepted', async () => {
-    const w = setup();
-    await handshake(w);
-    await w.app.resetWebhook(ADMIN);
-    expect(await w.app.setupInfo(ADMIN)).toStrictEqual({ webhookUrl: 'https://board.example/webhooks/notion' });
-    expect(w.log.entries.map((entry) => entry.level)).toEqual(['info', 'info']);
-
-    await handshake(w, 'secret_token_2');
-    expect(await w.config.get('notion.verificationToken')).toBe('secret_token_2');
-    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
-    const body = pageEvent();
-    await expectAppError(w.app.handleWebhook(body, sign(body, TOKEN)), 'unauthorized');
-    expect(await w.app.handleWebhook(body, sign(body, 'secret_token_2'))).toBe('page_changed');
-  });
-
-  it('rejects every event until the next handshake', async () => {
-    const w = setup();
-    await handshake(w);
-    await w.app.resetWebhook(ADMIN);
-    const body = pageEvent();
-    await expectAppError(w.app.handleWebhook(body, sign(body)), 'unauthorized');
-  });
-
-  it('is harmless when no token is stored', async () => {
-    const w = setup();
-    await w.app.resetWebhook(ADMIN);
-    expect(await w.config.get('notion.verificationToken')).toBeUndefined();
-  });
-});
-
 describe('tick: transcript', () => {
   it('does nothing for an unknown meeting', async () => {
     const w = setup();
@@ -581,14 +926,14 @@ describe('tick: transcript', () => {
 
     await tick(w, m.id);
 
-    expect(await w.app.getTranscript(m.id, m.viewKey)).toEqual({
+    expect(await w.app.getTranscript(m.id, m.key)).toEqual({
       segments: [
         { seq: 1, sourceId: 'blk-s1', speaker: '田中', text: 'おはようございます' },
         { seq: 2, sourceId: 'blk-s2', speaker: '', text: '始めましょう' },
       ],
     });
     const now = '2026-01-01T00:00:10.000Z';
-    expect(await stored(w, m.id)).toMatchObject({ lastSeq: 2, lastTranscriptAt: now, updatedAt: now, revision: 0, writeCount: 2 });
+    expect(await stored(w, m.id)).toMatchObject({ lastSeq: 2, lastTranscriptAt: now, updatedAt: now, revision: 0, writeCount: 3 });
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
     expect(w.summarizer.inputs).toEqual([]);
   });
@@ -609,7 +954,7 @@ describe('tick: transcript', () => {
     w.notion.editTranscript('blk', first, '今日は');
     await tick(w, m.id);
 
-    expect(await w.app.getTranscript(m.id, m.editKey)).toEqual({
+    expect(await w.app.getTranscript(m.id, m.key)).toEqual({
       segments: [
         { seq: 2, sourceId: 'blk-s2', speaker: '', text: '進捗です' },
         { seq: 3, sourceId: 'blk-s1', speaker: '', text: '今日は' },
@@ -640,7 +985,7 @@ describe('tick: transcript', () => {
   it('publishes a changed title', async () => {
     const w = setup();
     const m = await notionMeeting(w, 'Untitled');
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
     w.notion.updateBlock('blk', { title: 'Roadmap review' });
 
     await tick(w, m.id);
@@ -656,13 +1001,13 @@ describe('tick: transcript', () => {
     const m = await notionMeeting(w, 'Weekly sync');
     w.notion.updateBlock('blk', { title: '' });
     await tick(w, m.id);
-    expect(await stored(w, m.id)).toMatchObject({ title: 'Weekly sync', revision: 0, writeCount: 1 });
+    expect(await stored(w, m.id)).toMatchObject({ title: 'Weekly sync', revision: 0, writeCount: 2 });
   });
 
   it('does not treat an over-long title as changed on every tick', async () => {
     const w = setup();
     const m = await notionMeeting(w, 'x'.repeat(MAX_TITLE + 1));
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
     await tick(w, m.id);
     expect((await stored(w, m.id)).revision).toBe(0);
     expect(w.broadcaster.sent).toEqual([]);
@@ -677,10 +1022,10 @@ describe('tick: transcript', () => {
 
     await tick(w, m.id);
 
-    expect(await stored(w, m.id)).toEqual({ ...before, tickSeq: 1, tickClaimedAt: T0, writeCount: 1 });
+    expect(await stored(w, m.id)).toEqual({ ...before, tickSeq: 1, tickClaimedAt: T0, writeCount: 2 });
     expect(w.summarizer.inputs).toEqual([]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
-    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: m.id, error: 'Error: rate limited' } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: m.id, error: 'Error' } }]);
   });
 
   it('still ends a meeting whose Notion block stays unreadable', async () => {
@@ -702,12 +1047,12 @@ describe('tick: transcript', () => {
     const m = await notionMeeting(w);
     w.notion.appendTranscript('blk', 'hello');
     // Commit 1 claims the tick; the edit lands right before commit 2 (the transcript bookkeeping).
-    beforeNextCommit(w, () => w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'add', kind: 'topic', text: 'Budget' }), 1);
+    beforeNextCommit(w, () => w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: 'Budget' }), 1);
 
     await tick(w, m.id);
 
-    expect(await stored(w, m.id)).toMatchObject({ lastSeq: 1, revision: 1, itemCounter: 1, writeCount: 3 });
-    expect((await w.app.getTranscript(m.id, m.editKey)).segments).toHaveLength(1);
+    expect(await stored(w, m.id)).toMatchObject({ lastSeq: 1, revision: 1, itemCounter: 1, writeCount: 4 });
+    expect((await w.app.getTranscript(m.id, m.key)).segments).toHaveLength(1);
   });
 
 });
@@ -776,9 +1121,9 @@ describe('tick: one chain per meeting', () => {
   it('claims the tick on fresh state when another writer wins the race', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    beforeNextCommit(w, () => w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'add', kind: 'topic', text: 'Budget' }));
+    beforeNextCommit(w, () => w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: 'Budget' }));
     await w.app.tick(m.id, 0);
-    expect(await stored(w, m.id)).toMatchObject({ tickSeq: 1, itemCounter: 1, revision: 1, writeCount: 2 });
+    expect(await stored(w, m.id)).toMatchObject({ tickSeq: 1, itemCounter: 1, revision: 1, writeCount: 3 });
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
   });
 
@@ -804,7 +1149,7 @@ describe('tick: one chain per meeting', () => {
 
     await w.app.tick(m.id, 0);
 
-    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, seq: 0, error: 'Error: database down' } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, seq: 0, error: 'Error' } }]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
   });
 
@@ -818,14 +1163,14 @@ describe('tick: one chain per meeting', () => {
 
     expect(counter.attempts).toBe(6);
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
-    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, error: 'Error: busy' } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, error: 'Error' } }]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 9, seq: 1 }]);
   });
 
   it('tries again to end the meeting on the next tick when ending it failed', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.endMeeting(m.id, m.editKey);
+    await w.app.endMeeting(m.id, m.key);
     w.scheduler.drain();
     loseCommits(w, 5, 1);
 
@@ -956,9 +1301,9 @@ describe('tick: summarization', () => {
     const w = setup({ contextSegments: 2 });
     const m = await notionMeeting(w, 'Weekly sync');
     for (const n of [1, 2, 3]) w.notion.appendTranscript('blk', `old ${n} ${chars(200)}`);
-    w.summarizer.enqueue({ summary: '進行中', ops: [{ op: 'add', kind: 'topic', text: '予算' }, { op: 'add', kind: 'decision', text: '却下' }] });
+    w.summarizer.enqueue({ summary: '進行中', ops: [{ op: 'add', kind: 'topic', text: '予算' }, { op: 'add', kind: 'fact', text: '却下' }] });
     await tick(w, m.id);
-    await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'delete', id: 'i2', baseVersion: 1 });
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'delete', id: 'i2', baseVersion: 1 });
     w.notion.appendTranscript('blk', `new 1 ${chars(200)}`);
     w.notion.appendTranscript('blk', `new 2 ${chars(200)}`);
 
@@ -1002,21 +1347,21 @@ describe('tick: summarization', () => {
   it('applies the AI result to the board and pushes it to viewers', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
     w.clock.advance(30);
     w.notion.appendTranscript('blk', chars(400));
     w.notion.appendTranscript('blk', chars(5));
-    w.summarizer.enqueue({ summary: '金曜リリースで合意', ops: [{ op: 'add', kind: 'decision', text: '金曜にリリース' }] });
+    w.summarizer.enqueue({ summary: '金曜リリースで合意', ops: [{ op: 'add', kind: 'fact', text: '金曜にリリース' }] });
 
     await tick(w, m.id);
 
     const now = '2026-01-01T00:00:30.000Z';
-    const snapshot = await w.app.getSnapshot(m.id, m.viewKey);
+    const snapshot = await w.app.getSnapshot(m.id, m.key);
     expect(snapshot.meeting).toMatchObject({ summary: '金曜リリースで合意', revision: 1 });
     expect(snapshot.items).toMatchObject([
-      { id: 'i1', kind: 'decision', text: '金曜にリリース', status: 'decided', origin: 'ai', version: 1, updatedAt: now },
+      { id: 'i1', kind: 'fact', text: '金曜にリリース', status: '', origin: 'ai', updatedBy: 'AI', version: 1, updatedAt: now },
     ]);
-    expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 2, lastSummarizedAt: now, itemCounter: 1, writeCount: 3 });
+    expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 2, lastSummarizedAt: now, itemCounter: 1, writeCount: 4, llmCalls: 1 });
     expect(w.broadcaster.messagesFor('c1')).toEqual([
       {
         type: 'patch',
@@ -1032,7 +1377,7 @@ describe('tick: summarization', () => {
   it('sends item-only patches when the summary stays the same', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
     w.notion.appendTranscript('blk', chars(400));
     w.summarizer.enqueue(addDecision('金曜にリリース'));
     await tick(w, m.id);
@@ -1043,7 +1388,7 @@ describe('tick: summarization', () => {
   it('marks the transcript as summarized without a new revision when the AI changes nothing', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
     w.notion.appendTranscript('blk', chars(400));
 
     await tick(w, m.id);
@@ -1070,13 +1415,13 @@ describe('tick: summarization', () => {
     await tick(w, m.id);
     w.notion.appendTranscript('blk', chars(400));
     w.summarizer.enqueue(async () => {
-      await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: '月曜にリリース' } });
+      await w.app.applyOp(m.id, m.key, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: '月曜にリリース' } });
       return { ops: [{ op: 'update', id: 'i1', fields: { text: '火曜にリリース', detail: 'QA後' } }] };
     });
 
     await tick(w, m.id);
 
-    const [item] = (await w.app.getSnapshot(m.id, m.editKey)).items;
+    const [item] = (await w.app.getSnapshot(m.id, m.key)).items;
     expect(item).toMatchObject({ text: '月曜にリリース', detail: 'QA後', lockedFields: ['text'], version: 3 });
     expect(await stored(w, m.id)).toMatchObject({ revision: 3, summarizedSeq: 2 });
   });
@@ -1084,31 +1429,31 @@ describe('tick: summarization', () => {
   it('retries the AI commit on fresh state when a human edit wins the race', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
     w.notion.appendTranscript('blk', chars(400));
     w.summarizer.enqueue(addDecision('金曜にリリース'));
     await tick(w, m.id);
     w.notion.appendTranscript('blk', chars(400));
     w.summarizer.enqueue(() => {
       beforeNextCommit(w, () =>
-        w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: '月曜にリリース' } }),
+        w.app.applyOp(m.id, m.key, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: '月曜にリリース' } }),
       );
       return { summary: '日程を調整', ops: [{ op: 'update', id: 'i1', fields: { text: '火曜にリリース', detail: 'QA後' } }] };
     });
 
     await tick(w, m.id);
 
-    const snapshot = await w.app.getSnapshot(m.id, m.editKey);
+    const snapshot = await w.app.getSnapshot(m.id, m.key);
     expect(snapshot.items[0]).toMatchObject({ text: '月曜にリリース', detail: 'QA後', updatedBy: 'AI', version: 3 });
     expect(snapshot.meeting).toMatchObject({ summary: '日程を調整', revision: 3 });
     expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 2 });
-    expect(w.broadcaster.messagesFor('c1').map((p) => p.revision)).toEqual([1, 2, 3]);
+    expect(patchesFor(w, 'c1').map((p) => p.revision)).toEqual([1, 2, 3]);
   });
 
   it('discards an AI result for transcript that an overlapping tick digested meanwhile', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
     w.summarizer.enqueue(
       async () => {
         // Another tick digests the same segment while this one is still waiting for the model.
@@ -1120,17 +1465,18 @@ describe('tick: summarization', () => {
 
     await tick(w, m.id);
 
-    expect((await w.app.getSnapshot(m.id, m.viewKey)).items.map((i) => i.text)).toEqual(['金曜にリリース']);
-    expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 1, revision: 1, itemCounter: 1 });
+    expect((await w.app.getSnapshot(m.id, m.key)).items.map((i) => i.text)).toEqual(['金曜にリリース']);
+    // The discarded call was made, and paid for, all the same.
+    expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 1, revision: 1, itemCounter: 1, llmCalls: 2 });
   });
 
   it('never moves the summarized mark backwards', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
     w.summarizer.enqueue(async () => {
       // A newer pass completes while this one is still waiting for the model.
-      await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'b', speaker: '', text: chars(400) }]);
+      await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'b', speaker: '', text: chars(400) }]);
       await tick(w, m.id);
       return addDecision('古い結果');
     });
@@ -1141,7 +1487,7 @@ describe('tick: summarization', () => {
   it('does not count a summarizer failure for transcript that an overlapping tick digested meanwhile', async () => {
     const w = setup({ maxSummarizeFailures: 1 });
     const m = await pushMeeting(w);
-    await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
     w.summarizer.enqueue(async () => {
       await tick(w, m.id);
       throw new Error('model overloaded');
@@ -1150,6 +1496,8 @@ describe('tick: summarization', () => {
     await tick(w, m.id);
 
     expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 1, summarizeFailures: 0, lastSummarizeAttemptAt: '', lastSummarizedAt: T0 });
+    // The failed call still counts against the budget.
+    expect(await stored(w, m.id)).toMatchObject({ llmCalls: 2, revision: 0 });
     expect(w.log.entries).toHaveLength(1);
   });
 });
@@ -1175,7 +1523,7 @@ describe('tick: summarizer failures', () => {
       lastSummarizeAttemptAt: T0,
     });
     expect(w.scheduler.drain()).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
-    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, error: 'Error: model overloaded' } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, error: 'Error' } }]);
 
     w.clock.advance(89);
     await tick(w, m.id);
@@ -1257,14 +1605,14 @@ describe('tick: summarizer failures', () => {
   it('does not wait for the backoff on the final pass', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
     w.summarizer.enqueue(failed('overloaded'), addDecision('解散'));
     await tick(w, m.id);
 
     await endNow(w, m);
 
     expect(w.summarizer.inputs).toMatchObject([{ final: false }, { final: true }]);
-    expect((await w.app.getSnapshot(m.id, m.viewKey)).items).toMatchObject([{ text: '解散' }]);
+    expect((await w.app.getSnapshot(m.id, m.key)).items).toMatchObject([{ text: '解散' }]);
     expect(await stored(w, m.id)).toMatchObject({ status: 'ended', summarizedSeq: 1 });
   });
 });
@@ -1297,7 +1645,7 @@ describe('tick: transcript batches', () => {
     const w = setup({ maxCharsPerSummarize: 700 });
     const m = await pushMeeting(w);
     const segments = [1, 2, 3, 4, 5].map((n) => ({ sourceId: `s${n}`, speaker: '', text: chars(300) }));
-    await w.app.ingestSegments(m.id, m.editKey, segments);
+    await w.app.ingestSegments(m.id, m.key, segments);
     w.summarizer.enqueue(addDecision('一'), addDecision('二'), addDecision('三'));
 
     await endNow(w, m);
@@ -1312,7 +1660,7 @@ describe('tick: transcript batches', () => {
     const w = setup({ maxCharsPerSummarize: 1 });
     const m = await pushMeeting(w);
     const segments = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ sourceId: `s${n}`, speaker: '', text: `segment ${n}` }));
-    await w.app.ingestSegments(m.id, m.editKey, segments);
+    await w.app.ingestSegments(m.id, m.key, segments);
 
     await endNow(w, m);
 
@@ -1325,7 +1673,7 @@ describe('tick: transcript batches', () => {
     const w = setup({ maxCharsPerSummarize: 1 });
     const m = await pushMeeting(w);
     const segments = [1, 2, 3].map((n) => ({ sourceId: `s${n}`, speaker: '', text: `segment ${n}` }));
-    await w.app.ingestSegments(m.id, m.editKey, segments);
+    await w.app.ingestSegments(m.id, m.key, segments);
     w.summarizer.enqueue({ ops: [] }, new Error('model overloaded'));
 
     await endNow(w, m);
@@ -1339,8 +1687,8 @@ describe('tick: end of meeting', () => {
   it('ends without calling the summarizer when the meeting has no transcript at all', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
-    await w.app.endMeeting(m.id, m.editKey);
+    await connect(w, m, 'c1');
+    await w.app.endMeeting(m.id, m.key);
     w.scheduler.drain();
     w.clock.advance(7);
 
@@ -1407,9 +1755,9 @@ describe('tick: end of meeting', () => {
   it('announces the end only once when two final passes overlap', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
-    await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'a', speaker: '', text: 'bye' }]);
-    await w.app.endMeeting(m.id, m.editKey);
+    await connect(w, m, 'c1');
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: 'bye' }]);
+    await w.app.endMeeting(m.id, m.key);
     w.scheduler.drain();
     w.summarizer.enqueue(async () => {
       await tick(w, m.id);
@@ -1430,7 +1778,7 @@ describe('tick: end of meeting', () => {
     async function digestedMeeting(overrides: Partial<AppConfig> = {}) {
       const w = setup(overrides);
       const m = await pushMeeting(w);
-      await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'a', speaker: 'Ann', text: chars(400) }]);
+      await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: 'Ann', text: chars(400) }]);
       w.summarizer.enqueue({ summary: '予算を議論中', ops: [{ op: 'add', kind: 'topic', text: '予算' }] });
       await tick(w, m.id);
       w.scheduler.drain();
@@ -1442,7 +1790,7 @@ describe('tick: end of meeting', () => {
     it('lets the model close the board when the meeting ends with nothing left to digest', async () => {
       const { w, m } = await digestedMeeting();
       const [topic] = await w.meetings.listItems(m.id);
-      await w.app.connect(m.id, m.viewKey, 'c1');
+      await connect(w, m, 'c1');
       w.summarizer.enqueue(CLOSE);
       w.clock.advance(60);
 
@@ -1452,12 +1800,13 @@ describe('tick: end of meeting', () => {
       expect(w.summarizer.inputs[1]).toEqual({
         meetingTitle: 'Standup',
         summary: '予算を議論中',
+        nextUp: '',
         items: [topic],
         contextSegments: [SEGMENT],
         newSegments: [],
         final: true,
       });
-      const closed = { ...topic, status: 'done', version: 2, updatedAt: at(60) };
+      const closed = { ...topic, status: 'done', version: 2, updatedAt: at(60), activeSince: '', activeSeconds: 60 };
       expect(await w.meetings.listItems(m.id)).toEqual([closed]);
       expect(await stored(w, m.id)).toMatchObject({ status: 'ended', endedAt: at(60), summary: '予算は承認された', revision: 2, summarizedSeq: 1 });
       // The closing changes and the end arrive together.
@@ -1501,7 +1850,7 @@ describe('tick: end of meeting', () => {
 
     it('is not made on top of a final pass that had transcript to digest', async () => {
       const { w, m } = await digestedMeeting();
-      await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'b', speaker: '', text: '以上です' }]);
+      await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'b', speaker: '', text: '以上です' }]);
       await endNow(w, m);
       expect(w.summarizer.inputs).toHaveLength(2);
       expect(w.summarizer.inputs[1]).toMatchObject({ newSegments: [{ seq: 2 }], final: true });
@@ -1510,7 +1859,7 @@ describe('tick: end of meeting', () => {
 
     it('is not made when the final pass could not digest what was pending', async () => {
       const { w, m } = await digestedMeeting();
-      await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'b', speaker: '', text: '以上です' }]);
+      await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'b', speaker: '', text: '以上です' }]);
       w.summarizer.enqueue(new Error('model overloaded'));
       await endNow(w, m);
       expect(w.summarizer.inputs).toHaveLength(2);
@@ -1532,7 +1881,7 @@ describe('tick: end of meeting', () => {
         lastSummarizeAttemptAt: '',
       });
       expect(await w.meetings.listItems(m.id)).toEqual(board);
-      expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, error: 'Error: model overloaded' } }]);
+      expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, error: 'Error' } }]);
       expect(w.scheduler.ticks).toEqual([]);
     });
 
@@ -1541,14 +1890,14 @@ describe('tick: end of meeting', () => {
       w.summarizer.enqueue(addDecision('予算を承認'));
       await endNow(w, m);
       expect(await stored(w, m.id)).toMatchObject({ status: 'ended', itemCounter: 2 });
-      const { outcome } = await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'add', kind: 'decision', text: '追記' });
+      const { outcome } = await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'fact', text: '追記' });
       expect(outcome).toMatchObject({ ok: true, item: { id: 'i3' } });
     });
 
     it('respects a human edit made while the model was thinking, and logs what it could not apply', async () => {
       const { w, m } = await digestedMeeting();
       w.summarizer.enqueue(async () => {
-        await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { status: 'pending' } });
+        await w.app.applyOp(m.id, m.key, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { status: 'pending' } });
         return CLOSE;
       });
 
@@ -1561,8 +1910,8 @@ describe('tick: end of meeting', () => {
 
     it('is discarded when an overlapping final pass ended the meeting meanwhile', async () => {
       const { w, m } = await digestedMeeting();
-      await w.app.connect(m.id, m.viewKey, 'c1');
-      await w.app.endMeeting(m.id, m.editKey);
+      await connect(w, m, 'c1');
+      await w.app.endMeeting(m.id, m.key);
       w.scheduler.drain();
       w.summarizer.enqueue(async () => {
         await tick(w, m.id);
@@ -1749,7 +2098,7 @@ describe('tick: after Notion ended the meeting', () => {
   it('keeps polling for late transcript, then runs the final pass once the transcript has settled', async () => {
     const w = setup({ summarize: PATIENT });
     const m = await notionMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
     w.notion.appendTranscript('blk', 'では終わります');
     w.notion.updateBlock('blk', { state: 'ended' });
     w.summarizer.enqueue(addDecision('次回は来週'));
@@ -1889,13 +2238,13 @@ describe('tick: push-source meetings', () => {
     const w = setup();
     const m = await pushMeeting(w);
     w.notion.failures.fetchTranscript = new Error('must not be called');
-    await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'a', speaker: '佐藤', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '佐藤', text: chars(400) }]);
     w.summarizer.enqueue(addDecision('採用'));
 
     await tick(w, m.id);
 
     expect(w.summarizer.inputs).toMatchObject([{ meetingTitle: 'Standup', newSegments: [{ seq: 1, speaker: '佐藤' }], final: false }]);
-    expect((await w.app.getSnapshot(m.id, m.viewKey)).items).toMatchObject([{ text: '採用' }]);
+    expect((await w.app.getSnapshot(m.id, m.key)).items).toMatchObject([{ text: '採用' }]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
     expect(w.log.entries).toEqual([]);
   });
@@ -1915,7 +2264,7 @@ describe('tick: push-source meetings', () => {
     const w = setup({ lifecycle: lifecycle({ idleTimeoutSeconds: 300 }) });
     const m = await pushMeeting(w);
     w.clock.advance(100);
-    await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'a', speaker: '', text: 'still here' }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: 'still here' }]);
     w.clock.advance(299);
     await tick(w, m.id);
     expect(await stored(w, m.id)).toMatchObject({ status: 'live', sourceEndedAt: '' });
@@ -1933,28 +2282,20 @@ describe('applyOp', () => {
     const m = await pushMeeting(w);
     await expectAppError(w.app.applyOp(m.id, 'wrong', 'Ann', addTopic), 'not_found');
     await expectAppError(w.app.applyOp(m.id, undefined, 'Ann', addTopic), 'not_found');
-    await expectAppError(w.app.applyOp('ghost', m.editKey, 'Ann', addTopic), 'not_found');
+    await expectAppError(w.app.applyOp('ghost', m.key, 'Ann', addTopic), 'not_found');
     expect(await w.meetings.listItems(m.id)).toEqual([]);
-  });
-
-  it('forbids edits with the view key', async () => {
-    const w = setup();
-    const m = await pushMeeting(w);
-    await expectAppError(w.app.applyOp(m.id, m.viewKey, 'Ann', addTopic), 'forbidden');
-    expect(await w.meetings.listItems(m.id)).toEqual([]);
-    expect((await stored(w, m.id)).revision).toBe(0);
   });
 
   it('stores a human edit and pushes it to every connection of that meeting', async () => {
     const w = setup();
     const m = await pushMeeting(w);
     const other = await pushMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
-    await w.app.connect(m.id, m.editKey, 'c2');
-    await w.app.connect(other.id, other.viewKey, 'c3');
+    await connect(w, m, 'c1');
+    await connect(w, m, 'c2');
+    await connect(w, other, 'c3');
     w.clock.advance(5);
 
-    const { outcome } = await w.app.applyOp(m.id, m.editKey, 'Ann', addTopic);
+    const { outcome } = await w.app.applyOp(m.id, m.key, 'Ann', addTopic);
 
     const now = '2026-01-01T00:00:05.000Z';
     expect(outcome).toMatchObject({ ok: true, item: { id: 'i1', text: '予算', origin: 'human', updatedBy: 'Ann', updatedAt: now } });
@@ -1971,8 +2312,8 @@ describe('applyOp', () => {
   it('numbers items consecutively across edits', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.applyOp(m.id, m.editKey, 'Ann', addTopic);
-    const { outcome } = await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'add', kind: 'topic', text: '採用' });
+    await w.app.applyOp(m.id, m.key, 'Ann', addTopic);
+    const { outcome } = await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: '採用' });
     expect(outcome).toMatchObject({ item: { id: 'i2', order: 2 } });
     expect((await stored(w, m.id)).revision).toBe(2);
   });
@@ -1980,34 +2321,34 @@ describe('applyOp', () => {
   it('forgets connections that are gone', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'closed');
-    await w.app.connect(m.id, m.viewKey, 'open');
+    await connect(w, m, 'closed');
+    await connect(w, m, 'open');
     w.broadcaster.gone.add('closed');
-    await w.app.applyOp(m.id, m.editKey, 'Ann', addTopic);
-    expect(await w.connections.listConnections(m.id)).toEqual(['open']);
+    await w.app.applyOp(m.id, m.key, 'Ann', addTopic);
+    expect((await w.connections.listConnections(m.id)).map((c) => c.connectionId)).toEqual(['open']);
     expect(w.broadcaster.messagesFor('open')).toHaveLength(1);
   });
 
   it('succeeds and keeps the connection when a push fails unexpectedly', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
     w.broadcaster.failWith = new Error('socket exploded');
-    const { outcome } = await w.app.applyOp(m.id, m.editKey, 'Ann', addTopic);
+    const { outcome } = await w.app.applyOp(m.id, m.key, 'Ann', addTopic);
     expect(outcome.ok).toBe(true);
-    expect(await w.connections.listConnections(m.id)).toEqual(['c1']);
-    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { connectionId: 'c1', error: 'Error: socket exploded' } }]);
+    expect((await w.connections.listConnections(m.id)).map((c) => c.connectionId)).toEqual(['c1']);
+    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { connectionId: 'c1', error: 'Error' } }]);
   });
 
   it('reports a conflict with the current item for an edit based on an old version', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.applyOp(m.id, m.editKey, 'Ann', addTopic);
-    await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: '予算案' } });
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await w.app.applyOp(m.id, m.key, 'Ann', addTopic);
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: '予算案' } });
+    await connect(w, m, 'c1');
     const before = await stored(w, m.id);
 
-    const { outcome } = await w.app.applyOp(m.id, m.editKey, 'Bob', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: '費用' } });
+    const { outcome } = await w.app.applyOp(m.id, m.key, 'Bob', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: '費用' } });
 
     expect(outcome).toMatchObject({ ok: false, reason: 'conflict', current: { id: 'i1', text: '予算案', version: 2 } });
     expect(await stored(w, m.id)).toEqual(before);
@@ -2017,9 +2358,9 @@ describe('applyOp', () => {
   it('changes nothing for an edit without effect', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.applyOp(m.id, m.editKey, 'Ann', addTopic);
+    await w.app.applyOp(m.id, m.key, 'Ann', addTopic);
     const before = await stored(w, m.id);
-    const { outcome } = await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: '予算' } });
+    const { outcome } = await w.app.applyOp(m.id, m.key, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: '予算' } });
     expect(outcome).toMatchObject({ ok: false, reason: 'noop' });
     expect(await stored(w, m.id)).toEqual(before);
   });
@@ -2027,9 +2368,9 @@ describe('applyOp', () => {
   it('retries after losing the commit race and bumps the revision exactly once', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
     const counter = loseCommits(w, 4);
-    const { outcome } = await w.app.applyOp(m.id, m.editKey, 'Ann', addTopic);
+    const { outcome } = await w.app.applyOp(m.id, m.key, 'Ann', addTopic);
     expect(outcome).toMatchObject({ ok: true, item: { id: 'i1' } });
     expect(counter.attempts).toBe(5);
     expect(await stored(w, m.id)).toMatchObject({ revision: 1, writeCount: 1 });
@@ -2040,7 +2381,7 @@ describe('applyOp', () => {
     const w = setup();
     const m = await pushMeeting(w);
     const counter = loseCommits(w, 5);
-    await expectAppError(w.app.applyOp(m.id, m.editKey, 'Ann', addTopic), 'busy');
+    await expectAppError(w.app.applyOp(m.id, m.key, 'Ann', addTopic), 'busy');
     expect(counter.attempts).toBe(5);
     expect(await w.meetings.listItems(m.id)).toEqual([]);
   });
@@ -2048,10 +2389,10 @@ describe('applyOp', () => {
   it('re-evaluates the edit against the winner of a race', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.applyOp(m.id, m.editKey, 'Ann', addTopic);
-    beforeNextCommit(w, () => w.app.applyOp(m.id, m.editKey, 'Bob', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: 'Bobの案' } }));
+    await w.app.applyOp(m.id, m.key, 'Ann', addTopic);
+    beforeNextCommit(w, () => w.app.applyOp(m.id, m.key, 'Bob', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: 'Bobの案' } }));
 
-    const { outcome } = await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: 'Annの案' } });
+    const { outcome } = await w.app.applyOp(m.id, m.key, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: 'Annの案' } });
 
     expect(outcome).toMatchObject({ ok: false, reason: 'conflict', current: { text: 'Bobの案', version: 2 } });
     expect((await w.meetings.listItems(m.id))[0]).toMatchObject({ text: 'Bobの案', updatedBy: 'Bob' });
@@ -2064,15 +2405,15 @@ describe('applyOp', () => {
     const getMeeting = w.meetings.getMeeting.bind(w.meetings);
     let reads = 0;
     w.meetings.getMeeting = async (id) => ((reads += 1) > 1 ? undefined : getMeeting(id));
-    await expectAppError(w.app.applyOp(m.id, m.editKey, 'Ann', addTopic), 'not_found');
+    await expectAppError(w.app.applyOp(m.id, m.key, 'Ann', addTopic), 'not_found');
   });
 
   it('publishes a summary written by a human and locks it against the AI', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
 
-    const { outcome } = await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'set_summary', summary: '人間の要約' });
+    const { outcome } = await w.app.applyOp(m.id, m.key, 'Ann', { op: 'set_summary', summary: '人間の要約' });
 
     expect(outcome).toEqual({ ok: true, summary: true });
     expect(await stored(w, m.id)).toMatchObject({ summary: '人間の要約', summaryLocked: true, revision: 1 });
@@ -2080,7 +2421,7 @@ describe('applyOp', () => {
       { type: 'patch', meetingId: m.id, revision: 1, items: [], meeting: expect.objectContaining({ summary: '人間の要約', summaryLocked: true }) },
     ]);
 
-    await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
     w.summarizer.enqueue({ summary: 'AIの要約', ops: [] });
     await tick(w, m.id);
     expect(await stored(w, m.id)).toMatchObject({ summary: '人間の要約', revision: 1, summarizedSeq: 1 });
@@ -2089,14 +2430,14 @@ describe('applyOp', () => {
   it('publishes a rewritten summary and the unlocking of a summary', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'set_summary', summary: '初版' });
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'set_summary', summary: '初版' });
+    await connect(w, m, 'c1');
 
-    await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'set_summary', summary: '第二版' });
-    await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'unlock_summary' });
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'set_summary', summary: '第二版' });
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'unlock_summary' });
 
     expect(await stored(w, m.id)).toMatchObject({ summary: '第二版', summaryLocked: false, revision: 3 });
-    expect(w.broadcaster.messagesFor('c1').map((p) => [p.revision, p.meeting?.summary, p.meeting?.summaryLocked])).toEqual([
+    expect(patchesFor(w, 'c1').map((p) => [p.revision, p.meeting?.summary, p.meeting?.summaryLocked])).toEqual([
       [2, '第二版', true],
       [3, '第二版', false],
     ]);
@@ -2105,28 +2446,30 @@ describe('applyOp', () => {
   it('does not publish a summary edit without effect', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    const { outcome } = await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'unlock_summary' });
+    const { outcome } = await w.app.applyOp(m.id, m.key, 'Ann', { op: 'unlock_summary' });
     expect(outcome).toMatchObject({ ok: false, reason: 'noop' });
     expect(await stored(w, m.id)).toMatchObject({ revision: 0, writeCount: 0 });
   });
 });
 
 describe('getSnapshot', () => {
-  it('returns the board with the access level of the key', async () => {
+  it('returns the board to whoever holds the key', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'add', kind: 'topic', text: '予算' });
-    await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'add', kind: 'action_item', text: '見積もり', owner: '田中' });
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: '予算' });
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'action_item', text: '見積もり', owner: '田中' });
 
-    const snapshot = await w.app.getSnapshot(m.id, m.editKey);
+    const snapshot = await w.app.getSnapshot(m.id, m.key);
 
-    expect(snapshot.access).toBe('edit');
+    expect(Object.keys(snapshot).sort()).toEqual(['items', 'meeting']);
     expect(snapshot.meeting).toEqual({
       id: m.id,
       title: 'Standup',
       status: 'live',
       summary: '',
       summaryLocked: false,
+      nextUp: '',
+      aiPaused: '',
       revision: 2,
       createdAt: T0,
       endedAt: '',
@@ -2135,15 +2478,148 @@ describe('getSnapshot', () => {
       ['i1', '予算'],
       ['i2', '見積もり'],
     ]);
-    expect((await w.app.getSnapshot(m.id, m.viewKey)).access).toBe('view');
   });
 
   it('does not reveal whether a meeting exists', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await expectAppError(w.app.getSnapshot(m.id, 'wrong'), 'not_found');
+    const wrongKey = await failure(w.app.getSnapshot(m.id, 'wrong'));
+    const unknown = await failure(w.app.getSnapshot('ghost', m.key));
+    expect(wrongKey).toBeInstanceOf(AppError);
+    expect(wrongKey).toEqual(unknown);
+    expect((wrongKey as AppError).message).toBe((unknown as AppError).message);
     await expectAppError(w.app.getSnapshot(m.id, undefined), 'not_found');
-    await expectAppError(w.app.getSnapshot('ghost', m.editKey), 'not_found');
+    await expectAppError(w.app.getSnapshot(m.id, ''), 'not_found');
+    await expectAppError(w.app.getSnapshot(m.id, ADMIN), 'not_found');
+  });
+
+  it('never looks up an id it could not have handed out', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const asked: string[] = [];
+    const getMeeting = w.meetings.getMeeting.bind(w.meetings);
+    w.meetings.getMeeting = async (id) => {
+      asked.push(id);
+      return getMeeting(id);
+    };
+    for (const id of ['', '../x', 'a b', 'M#x', `${m.id}/`, ` ${m.id}`, `${m.id}\n`, 'x'.repeat(65), '__proto__/x']) {
+      await expectAppError(w.app.getSnapshot(id, m.key), 'not_found');
+    }
+    expect(asked).toEqual([]);
+    await expectAppError(w.app.getSnapshot('x'.repeat(64), m.key), 'not_found');
+    expect(asked).toEqual(['x'.repeat(64)]);
+  });
+});
+
+describe('getEvents', () => {
+  it('requires the key', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    await expectAppError(w.app.getEvents(m.id, 'wrong', 0), 'not_found');
+    await expectAppError(w.app.getEvents('ghost', m.key, 0), 'not_found');
+    expect(await w.app.getEvents(m.id, m.key, 0)).toEqual({ events: [], more: false });
+  });
+
+  it('replays every client-visible change, with who made it and when', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    await connect(w, m, 'c1');
+    w.clock.advance(1);
+    await w.app.applyOp(m.id, m.key, ' Ann ', { op: 'add', kind: 'topic', text: '予算' });
+    w.clock.advance(1);
+    await w.app.applyOp(m.id, m.key, 'Bob', { op: 'set_summary', summary: '進行中' });
+    w.clock.advance(1);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    w.summarizer.enqueue({ nextUp: '金額を決める', ops: [{ op: 'add', kind: 'issue', text: 'いくらにするか', parentId: 'i1' }] });
+    await tick(w, m.id);
+
+    const { events, more } = await w.app.getEvents(m.id, m.key, 0);
+    const items = await w.meetings.listItems(m.id);
+    expect(more).toBe(false);
+    expect(events).toEqual([
+      { revision: 1, at: at(1), by: 'Ann', items: [expect.objectContaining({ id: 'i1', updatedBy: 'Ann' })] },
+      { revision: 2, at: at(2), by: 'Bob', items: [], meeting: expect.objectContaining({ summary: '進行中', summaryLocked: true, revision: 2 }) },
+      { revision: 3, at: at(3), by: 'AI', items: [items[1]], meeting: expect.objectContaining({ nextUp: '金額を決める', revision: 3 }) },
+    ]);
+    // The stored events are exactly what was pushed, plus author and time.
+    const patches = w.broadcaster.messagesFor('c1');
+    expect(patches).toHaveLength(3);
+    events.forEach((event, index) => {
+      const { at: _at, by: _by, ...rest } = event;
+      expect(patches[index]).toEqual({ type: 'patch', meetingId: m.id, ...rest });
+    });
+    // Folding them gives the board.
+    expect(foldEvents(events).items).toEqual(items);
+    expect(await w.app.getEvents(m.id, m.key, 2)).toEqual({ events: [events[2]], more: false });
+    expect(await w.app.getEvents(m.id, m.key, 3)).toEqual({ events: [], more: false });
+  });
+
+  it('stores no event for bookkeeping and for edits that change nothing', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    w.notion.appendTranscript('blk', 'hello');
+    await tick(w, m.id);
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'update', id: 'ghost', baseVersion: 1, fields: { text: 'x' } });
+    await w.app.endMeeting(m.id, m.key);
+    expect(await w.app.getEvents(m.id, m.key, 0)).toEqual({ events: [], more: false });
+  });
+
+  it('records a title change and the end of the meeting as the AI\'s', async () => {
+    const w = setup();
+    const m = await notionMeeting(w, 'Weekly sync');
+    w.notion.updateBlock('blk', { title: 'Weekly sync (renamed)' });
+    await tick(w, m.id);
+    await endNow(w, m);
+    expect((await w.app.getEvents(m.id, m.key, 0)).events).toMatchObject([
+      { revision: 1, by: 'AI', items: [], meeting: { title: 'Weekly sync (renamed)' } },
+      { revision: 2, by: 'AI', items: [], meeting: { status: 'ended' } },
+    ]);
+  });
+
+  it('pages 200 events at a time', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    for (let n = 1; n <= 201; n += 1) await w.app.applyOp(m.id, m.key, 'Ann', { op: 'set_summary', summary: `v${n}` });
+    const first = await w.app.getEvents(m.id, m.key, 0);
+    expect(first.more).toBe(true);
+    expect(first.events.map((e) => e.revision)).toEqual(Array.from({ length: 200 }, (_, i) => i + 1));
+    expect(await w.app.getEvents(m.id, m.key, 200)).toMatchObject({ events: [{ revision: 201 }], more: false });
+    expect(await w.app.getEvents(m.id, m.key, 1)).toMatchObject({ more: false, events: { length: 200 } });
+  });
+});
+
+describe('editor names', () => {
+  async function editAs(editor: string): Promise<{ updatedBy: string; by: string | undefined }> {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const { outcome } = await w.app.applyOp(m.id, m.key, editor, { op: 'add', kind: 'note', text: 'メモ' });
+    const [event] = (await w.app.getEvents(m.id, m.key, 0)).events;
+    return { updatedBy: (outcome as { item: BoardItem }).item.updatedBy, by: event?.by };
+  }
+
+  it('are trimmed and capped at 40 characters', async () => {
+    expect(await editAs('  田中 太郎  ')).toEqual({ updatedBy: '田中 太郎', by: '田中 太郎' });
+    expect(await editAs('x'.repeat(41))).toEqual({ updatedBy: 'x'.repeat(40), by: 'x'.repeat(40) });
+    expect(await editAs('😀'.repeat(41))).toEqual({ updatedBy: '😀'.repeat(40), by: '😀'.repeat(40) });
+  });
+
+  it('fall back to anonymous when blank', async () => {
+    expect(await editAs('')).toEqual({ updatedBy: 'anonymous', by: 'anonymous' });
+    expect(await editAs(' \n\t ')).toEqual({ updatedBy: 'anonymous', by: 'anonymous' });
+  });
+
+  it('lose control and invisible characters', async () => {
+    expect(await editAs('An\u0000n\u001b[31m\r\n\u007f')).toEqual({ updatedBy: 'Ann[31m', by: 'Ann[31m' });
+    expect(await editAs('Bo\u200bb\u202e\u2028\u2029')).toEqual({ updatedBy: 'Bob', by: 'Bob' });
+  });
+
+  it('can never read as the AI', async () => {
+    for (const spoof of ['AI', 'ai', ' Ai ', 'ＡＩ', 'ａｉ', 'A\u200bI', 'A I', 'A\u3000I', '\u0000AI\u0000', `AI${' '.repeat(50)}x`]) {
+      expect(await editAs(spoof)).toEqual({ updatedBy: 'AI（参加者）', by: 'AI（参加者）' });
+    }
+    // Names that merely contain it are fine.
+    expect(await editAs('AIko')).toEqual({ updatedBy: 'AIko', by: 'AIko' });
+    expect(await editAs('Kai')).toEqual({ updatedBy: 'Kai', by: 'Kai' });
   });
 });
 
@@ -2152,8 +2628,8 @@ describe('getTranscript', () => {
     const w = setup();
     const m = await pushMeeting(w);
     await expectAppError(w.app.getTranscript(m.id, 'wrong'), 'not_found');
-    await expectAppError(w.app.getTranscript('ghost', m.viewKey), 'not_found');
-    expect(await w.app.getTranscript(m.id, m.viewKey)).toEqual({ segments: [] });
+    await expectAppError(w.app.getTranscript('ghost', m.key), 'not_found');
+    expect(await w.app.getTranscript(m.id, m.key)).toEqual({ segments: [] });
   });
 });
 
@@ -2163,12 +2639,12 @@ describe('ingestSegments', () => {
   it('stores pushed segments and reports how many were new', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
     w.clock.advance(12);
 
-    expect(await w.app.ingestSegments(m.id, m.editKey, [segment('a', 'こんにちは', '佐藤'), segment('b', 'はい')])).toEqual({ accepted: 2 });
+    expect(await w.app.ingestSegments(m.id, m.key, [segment('a', 'こんにちは', '佐藤'), segment('b', 'はい')])).toEqual({ accepted: 2 });
 
-    expect(await w.app.getTranscript(m.id, m.viewKey)).toEqual({
+    expect(await w.app.getTranscript(m.id, m.key)).toEqual({
       segments: [
         { seq: 1, sourceId: 'a', speaker: '佐藤', text: 'こんにちは' },
         { seq: 2, sourceId: 'b', speaker: '', text: 'はい' },
@@ -2181,32 +2657,23 @@ describe('ingestSegments', () => {
   it('accepts only what is new or changed when segments are pushed again', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.ingestSegments(m.id, m.editKey, [segment('a', 'こんにちわ'), segment('b', 'はい')]);
+    await w.app.ingestSegments(m.id, m.key, [segment('a', 'こんにちわ'), segment('b', 'はい')]);
     w.clock.advance(30);
-    expect(await w.app.ingestSegments(m.id, m.editKey, [segment('a', 'こんにちわ'), segment('b', 'はい')])).toEqual({ accepted: 0 });
+    expect(await w.app.ingestSegments(m.id, m.key, [segment('a', 'こんにちわ'), segment('b', 'はい')])).toEqual({ accepted: 0 });
     expect((await stored(w, m.id)).lastTranscriptAt).toBe(T0);
-    expect(await w.app.ingestSegments(m.id, m.editKey, [segment('a', 'こんにちは'), segment('c', '次')])).toEqual({ accepted: 2 });
-    expect((await w.app.getTranscript(m.id, m.editKey)).segments.map((s) => [s.seq, s.sourceId])).toEqual([
+    expect(await w.app.ingestSegments(m.id, m.key, [segment('a', 'こんにちは'), segment('c', '次')])).toEqual({ accepted: 2 });
+    expect((await w.app.getTranscript(m.id, m.key)).segments.map((s) => [s.seq, s.sourceId])).toEqual([
       [2, 'b'],
       [3, 'a'],
       [4, 'c'],
     ]);
   });
 
-  it('requires the edit key', async () => {
-    const w = setup();
-    const m = await pushMeeting(w);
-    await expectAppError(w.app.ingestSegments(m.id, m.viewKey, [segment('a', 'x')]), 'forbidden');
-    await expectAppError(w.app.ingestSegments(m.id, 'wrong', [segment('a', 'x')]), 'not_found');
-    await expectAppError(w.app.ingestSegments('ghost', m.editKey, [segment('a', 'x')]), 'not_found');
-    expect(await w.meetings.listSegments(m.id)).toEqual([]);
-  });
-
   it('is only available for push-source meetings', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    await expectAppError(w.app.ingestSegments(m.id, m.editKey, [segment('a', 'x')]), 'invalid');
-    expect(await failure(w.app.ingestSegments(m.id, m.editKey, []))).toMatchObject({ message: 'not a push-source meeting' });
+    await expectAppError(w.app.ingestSegments(m.id, m.key, [segment('a', 'x')]), 'invalid');
+    expect(await failure(w.app.ingestSegments(m.id, m.key, []))).toMatchObject({ message: 'not a push-source meeting' });
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
   });
 
@@ -2214,8 +2681,8 @@ describe('ingestSegments', () => {
     const w = setup();
     const m = await pushMeeting(w);
     await endNow(w, m);
-    await expectAppError(w.app.ingestSegments(m.id, m.editKey, [segment('a', 'x')]), 'conflict');
-    expect(await failure(w.app.ingestSegments(m.id, m.editKey, []))).toMatchObject({ message: 'meeting ended' });
+    await expectAppError(w.app.ingestSegments(m.id, m.key, [segment('a', 'x')]), 'conflict');
+    expect(await failure(w.app.ingestSegments(m.id, m.key, []))).toMatchObject({ message: 'meeting ended' });
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
   });
 
@@ -2223,9 +2690,9 @@ describe('ingestSegments', () => {
     const w = setup();
     const m = await pushMeeting(w);
     const many = Array.from({ length: MAX_SEGMENTS_PER_INGEST + 1 }, (_, n) => segment(`s${n}`, `line ${n}`));
-    await expectAppError(w.app.ingestSegments(m.id, m.editKey, many), 'too_large');
+    await expectAppError(w.app.ingestSegments(m.id, m.key, many), 'too_large');
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
-    expect(await w.app.ingestSegments(m.id, m.editKey, many.slice(1))).toEqual({ accepted: 200 });
+    expect(await w.app.ingestSegments(m.id, m.key, many.slice(1))).toEqual({ accepted: 200 });
     expect(MAX_SEGMENTS_PER_INGEST).toBe(200);
   });
 
@@ -2233,7 +2700,7 @@ describe('ingestSegments', () => {
     const w = setup();
     const m = await pushMeeting(w);
     const big = segment('i'.repeat(MAX_SOURCE_ID), 't'.repeat(MAX_SEGMENT_TEXT), 's'.repeat(MAX_SPEAKER));
-    expect(await w.app.ingestSegments(m.id, m.editKey, [big])).toEqual({ accepted: 1 });
+    expect(await w.app.ingestSegments(m.id, m.key, [big])).toEqual({ accepted: 1 });
     expect([MAX_SOURCE_ID, MAX_SEGMENT_TEXT, MAX_SPEAKER]).toEqual([200, 4000, 100]);
   });
 
@@ -2254,37 +2721,28 @@ describe('ingestSegments', () => {
   ])('rejects %s', async (_name, segments) => {
     const w = setup();
     const m = await pushMeeting(w);
-    await expectAppError(w.app.ingestSegments(m.id, m.editKey, segments as never), 'invalid');
+    await expectAppError(w.app.ingestSegments(m.id, m.key, segments as never), 'invalid');
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
   });
 });
 
 describe('endMeeting', () => {
-  it('requires the edit key', async () => {
-    const w = setup();
-    const m = await pushMeeting(w);
-    await expectAppError(w.app.endMeeting(m.id, m.viewKey), 'forbidden');
-    await expectAppError(w.app.endMeeting(m.id, 'wrong'), 'not_found');
-    await expectAppError(w.app.endMeeting('ghost', m.editKey), 'not_found');
-    expect((await stored(w, m.id)).status).toBe('live');
-  });
-
   it('only records the request and wakes the tick chain, leaving the work to the tick', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
     w.notion.appendTranscript('blk', '最後の一言');
     w.notion.failures.fetchTranscript = new Error('must not be called');
     w.clock.advance(30);
 
-    await w.app.endMeeting(m.id, m.editKey);
+    await w.app.endMeeting(m.id, m.key);
 
     expect(await stored(w, m.id)).toMatchObject({
       status: 'live',
       endRequested: true,
       endedAt: '',
       revision: 0,
-      writeCount: 1,
+      writeCount: 2,
       updatedAt: at(30),
     });
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 0, seq: 0 }]);
@@ -2296,11 +2754,11 @@ describe('endMeeting', () => {
   it('summarizes what is pending, ends the meeting and tells the viewers on the tick it woke', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
-    await w.app.ingestSegments(m.id, m.editKey, [{ sourceId: 'a', speaker: '', text: '以上です' }]);
+    await connect(w, m, 'c1');
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: '以上です' }]);
     w.summarizer.enqueue(addDecision('解散'));
     w.clock.advance(90);
-    await w.app.endMeeting(m.id, m.editKey);
+    await w.app.endMeeting(m.id, m.key);
 
     for (const wake of w.scheduler.drain()) await w.app.tick(wake.meetingId, wake.seq);
 
@@ -2315,7 +2773,7 @@ describe('endMeeting', () => {
     const m = await notionMeeting(w);
     w.notion.appendTranscript('blk', '最後の一言');
     await endNow(w, m);
-    expect((await w.app.getTranscript(m.id, m.viewKey)).segments).toMatchObject([{ text: '最後の一言' }]);
+    expect((await w.app.getTranscript(m.id, m.key)).segments).toMatchObject([{ text: '最後の一言' }]);
     expect(w.summarizer.inputs).toMatchObject([{ final: true, newSegments: [{ text: '最後の一言' }] }]);
     expect((await stored(w, m.id)).status).toBe('ended');
   });
@@ -2324,7 +2782,7 @@ describe('endMeeting', () => {
     const w = setup();
     const m = await notionMeeting(w);
     w.notion.failures.fetchTranscript = new Error('notion down');
-    await w.app.endMeeting(m.id, m.editKey);
+    await w.app.endMeeting(m.id, m.key);
     w.scheduler.drain();
     await tick(w, m.id);
     expect((await stored(w, m.id)).status).toBe('ended');
@@ -2335,10 +2793,10 @@ describe('endMeeting', () => {
   it('wakes the chain with the very tick the meeting is waiting for, so the two collapse into one', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
+    await connect(w, m, 'c1');
     await tick(w, m.id);
     await tick(w, m.id); // the regular poll tick (seq 2) is now waiting in the queue
-    await w.app.endMeeting(m.id, m.editKey);
+    await w.app.endMeeting(m.id, m.key);
     const [, poll, wake] = w.scheduler.drain();
     expect(poll).toEqual({ meetingId: m.id, delaySeconds: 15, seq: 2 });
     expect(wake).toEqual({ meetingId: m.id, delaySeconds: 0, seq: 2 });
@@ -2356,10 +2814,10 @@ describe('endMeeting', () => {
   it('records a repeated request only once', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.endMeeting(m.id, m.editKey);
+    await w.app.endMeeting(m.id, m.key);
     const requested = await stored(w, m.id);
     w.clock.advance(5);
-    await w.app.endMeeting(m.id, m.editKey);
+    await w.app.endMeeting(m.id, m.key);
     expect(await stored(w, m.id)).toEqual(requested);
     // Waking the chain again is harmless (and helps when the first wake-up got lost).
     expect(w.scheduler.ticks).toEqual([
@@ -2374,7 +2832,7 @@ describe('endMeeting', () => {
     await endNow(w, m);
     const ended = await stored(w, m.id);
     w.clock.advance(60);
-    await w.app.endMeeting(m.id, m.editKey);
+    await w.app.endMeeting(m.id, m.key);
     expect(await stored(w, m.id)).toEqual(ended);
     expect(w.scheduler.ticks).toEqual([]);
   });
@@ -2386,7 +2844,7 @@ describe('endMeeting', () => {
     await tick(w, m.id);
     const ended = await stored(w, m.id);
     expect(ended).toMatchObject({ status: 'ended', endRequested: false });
-    await w.app.endMeeting(m.id, m.editKey);
+    await w.app.endMeeting(m.id, m.key);
     expect(await stored(w, m.id)).toEqual(ended);
     expect(w.scheduler.ticks).toEqual([]);
   });
@@ -2395,36 +2853,925 @@ describe('endMeeting', () => {
     const w = setup();
     const m = await pushMeeting(w);
     await endNow(w, m);
-    const { outcome } = await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'add', kind: 'topic', text: '追記' });
+    const { outcome } = await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: '追記' });
     expect(outcome.ok).toBe(true);
     expect(await stored(w, m.id)).toMatchObject({ status: 'ended', revision: 2 });
   });
 });
 
-describe('connections', () => {
-  it('registers a connection for either key and reports its access', async () => {
+describe('applyOp: discussion-map edits', () => {
+  it('walks an issue from proposal to confirmed decision, with every step replayable', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    expect(await w.app.connect(m.id, m.viewKey, 'c1')).toEqual({ access: 'view' });
-    expect(await w.app.connect(m.id, m.editKey, 'c2')).toEqual({ access: 'edit' });
-    expect(await w.connections.listConnections(m.id)).toEqual(['c1', 'c2']);
+    const add = async (op: Record<string, unknown>): Promise<BoardItem> => {
+      const { outcome } = await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', ...op } as never);
+      return (outcome as { item: BoardItem }).item;
+    };
+    const issue = await add({ kind: 'issue', text: 'いつ出すか', optionMode: 'xor' });
+    const option = await add({ kind: 'option', text: '金曜', parentId: issue.id });
+    await add({ kind: 'con', text: 'テストが足りない', parentId: option.id });
+    await add({ kind: 'link', from: option.id, to: issue.id, linkType: 'supports' });
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'update', id: issue.id, baseVersion: 1, fields: { status: 'tentative', chosen: option.id } });
+    const { outcome } = await w.app.applyOp(m.id, m.key, 'Bob', { op: 'confirm', id: issue.id, baseVersion: 2 });
+    expect(outcome).toMatchObject({ ok: true, item: { status: 'decided', chosen: [option.id], confirmedBy: 'Bob', version: 3 } });
+
+    const { events } = await w.app.getEvents(m.id, m.key, 0);
+    expect(events.map((e) => e.by)).toEqual(['Ann', 'Ann', 'Ann', 'Ann', 'Ann', 'Bob']);
+    expect(foldEvents(events, 5).items.find((i) => i.id === issue.id)).toMatchObject({ status: 'tentative' });
+    expect(foldEvents(events).items).toEqual(await w.meetings.listItems(m.id));
   });
 
-  it('refuses a connection without a valid key', async () => {
+  it('pushes moves and stamps without touching the item version', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await expectAppError(w.app.connect(m.id, 'wrong', 'c1'), 'not_found');
-    await expectAppError(w.app.connect('ghost', m.viewKey, 'c1'), 'not_found');
-    expect(await w.connections.listConnections(m.id)).toEqual([]);
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'note', text: 'メモ' });
+    await connect(w, m, 'c1');
+    await w.app.applyOp(m.id, m.key, 'Bob', { op: 'move', id: 'i1', pos: { x: 10, y: -20 } });
+    await w.app.applyOp(m.id, m.key, 'Bob', { op: 'react', id: 'i1', stamp: 'like', on: true });
+    expect(w.broadcaster.messagesFor('c1')).toMatchObject([
+      { type: 'patch', revision: 2, items: [{ id: 'i1', pos: { x: 10, y: -20 }, version: 1 }] },
+      { type: 'patch', revision: 3, items: [{ id: 'i1', reactions: { like: ['Bob'] }, version: 1 }] },
+    ]);
+    expect((await w.app.getEvents(m.id, m.key, 1)).events.map((e) => e.by)).toEqual(['Bob', 'Bob']);
   });
 
-  it('stops pushing to a disconnected client', async () => {
+  it('rejects hostile ops without storing anything', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.connect(m.id, m.viewKey, 'c1');
-    await w.app.disconnect('c1');
-    await w.app.applyOp(m.id, m.editKey, 'Ann', { op: 'add', kind: 'topic', text: '予算' });
-    expect(await w.connections.listConnections(m.id)).toEqual([]);
+    for (const op of [null, 'add', { op: 'drop_table' }, { op: 'add', kind: 'topic', text: 'x'.repeat(501) }, { op: 'move', id: 'i1', pos: { x: 1e9, y: 0 } }]) {
+      expect(await w.app.applyOp(m.id, m.key, 'Ann', op as never)).toMatchObject({ outcome: { ok: false } });
+    }
+    expect(await stored(w, m.id)).toMatchObject({ revision: 0, writeCount: 0 });
+  });
+});
+
+describe('tick: next up', () => {
+  it('hands the current suggestion to the model and publishes a new one', async () => {
+    const w = setup({ summarize: { minChars: 1, maxWaitSeconds: 0 } });
+    const m = await pushMeeting(w);
+    await connect(w, m, 'c1');
+    w.summarizer.enqueue({ nextUp: '価格を決める', ops: [] }, { ops: [] }, { nextUp: '', ops: [] });
+    for (const [index, sourceId] of ['a', 'b', 'c'].entries()) {
+      await w.app.ingestSegments(m.id, m.key, [{ sourceId, speaker: '', text: 'はい' }]);
+      await tick(w, m.id);
+      expect(w.summarizer.inputs[index]?.nextUp).toBe(['', '価格を決める', '価格を決める'][index]);
+    }
+    expect((await w.app.getSnapshot(m.id, m.key)).meeting).toMatchObject({ nextUp: '', revision: 2 });
+    // The call that changed nothing was not worth a patch.
+    expect(w.broadcaster.messagesFor('c1')).toMatchObject([
+      { revision: 1, items: [], meeting: { nextUp: '価格を決める' } },
+      { revision: 2, items: [], meeting: { nextUp: '' } },
+    ]);
+  });
+
+  it('lets the closing call set it as well', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await tick(w, m.id);
+    w.summarizer.enqueue((input) => ({ nextUp: `${input.nextUp}次回に持ち越し`, ops: [] }));
+    await endNow(w, m);
+    expect((await w.app.getSnapshot(m.id, m.key)).meeting).toMatchObject({ status: 'ended', nextUp: '次回に持ち越し' });
+  });
+});
+
+describe('transcript caps (SEC-1)', () => {
+  const seg = (sourceId: string, text = 'x'): { sourceId: string; speaker: string; text: string } => ({ sourceId, speaker: '', text });
+  const capLogs = (w: World): unknown[] => w.log.entries.filter((entry) => entry.level === 'warn');
+
+  it('stores pushed segments up to the row cap, then answers full', async () => {
+    const w = setup({ maxSegmentsPerMeeting: 3 });
+    const m = await pushMeeting(w);
+    expect(await w.app.ingestSegments(m.id, m.key, [seg('a'), seg('b')])).toEqual({ accepted: 2 });
+    expect(capLogs(w)).toEqual([]);
+    const error = await failure(w.app.ingestSegments(m.id, m.key, [seg('c'), seg('d')]));
+    expect(error).toMatchObject({ code: 'full' });
+    expect((await w.meetings.listSegments(m.id)).map((s) => s.sourceId)).toEqual(['a', 'b', 'c']);
+    expect(await stored(w, m.id)).toMatchObject({ lastSeq: 3 });
+    expect(capLogs(w)).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id } }]);
+
+    await expectAppError(w.app.ingestSegments(m.id, m.key, [seg('e')]), 'full');
+    // A rewritten line is a new row too.
+    await expectAppError(w.app.ingestSegments(m.id, m.key, [seg('a', 'changed')]), 'full');
+    expect(await w.meetings.listSegments(m.id)).toHaveLength(3);
+    expect(await stored(w, m.id)).toMatchObject({ lastSeq: 3 });
+    // The cap was announced once.
+    expect(capLogs(w)).toHaveLength(1);
+    // Sending what is already stored is still fine.
+    expect(await w.app.ingestSegments(m.id, m.key, [seg('a')])).toEqual({ accepted: 0 });
+  });
+
+  it('announces the cap the moment it is reached, even when nothing had to be refused yet', async () => {
+    const w = setup({ maxSegmentsPerMeeting: 2 });
+    const m = await pushMeeting(w);
+    expect(await w.app.ingestSegments(m.id, m.key, [seg('a'), seg('b')])).toEqual({ accepted: 2 });
+    expect(capLogs(w)).toHaveLength(1);
+    await expectAppError(w.app.ingestSegments(m.id, m.key, [seg('c')]), 'full');
+    expect(capLogs(w)).toHaveLength(1);
+  });
+
+  it('stops storing once the character cap is reached', async () => {
+    const w = setup({ maxTranscriptChars: 12 });
+    const m = await pushMeeting(w);
+    expect(await w.app.ingestSegments(m.id, m.key, [seg('a', chars(6)), seg('b', chars(5))])).toEqual({ accepted: 2 });
+    expect(capLogs(w)).toEqual([]);
+    // 11 characters stored: one more segment fits, however long; the next one does not.
+    await expectAppError(w.app.ingestSegments(m.id, m.key, [seg('c', chars(30)), seg('d')]), 'full');
+    expect((await w.meetings.listSegments(m.id)).map((s) => s.sourceId)).toEqual(['a', 'b', 'c']);
+    expect(capLogs(w)).toHaveLength(1);
+  });
+
+  it('is full at exactly the character cap', async () => {
+    const w = setup({ maxTranscriptChars: 12 });
+    const m = await pushMeeting(w);
+    await w.app.ingestSegments(m.id, m.key, [seg('a', chars(12))]);
+    expect(capLogs(w)).toHaveLength(1);
+    await expectAppError(w.app.ingestSegments(m.id, m.key, [seg('b')]), 'full');
+  });
+
+  it('counts every stored version of a line towards the character cap', async () => {
+    const w = setup({ maxTranscriptChars: 12 });
+    const m = await pushMeeting(w);
+    await w.app.ingestSegments(m.id, m.key, [seg('a', chars(6))]);
+    await w.app.ingestSegments(m.id, m.key, [seg('a', chars(7))]);
+    await expectAppError(w.app.ingestSegments(m.id, m.key, [seg('b')]), 'full');
+  });
+
+  it('ignores polled transcript beyond the cap with one warning, and keeps the meeting working', async () => {
+    const w = setup({ maxSegmentsPerMeeting: 2, summarize: { minChars: 1, maxWaitSeconds: 0 } });
+    const m = await notionMeeting(w);
+    for (const line of ['一', '二', '三']) w.notion.appendTranscript('blk', line);
+    await tick(w, m.id);
+    expect((await w.app.getTranscript(m.id, m.key)).segments.map((s) => s.text)).toEqual(['一', '二']);
+    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id } }]);
+    expect(w.summarizer.inputs).toHaveLength(1);
+
+    w.notion.appendTranscript('blk', '四');
+    await tick(w, m.id);
+    await tick(w, m.id);
+    expect(await w.meetings.listSegments(m.id)).toHaveLength(2);
+    expect(w.log.entries).toHaveLength(1);
+    expect((await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: '予算' })).outcome.ok).toBe(true);
+    await endNow(w, m);
+    expect((await stored(w, m.id)).status).toBe('ended');
+  });
+
+  it('cuts over-long polled lines and speaker names down to what a pushed segment may hold', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    w.notion.appendTranscript('blk', 'x'.repeat(MAX_SEGMENT_TEXT + 1), 's'.repeat(MAX_SPEAKER + 1));
+    await tick(w, m.id);
+    await tick(w, m.id);
+    expect(await w.meetings.listSegments(m.id)).toEqual([
+      { seq: 1, sourceId: 'blk-s1', speaker: 's'.repeat(MAX_SPEAKER), text: 'x'.repeat(MAX_SEGMENT_TEXT) },
+    ]);
+  });
+});
+
+describe('LLM budget (SEC-1)', () => {
+  const EAGER = { minChars: 1, maxWaitSeconds: 0 };
+  async function say(w: World, m: Handle, sourceId: string): Promise<void> {
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId, speaker: '', text: 'はい' }]);
+    await tick(w, m.id);
+    w.scheduler.drain();
+  }
+
+  it('counts every summarizer call and pauses the AI when the budget is used up', async () => {
+    const w = setup({ maxLlmCallsPerMeeting: 2, summarize: EAGER });
+    const m = await pushMeeting(w);
+    await connect(w, m, 'c1');
+    await say(w, m, 'a');
+    expect(await stored(w, m.id)).toMatchObject({ llmCalls: 1, revision: 0 });
+    expect((await w.app.getSnapshot(m.id, m.key)).meeting.aiPaused).toBe('');
     expect(w.broadcaster.sent).toEqual([]);
+
+    await say(w, m, 'b');
+    // The last call changed nothing on the board, but the clients learn that the AI stopped.
+    expect(await stored(w, m.id)).toMatchObject({ llmCalls: 2, revision: 1 });
+    expect(w.broadcaster.messagesFor('c1')).toMatchObject([{ type: 'patch', revision: 1, items: [], meeting: { aiPaused: 'budget' } }]);
+    expect((await w.app.getSnapshot(m.id, m.key)).meeting.aiPaused).toBe('budget');
+    expect((await w.app.getEvents(m.id, m.key, 0)).events).toMatchObject([{ by: 'AI', meeting: { aiPaused: 'budget' } }]);
+
+    await say(w, m, 'c');
+    await say(w, m, 'd');
+    expect(w.summarizer.inputs).toHaveLength(2);
+    expect(await stored(w, m.id)).toMatchObject({ llmCalls: 2, summarizedSeq: 2, lastSeq: 4, revision: 1 });
+  });
+
+  it('keeps the meeting usable and lets it end without further calls', async () => {
+    const w = setup({ maxLlmCallsPerMeeting: 1, summarize: EAGER });
+    const m = await pushMeeting(w);
+    await say(w, m, 'a');
+    await say(w, m, 'b');
+    const { outcome } = await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: '予算' });
+    expect(outcome.ok).toBe(true);
+    // Edits made while paused still say so.
+    expect((await w.app.getEvents(m.id, m.key, 1)).events).toMatchObject([{ by: 'Ann', items: [{ id: 'i1' }] }]);
+    await endNow(w, m);
+    expect(await stored(w, m.id)).toMatchObject({ status: 'ended', llmCalls: 1 });
+    expect(w.summarizer.inputs).toHaveLength(1);
+    expect((await w.app.getSnapshot(m.id, m.key)).meeting).toMatchObject({ status: 'ended', aiPaused: 'budget' });
+  });
+
+  it('skips the closing call when the budget is used up', async () => {
+    const w = setup({ maxLlmCallsPerMeeting: 1, summarize: EAGER });
+    const m = await pushMeeting(w);
+    await say(w, m, 'a');
+    await endNow(w, m);
+    expect(w.summarizer.inputs).toHaveLength(1);
+    expect(await stored(w, m.id)).toMatchObject({ status: 'ended', llmCalls: 1 });
+  });
+
+  it('counts the closing call', async () => {
+    const w = setup({ maxLlmCallsPerMeeting: 2, summarize: EAGER });
+    const m = await pushMeeting(w);
+    await say(w, m, 'a');
+    await endNow(w, m);
+    expect(w.summarizer.inputs).toHaveLength(2);
+    expect(await stored(w, m.id)).toMatchObject({ status: 'ended', llmCalls: 2 });
+    expect((await w.app.getSnapshot(m.id, m.key)).meeting.aiPaused).toBe('budget');
+  });
+
+  it('counts failed calls too, and announces the pause when a failure uses up the budget', async () => {
+    const w = setup({ maxLlmCallsPerMeeting: 2, summarize: EAGER });
+    const m = await pushMeeting(w);
+    await connect(w, m, 'c1');
+    w.summarizer.enqueue(new Error('model overloaded'), new Error('model overloaded'));
+    await say(w, m, 'a');
+    expect(await stored(w, m.id)).toMatchObject({ llmCalls: 1, revision: 0, summarizeFailures: 1 });
+    w.clock.advance(600);
+    await tick(w, m.id);
+    expect(await stored(w, m.id)).toMatchObject({ llmCalls: 2, revision: 1, summarizeFailures: 2 });
+    expect(w.broadcaster.messagesFor('c1')).toMatchObject([{ meeting: { aiPaused: 'budget' } }]);
+    w.clock.advance(600);
+    await tick(w, m.id);
+    expect(w.summarizer.inputs).toHaveLength(2);
+  });
+
+  it('stops a final pass in the middle when the budget runs out', async () => {
+    const w = setup({ maxLlmCallsPerMeeting: 2, maxCharsPerSummarize: 2, summarize: PATIENT });
+    const m = await pushMeeting(w);
+    await w.app.ingestSegments(m.id, m.key, ['a', 'b', 'c'].map((sourceId) => ({ sourceId, speaker: '', text: 'はい' })));
+    await endNow(w, m);
+    expect(w.summarizer.inputs).toHaveLength(2);
+    expect(await stored(w, m.id)).toMatchObject({ status: 'ended', llmCalls: 2, summarizedSeq: 2 });
+  });
+});
+
+describe('rotateKeys (SEC-2)', () => {
+  it('replaces the key at once: the old link is dead, the new one works', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: '予算' });
+    const before = await stored(w, m.id);
+
+    const rotated = await w.app.rotateKeys(m.id, m.key);
+
+    const newKey = rotated.url.split('/').at(-1) as string;
+    expect(rotated).toEqual({ url: `https://board.example/#/m/${m.id}/${newKey}` });
+    expect(newKey).not.toBe(m.key);
+    await expectAppError(w.app.getSnapshot(m.id, m.key), 'not_found');
+    await expectAppError(w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: 'x' }), 'not_found');
+    await expectAppError(w.app.rotateKeys(m.id, m.key), 'not_found');
+    expect((await w.app.getSnapshot(m.id, newKey)).items).toHaveLength(1);
+    // Nothing a client sees changed, and only the hash of the new key is stored.
+    expect(await stored(w, m.id)).toEqual({ ...before, editKeyHash: hashKey(newKey), writeCount: before.writeCount + 1 });
+    expect((await w.app.getEvents(m.id, newKey, 0)).events).toHaveLength(1);
+    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { meetingId: m.id } }]);
+  });
+
+  it('drops every connection of the meeting, and only of that meeting', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const other = await pushMeeting(w);
+    await connect(w, m, 'c1');
+    await connect(w, m, 'c2');
+    await connect(w, other, 'c3');
+
+    const { url } = await w.app.rotateKeys(m.id, m.key);
+
+    expect(w.broadcaster.closed).toEqual(['c1', 'c2']);
+    expect(await w.connections.listConnections(m.id)).toEqual([]);
+    expect(await w.connections.getConnection('c3')).toBeDefined();
+    // Nobody is told the new key over the old sockets.
+    expect(w.broadcaster.sent).toEqual([]);
+    // A dropped client cannot come back with the old key, but can with the new one.
+    await w.app.wsMessage('c4', JSON.stringify({ type: 'auth', meetingId: m.id, key: m.key, name: 'Ann' }));
+    expect(w.broadcaster.messagesFor('c4')).toEqual([{ type: 'auth_failed', reason: 'invalid' }]);
+    await connect(w, { id: m.id, key: url.split('/').at(-1) as string }, 'c5');
+    expect((await w.connections.listConnections(m.id)).map((c) => c.connectionId)).toEqual(['c5']);
+  });
+
+  it('rewrites the Notion callout with the new link', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    const { url } = await w.app.rotateKeys(m.id, m.key);
+    expect(w.notion.calls.at(-1)).toEqual({ method: 'updateBoardLink', calloutBlockIds: ['callout-1'], url });
+    expect(w.notion.boardLinks.map((link) => link.url)).toEqual([url]);
+  });
+
+  it('still rotates when Notion cannot be reached or a socket cannot be closed', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    await connect(w, m, 'c1');
+    w.notion.failures.updateBoardLink = new Error(`notion 500 for ${m.key}`);
+    w.broadcaster.failWith = new TypeError('socket exploded');
+
+    const { url } = await w.app.rotateKeys(m.id, m.key);
+
+    await expectAppError(w.app.getSnapshot(m.id, m.key), 'not_found');
+    expect(await w.connections.listConnections(m.id)).toEqual([]);
+    expect(w.log.entries).toEqual([
+      { level: 'warn', message: expect.any(String), data: { connectionId: 'c1', error: 'TypeError' } },
+      { level: 'warn', message: expect.any(String), data: { meetingId: m.id, error: 'Error' } },
+      { level: 'info', message: expect.any(String), data: { meetingId: m.id } },
+    ]);
+    const logged = JSON.stringify(w.log.entries);
+    expect(logged).not.toContain(m.key);
+    expect(logged).not.toContain(url.split('/').at(-1));
+  });
+
+  it('does not touch Notion for a meeting without a callout', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    w.notion.failures.updateBoardLink = new Error('must not be called');
+    await w.app.rotateKeys(m.id, m.key);
+    expect(w.log.entries.map((entry) => entry.level)).toEqual(['info']);
+  });
+
+  it('is open to the admin, and to nobody else', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const before = await stored(w, m.id);
+    for (const key of [undefined, '', 'wrong', ADMIN.slice(1)]) {
+      await expectAppError(w.app.rotateKeys(m.id, key), 'not_found');
+    }
+    await expectAppError(w.app.rotateKeys('ghost', m.key), 'not_found');
+    expect(await stored(w, m.id)).toEqual(before);
+    expect(w.ids.randomId()).toBe('id-3');
+
+    const { url } = await w.app.rotateKeys(m.id, ADMIN);
+    await expectAppError(w.app.getSnapshot(m.id, m.key), 'not_found');
+    expect((await w.app.getSnapshot(m.id, url.split('/').at(-1))).meeting.id).toBe(m.id);
+    // Even the admin cannot rotate what does not exist.
+    await expectAppError(w.app.rotateKeys('ghost', ADMIN), 'not_found');
+    await expectAppError(w.app.rotateKeys('../x', ADMIN), 'not_found');
+  });
+
+  it('turns away a client that was authenticating with the old key while the key was rotated', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const addConnection = w.connections.addConnection.bind(w.connections);
+    let rotated: Promise<unknown> | undefined;
+    w.connections.addConnection = async (connection) => {
+      // The rotation's sweep of the connections runs before this one is registered.
+      rotated ??= w.app.rotateKeys(m.id, m.key);
+      await rotated;
+      await addConnection(connection);
+    };
+    await w.app.wsMessage('c1', JSON.stringify({ type: 'auth', meetingId: m.id, key: m.key, name: 'Ann' }));
+    expect(w.broadcaster.messagesFor('c1')).toEqual([{ type: 'auth_failed', reason: 'invalid' }]);
+    expect(w.broadcaster.closed).toEqual(['c1']);
+    expect(await w.connections.listConnections(m.id)).toEqual([]);
+  });
+});
+
+describe('deleteMeeting (SEC-2)', () => {
+  /** A Notion meeting with everything a meeting can have stored. */
+  async function busyMeeting(w: World): Promise<Handle> {
+    const m = await notionMeeting(w);
+    w.notion.appendTranscript('blk', chars(400));
+    w.summarizer.enqueue(addDecision('金曜にリリース'));
+    await tick(w, m.id);
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: '予算' });
+    expect(await w.meetings.listItems(m.id)).toHaveLength(2);
+    expect(await w.meetings.listSegments(m.id)).toHaveLength(1);
+    expect(await w.meetings.listEvents(m.id, 0, 10)).toHaveLength(2);
+    return m;
+  }
+
+  it('leaves nothing behind', async () => {
+    const w = setup();
+    const m = await busyMeeting(w);
+    const other = await pushMeeting(w);
+    await connect(w, m, 'c1');
+    await connect(w, other, 'c2');
+    w.log.entries.length = 0;
+
+    await w.app.deleteMeeting(m.id, m.key);
+
+    await expectErased(w, m.id, 'notion:blk');
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([other.id]);
+    expect(await w.connections.getConnection('c1')).toBeUndefined();
+    expect(w.broadcaster.closed).toEqual(['c1']);
+    expect(w.notion.calls.at(-1)).toEqual({ method: 'removeBoardLink', calloutBlockIds: ['callout-1'] });
+    expect(w.notion.boardLinks).toEqual([]);
+    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { meetingId: m.id } }]);
+    // The other meeting is untouched.
+    expect(await w.connections.getConnection('c2')).toBeDefined();
+    expect((await w.app.getSnapshot(other.id, other.key)).meeting.id).toBe(other.id);
+  });
+
+  it('makes the board vanish for its key, like a meeting that never existed', async () => {
+    const w = setup();
+    const m = await busyMeeting(w);
+    await w.app.deleteMeeting(m.id, m.key);
+    await expectAppError(w.app.getSnapshot(m.id, m.key), 'not_found');
+    await expectAppError(w.app.getTranscript(m.id, m.key), 'not_found');
+    await expectAppError(w.app.getEvents(m.id, m.key, 0), 'not_found');
+    await expectAppError(w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: 'x' }), 'not_found');
+    // The key died with the meeting, so its holder cannot tell a second deletion from a wrong key.
+    await expectAppError(w.app.deleteMeeting(m.id, m.key), 'not_found');
+  });
+
+  it('is idempotent for the admin, also for a meeting that never existed', async () => {
+    const w = setup();
+    const m = await busyMeeting(w);
+    await w.app.deleteMeeting(m.id, ADMIN);
+    await expectErased(w, m.id, 'notion:blk');
+    const calls = w.notion.calls.length;
+    w.log.entries.length = 0;
+    await w.app.deleteMeeting(m.id, ADMIN);
+    await w.app.deleteMeeting('ghost', ADMIN);
+    await w.app.deleteMeeting('../../x', ADMIN);
+    expect(w.notion.calls).toHaveLength(calls);
+    expect(w.log.entries).toEqual([]);
+  });
+
+  it('never touches a store for an id it could not have handed out', async () => {
+    const w = setup();
+    const touched: string[] = [];
+    w.meetings.deleteMeeting = async (id) => void touched.push(id);
+    w.meetings.getMeeting = async (id) => void touched.push(id);
+    await w.app.deleteMeeting('M#x', ADMIN);
+    expect(touched).toEqual([]);
+  });
+
+  it('deletes nothing without the meeting key or the admin key', async () => {
+    const w = setup();
+    const m = await busyMeeting(w);
+    await connect(w, m, 'c1');
+    for (const key of [undefined, '', 'wrong', `${m.key}x`]) {
+      await expectAppError(w.app.deleteMeeting(m.id, key), 'not_found');
+    }
+    await expectAppError(w.app.deleteMeeting('ghost', m.key), 'not_found');
+    expect(await w.meetings.listItems(m.id)).toHaveLength(2);
+    expect(w.broadcaster.closed).toEqual([]);
+    expect(w.notion.boardLinks).toHaveLength(1);
+  });
+
+  it('still deletes when Notion cannot be reached or a socket cannot be closed', async () => {
+    const w = setup();
+    const m = await busyMeeting(w);
+    await connect(w, m, 'c1');
+    w.log.entries.length = 0;
+    w.notion.failures.removeBoardLink = new RangeError('notion 500');
+    w.broadcaster.failWith = new Error('socket exploded');
+    await w.app.deleteMeeting(m.id, m.key);
+    await expectErased(w, m.id, 'notion:blk');
+    expect(w.log.entries).toEqual([
+      { level: 'warn', message: expect.any(String), data: { connectionId: 'c1', error: 'Error' } },
+      { level: 'warn', message: expect.any(String), data: { meetingId: m.id, error: 'RangeError' } },
+      { level: 'info', message: expect.any(String), data: { meetingId: m.id } },
+    ]);
+  });
+
+  it('forgets the connections even when the store does not do it by itself', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    await connect(w, m, 'c1');
+    const deleteMeeting = w.meetings.deleteMeeting.bind(w.meetings);
+    w.meetings.deleteMeeting = async (id) => {
+      const kept = await w.connections.listConnections(id);
+      await deleteMeeting(id);
+      for (const connection of kept) await w.connections.addConnection(connection);
+    };
+    await w.app.deleteMeeting(m.id, m.key);
+    expect(await w.connections.getConnection('c1')).toBeUndefined();
+    expect(w.broadcaster.closed).toEqual(['c1']);
+  });
+
+  it('does not touch Notion for a meeting without a callout', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    w.notion.failures.removeBoardLink = new Error('must not be called');
+    await w.app.deleteMeeting(m.id, m.key);
+    expect(w.log.entries.map((entry) => entry.level)).toEqual(['info']);
+  });
+
+  it('stops the tick chain of the deleted meeting', async () => {
+    const w = setup();
+    const m = await notionMeeting(w);
+    await tick(w, m.id);
+    const [pending] = w.scheduler.drain();
+    await w.app.deleteMeeting(m.id, m.key);
+    await w.app.tick(m.id, pending?.seq as number);
+    expect(w.scheduler.ticks).toEqual([]);
+    await expectErased(w, m.id, 'notion:blk');
+  });
+});
+
+describe('WebSocket: authentication', () => {
+  const authFrame = (m: Handle, over: Record<string, unknown> = {}): string =>
+    JSON.stringify({ type: 'auth', meetingId: m.id, key: m.key, name: 'Ann', ...over });
+
+  it('registers the connection under an opaque peer id and says so', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    await w.app.wsMessage('conn-1', authFrame(m, { name: '  田中  ' }));
+    expect(w.broadcaster.sent).toEqual([{ connectionId: 'conn-1', message: { type: 'auth_ok', peer: 'id-3' } }]);
+    expect(await w.connections.listConnections(m.id)).toEqual([{ connectionId: 'conn-1', meetingId: m.id, peer: 'id-3', name: '田中' }]);
+    expect(w.broadcaster.closed).toEqual([]);
+    expect(w.log.entries).toEqual([]);
+  });
+
+  it('stores a display name that cannot pass for the AI', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    await w.app.wsMessage('c1', authFrame(m, { name: 'ａｉ' }));
+    expect((await w.connections.getConnection('c1'))?.name).toBe('AI（参加者）');
+  });
+
+  it('answers a wrong key and an unknown meeting identically, then closes', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    await w.app.wsMessage('c1', authFrame(m, { key: 'wrong' }));
+    await w.app.wsMessage('c2', authFrame(m, { meetingId: 'ghost' }));
+    await w.app.wsMessage('c3', authFrame(m, { key: ADMIN }));
+    expect(w.broadcaster.messagesFor('c1')).toEqual([{ type: 'auth_failed', reason: 'invalid' }]);
+    expect(w.broadcaster.messagesFor('c2')).toEqual(w.broadcaster.messagesFor('c1'));
+    expect(w.broadcaster.messagesFor('c3')).toEqual(w.broadcaster.messagesFor('c1'));
+    expect(w.broadcaster.closed).toEqual(['c1', 'c2', 'c3']);
+    expect(await w.connections.listConnections(m.id)).toEqual([]);
+    expect(await w.connections.listConnections('ghost')).toEqual([]);
+  });
+
+  it('closes a connection whose first frame is not a well-formed auth, without a word', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const asked: string[] = [];
+    w.meetings.getMeeting = async (id) => void asked.push(id);
+    const frames = [
+      '',
+      '{oops',
+      'null',
+      '[]',
+      '"auth"',
+      '{}',
+      JSON.stringify({ type: 'presence', cursor: null, selection: '' }),
+      JSON.stringify({ type: 'patch', meetingId: m.id }),
+      authFrame(m, { name: undefined }),
+      authFrame(m, { name: 5 }),
+      authFrame(m, { key: '' }),
+      authFrame(m, { key: undefined }),
+      authFrame(m, { key: ['x'] }),
+      authFrame(m, { meetingId: undefined }),
+      authFrame(m, { meetingId: { $ne: '' } }),
+      authFrame(m, { meetingId: '../x' }),
+      authFrame(m, { meetingId: 'x'.repeat(65) }),
+      `{"type":"auth","__proto__":{"meetingId":"${m.id}","key":"${m.key}","name":"x"}}`,
+    ];
+    for (const [index, frame] of frames.entries()) {
+      await w.app.wsMessage(`c${index}`, frame);
+    }
+    expect(w.broadcaster.sent).toEqual([]);
+    expect(w.broadcaster.closed).toEqual(frames.map((_, index) => `c${index}`));
+    expect(asked).toEqual([]);
+    expect(await w.connections.listConnections(m.id)).toEqual([]);
+    expect(w.log.entries).toEqual([]);
+  });
+
+  it('gives an unauthenticated connection three frames at most', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    // (A transport that is slow to close keeps delivering frames.)
+    for (const connectionId of ['slow', 'patient']) {
+      await w.app.wsMessage(connectionId, authFrame(m, { key: 'guess-1' }));
+      await w.app.wsMessage(connectionId, authFrame(m, { key: 'guess-2' }));
+    }
+    w.broadcaster.sent.length = 0;
+    w.broadcaster.gone.clear();
+    await w.app.wsMessage('patient', authFrame(m));
+    expect(w.broadcaster.messagesFor('patient')).toEqual([{ type: 'auth_ok', peer: expect.any(String) }]);
+
+    await w.app.wsMessage('slow', authFrame(m, { key: 'guess-3' }));
+    w.broadcaster.sent.length = 0;
+    w.broadcaster.closed.length = 0;
+    w.broadcaster.gone.clear();
+    // The fourth frame is not even looked at, right key or not.
+    await w.app.wsMessage('slow', authFrame(m));
+    expect(w.broadcaster.sent).toEqual([]);
+    expect(w.broadcaster.closed).toEqual(['slow']);
+    expect(await w.connections.getConnection('slow')).toBeUndefined();
+  });
+
+  it('drops oversized frames without doing any work', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const counted: string[] = [];
+    const count = w.connections.countUnauthenticated.bind(w.connections);
+    w.connections.countUnauthenticated = async (id) => {
+      counted.push(id);
+      return count(id);
+    };
+    const reads: string[] = [];
+    w.connections.getConnection = async (id) => void reads.push(id);
+    for (let n = 0; n < 5; n += 1) await w.app.wsMessage('c1', authFrame(m, { name: 'x'.repeat(1024) }));
+    await w.app.wsMessage('c1', authFrame(m, { name: 'あ'.repeat(330) }));
+    await w.app.wsMessage('c1', undefined as never);
+    await w.app.wsMessage('c1', { type: 'auth' } as never);
+    expect(reads).toEqual([]);
+    expect(counted).toEqual([]);
+    expect(w.broadcaster.closed).toEqual([]);
+    expect(w.broadcaster.sent).toEqual([]);
+  });
+
+  it('accepts a frame of exactly 1024 bytes', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const frame = authFrame(m, { name: `Ann${' '.repeat(1024 - Buffer.byteLength(authFrame(m)))}` });
+    expect(Buffer.byteLength(frame)).toBe(1024);
+    await w.app.wsMessage('c1', frame);
+    expect((await w.connections.getConnection('c1'))?.name).toBe('Ann');
+  });
+
+  it('refuses connections beyond the cap of a meeting with "full"', async () => {
+    const w = setup({ maxConnectionsPerMeeting: 2 });
+    const m = await pushMeeting(w);
+    const other = await pushMeeting(w);
+    await connect(w, m, 'c1');
+    await connect(w, m, 'c2');
+    await w.app.wsMessage('c3', authFrame(m));
+    expect(w.broadcaster.messagesFor('c3')).toEqual([{ type: 'auth_failed', reason: 'full' }]);
+    expect(w.broadcaster.closed).toEqual(['c3']);
+    expect((await w.connections.listConnections(m.id)).map((c) => c.connectionId)).toEqual(['c1', 'c2']);
+    // A wrong key learns nothing about how busy the meeting is.
+    await w.app.wsMessage('c4', authFrame(m, { key: 'wrong' }));
+    expect(w.broadcaster.messagesFor('c4')).toEqual([{ type: 'auth_failed', reason: 'invalid' }]);
+    // Other meetings have their own cap, and a freed place can be taken.
+    await connect(w, other, 'c5');
+    await w.app.disconnect('c1');
+    await connect(w, m, 'c6');
+  });
+
+  it('forgets a connection that is gone before it could be welcomed', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    w.broadcaster.gone.add('c1');
+    await w.app.wsMessage('c1', authFrame(m));
+    expect(await w.connections.listConnections(m.id)).toEqual([]);
+  });
+
+  it('survives a transport that fails while answering', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    w.broadcaster.failWith = new Error(`gone: ${m.key}`);
+    await w.app.wsMessage('c1', authFrame(m, { key: 'wrong' }));
+    await w.app.wsMessage('c2', '{}');
+    expect(w.log.entries).toEqual([
+      { level: 'warn', message: expect.any(String), data: { connectionId: 'c1', error: 'Error' } },
+      { level: 'warn', message: expect.any(String), data: { connectionId: 'c1', error: 'Error' } },
+      { level: 'warn', message: expect.any(String), data: { connectionId: 'c2', error: 'Error' } },
+    ]);
+  });
+
+  it('ignores whatever an authenticated connection sends besides presence', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const other = await pushMeeting(w);
+    await connect(w, m, 'c1', 'Ann');
+    await connect(w, m, 'c2', 'Bob');
+    const before = await w.connections.getConnection('c1');
+    for (const frame of ['{oops', '{}', authFrame(other, { name: 'Mallory' }), authFrame(m, { key: 'wrong' }), authFrame(m), authFrame(m)]) {
+      await w.app.wsMessage('c1', frame);
+    }
+    expect(w.broadcaster.sent).toEqual([]);
+    expect(w.broadcaster.closed).toEqual([]);
+    expect(await w.connections.getConnection('c1')).toEqual(before);
+    expect(await w.connections.listConnections(other.id)).toEqual([]);
+  });
+
+  it('sends board patches to authenticated connections of the meeting only', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    const other = await pushMeeting(w);
+    await connect(w, m, 'member');
+    await connect(w, other, 'elsewhere');
+    await w.app.wsMessage('stranger', authFrame(m, { key: 'wrong' }));
+    await w.app.wsMessage('lurker', '{}');
+    w.broadcaster.sent.length = 0;
+    w.broadcaster.gone.clear();
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: '予算' });
+    expect(w.broadcaster.sent.map((s) => s.connectionId)).toEqual(['member']);
+  });
+
+  it('never logs a key, whatever happens during authentication', async () => {
+    const w = setup();
+    const m = await pushMeeting(w);
+    w.broadcaster.failWith = new Error(m.key);
+    await w.app.wsMessage('c1', authFrame(m));
+    await w.app.wsMessage('c2', authFrame(m, { key: 'wrong-key-value' }));
+    const logged = JSON.stringify(w.log.entries);
+    expect(logged).not.toContain(m.key);
+    expect(logged).not.toContain('wrong-key-value');
+  });
+});
+
+describe('WebSocket: presence', () => {
+  const presence = (over: Record<string, unknown> = {}): string =>
+    JSON.stringify({ type: 'presence', cursor: { x: 10, y: -20.5 }, selection: 'i7', ...over });
+
+  async function room(overrides: Partial<AppConfig> = {}) {
+    const w = setup(overrides);
+    const m = await pushMeeting(w);
+    const other = await pushMeeting(w);
+    const peers = { ann: await connect(w, m, 'ann', 'Ann'), bob: await connect(w, m, 'bob', 'Bob'), cat: await connect(w, m, 'cat', 'Cat') };
+    await connect(w, other, 'zed', 'Zed');
+    return { w, m, other, peers };
+  }
+
+  it('relays to the other connections of the meeting, under the opaque peer id', async () => {
+    const { w, m, peers } = await room();
+    await w.app.wsMessage('ann', presence({ extra: 'dropped', name: 'AI', peer: 'forged' }));
+    const message = { type: 'presence', peer: peers.ann, name: 'Ann', cursor: { x: 10, y: -20.5 }, selection: 'i7' };
+    expect(w.broadcaster.sent).toEqual([
+      { connectionId: 'bob', message },
+      { connectionId: 'cat', message },
+    ]);
+    expect(JSON.stringify(w.broadcaster.sent)).not.toContain('"ann"');
+    // Never stored.
+    expect(await stored(w, m.id)).toMatchObject({ revision: 0, writeCount: 0 });
+    expect(await w.meetings.listEvents(m.id, 0, 10)).toEqual([]);
+  });
+
+  it('relays a pointer that left the canvas and a cleared selection', async () => {
+    const { w, peers } = await room();
+    await w.app.wsMessage('bob', presence({ cursor: null, selection: '' }));
+    expect(w.broadcaster.messagesFor('ann')).toEqual([{ type: 'presence', peer: peers.bob, name: 'Bob', cursor: null, selection: '' }]);
+  });
+
+  it('accepts coordinates up to the edge of the canvas', async () => {
+    const { w } = await room();
+    await w.app.wsMessage('ann', presence({ cursor: { x: 100000, y: -100000 }, selection: 'A'.repeat(40) }));
+    expect(w.broadcaster.messagesFor('bob')).toMatchObject([{ cursor: { x: 100000, y: -100000 }, selection: 'A'.repeat(40) }]);
+  });
+
+  it('drops malformed presence silently and keeps the connection', async () => {
+    const { w } = await room();
+    const frames = [
+      presence({ cursor: { x: 100000.5, y: 0 } }),
+      presence({ cursor: { x: 0, y: -100001 } }),
+      '{"type":"presence","cursor":{"x":1e999,"y":0},"selection":""}',
+      '{"type":"presence","cursor":{"x":0,"y":-1e999},"selection":""}',
+      presence({ cursor: { x: '1', y: 2 } }),
+      presence({ cursor: { x: 1, y: null } }),
+      presence({ cursor: { x: 1 } }),
+      presence({ cursor: [1, 2] }),
+      presence({ cursor: 'here' }),
+      presence({ cursor: undefined }),
+      presence({ selection: undefined }),
+      presence({ selection: 7 }),
+      presence({ selection: 'no spaces' }),
+      presence({ selection: '<script>' }),
+      presence({ selection: 'A'.repeat(41) }),
+      presence({ selection: ['i1'] }),
+      presence({ padding: 'x'.repeat(512) }),
+    ];
+    for (const frame of frames) {
+      w.clock.advance(1);
+      await w.app.wsMessage('ann', frame);
+    }
+    expect(w.broadcaster.sent).toEqual([]);
+    expect(w.broadcaster.closed).toEqual([]);
+    expect(w.log.entries).toEqual([]);
+    expect(await w.connections.getConnection('ann')).toBeDefined();
+  });
+
+  it('accepts a presence frame of exactly 512 bytes, and not one byte more', async () => {
+    const { w } = await room();
+    const sized = (bytes: number): string => {
+      const frame = presence({ padding: 'x'.repeat(bytes - Buffer.byteLength(presence({ padding: '' }))) });
+      expect(Buffer.byteLength(frame)).toBe(bytes);
+      return frame;
+    };
+    await w.app.wsMessage('ann', sized(513));
+    expect(w.broadcaster.sent).toEqual([]);
+    w.clock.advance(1);
+    await w.app.wsMessage('ann', sized(512));
+    expect(w.broadcaster.messagesFor('bob')).toHaveLength(1);
+  });
+
+  it('relays at most one presence per connection per 200 ms', async () => {
+    const { w } = await room();
+    const step = (ms: number): void => w.clock.advance(ms / 1000);
+    await w.app.wsMessage('ann', presence({ selection: 't0' }));
+    step(150);
+    await w.app.wsMessage('ann', presence({ selection: 't150' }));
+    // Another connection has its own allowance.
+    await w.app.wsMessage('bob', presence({ selection: 'bob' }));
+    step(49);
+    await w.app.wsMessage('ann', presence({ selection: 't199' }));
+    step(1);
+    // 200 ms after the last one that was relayed: the dropped ones did not postpone it.
+    await w.app.wsMessage('ann', presence({ selection: 't200' }));
+    step(199);
+    await w.app.wsMessage('ann', presence({ selection: 't399' }));
+    expect(w.broadcaster.messagesFor('cat').map((message) => (message as { selection: string }).selection)).toEqual(['t0', 'bob', 't200']);
+  });
+
+  it('spends neither a read nor a fan-out on a flood', async () => {
+    const { w } = await room();
+    const reads: string[] = [];
+    const getConnection = w.connections.getConnection.bind(w.connections);
+    w.connections.getConnection = async (id) => {
+      reads.push(id);
+      return getConnection(id);
+    };
+    for (let n = 0; n < 50; n += 1) await w.app.wsMessage('ann', presence());
+    expect(reads).toEqual(['ann']);
+    expect(w.broadcaster.messagesFor('bob')).toHaveLength(1);
+  });
+
+  it('closes an unauthenticated connection that sends presence', async () => {
+    const { w } = await room();
+    await w.app.wsMessage('stranger', presence());
+    expect(w.broadcaster.sent).toEqual([]);
+    expect(w.broadcaster.closed).toEqual(['stranger']);
+  });
+
+  it('tells the others when a participant leaves', async () => {
+    const { w, m, peers } = await room();
+    await w.app.disconnect('ann');
+    const gone = { type: 'presence', peer: peers.ann, name: 'Ann', cursor: null, selection: '', gone: true };
+    expect(w.broadcaster.sent).toEqual([
+      { connectionId: 'bob', message: gone },
+      { connectionId: 'cat', message: gone },
+    ]);
+    expect((await w.connections.listConnections(m.id)).map((c) => c.connectionId)).toEqual(['bob', 'cat']);
+    // Disconnecting twice, or a connection that never authenticated, is nothing.
+    w.broadcaster.sent.length = 0;
+    await w.app.disconnect('ann');
+    await w.app.disconnect('never-seen');
+    expect(w.broadcaster.sent).toEqual([]);
+  });
+
+  it('forgets a peer that turns out to be gone, and survives a failing transport', async () => {
+    const { w, m } = await room();
+    w.broadcaster.gone.add('bob');
+    await w.app.wsMessage('ann', presence());
+    expect((await w.connections.listConnections(m.id)).map((c) => c.connectionId)).toEqual(['ann', 'cat']);
+    w.broadcaster.failWith = new Error('socket exploded');
+    await w.app.disconnect('ann');
+    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { connectionId: 'cat', error: 'Error' } }]);
+  });
+
+  it('can be switched off: nothing is relayed, everything else works', async () => {
+    const { w, m } = await room({ presenceEnabled: false });
+    await w.app.wsMessage('ann', presence());
+    await w.app.disconnect('cat');
+    expect(w.broadcaster.sent).toEqual([]);
+    expect(w.broadcaster.closed).toEqual([]);
+    expect((await w.connections.listConnections(m.id)).map((c) => c.connectionId)).toEqual(['ann', 'bob']);
+    await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: '予算' });
+    expect(w.broadcaster.sent.map((s) => s.connectionId)).toEqual(['ann', 'bob']);
+  });
+});
+
+describe('logs', () => {
+  it('never contain keys, tokens, transcript or card text', async () => {
+    const w = setup({ summarize: { minChars: 1, maxWaitSeconds: 0 }, maxSegmentsPerMeeting: 3, maxSummarizeFailures: 1 });
+    const secrets = ['SECRET-TRANSCRIPT', 'SECRET-CARD', 'SECRET-SUMMARY', 'SECRET-ERROR', TOKEN, ADMIN];
+    await handshake(w);
+    const push = await w.app.createPushToken(ADMIN, 'SECRET-LABEL');
+    secrets.push(push.token, 'SECRET-LABEL');
+    const m = await notionMeeting(w);
+    secrets.push(m.key);
+    w.notion.appendTranscript('blk', 'SECRET-TRANSCRIPT', 'SECRET-TRANSCRIPT');
+    w.summarizer.enqueue(
+      { summary: 'SECRET-SUMMARY', ops: [{ op: 'add', kind: 'fact', text: 'SECRET-CARD' }, { op: 'update', id: 'SECRET-CARD', fields: {} }] },
+      new Error('SECRET-ERROR'),
+    );
+    await tick(w, m.id);
+    w.notion.appendTranscript('blk', 'SECRET-TRANSCRIPT 2');
+    await tick(w, m.id);
+    for (const line of ['3', '4']) w.notion.appendTranscript('blk', `SECRET-TRANSCRIPT ${line}`);
+    w.notion.failures.fetchTranscript = new Error('SECRET-ERROR');
+    await tick(w, m.id);
+    delete w.notion.failures.fetchTranscript;
+    await tick(w, m.id);
+    await connect(w, m, 'c1', 'SECRET-CARD');
+    w.broadcaster.failWith = new Error('SECRET-ERROR');
+    w.notion.failures.updateBoardLink = new Error('SECRET-ERROR');
+    w.notion.failures.removeBoardLink = new Error('SECRET-ERROR');
+    await w.app.applyOp(m.id, m.key, 'SECRET-CARD', { op: 'add', kind: 'note', text: 'SECRET-CARD' });
+    const { url } = await w.app.rotateKeys(m.id, m.key);
+    secrets.push(url.split('/').at(-1) as string);
+    await w.app.createMeetingManually(push.token, { title: 'SECRET-CARD' });
+    await w.app.deletePushToken(ADMIN, push.id);
+    await w.app.deleteMeeting(m.id, ADMIN);
+
+    expect(w.log.entries.length).toBeGreaterThan(8);
+    const logged = JSON.stringify(w.log.entries);
+    for (const secret of secrets) expect(logged).not.toContain(secret);
   });
 });

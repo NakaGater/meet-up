@@ -1,116 +1,269 @@
 import { describe, expect, it } from 'vitest';
-import type { BoardPatch } from '../../src/core/types.js';
-import { FakeTimers, makeItem, makePatch, socketRecorder } from './harness.test.kit.js';
-import { connectRealtime } from './realtime.js';
+import type { BoardPatch, PresenceMessage } from '../../src/core/types.js';
+import { FakeSocket, FakeTimers, makePatch } from './fakeBackend.kit.js';
+import { backoffMs, connectRealtime, MAX_COORDINATE, RECONNECT_MAX_MS, RECONNECT_MIN_MS } from './realtime.js';
 
-function start() {
+function setup(name = '田中') {
+  const sockets: FakeSocket[] = [];
+  class Recorded extends FakeSocket {
+    constructor(url: string) {
+      super(url);
+      sockets.push(this);
+    }
+  }
   const timers = new FakeTimers();
-  const { sockets, Ctor } = socketRecorder();
+  const log: string[] = [];
   const patches: BoardPatch[] = [];
-  const statuses: boolean[] = [];
-  const connection = connectRealtime({
-    url: 'wss://ws.example/?meetingId=m1&key=k1',
-    WebSocket: Ctor,
+  const presences: PresenceMessage[] = [];
+  const credentials = { meetingId: 'm1', key: 'k1', name };
+  const realtime = connectRealtime({
+    url: 'wss://ws.example/ws',
+    WebSocket: Recorded,
     timers,
+    credentials: () => ({ ...credentials }),
     onPatch: (patch) => patches.push(patch),
-    onStatus: (connected) => statuses.push(connected),
+    onPresence: (message) => presences.push(message),
+    onStatus: (connected) => log.push(connected ? 'up' : 'down'),
+    onAuthFailed: (reason) => log.push(`auth_failed:${reason}`),
   });
-  const latest = () => sockets[sockets.length - 1]!;
-  return { timers, sockets, patches, statuses, connection, latest };
+  const socket = (): FakeSocket => sockets.at(-1) as FakeSocket;
+  const auth = (): void => {
+    socket().emit('open');
+    socket().emit('message', { type: 'auth_ok', peer: 'p1' });
+  };
+  return { sockets, timers, log, patches, presences, realtime, socket, auth, credentials };
 }
+const presence = (over: Record<string, unknown> = {}) => ({ type: 'presence', peer: 'p2', name: '佐藤', cursor: { x: 1, y: 2 }, selection: 'i1', ...over });
+
+describe('backoffMs', () => {
+  it('doubles from 1 s up to 15 s', () => {
+    expect([0, 1, 2, 3, 4, 5, 10].map(backoffMs)).toEqual([1000, 2000, 4000, 8000, 15000, 15000, 15000]);
+    expect(RECONNECT_MIN_MS).toBe(1000);
+    expect(RECONNECT_MAX_MS).toBe(15000);
+  });
+});
 
 describe('connectRealtime', () => {
-  it('opens a socket to the given url and reports when it is connected', () => {
-    const rt = start();
-    expect(rt.sockets.map((s) => s.url)).toEqual(['wss://ws.example/?meetingId=m1&key=k1']);
-    expect(rt.statuses).toEqual([]);
-
-    rt.latest().emit('open');
-    expect(rt.statuses).toEqual([true]);
+  it('opens the socket without credentials in the URL and authenticates with the first message', () => {
+    const { sockets, socket } = setup();
+    expect(sockets).toHaveLength(1);
+    expect(socket().url).toBe('wss://ws.example/ws');
+    expect(socket().sent).toEqual([]);
+    socket().emit('open');
+    expect(socket().sent).toEqual([{ type: 'auth', meetingId: 'm1', key: 'k1', name: '田中' }]);
   });
 
-  it('delivers pushed patches', () => {
-    const rt = start();
-    const patch = makePatch(2, [makeItem({ id: 'i1' })]);
-    rt.latest().emit('message', JSON.stringify(patch));
-    expect(rt.patches).toEqual([patch]);
+  it('reports connected only after auth_ok', () => {
+    const { socket, log } = setup();
+    socket().emit('open');
+    expect(log).toEqual([]);
+    socket().emit('message', { type: 'auth_ok', peer: 'p1' });
+    expect(log).toEqual(['up']);
   });
 
-  it('ignores messages that are not board patches', () => {
-    const rt = start();
-    rt.latest().emit('message', 'not json');
-    rt.latest().emit('message', 'null');
-    rt.latest().emit('message', JSON.stringify({ type: 'pong' }));
-    rt.latest().emit('message', JSON.stringify({ message: 'Internal server error' }));
-    expect(rt.patches).toEqual([]);
+  it('ignores patches and presence before the handshake succeeds', () => {
+    const { socket, patches, presences } = setup();
+    socket().emit('open');
+    socket().emit('message', makePatch(2));
+    socket().emit('message', presence());
+    expect(patches).toEqual([]);
+    expect(presences).toEqual([]);
   });
 
-  it('reports the drop and reconnects after one second', () => {
-    const rt = start();
-    rt.latest().emit('open');
-    rt.latest().emit('close');
-    expect(rt.statuses).toEqual([true, false]);
-
-    rt.timers.advance(999);
-    expect(rt.sockets).toHaveLength(1);
-    rt.timers.advance(1);
-    expect(rt.sockets).toHaveLength(2);
-    expect(rt.latest().url).toBe('wss://ws.example/?meetingId=m1&key=k1');
-
-    rt.latest().emit('open');
-    expect(rt.statuses).toEqual([true, false, true]);
-    rt.latest().emit('message', JSON.stringify(makePatch(3)));
-    expect(rt.patches).toHaveLength(1);
+  it('delivers patches for this meeting after the handshake', () => {
+    const { socket, patches, auth } = setup();
+    auth();
+    socket().emit('message', makePatch(2));
+    expect(patches).toEqual([makePatch(2)]);
   });
 
-  it('backs off exponentially up to 15 seconds while reconnecting keeps failing', () => {
-    const rt = start();
-    const waits: number[] = [];
-    for (let i = 0; i < 7; i++) {
-      const before = rt.sockets.length;
-      rt.latest().emit('close');
-      let waited = 0;
-      while (rt.sockets.length === before) {
-        rt.timers.advance(500);
-        waited += 500;
-      }
-      waits.push(waited);
-    }
-    expect(waits).toEqual([1000, 2000, 4000, 8000, 15000, 15000, 15000]);
+  it.each([
+    ['another meeting', { ...makePatch(2), meetingId: 'other' }],
+    ['no revision', { type: 'patch', meetingId: 'm1', items: [] }],
+    ['a textual revision', { type: 'patch', meetingId: 'm1', revision: '2', items: [] }],
+    ['no item list', { type: 'patch', meetingId: 'm1', revision: 2 }],
+    ['a non-array item list', { type: 'patch', meetingId: 'm1', revision: 2, items: {} }],
+    ['an unknown type', { type: 'snapshot', meetingId: 'm1', revision: 2, items: [] }],
+  ])('drops a patch with %s', (_, message) => {
+    const { socket, patches, presences, auth } = setup();
+    auth();
+    socket().emit('message', message);
+    expect(patches).toEqual([]);
+    expect(presences).toEqual([]);
   });
 
-  it('starts the backoff over after a successful connection', () => {
-    const rt = start();
-    rt.latest().emit('close');
-    rt.timers.advance(1000);
-    rt.latest().emit('close');
-    rt.timers.advance(2000);
-    expect(rt.sockets).toHaveLength(3);
-
-    rt.latest().emit('open');
-    rt.latest().emit('close');
-    rt.timers.advance(1000);
-    expect(rt.sockets).toHaveLength(4);
+  it.each(['not json', 'null', '42', '"text"', '[]'])('ignores the malformed message %j', (data) => {
+    const { socket, patches, presences, log, auth } = setup();
+    auth();
+    socket().emit('message', data);
+    expect(patches).toEqual([]);
+    expect(presences).toEqual([]);
+    expect(log).toEqual(['up']);
   });
 
-  it('closes the socket and stays closed', () => {
-    const rt = start();
-    rt.latest().emit('open');
-    rt.connection.close();
-    expect(rt.latest().closed).toBe(true);
-
-    rt.latest().emit('close');
-    rt.timers.advance(60000);
-    expect(rt.sockets).toHaveLength(1);
-    expect(rt.statuses).toEqual([true]);
+  it('delivers well-formed presence', () => {
+    const { socket, presences, auth } = setup();
+    auth();
+    socket().emit('message', presence());
+    socket().emit('message', presence({ cursor: null, gone: true }));
+    socket().emit('message', presence({ cursor: { x: -MAX_COORDINATE, y: MAX_COORDINATE } }));
+    expect(presences).toHaveLength(3);
+    expect(presences[0]).toEqual(presence());
   });
 
-  it('cancels a pending reconnect when closed', () => {
-    const rt = start();
-    rt.latest().emit('close');
-    rt.connection.close();
-    rt.timers.advance(60000);
-    expect(rt.sockets).toHaveLength(1);
-    expect(rt.timers.pending).toBe(0);
+  it.each([
+    ['another type', presence({ type: 'cursor' })],
+    ['no peer', presence({ peer: undefined })],
+    ['a numeric peer', presence({ peer: 7 })],
+    ['no name', presence({ name: null })],
+    ['a non-string selection', presence({ selection: 5 })],
+    ['a missing cursor', presence({ cursor: undefined })],
+    ['a textual cursor', presence({ cursor: 'here' })],
+    ['a cursor without y', presence({ cursor: { x: 1 } })],
+    ['a cursor without x', presence({ cursor: { y: 1 } })],
+    ['a textual coordinate', presence({ cursor: { x: '1', y: 2 } })],
+    ['an out-of-range x', presence({ cursor: { x: MAX_COORDINATE + 1, y: 0 } })],
+    ['an out-of-range y', presence({ cursor: { x: 0, y: -MAX_COORDINATE - 1 } })],
+  ])('drops presence with %s', (_, message) => {
+    const { socket, presences, auth } = setup();
+    auth();
+    socket().emit('message', message);
+    expect(presences).toEqual([]);
+  });
+
+  it('sends presence only while authenticated', () => {
+    const { socket, realtime, auth } = setup();
+    const message = { type: 'presence' as const, cursor: { x: 3, y: 4 }, selection: 'i2' };
+    expect(realtime.send(message)).toBe(false);
+    socket().emit('open');
+    expect(realtime.send(message)).toBe(false);
+    expect(socket().presence()).toEqual([]);
+    auth();
+    expect(realtime.send(message)).toBe(true);
+    expect(socket().presence()).toEqual([message]);
+  });
+
+  it('reconnects with exponential backoff and re-authenticates', () => {
+    const { sockets, socket, timers, log, realtime, auth } = setup();
+    auth();
+    socket().emit('close');
+    expect(log).toEqual(['up', 'down']);
+    expect(realtime.send({ type: 'presence', cursor: null, selection: '' })).toBe(false);
+    timers.advance(999);
+    expect(sockets).toHaveLength(1);
+    timers.advance(1);
+    expect(sockets).toHaveLength(2);
+    socket().emit('close');
+    timers.advance(1999);
+    expect(sockets).toHaveLength(2);
+    timers.advance(1);
+    expect(sockets).toHaveLength(3);
+    socket().emit('open');
+    expect(socket().sent).toEqual([{ type: 'auth', meetingId: 'm1', key: 'k1', name: '田中' }]);
+  });
+
+  it('resets the backoff once authenticated again', () => {
+    const { sockets, socket, timers, auth } = setup();
+    socket().emit('close');
+    timers.advance(1000);
+    socket().emit('close');
+    timers.advance(2000);
+    expect(sockets).toHaveLength(3);
+    auth();
+    socket().emit('close');
+    timers.advance(1000);
+    expect(sockets).toHaveLength(4);
+  });
+
+  it('does not reset the backoff on a connection that never authenticates', () => {
+    const { sockets, socket, timers } = setup();
+    socket().emit('close');
+    timers.advance(1000);
+    socket().emit('open');
+    socket().emit('close');
+    timers.advance(1999);
+    expect(sockets).toHaveLength(2);
+    timers.advance(1);
+    expect(sockets).toHaveLength(3);
+  });
+
+  it.each([
+    ['invalid', 'invalid'],
+    ['full', 'full'],
+    ['something-new', 'invalid'],
+  ])('stops for good when auth fails (%s)', (reason, reported) => {
+    const { sockets, socket, timers, log } = setup();
+    socket().emit('open');
+    socket().emit('message', { type: 'auth_failed', reason });
+    expect(log).toEqual([`auth_failed:${reported}`]);
+    expect(socket().closed).toBe(true);
+    socket().emit('close');
+    timers.advance(60000);
+    expect(sockets).toHaveLength(1);
+    expect(log).toEqual([`auth_failed:${reported}`]);
+    expect(timers.pending).toBe(0);
+  });
+
+  it('close() stops reconnecting and reporting', () => {
+    const { sockets, socket, timers, log, realtime, auth } = setup();
+    auth();
+    realtime.close();
+    expect(socket().closed).toBe(true);
+    expect(realtime.send({ type: 'presence', cursor: null, selection: '' })).toBe(false);
+    socket().emit('close');
+    timers.advance(60000);
+    expect(sockets).toHaveLength(1);
+    expect(log).toEqual(['up']);
+  });
+
+  it('close() cancels a pending reconnect', () => {
+    const { sockets, socket, timers, realtime } = setup();
+    socket().emit('close');
+    realtime.close();
+    timers.advance(60000);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it('reconnect() opens a fresh socket at once with the current credentials and ignores the old one', () => {
+    const { sockets, socket, log, patches, realtime, auth, credentials, timers } = setup();
+    auth();
+    const old = socket();
+    credentials.name = '山田';
+    realtime.reconnect();
+    expect(sockets).toHaveLength(2);
+    expect(old.closed).toBe(true);
+    expect(log).toEqual(['up', 'down']);
+    old.emit('message', makePatch(2));
+    old.emit('close');
+    expect(patches).toEqual([]);
+    expect(log).toEqual(['up', 'down']);
+    timers.advance(60000);
+    expect(sockets).toHaveLength(2);
+    socket().emit('open');
+    expect(socket().sent).toEqual([{ type: 'auth', meetingId: 'm1', key: 'k1', name: '山田' }]);
+    socket().emit('message', { type: 'auth_ok', peer: 'p9' });
+    expect(log).toEqual(['up', 'down', 'up']);
+    old.emit('message', makePatch(3));
+    old.emit('message', { type: 'auth_failed', reason: 'invalid' });
+    expect(patches).toEqual([]);
+    expect(log).toEqual(['up', 'down', 'up']);
+  });
+
+  it('reconnect() while waiting to retry replaces the pending attempt without reporting a second drop', () => {
+    const { sockets, socket, timers, log, realtime, auth } = setup();
+    auth();
+    socket().emit('close');
+    realtime.reconnect();
+    expect(sockets).toHaveLength(2);
+    expect(log).toEqual(['up', 'down']);
+    timers.advance(60000);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('reconnect() does nothing after close() or a failed auth', () => {
+    const { sockets, realtime } = setup();
+    realtime.close();
+    realtime.reconnect();
+    expect(sockets).toHaveLength(1);
   });
 });

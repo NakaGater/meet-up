@@ -1,7 +1,7 @@
-import { ApiGatewayManagementApiClient, PostToConnectionCommand } from '@aws-sdk/client-apigatewaymanagementapi';
+import { ApiGatewayManagementApiClient, DeleteConnectionCommand, PostToConnectionCommand } from '@aws-sdk/client-apigatewaymanagementapi';
 import { mockClient } from 'aws-sdk-client-mock';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { BoardPatch } from '../core/types.js';
+import type { BoardPatch, ServerMessage } from '../core/types.js';
 import { ApiGatewayBroadcaster, managementEndpoint } from './apigw.js';
 
 // aws-sdk-client-mock's typings lag behind the installed AWS SDK (its runtime API is compatible),
@@ -55,6 +55,38 @@ describe('ApiGatewayBroadcaster', () => {
     const boom = new Error('socket hang up');
     api.on(PostToConnectionCommand).rejects(boom);
     await expect(broadcaster.send('c1', patch)).rejects.toBe(boom);
+  });
+});
+
+describe('ApiGatewayBroadcaster: other messages and closing', () => {
+  it.each<ServerMessage>([
+    { type: 'auth_ok', peer: 'p1' },
+    { type: 'auth_failed', reason: 'full' },
+    { type: 'presence', peer: 'p1', name: '田中', cursor: { x: 1, y: -2 }, selection: 'i3' },
+  ])('posts a $type message as JSON', async (message) => {
+    api.on(PostToConnectionCommand).resolves({});
+    expect(await broadcaster.send('c1', message)).toBe(true);
+    expect(JSON.parse(String(api.commandCalls(PostToConnectionCommand)[0]?.args[0].input.Data))).toEqual(message);
+  });
+
+  it('force-closes a connection', async () => {
+    api.on(DeleteConnectionCommand).resolves({});
+    await expect(broadcaster.close('c1')).resolves.toBeUndefined();
+    expect(api.commandCalls(DeleteConnectionCommand).map((call) => call.args[0].input)).toEqual([{ ConnectionId: 'c1' }]);
+  });
+
+  it.each([{ name: 'GoneException' }, { $metadata: { httpStatusCode: 410 } }])(
+    'treats closing a connection that is already gone as done (%j)',
+    async (shape) => {
+      api.on(DeleteConnectionCommand).rejects(Object.assign(new Error('gone'), shape));
+      await expect(broadcaster.close('c1')).resolves.toBeUndefined();
+    },
+  );
+
+  it('rethrows other failures to close', async () => {
+    const boom = Object.assign(new Error('nope'), { name: 'ForbiddenException', $metadata: { httpStatusCode: 403 } });
+    api.on(DeleteConnectionCommand).rejects(boom);
+    await expect(broadcaster.close('c1')).rejects.toBe(boom);
   });
 });
 

@@ -1,0 +1,52 @@
+/** Preact hooks shared by the components. */
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { Timers } from './store.js';
+
+export interface Readable<T> {
+  getState(): T;
+  subscribe(listener: () => void): () => void;
+}
+
+// Stryker disable next-line ArrayDeclaration: equivalent — any constant dependency list means "run once".
+const ONCE: unknown[] = [];
+
+/** Runs `effect` once after the first render (its cleanup on unmount). */
+export function useMount(effect: () => void | (() => void)): void {
+  useEffect(effect, ONCE);
+}
+
+/**
+ * Subscribes a component to a store, `useSyncExternalStore` style: the value is read from the store on every
+ * render, and a change that happens between the first render and the subscription is caught by re-checking
+ * right after subscribing — so no update is ever missed.
+ */
+export function useStoreState<T>(store: Readable<T>): T {
+  const value = store.getState();
+  const rendered = useRef(value);
+  rendered.current = value;
+  const [, rerender] = useState({});
+  useLayoutEffect(() => {
+    const check = (): void => {
+      if (store.getState() !== rendered.current) rerender({});
+    };
+    const unsubscribe = store.subscribe(check);
+    check();
+    return unsubscribe;
+  }, [store]);
+  return value;
+}
+
+export interface Clock {
+  now(): number;
+  timers: Timers;
+}
+
+/** The current time as an ISO string; the component re-renders every `periodMs` (fixed at the first render). */
+export function useNow(clock: Clock, periodMs: number): string {
+  const [, tick] = useState({});
+  useMount(() => {
+    const handle = clock.timers.setInterval(() => tick({}), periodMs);
+    return () => clock.timers.clearInterval(handle);
+  });
+  return new Date(clock.now()).toISOString();
+}

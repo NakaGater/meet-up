@@ -6,7 +6,7 @@ export interface AppConfig {
   publicBaseUrl: string;
   /** Base URL of the HTTP API when it differs from `publicBaseUrl` ('' = same). */
   apiBaseUrl: string;
-  /** Bearer key for the admin endpoints. '' disables them. */
+  /** Bearer key for the admin endpoints. '' disables them; otherwise at least MIN_ADMIN_KEY_LENGTH characters. */
   adminKey: string;
   pollIntervalSeconds: number;
   summarize: SummarizePolicy;
@@ -31,6 +31,16 @@ export interface AppConfig {
    * lost). Should exceed the tick worker's timeout.
    */
   chainStaleSeconds: number;
+  /** Most transcript segment rows stored per meeting (SEC-1); further transcript is refused / ignored. */
+  maxSegmentsPerMeeting: number;
+  /** Transcript characters stored per meeting after which further transcript is refused / ignored (SEC-1). */
+  maxTranscriptChars: number;
+  /** Most authenticated WebSocket connections per meeting (SEC-1); further ones get `auth_failed: full`. */
+  maxConnectionsPerMeeting: number;
+  /** Most summarizer (LLM) calls per meeting (SEC-1); afterwards the AI stops and the snapshot says `aiPaused: 'budget'`. */
+  maxLlmCallsPerMeeting: number;
+  /** Whether cursor / selection presence is relayed between the participants of a meeting. */
+  presenceEnabled: boolean;
 }
 
 export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -47,6 +57,11 @@ export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     maxSummarizeFailures: 3,
     maxCharsPerSummarize: 12000,
     chainStaleSeconds: 300,
+    maxSegmentsPerMeeting: 20000,
+    maxTranscriptChars: 2_000_000,
+    maxConnectionsPerMeeting: 50,
+    maxLlmCallsPerMeeting: 600,
+    presenceEnabled: true,
     ...overrides,
   };
 }
@@ -111,3 +126,42 @@ export const MAX_FINAL_SUMMARIZE_CALLS = 5;
 export const SWEEP_LIMIT = 20;
 /** Config-store key of the Notion webhook verification token. */
 export const VERIFICATION_TOKEN_KEY = 'notion.verificationToken';
+/** Config-store key holding the ISO time until which a webhook handshake is accepted (SEC-5). */
+export const HANDSHAKE_ARMED_KEY = 'notion.handshakeArmedUntil';
+/** How long `webhook-arm` keeps the handshake window open. */
+export const HANDSHAKE_WINDOW_SECONDS = 600;
+/** Webhook events are deduplicated for, and ignored when older than, this long (SEC-5). */
+export const WEBHOOK_REPLAY_SECONDS = 48 * 3600;
+/** Config-store key prefixes: seen webhook event ids, push tokens, push-token usage. */
+export const WEBHOOK_SEEN_PREFIX = 'whk:';
+export const PUSH_TOKEN_PREFIX = 'push:';
+export const PUSH_USAGE_PREFIX = 'pushuse:';
+/** A non-empty admin key shorter than this is refused at startup (SEC-4). */
+export const MIN_ADMIN_KEY_LENGTH = 32;
+/** Meetings one push token may create per UTC day (SEC-4). */
+export const MAX_MEETINGS_PER_TOKEN_PER_DAY = 20;
+/** Most push tokens that can exist at once. */
+export const MAX_PUSH_TOKENS = 50;
+export const MAX_TOKEN_LABEL = 100;
+/** Replay events per page of `GET /api/meetings/{id}/events`. */
+export const EVENTS_PAGE_SIZE = 200;
+/** Notion callout block ids remembered per meeting. */
+export const MAX_CALLOUT_BLOCKS = 10;
+/** Ids we hand out (meetings, push tokens) and therefore the only ones ever looked up. */
+export const ID_FORMAT = /^[A-Za-z0-9_-]{1,64}$/;
+
+/* WebSocket protocol limits. */
+/** Larger WebSocket messages are dropped without any work (SEC-6). */
+export const MAX_WS_MESSAGE_BYTES = 1024;
+/** Larger presence messages are dropped. */
+export const MAX_PRESENCE_BYTES = 512;
+/** An unauthenticated connection is closed once it has sent more messages than this. */
+export const MAX_UNAUTHENTICATED_MESSAGES = 3;
+/** Longest display name of a participant. */
+export const MAX_NAME = 40;
+/** Presence of one connection is relayed at most once per this many milliseconds. */
+export const PRESENCE_MIN_INTERVAL_MS = 200;
+/** Connections whose last presence relay is remembered per process (see `RelayLimiter`). */
+export const PRESENCE_TRACKED_CONNECTIONS = 10_000;
+/** Shown instead of a human display name that reads as "AI" (the AI's authorship cannot be spoofed). */
+export const RESERVED_NAME_REPLACEMENT = 'AI（参加者）';

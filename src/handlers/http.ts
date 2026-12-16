@@ -1,27 +1,67 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import type { App } from '../app/app.js';
 import { route } from '../app/http.js';
+import { safeEqual } from '../core/auth.js';
 import type { Logger } from '../core/ports.js';
-import { getApp, log } from './bootstrap.js';
+import { getApp, getOriginSecret, log } from './bootstrap.js';
 
-/** API Gateway HTTP API (payload format 2.0) -> the app's router. */
-export function makeHttpHandler(app: () => Promise<App>, logger: Pick<Logger, 'error'>) {
+/** Header CloudFront adds to every request it forwards; its value is the deployment's origin secret (SEC-6). */
+export const ORIGIN_HEADER = 'x-origin-verify';
+
+/**
+ * Logged (level warn) for every admin request the app answered 401 or 403. The stack counts these
+ * lines with a metric filter and alarms on a spike (infra/lib/meet-up-stack.ts: keep the text in sync).
+ */
+export const ADMIN_REFUSED = 'admin request refused';
+const ADMIN_PREFIX = '/api/admin/';
+
+const FORBIDDEN: APIGatewayProxyStructuredResultV2 = {
+  statusCode: 403,
+  headers: { 'content-type': 'application/json; charset=utf-8' },
+  body: JSON.stringify({ error: 'forbidden' }),
+};
+
+/**
+ * True when the request carries the origin secret, i.e. came through CloudFront. Compared in
+ * constant time. Without a configured secret nothing is let through (fail closed).
+ */
+export function cameThroughCloudFront(headers: Record<string, string | undefined>, originSecret: string): boolean {
+  const presented = headers[ORIGIN_HEADER];
+  return originSecret !== '' && presented !== undefined && safeEqual(presented, originSecret);
+}
+
+/** Header names in lower case (HTTP header names are case-insensitive). */
+export function lowerCaseHeaders(headers: Record<string, string | undefined> | null | undefined): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
+}
+
+/**
+ * API Gateway HTTP API (payload format 2.0) -> the app's router. Requests that did not come
+ * through CloudFront are answered 403 before anything else happens: the execute-api endpoint
+ * itself is public, and only CloudFront knows the origin secret.
+ */
+export function makeHttpHandler(app: () => Promise<App>, logger: Pick<Logger, 'error' | 'warn'>, originSecret: () => Promise<string>) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> => {
+    const { [ORIGIN_HEADER]: presented, ...headers } = lowerCaseHeaders(event.headers);
+    if (!cameThroughCloudFront({ [ORIGIN_HEADER]: presented }, await originSecret())) return FORBIDDEN;
     const rawBody = event.body ?? '';
     const response = await route(
       await app(),
       {
         method: event.requestContext.http.method,
         path: event.rawPath,
-        // Stryker disable next-line LogicalOperator: equivalent today - no route reads query parameters, so the fallback is unobservable
         query: event.queryStringParameters ?? {},
-        headers: Object.fromEntries(Object.entries(event.headers).map(([name, value]) => [name.toLowerCase(), value])),
+        // The origin secret stops here: the app never sees it.
+        headers,
         body: event.isBase64Encoded ? Buffer.from(rawBody, 'base64').toString('utf8') : rawBody,
       },
       (error) => logger.error('http request failed', { path: event.rawPath, error: String(error) }),
     );
+    if (event.rawPath.startsWith(ADMIN_PREFIX) && (response.status === 401 || response.status === 403)) {
+      logger.warn(ADMIN_REFUSED, { status: response.status });
+    }
     return { statusCode: response.status, headers: response.headers, body: response.body };
   };
 }
 
-export const handler = makeHttpHandler(getApp, log);
+export const handler = makeHttpHandler(getApp, log, getOriginSecret);

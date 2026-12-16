@@ -20,10 +20,10 @@
     </p>
     <form id="form">
       <h2>Backend</h2>
-      <label>API base URL <small>e.g. https://abc123.execute-api.ap-northeast-1.amazonaws.com (no trailing path)</small>
+      <label>Board URL <small>The site URL of your meet-up deployment, e.g. https://d1234abcd.cloudfront.net (no path). https only; http is accepted for localhost.</small>
         <input id="apiBase" type="url" placeholder="https://..." /></label>
-      <label>Admin key <small>Stored in this browser profile's extension storage; sent only to the API base.</small>
-        <input id="adminKey" type="password" autocomplete="off" /></label>
+      <label>Push token <small>A revocable token that can only create push boards (ask the operator: POST /api/admin/push-tokens). Never enter the admin key here. Stored in this browser profile's extension storage; sent only to the board URL.</small>
+        <input id="pushToken" type="password" autocomplete="off" /></label>
       <h2>Notion DOM selectors (CSS)</h2>
       <label>Meeting block root <small>Element wrapping one AI Meeting Notes block. Leave empty to use the whole page.</small>
         <input id="root" /></label>

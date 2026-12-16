@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { App } from 'aws-cdk-lib';
 import { configFromContext } from '../lib/config.js';
 import { MeetUpStack } from '../lib/meet-up-stack.js';
+import { MeetUpWafStack } from '../lib/waf-stack.js';
 
 const infraDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = path.resolve(infraDir, '..');
@@ -24,15 +25,30 @@ if (!fs.existsSync(path.join(webDistDir, 'index.html'))) {
   }
 }
 
+const config = configFromContext(context);
+const account = process.env.CDK_DEFAULT_ACCOUNT;
+
+// Opt-in WAF: a web ACL for CloudFront has to live in us-east-1, whatever the region of the main stack.
+const waf = config.wafEnabled
+  ? new MeetUpWafStack(app, 'MeetUpWafStack', {
+      description: 'meet-up: WAF web ACL for the CloudFront distribution (us-east-1)',
+      env: { account, region: 'us-east-1' },
+      crossRegionReferences: true,
+      rateLimit: config.wafRateLimit,
+    })
+  : undefined;
+
 new MeetUpStack(app, 'MeetUpStack', {
   description: 'meet-up: Notion AI Meeting Notes -> realtime structured meeting board',
   // Region-agnostic: follows the CLI/profile region, defaulting to Tokyo.
   env: {
-    account: process.env.CDK_DEFAULT_ACCOUNT,
+    account,
     region: process.env.CDK_DEFAULT_REGION ?? 'ap-northeast-1',
   },
+  crossRegionReferences: waf !== undefined,
   handlersDir: path.join(repoRoot, 'src', 'handlers'),
   projectRoot: repoRoot,
   webDistDir,
-  config: configFromContext(context),
+  config,
+  webAclArn: waf?.webAclArn,
 });

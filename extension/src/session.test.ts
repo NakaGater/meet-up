@@ -28,7 +28,7 @@ function setup(endGraceMs = 1000) {
       attempt('create');
       const n = ++state.created;
       calls.push({ create: title });
-      return { meetingId: `m${n}`, editUrl: `edit-${n}`, viewUrl: `view-${n}`, editKey: `k${n}` };
+      return { meetingId: `m${n}`, url: `url-${n}`, key: `k${n}` };
     },
     async pushSegments(meeting: Meeting, segments) {
       attempt('push');
@@ -74,8 +74,8 @@ describe('push session', () => {
     await s.observe(recording(lines));
     expect(s.calls).toEqual([{ create: 'Weekly' }, { push: lines, meetingId: 'm1' }]);
     expect(s.statuses).toEqual([
-      { phase: 'live', editUrl: 'edit-1', viewUrl: 'view-1', sent: 0, error: '' },
-      { phase: 'live', editUrl: 'edit-1', viewUrl: 'view-1', sent: 2, error: '' },
+      { phase: 'live', url: 'url-1', sent: 0, error: '' },
+      { phase: 'live', url: 'url-1', sent: 2, error: '' },
     ]);
   });
 
@@ -137,12 +137,12 @@ describe('push session', () => {
     s.state.fail = 'create';
     await s.observe(recording([seg('a', 'hello')]));
     expect(s.calls).toEqual([]);
-    expect(s.statuses).toEqual([{ phase: 'idle', editUrl: '', viewUrl: '', sent: 0, error: 'Error: create down' }]);
+    expect(s.statuses).toEqual([{ phase: 'idle', url: '', sent: 0, error: 'Error: create down' }]);
 
     s.state.fail = undefined;
     await s.observe(recording([seg('a', 'hello')]));
     expect(s.calls).toEqual([{ create: 'Weekly' }, { push: [seg('a', 'hello')], meetingId: 'm1' }]);
-    expect(s.last()).toEqual({ phase: 'live', editUrl: 'edit-1', viewUrl: 'view-1', sent: 1, error: '' });
+    expect(s.last()).toEqual({ phase: 'live', url: 'url-1', sent: 1, error: '' });
   });
 
   it('keeps unsent segments after a failed push and resends them without recreating the meeting', async () => {
@@ -153,12 +153,12 @@ describe('push session', () => {
     s.state.fail = 'push';
     await s.observe(recording([seg('a', 'one'), seg('b', 'two')]));
     expect(s.calls).toEqual([]);
-    expect(s.last()).toEqual({ phase: 'live', editUrl: 'edit-1', viewUrl: 'view-1', sent: 1, error: 'Error: push down' });
+    expect(s.last()).toEqual({ phase: 'live', url: 'url-1', sent: 1, error: 'Error: push down' });
 
     s.state.fail = undefined;
     await s.observe(recording([seg('a', 'one'), seg('b', 'two'), seg('c', 'three')]));
     expect(s.calls).toEqual([{ push: [seg('b', 'two'), seg('c', 'three')], meetingId: 'm1' }]);
-    expect(s.last()).toEqual({ phase: 'live', editUrl: 'edit-1', viewUrl: 'view-1', sent: 3, error: '' });
+    expect(s.last()).toEqual({ phase: 'live', url: 'url-1', sent: 3, error: '' });
   });
 
   it('does not resend batches that were confirmed before a later batch failed', async () => {
@@ -183,7 +183,7 @@ describe('push session', () => {
     const s = setup();
     await s.observe(new SyntaxError('bad selector'));
     expect(s.calls).toEqual([]);
-    expect(s.last()).toEqual({ phase: 'idle', editUrl: '', viewUrl: '', sent: 0, error: 'SyntaxError: bad selector' });
+    expect(s.last()).toEqual({ phase: 'idle', url: '', sent: 0, error: 'SyntaxError: bad selector' });
     await s.observe(recording([]));
     expect(s.last()).toMatchObject({ phase: 'live', error: '' });
   });
@@ -201,7 +201,7 @@ describe('push session', () => {
 
     await s.observe(stopped, 1);
     expect(s.calls).toEqual([{ end: 'm1' }]);
-    expect(s.last()).toEqual({ phase: 'ended', editUrl: 'edit-1', viewUrl: 'view-1', sent: 1, error: '' });
+    expect(s.last()).toEqual({ phase: 'ended', url: 'url-1', sent: 1, error: '' });
 
     const reported = s.statuses.length;
     await s.observe(stopped, 5000);
@@ -273,8 +273,8 @@ describe('push session', () => {
       { push: [seg('a', 'one'), seg('b', 'two')], meetingId: 'm2' },
     ]);
     expect(s.statuses.slice(-2)).toEqual([
-      { phase: 'live', editUrl: 'edit-2', viewUrl: 'view-2', sent: 0, error: '' },
-      { phase: 'live', editUrl: 'edit-2', viewUrl: 'view-2', sent: 2, error: '' },
+      { phase: 'live', url: 'url-2', sent: 0, error: '' },
+      { phase: 'live', url: 'url-2', sent: 2, error: '' },
     ]);
   });
 

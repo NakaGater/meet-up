@@ -1,21 +1,104 @@
 /**
- * WebSocket lifecycle (`wss://.../?meetingId=..&key=..`), transport-independent.
+ * WebSocket protocol v2, transport-independent pure parts: validation of client messages,
+ * display names and the presence rate limiter. The use cases live in `app.wsMessage` /
+ * `app.disconnect`.
  */
-import type { App } from './app.js';
-import { AppError, STATUS_BY_CODE } from './errors.js';
+import { ID_PATTERN, MAX_COORD } from '../core/board.js';
+import type { ClientMessage } from '../core/types.js';
+import { ID_FORMAT, MAX_NAME, MAX_PRESENCE_BYTES, MAX_WS_MESSAGE_BYTES, RESERVED_NAME_REPLACEMENT } from './config.js';
 
-/** Registers the connection. Resolves to the HTTP-style status of the handshake (200 = accepted). */
-export async function wsConnect(app: App, connectionId: string, query: Record<string, string | undefined>): Promise<{ status: number }> {
-  try {
-    // A missing meetingId is simply an unknown meeting.
-    await app.connect(query.meetingId as string, query.key, connectionId);
-    return { status: 200 };
-  } catch (error) {
-    if (error instanceof AppError) return { status: STATUS_BY_CODE[error.code] };
-    throw error;
-  }
+/** Control and invisible formatting characters, line / paragraph separators. */
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
+const WHITESPACE = /\s/g;
+
+/**
+ * A participant's display name as stored and shown: control / invisible characters removed, trimmed,
+ * at most MAX_NAME characters (code points). A name that reads as the reserved author "AI" in any
+ * case or width variant (compared after NFKC, ignoring whitespace) is replaced, so that a human
+ * can never pass for the AI. Anything that is not a string is ''.
+ */
+export function displayName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const name = [...raw.replace(UNPRINTABLE, '').trim()].slice(0, MAX_NAME).join('').trim();
+  const plain = name.normalize('NFKC').replace(WHITESPACE, '').toUpperCase();
+  return plain === 'AI' ? RESERVED_NAME_REPLACEMENT : name;
 }
 
-export async function wsDisconnect(app: App, connectionId: string): Promise<void> {
-  await app.disconnect(connectionId);
+/** A finite number within the canvas (`Number.isFinite` is false for everything that is not a number). */
+function isCoord(value: unknown): value is number {
+  return Number.isFinite(value) && Math.abs(value as number) <= MAX_COORD;
+}
+
+function parseCursor(value: unknown): { x: number; y: number } | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { x, y } = value as Record<string, unknown>;
+  return isCoord(x) && isCoord(y) ? { x, y } : undefined;
+}
+
+export type ParsedFrame = ClientMessage | { type: 'too_large' } | { type: 'malformed' };
+const TOO_LARGE: ParsedFrame = { type: 'too_large' };
+const MALFORMED: ParsedFrame = { type: 'malformed' };
+
+/**
+ * Strict validation of one raw client frame (never throws). Unknown properties are not carried over.
+ *  - `{type: 'too_large'}`: not a string, or more than MAX_WS_MESSAGE_BYTES bytes (nothing was parsed);
+ *  - `{type: 'malformed'}`: anything else that is not exactly a well-formed message;
+ *  - auth: `meetingId` in the id format we hand out, `key` a non-empty string, `name` a string
+ *    (returned as `displayName`);
+ *  - presence: at most MAX_PRESENCE_BYTES bytes, `cursor` null or finite `{x, y}` within ±MAX_COORD,
+ *    `selection` '' or a card id.
+ */
+export function parseClientMessage(raw: unknown): ParsedFrame {
+  if (typeof raw !== 'string') return TOO_LARGE;
+  const bytes = Buffer.byteLength(raw);
+  if (bytes > MAX_WS_MESSAGE_BYTES) return TOO_LARGE;
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // Not JSON: stays null.
+  }
+  // JSON null has no fields; of any other value (numbers and strings included) they can be read.
+  const { type, meetingId, key, name, cursor, selection } = (parsed ?? {}) as Record<string, unknown>;
+  if (type === 'auth') {
+    const valid =
+      typeof meetingId === 'string' &&
+      ID_FORMAT.test(meetingId) &&
+      typeof key === 'string' &&
+      key !== '' &&
+      typeof name === 'string';
+    return valid ? { type, meetingId, key, name: displayName(name) } : MALFORMED;
+  }
+  if (type === 'presence' && bytes <= MAX_PRESENCE_BYTES) {
+    const point = parseCursor(cursor);
+    const valid = point !== undefined && typeof selection === 'string' && (selection === '' || ID_PATTERN.test(selection));
+    return valid ? { type, cursor: point, selection } : MALFORMED;
+  }
+  return MALFORMED;
+}
+
+/**
+ * Per-process presence rate limit: `allow(id, nowMs)` is true at most once per `intervalMs` for one
+ * connection. It remembers the last allowed time of at most `capacity` connections; when a new one
+ * would exceed that, everything is forgotten (the limit loosens for a moment instead of memory growing).
+ */
+export class RelayLimiter {
+  private readonly last = new Map<string, number>();
+
+  constructor(
+    private readonly intervalMs: number,
+    private readonly capacity: number,
+  ) {}
+
+  allow(connectionId: string, nowMs: number): boolean {
+    const last = this.last.get(connectionId);
+    if (last !== undefined) {
+      if (nowMs - last < this.intervalMs) return false;
+    } else if (this.last.size >= this.capacity) {
+      this.last.clear();
+    }
+    this.last.set(connectionId, nowMs);
+    return true;
+  }
 }

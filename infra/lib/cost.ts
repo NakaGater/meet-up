@@ -24,12 +24,15 @@ export const PRICE_KEYS = [
   'ddbWriteRequestUnit',
   'ddbReadRequestUnit',
   'ddbStorageGbMonth',
+  'ddbPitrGbMonth',
   'sqsRequest',
   'cloudFrontGbOut',
   'cloudFrontRequest',
   's3StorageGbMonth',
   'logsIngestGb',
   'logsStorageGbMonth',
+  'cwAlarmMonth',
+  'cwCustomMetricMonth',
   'dataTransferOutGb',
   'kmsRequest',
   'eventBridgeScheduledInvocation',
@@ -49,6 +52,8 @@ export const FREE_TIER_KEYS = [
   'cloudFrontRequests',
   'kmsRequests',
   'logsIngestGb',
+  'cwAlarms',
+  'cwCustomMetrics',
   'dataTransferOutGb',
 ] as const;
 export type FreeTierKey = (typeof FREE_TIER_KEYS)[number];
@@ -78,10 +83,19 @@ export interface Assumptions {
   llm: { endpointPriceMultiplier: number };
   humanEdit: { perMeetingHour: number; ddbReadUnits: number; ddbWriteUnits: number; patchKb: number };
   httpRequest: { lambdaSeconds: number; memoryMb: number; responseKb: number; logKb: number };
+  /**
+   * Presence (cursors / selections): each participant sends `messagesPerSecond` during `activeShare`
+   * of the meeting; every message is one ws Lambda invocation that relays it to the other participants.
+   */
+  presence: { activeShare: number; messagesPerSecond: number; messageKb: number; lambdaSeconds: number; ddbReadUnits: number; logKb: number };
   viewer: {
     apiRequests: number;
     ddbReadUnitsPerApiRequest: number;
     wsConnects: number;
+    /** Lambda invocations per connection ($connect, the auth message, $disconnect). */
+    wsInvocationsPerConnect: number;
+    /** Billed WebSocket messages per connection outside patches and presence (auth in, auth_ok out). */
+    wsMessagesPerConnect: number;
     wsLambdaSeconds: number;
     wsMemoryMb: number;
     wsDdbWriteUnitsPerConnect: number;
@@ -91,8 +105,8 @@ export interface Assumptions {
   };
   webhook: { perMeetingHour: number; lambdaSeconds: number; ddbReadUnits: number };
   sweep: { rateMinutes: number; lambdaSeconds: number; memoryMb: number; ddbReadUnits: number; logKb: number };
-  idle: { sqsEmptyReceivesPerMonth: number; kmsRequestsPerMonth: number; s3StorageGb: number };
-  storage: { ddbKbPerMeetingHour: number; retentionMonths: number };
+  idle: { sqsEmptyReceivesPerMonth: number; kmsRequestsPerMonth: number; s3StorageGb: number; alarms: number; customMetrics: number };
+  storage: { ddbKbPerMeetingHour: number; retentionMonths: number; pointInTimeRecovery: boolean };
 }
 
 export interface Scenario {
@@ -124,11 +138,16 @@ export interface Usage {
   ddbReadUnits: number;
   /** GB-months of table storage held during the month. */
   ddbStorageGb: number;
+  /** GB-months of table size covered by point-in-time recovery (0 when PITR is off). */
+  ddbPitrGb: number;
   sqsRequests: number;
   cloudFrontRequests: number;
   cloudFrontGb: number;
   s3StorageGb: number;
   logsGb: number;
+  /** CloudWatch alarms and custom metrics held for the month. */
+  alarms: number;
+  customMetrics: number;
   dataTransferOutGb: number;
   kmsRequests: number;
   scheduledInvocations: number;
@@ -148,11 +167,14 @@ export const USAGE_KEYS = [
   'ddbWriteUnits',
   'ddbReadUnits',
   'ddbStorageGb',
+  'ddbPitrGb',
   'sqsRequests',
   'cloudFrontRequests',
   'cloudFrontGb',
   's3StorageGb',
   'logsGb',
+  'alarms',
+  'customMetrics',
   'dataTransferOutGb',
   'kmsRequests',
   'scheduledInvocations',
@@ -193,6 +215,11 @@ export function llmCallsPerMeeting(a: Assumptions, durationMinutes: number): num
   return Math.round((durationMinutes * 60) / a.summarize.intervalSeconds);
 }
 
+/** Presence messages the participants of one meeting send (before the relay to the others). */
+export function presenceMessagesPerMeeting(a: Assumptions, meeting: { durationMinutes: number; viewers: number }): number {
+  return meeting.viewers * meeting.durationMinutes * 60 * a.presence.activeShare * a.presence.messagesPerSecond;
+}
+
 /** Sweep Lambda invocations per month (0 when the schedule is disabled with rateMinutes <= 0). */
 export function sweepInvocationsPerMonth(a: Assumptions): number {
   if (a.sweep.rateMinutes <= 0) return 0;
@@ -225,8 +252,9 @@ export function meetingUsage(a: Assumptions, meeting: { durationMinutes: number;
   u.lambdaGbSeconds += calls * a.summarize.extraLambdaSeconds * (a.tick.memoryMb / 1024);
   u.ddbReadUnits += calls * a.summarize.ddbReadUnits;
   u.ddbWriteUnits += calls * a.summarize.ddbWriteUnits;
+  // WebSocket traffic leaves through CloudFront (same origin as the site), not as plain internet egress.
   u.wsMessages += calls * viewers;
-  u.dataTransferOutGb += (calls * viewers * a.summarize.patchKb) / KB_PER_GB;
+  u.cloudFrontGb += (calls * viewers * a.summarize.patchKb) / KB_PER_GB;
 
   // --- requests through CloudFront -> HTTP API -> http Lambda
   const edits = a.humanEdit.perMeetingHour * hours;
@@ -245,20 +273,33 @@ export function meetingUsage(a: Assumptions, meeting: { durationMinutes: number;
   u.ddbReadUnits += edits * a.humanEdit.ddbReadUnits;
   u.ddbWriteUnits += edits * a.humanEdit.ddbWriteUnits;
   u.wsMessages += edits * viewers;
-  u.dataTransferOutGb += (edits * viewers * a.humanEdit.patchKb) / KB_PER_GB;
+  u.cloudFrontGb += (edits * viewers * a.humanEdit.patchKb) / KB_PER_GB;
   u.ddbReadUnits += webhooks * a.webhook.ddbReadUnits;
   u.ddbReadUnits += viewerApiRequests * a.viewer.ddbReadUnitsPerApiRequest;
 
-  // --- viewers: SPA load + WebSocket connection
-  u.cloudFrontRequests += viewers * a.viewer.spaRequests;
+  // --- viewers: SPA load + WebSocket connection (handshake through CloudFront, then the auth exchange)
+  const connects = viewers * a.viewer.wsConnects;
+  u.cloudFrontRequests += viewers * a.viewer.spaRequests + connects;
   u.cloudFrontGb += (viewers * a.viewer.spaMb) / 1024;
   u.wsConnectionMinutes += viewers * meeting.durationMinutes;
-  const wsInvocations = viewers * a.viewer.wsConnects * 2; // $connect + $disconnect
+  u.wsMessages += connects * a.viewer.wsMessagesPerConnect;
+  const wsGb = a.viewer.wsMemoryMb / 1024;
+  const wsInvocations = connects * a.viewer.wsInvocationsPerConnect;
   u.lambdaRequests += wsInvocations;
-  u.lambdaGbSeconds += wsInvocations * a.viewer.wsLambdaSeconds * (a.viewer.wsMemoryMb / 1024);
+  u.lambdaGbSeconds += wsInvocations * a.viewer.wsLambdaSeconds * wsGb;
   u.logsGb += (wsInvocations * a.httpRequest.logKb) / KB_PER_GB;
-  u.ddbWriteUnits += viewers * a.viewer.wsConnects * a.viewer.wsDdbWriteUnitsPerConnect;
-  u.ddbReadUnits += viewers * a.viewer.wsConnects * a.viewer.wsDdbReadUnitsPerConnect;
+  u.ddbWriteUnits += connects * a.viewer.wsDdbWriteUnitsPerConnect;
+  u.ddbReadUnits += connects * a.viewer.wsDdbReadUnitsPerConnect;
+
+  // --- presence: every message in is one ws Lambda invocation, relayed to the other participants
+  const presenceIn = presenceMessagesPerMeeting(a, meeting);
+  const presenceOut = presenceIn * Math.max(0, viewers - 1);
+  u.wsMessages += presenceIn + presenceOut;
+  u.lambdaRequests += presenceIn;
+  u.lambdaGbSeconds += presenceIn * a.presence.lambdaSeconds * wsGb;
+  u.ddbReadUnits += presenceIn * a.presence.ddbReadUnits;
+  u.cloudFrontGb += (presenceOut * a.presence.messageKb) / KB_PER_GB;
+  u.logsGb += (presenceIn * a.presence.logKb) / KB_PER_GB;
 
   return u;
 }
@@ -275,6 +316,8 @@ export function idleUsage(a: Assumptions): Usage {
   u.sqsRequests += a.idle.sqsEmptyReceivesPerMonth;
   u.kmsRequests += a.idle.kmsRequestsPerMonth;
   u.s3StorageGb += a.idle.s3StorageGb;
+  u.alarms += a.idle.alarms;
+  u.customMetrics += a.idle.customMetrics;
   return u;
 }
 
@@ -289,6 +332,8 @@ export function monthlyUsage(a: Assumptions, scenario: Scenario): Usage {
   const meetings = scaleUsage(meetingUsage(a, scenario), scenario.meetingsPerMonth);
   const total = addUsage(idleUsage(a), meetings);
   total.ddbStorageGb += storageGb(a, scenario);
+  // Point-in-time recovery is billed on the size of the table, with no free allowance.
+  if (a.storage.pointInTimeRecovery) total.ddbPitrGb += storageGb(a, scenario);
   return total;
 }
 
@@ -300,7 +345,7 @@ export const SERVICES = [
   'API Gateway HTTP',
   'SQS',
   'CloudFront',
-  'CloudWatch Logs',
+  'CloudWatch (logs, alarms)',
   'Other (S3, KMS, egress, EventBridge)',
 ] as const;
 export type Service = (typeof SERVICES)[number];
@@ -341,16 +386,19 @@ export function priceUsage(usage: Usage, model: Pick<CostModel, 'prices' | 'free
     DynamoDB:
       usage.ddbWriteUnits * p('ddbWriteRequestUnit') +
       usage.ddbReadUnits * p('ddbReadRequestUnit') +
-      billable(usage.ddbStorageGb, free('ddbStorageGb')) * p('ddbStorageGbMonth'),
+      billable(usage.ddbStorageGb, free('ddbStorageGb')) * p('ddbStorageGbMonth') +
+      usage.ddbPitrGb * p('ddbPitrGbMonth'),
     'API Gateway WebSocket': usage.wsMessages * p('wsMessage') + usage.wsConnectionMinutes * p('wsConnectionMinute'),
     'API Gateway HTTP': usage.httpApiRequests * p('httpApiRequest'),
     SQS: billable(usage.sqsRequests, free('sqsRequests')) * p('sqsRequest'),
     CloudFront:
       billable(usage.cloudFrontRequests, free('cloudFrontRequests')) * p('cloudFrontRequest') +
       billable(usage.cloudFrontGb, free('cloudFrontGbOut')) * p('cloudFrontGbOut'),
-    'CloudWatch Logs':
+    'CloudWatch (logs, alarms)':
       billable(usage.logsGb, free('logsIngestGb')) * p('logsIngestGb') +
-      billable(logsStoredGbMonths, logsAllowanceLeftGb) * p('logsStorageGbMonth'),
+      billable(logsStoredGbMonths, logsAllowanceLeftGb) * p('logsStorageGbMonth') +
+      billable(usage.alarms, free('cwAlarms')) * p('cwAlarmMonth') +
+      billable(usage.customMetrics, free('cwCustomMetrics')) * p('cwCustomMetricMonth'),
     'Other (S3, KMS, egress, EventBridge)':
       usage.s3StorageGb * p('s3StorageGbMonth') +
       billable(usage.kmsRequests, free('kmsRequests')) * p('kmsRequest') +
@@ -488,7 +536,17 @@ export function costLevers(model: CostModel, scenario: Scenario): Lever[] {
     {
       name: 'Cap board state sent to the model (-1,000 input tokens)',
       monthlySaving: saving({ summarize: { inputTokens: Math.max(0, s.inputTokens - 1000) } }),
-      note: 'Send only open/recent items instead of the whole board.',
+      note: 'Collapse finished topics harder / send fewer tombstones.',
+    },
+    {
+      name: 'Turn presence off (no shared cursors)',
+      monthlySaving: saving({ presence: { activeShare: 0 } }),
+      note: '-c presenceEnabled=false: no cursor/selection relay; the board itself is unaffected.',
+    },
+    {
+      name: 'Turn point-in-time recovery off',
+      monthlySaving: saving({ storage: { pointInTimeRecovery: false } }),
+      note: '-c pointInTimeRecovery=false: no restore to a point in the last 35 days after an accident.',
     },
     {
       name: 'Poll Notion every 30 s instead of 15 s',

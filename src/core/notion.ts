@@ -3,7 +3,6 @@
  * (untrusted JSON) and never throws: malformed parts degrade to ''/undefined.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import type { BoardLinks } from './ports.js';
 import type { DetectedMeetingBlock, SourceTranscript } from './types.js';
 
 type Json = Record<string, unknown>;
@@ -112,41 +111,53 @@ export function parseTranscriptBlocks(blocks: unknown[]): SourceTranscript['segm
 
 /** Most block ids taken from one webhook event. */
 export const MAX_WEBHOOK_BLOCK_HINTS = 20;
+/** Longest verification token accepted from a handshake. */
+export const MAX_VERIFICATION_TOKEN = 512;
 
-/** Ids of the `updated_blocks` entries of type 'block'. */
+/** A webhook-supplied id as a dashed lowercase UUID, or undefined when it is not one. */
+function uuid(value: unknown): string | undefined {
+  return typeof value === 'string' ? parseNotionPageId(value) : undefined;
+}
+
+/** Normalised ids of the `updated_blocks` entries of type 'block'; entries without a UUID id are dropped. */
 function blockHints(updatedBlocks: unknown[]): string[] {
   return updatedBlocks
-    .map((entry) => (record(entry).type === 'block' ? str(record(entry).id) : ''))
-    .filter((id) => id !== '')
+    .map((entry) => (record(entry).type === 'block' ? uuid(record(entry).id) : undefined))
+    .filter((id) => id !== undefined)
     .slice(0, MAX_WEBHOOK_BLOCK_HINTS);
 }
 
 export type WebhookAction =
   | { kind: 'verification'; token: string }
-  | { kind: 'page_changed'; pageId: string; blockIds: string[] }
+  | { kind: 'page_changed'; eventId: string; timestamp: string; pageId: string; blockIds: string[] }
   | { kind: 'ignore' };
 
 /**
- * Classifies a parsed webhook body.
- *  - `{verification_token: "<non-empty string>"}` -> verification handshake
- *  - `page.created` / `page.content_updated` with `entity.type === 'page'` and a
- *    non-empty string `entity.id` -> page_changed (id passed through verbatim).
- *    `blockIds` are the ids of the `data.updated_blocks` entries of type
- *    'block' (at most MAX_WEBHOOK_BLOCK_HINTS, in order): hints where in the
- *    page a meeting block may be, even when it is nested.
+ * Classifies a parsed webhook body. Every id is hostile input: it is used only after it
+ * normalised to a dashed lowercase UUID (`parseNotionPageId`), so nothing else can ever reach a
+ * storage key or a URL path.
+ *  - `{verification_token: "<non-empty string of at most MAX_VERIFICATION_TOKEN chars>"}` ->
+ *    verification handshake
+ *  - `page.created` / `page.content_updated` with `entity.type === 'page'`, a UUID `entity.id`
+ *    and a UUID event `id` -> page_changed. `eventId` and `pageId` are normalised; `timestamp`
+ *    is the event's `timestamp` string verbatim ('' when missing; the caller judges its age).
+ *    `blockIds` are the normalised ids of the `data.updated_blocks` entries of type 'block'
+ *    (at most MAX_WEBHOOK_BLOCK_HINTS, in order; entries whose id is not a UUID are dropped):
+ *    hints where in the page a meeting block may be, even when it is nested.
  *  - anything else -> ignore
  */
 export function parseWebhook(body: unknown): WebhookAction {
   const b = record(body);
   const token = str(b.verification_token);
-  if (token !== '') return { kind: 'verification', token };
+  if (token !== '') return token.length <= MAX_VERIFICATION_TOKEN ? { kind: 'verification', token } : { kind: 'ignore' };
   const entity = record(b.entity);
-  const pageId = str(entity.id);
-  if ((b.type === 'page.created' || b.type === 'page.content_updated') && entity.type === 'page' && pageId !== '') {
-    const updated: unknown = record(b.data).updated_blocks;
-    return { kind: 'page_changed', pageId, blockIds: Array.isArray(updated) ? blockHints(updated) : [] };
-  }
-  return { kind: 'ignore' };
+  const pageId = uuid(entity.id);
+  const eventId = uuid(b.id);
+  const wanted = b.type === 'page.created' || b.type === 'page.content_updated';
+  if (!wanted || entity.type !== 'page' || pageId === undefined || eventId === undefined) return { kind: 'ignore' };
+  const updated: unknown = record(b.data).updated_blocks;
+  const blockIds = Array.isArray(updated) ? blockHints(updated) : [];
+  return { kind: 'page_changed', eventId, timestamp: str(b.timestamp), pageId, blockIds };
 }
 
 function sha256(value: string): Buffer {
@@ -185,12 +196,10 @@ export function parseNotionPageId(urlOrId: string): string | undefined {
 }
 
 /**
- * Notion block(s) to append to the page: a callout "📋 ライブ議事ボード" with the edit link
- * (for the participants) and the view-only link of the board, one per line.
+ * Notion block(s) to append to the page: one callout "📋 ライブ議事ボード" carrying the single
+ * board link (whoever has it can read and edit the board).
  */
-export function boardLinkBlocks(links: BoardLinks): unknown[] {
-  const text = (content: string): unknown => ({ type: 'text', text: { content } });
-  const link = (url: string): unknown => ({ type: 'text', text: { content: url, link: { url } } });
+export function boardLinkBlocks(url: string): unknown[] {
   return [
     {
       object: 'block',
@@ -199,10 +208,8 @@ export function boardLinkBlocks(links: BoardLinks): unknown[] {
         icon: { type: 'emoji', emoji: '📋' },
         color: 'blue_background',
         rich_text: [
-          text('ライブ議事ボード\n編集できるリンク（参加者向け）: '),
-          link(links.editUrl),
-          text('\n閲覧専用リンク: '),
-          link(links.viewUrl),
+          { type: 'text', text: { content: 'ライブ議事ボード（このリンクを知っている人は閲覧・編集できます）: ' } },
+          { type: 'text', text: { content: url, link: { url } } },
         ],
       },
     },

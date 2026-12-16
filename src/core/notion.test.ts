@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   boardLinkBlocks,
+  MAX_VERIFICATION_TOKEN,
   MAX_WEBHOOK_BLOCK_HINTS,
   parseMeetingBlock,
   parseNotionPageId,
@@ -158,7 +159,7 @@ describe('parseTranscriptBlocks', () => {
   });
 
   it('makes every line a segment of its own, numbered within the block, each with its own speaker', () => {
-    const raw = '田中: 始めます\n\n  続きです  \r\n佐藤：はい 次 最後';
+    const raw = '田中: 始めます\n\n  続きです  \r\n佐藤：はい\u2028次\u2029最後';
     expect(parseTranscriptBlocks([para('a', raw), para('b', '別のブロック')])).toEqual([
       { sourceId: 'a:0', speaker: '田中', text: '始めます' },
       { sourceId: 'a:1', speaker: '', text: '続きです' },
@@ -258,59 +259,95 @@ describe('parseTranscriptBlocks', () => {
 });
 
 describe('parseWebhook', () => {
-  const event = (type: unknown, entity: unknown, data: unknown = {}) => ({ id: 'evt', timestamp: 't', type, entity, data });
-  const page = { id: 'page-1', type: 'page' };
+  const PAGE = '11111111-2222-4333-8444-555555555555';
+  const EVENT = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const blk = (n: number): string => `bbbbbbbb-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const event = (type: unknown, entity: unknown, data: unknown = {}, more: Record<string, unknown> = {}) => ({
+    id: EVENT,
+    timestamp: '2026-01-01T00:00:00.000Z',
+    type,
+    entity,
+    data,
+    ...more,
+  });
+  const page = { id: PAGE, type: 'page' };
+  const changed = { kind: 'page_changed', eventId: EVENT, timestamp: '2026-01-01T00:00:00.000Z', pageId: PAGE, blockIds: [] };
+  const ignore = { kind: 'ignore' };
 
   it('recognises the verification handshake', () => {
     expect(parseWebhook({ verification_token: 'secret_abc' })).toEqual({ kind: 'verification', token: 'secret_abc' });
   });
 
-  it.each(['page.created', 'page.content_updated'])('maps %s on a page to page_changed', (type) => {
-    expect(parseWebhook(event(type, page))).toEqual({ kind: 'page_changed', pageId: 'page-1', blockIds: [] });
+  it('accepts a verification token of up to 512 characters only', () => {
+    expect(parseWebhook({ verification_token: 'x'.repeat(512) })).toEqual({ kind: 'verification', token: 'x'.repeat(512) });
+    expect(parseWebhook({ verification_token: 'x'.repeat(513) })).toEqual(ignore);
+    // An over-long token does not turn the body into an event either.
+    expect(parseWebhook({ ...event('page.created', page), verification_token: 'x'.repeat(513) })).toEqual(ignore);
+    expect(MAX_VERIFICATION_TOKEN).toBe(512);
   });
 
-  it('passes on the ids of the updated blocks, in order', () => {
+  it.each(['page.created', 'page.content_updated'])('maps %s on a page to page_changed', (type) => {
+    expect(parseWebhook(event(type, page))).toEqual(changed);
+  });
+
+  it('normalises the page id and the event id to dashed lowercase UUIDs', () => {
+    const compact = (id: string): string => id.replaceAll('-', '').toUpperCase();
+    expect(parseWebhook(event('page.created', { id: compact(PAGE), type: 'page' }, {}, { id: compact(EVENT) }))).toEqual(changed);
+  });
+
+  it('ignores an event whose page id or event id is not a UUID', () => {
+    for (const id of ['page-1', '', 5, null, undefined, '../../v1/users', `${PAGE}/children`, { id: PAGE }, [PAGE]]) {
+      expect(parseWebhook(event('page.created', { id, type: 'page' }))).toEqual(ignore);
+      expect(parseWebhook(event('page.created', page, {}, { id }))).toEqual(ignore);
+    }
+  });
+
+  it('passes the timestamp on verbatim, and an unusable one as empty', () => {
+    expect(parseWebhook(event('page.created', page, {}, { timestamp: 'whenever' }))).toEqual({ ...changed, timestamp: 'whenever' });
+    for (const timestamp of [undefined, null, 5, { t: 1 }]) {
+      expect(parseWebhook(event('page.created', page, {}, { timestamp }))).toEqual({ ...changed, timestamp: '' });
+    }
+  });
+
+  it('passes on the normalised ids of the updated blocks, in order, and drops what is not a UUID', () => {
     const updated_blocks = [
-      { id: 'blk-2', type: 'block' },
-      { id: 'page-9', type: 'page' },
-      { id: 'blk-1', type: 'block' },
+      { id: blk(2), type: 'block' },
+      { id: blk(9), type: 'page' },
+      { id: blk(1).replaceAll('-', '').toUpperCase(), type: 'block' },
       { id: '', type: 'block' },
+      { id: 'blk-1', type: 'block' },
+      { id: '../../v1/blocks', type: 'block' },
       { id: 7, type: 'block' },
+      { id: [blk(5)], type: 'block' },
       { type: 'block' },
-      { id: 'untyped' },
+      { id: blk(6) },
       ...MALFORMED,
     ];
-    expect(parseWebhook(event('page.content_updated', page, { updated_blocks }))).toEqual({
-      kind: 'page_changed',
-      pageId: 'page-1',
-      blockIds: ['blk-2', 'blk-1'],
-    });
+    expect(parseWebhook(event('page.content_updated', page, { updated_blocks }))).toEqual({ ...changed, blockIds: [blk(2), blk(1)] });
   });
 
   it('passes on at most 20 block ids', () => {
-    const updated_blocks = Array.from({ length: 25 }, (_, i) => ({ id: `blk-${i}`, type: 'block' }));
+    const updated_blocks = Array.from({ length: 25 }, (_, i) => ({ id: blk(i), type: 'block' }));
     const action = parseWebhook(event('page.content_updated', page, { updated_blocks }));
     expect(action).toMatchObject({ blockIds: updated_blocks.slice(0, 20).map((b) => b.id) });
     expect(MAX_WEBHOOK_BLOCK_HINTS).toBe(20);
   });
 
   it('reports no block ids for malformed event data', () => {
-    const none = { kind: 'page_changed', pageId: 'page-1', blockIds: [] };
     for (const bad of [...MALFORMED, 'block']) {
-      expect(parseWebhook(event('page.created', page, bad))).toEqual(none);
-      expect(parseWebhook(event('page.created', page, { updated_blocks: bad }))).toEqual(none);
+      expect(parseWebhook(event('page.created', page, bad))).toEqual(changed);
+      expect(parseWebhook(event('page.created', page, { updated_blocks: bad }))).toEqual(changed);
     }
-    expect(parseWebhook({ type: 'page.created', entity: page })).toEqual(none);
+    expect(parseWebhook({ id: EVENT, timestamp: changed.timestamp, type: 'page.created', entity: page })).toEqual(changed);
   });
 
   it('ignores other events, non-page entities and malformed bodies', () => {
-    const ignore = { kind: 'ignore' };
-    expect(parseWebhook(event('page.deleted', { id: 'page-1', type: 'page' }))).toEqual(ignore);
-    expect(parseWebhook(event('page.created', { id: 'db-1', type: 'database' }))).toEqual(ignore);
-    expect(parseWebhook(event('page.created', { id: '', type: 'page' }))).toEqual(ignore);
-    expect(parseWebhook(event('page.created', { id: 5, type: 'page' }))).toEqual(ignore);
+    expect(parseWebhook(event('page.deleted', page))).toEqual(ignore);
+    expect(parseWebhook(event('page.created', { id: PAGE, type: 'database' }))).toEqual(ignore);
+    expect(parseWebhook(event('page.created', { id: PAGE }))).toEqual(ignore);
     expect(parseWebhook(event('page.created', { type: 'page' }))).toEqual(ignore);
-    expect(parseWebhook(event(undefined, { id: 'page-1', type: 'page' }))).toEqual(ignore);
+    expect(parseWebhook(event(undefined, page))).toEqual(ignore);
+    expect(parseWebhook(event(['page.created'], page))).toEqual(ignore);
     expect(parseWebhook({ verification_token: '' })).toEqual(ignore);
     expect(parseWebhook({ verification_token: 123 })).toEqual(ignore);
     for (const bad of MALFORMED) {
@@ -407,10 +444,9 @@ describe('parseNotionPageId', () => {
 });
 
 describe('boardLinkBlocks', () => {
-  it('builds a single callout block titled ライブ議事ボード with the edit link and the view-only link', () => {
-    const editUrl = 'https://example.com/#/m/abc/edit-key';
-    const viewUrl = 'https://example.com/#/m/abc/view-key';
-    expect(boardLinkBlocks({ editUrl, viewUrl })).toEqual([
+  it('builds a single callout block titled ライブ議事ボード carrying the one board link', () => {
+    const url = 'https://example.com/#/m/abc/key';
+    expect(boardLinkBlocks(url)).toEqual([
       {
         object: 'block',
         type: 'callout',
@@ -418,10 +454,8 @@ describe('boardLinkBlocks', () => {
           icon: { type: 'emoji', emoji: '📋' },
           color: 'blue_background',
           rich_text: [
-            { type: 'text', text: { content: 'ライブ議事ボード\n編集できるリンク（参加者向け）: ' } },
-            { type: 'text', text: { content: editUrl, link: { url: editUrl } } },
-            { type: 'text', text: { content: '\n閲覧専用リンク: ' } },
-            { type: 'text', text: { content: viewUrl, link: { url: viewUrl } } },
+            { type: 'text', text: { content: expect.stringContaining('ライブ議事ボード') } },
+            { type: 'text', text: { content: url, link: { url } } },
           ],
         },
       },

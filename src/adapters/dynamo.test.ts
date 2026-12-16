@@ -6,15 +6,18 @@ import {
   PutCommand,
   QueryCommand,
   TransactWriteCommand,
+  UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
 import { mockClient } from 'aws-sdk-client-mock';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { BoardItem, Meeting, TranscriptSegment } from '../core/types.js';
+import { card, meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
+import type { BoardEvent, BoardItem, Meeting, TranscriptSegment } from '../core/types.js';
 import {
   DEFAULT_RETENTION_DAYS,
   DynamoConfigStore,
   DynamoConnectionRepository,
   DynamoMeetingRepository,
+  InvalidKeyError,
   retentionSeconds,
 } from './dynamo.js';
 
@@ -44,51 +47,11 @@ function named(name: string): Error {
   return error;
 }
 
-const meeting = (over: Partial<Meeting> = {}): Meeting => ({
-  id: 'm1',
-  title: 'Weekly',
-  status: 'live',
-  source: { type: 'notion', pageId: 'p1', blockId: 'b1' },
-  editKeyHash: 'eh',
-  viewKeyHash: 'vh',
-  summary: '',
-  summaryLocked: false,
-  revision: 3,
-  writeCount: 7,
-  summarizedSeq: 0,
-  lastSeq: 0,
-  itemCounter: 0,
-  createdAt: '2026-12-15T00:00:00.000Z',
-  updatedAt: '2026-12-15T00:00:00.000Z',
-  lastTranscriptAt: '',
-  lastSummarizedAt: '',
-  endedAt: '',
-  tickSeq: 0,
-  tickClaimedAt: '',
-  endRequested: false,
-  summarizeFailures: 0,
-  lastSummarizeAttemptAt: '',
-  sourceEndedAt: '',
-  ...over,
-});
+const meeting = (over: Partial<Meeting> = {}): Meeting => ({ ...fixtureMeeting, id: 'm1', status: 'live', writeCount: 7, createdAt: '2026-12-15T00:00:00.000Z', ...over });
 
-const item = (id: string, order: number): BoardItem => ({
-  id,
-  kind: 'topic',
-  text: `text ${id}`,
-  detail: '',
-  status: 'active',
-  owner: '',
-  due: '',
-  topicId: '',
-  origin: 'ai',
-  lockedFields: [],
-  deleted: false,
-  version: 1,
-  updatedAt: '2026-12-15T00:00:00.000Z',
-  updatedBy: 'AI',
-  order,
-});
+const item = (id: string, order: number): BoardItem => card({ id, order });
+
+const event = (revision: number, items: BoardItem[] = []): BoardEvent => ({ revision, at: '2026-12-15T00:00:05.000Z', by: 'AI', items });
 
 const segment = (seq: number): TranscriptSegment => ({ seq, sourceId: `s${seq}`, speaker: '', text: `t${seq}` });
 
@@ -135,6 +98,7 @@ describe('DynamoMeetingRepository', () => {
               ConditionExpression: 'attribute_not_exists(pk)',
             },
           },
+          { Put: { TableName: TABLE, Item: { pk: 'M#m1', sk: 'SRC#notion:b1' } } },
         ],
       },
     ]);
@@ -346,6 +310,275 @@ describe('DynamoMeetingRepository', () => {
   });
 });
 
+describe('DynamoMeetingRepository: replay events', () => {
+  const repo = new DynamoMeetingRepository(doc, TABLE, { now: () => '2026-12-15T10:00:00.900Z' }, 0);
+
+  it('stores the event of a client-visible commit in the same transaction, keyed by its zero-padded revision', async () => {
+    ddb.on(TransactWriteCommand).resolves({});
+    const m = meeting({ writeCount: 8, status: 'ended' });
+    const a = item('i1', 1);
+    const e = event(12, [a]);
+    expect(await repo.commit(m, 7, [a], e)).toBe(true);
+    const [{ TransactItems }] = inputs<{ TransactItems: unknown[] }>(TransactWriteCommand) as [{ TransactItems: unknown[] }];
+    expect(TransactItems.slice(1)).toEqual([
+      { Put: { TableName: TABLE, Item: { pk: 'M#m1', sk: 'ITEM#i1', data: a } } },
+      { Put: { TableName: TABLE, Item: { pk: 'M#m1', sk: 'EVT#00000012', data: e } } },
+      { Delete: { TableName: TABLE, Key: { pk: 'LIVE', sk: 'm1' } } },
+    ]);
+  });
+
+  it('lists the events after a revision in ascending order, at most `limit`', async () => {
+    ddb.on(QueryCommand).resolves({ Items: [{ data: event(4) }, { data: event(5) }], LastEvaluatedKey: { pk: 'M#m1', sk: 'EVT#00000005' } });
+    expect(await repo.listEvents('m1', 3, 2)).toEqual([event(4), event(5)]);
+    expect(inputs(QueryCommand)).toEqual([
+      {
+        TableName: TABLE,
+        KeyConditionExpression: 'pk = :pk AND sk BETWEEN :from AND :to',
+        ExpressionAttributeValues: { ':pk': 'M#m1', ':from': 'EVT#00000004', ':to': 'EVT#99999999' },
+        ConsistentRead: true,
+        Limit: 2,
+        ExclusiveStartKey: undefined,
+      },
+    ]);
+  });
+
+  it('keeps reading result pages until the limit is reached or the events run out', async () => {
+    ddb
+      .on(QueryCommand)
+      .resolvesOnce({ Items: [{ data: event(1) }], LastEvaluatedKey: { pk: 'M#m1', sk: 'EVT#00000001' } })
+      .resolvesOnce({ LastEvaluatedKey: { pk: 'M#m1', sk: 'EVT#00000002' } })
+      .resolvesOnce({ Items: [{ data: event(3) }] });
+    expect(await repo.listEvents('m1', 0, 5)).toEqual([event(1), event(3)]);
+    expect(inputs<{ Limit: number; ExclusiveStartKey: unknown }>(QueryCommand).map((q) => [q.Limit, q.ExclusiveStartKey])).toEqual([
+      [5, undefined],
+      [4, { pk: 'M#m1', sk: 'EVT#00000001' }],
+      [4, { pk: 'M#m1', sk: 'EVT#00000002' }],
+    ]);
+  });
+
+  it('answers "after the last possible revision" with nothing, without asking DynamoDB', async () => {
+    expect(await repo.listEvents('m1', 99_999_999, 10)).toEqual([]);
+    expect(ddb.calls()).toHaveLength(0);
+    ddb.on(QueryCommand).resolves({});
+    expect(await repo.listEvents('m1', 99_999_998, 10)).toEqual([]);
+    expect(inputs<{ ExpressionAttributeValues: Record<string, string> }>(QueryCommand)[0]?.ExpressionAttributeValues[':from']).toBe(
+      'EVT#99999999',
+    );
+  });
+});
+
+describe('DynamoMeetingRepository: deleting a meeting', () => {
+  const repo = new DynamoMeetingRepository(doc, TABLE, { now: () => '2026-12-15T10:00:00.900Z' }, 0);
+  const deletes = (): Array<Array<{ pk: string; sk: string }>> =>
+    inputs<{ RequestItems: Record<string, Array<{ DeleteRequest: { Key: { pk: string; sk: string } } }>> }>(BatchWriteCommand).map(
+      (input) => (input.RequestItems[TABLE] ?? []).map((request) => request.DeleteRequest.Key),
+    );
+  const keysQuery = {
+    TableName: TABLE,
+    KeyConditionExpression: 'pk = :pk',
+    ExpressionAttributeValues: { ':pk': 'M#m1' },
+    ProjectionExpression: 'pk, sk',
+    ConsistentRead: true,
+  };
+
+  it('deletes every row of the meeting, the rows pointing at it, and the record last', async () => {
+    ddb
+      .on(QueryCommand)
+      .resolvesOnce({
+        Items: [
+          { pk: 'M#m1', sk: 'CONN#c1=' },
+          { pk: 'M#m1', sk: 'EVT#00000001' },
+          { pk: 'M#m1', sk: 'ITEM#i1' },
+          { pk: 'M#m1', sk: 'META' },
+        ],
+        LastEvaluatedKey: { pk: 'M#m1', sk: 'META' },
+      })
+      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'SEG#00000001' }, { pk: 'M#m1', sk: 'SRC#notion:b1' }] })
+      .resolvesOnce({});
+    ddb.on(BatchWriteCommand).resolves({});
+    await repo.deleteMeeting('m1');
+    expect(deletes()).toEqual([
+      [
+        { pk: 'CONN#c1=', sk: 'META' },
+        { pk: 'M#m1', sk: 'CONN#c1=' },
+        { pk: 'M#m1', sk: 'EVT#00000001' },
+        { pk: 'M#m1', sk: 'ITEM#i1' },
+      ],
+      [
+        { pk: 'SRC#notion:b1', sk: 'META' },
+        { pk: 'M#m1', sk: 'SEG#00000001' },
+        { pk: 'M#m1', sk: 'SRC#notion:b1' },
+      ],
+      [
+        { pk: 'M#m1', sk: 'META' },
+        { pk: 'LIVE', sk: 'm1' },
+      ],
+    ]);
+    expect(inputs(QueryCommand)).toEqual([
+      { ...keysQuery, ExclusiveStartKey: undefined },
+      { ...keysQuery, ExclusiveStartKey: { pk: 'M#m1', sk: 'META' } },
+      { ...keysQuery, ExclusiveStartKey: undefined },
+    ]);
+  });
+
+  it('also deletes rows a concurrent writer stored while the meeting was being deleted', async () => {
+    ddb
+      .on(QueryCommand)
+      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'META' }] })
+      .resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'SEG#00000009' }] });
+    ddb.on(BatchWriteCommand).resolves({});
+    await repo.deleteMeeting('m1');
+    expect(deletes()).toEqual([
+      [
+        { pk: 'M#m1', sk: 'META' },
+        { pk: 'LIVE', sk: 'm1' },
+      ],
+      [{ pk: 'M#m1', sk: 'SEG#00000009' }],
+    ]);
+  });
+
+  it('does not mistake a row whose key merely contains CONN# or SRC# for a pointer', async () => {
+    ddb.on(QueryCommand).resolvesOnce({ Items: [{ pk: 'M#m1', sk: 'ITEM#CONN#x' }, { pk: 'M#m1', sk: 'XSRC#y' }] }).resolves({});
+    ddb.on(BatchWriteCommand).resolves({});
+    await repo.deleteMeeting('m1');
+    expect(deletes()[0]).toEqual([
+      { pk: 'M#m1', sk: 'ITEM#CONN#x' },
+      { pk: 'M#m1', sk: 'XSRC#y' },
+    ]);
+  });
+
+  it('deletes in batches of 25 and repeats what DynamoDB left unprocessed', async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => ({ pk: 'M#m1', sk: `ITEM#i${i}` }));
+    const unprocessed = [{ DeleteRequest: { Key: { pk: 'M#m1', sk: 'ITEM#i3' } } }];
+    ddb.on(QueryCommand).resolvesOnce({ Items: rows }).resolves({});
+    ddb.on(BatchWriteCommand).resolvesOnce({ UnprocessedItems: { [TABLE]: unprocessed } }).resolves({});
+    await repo.deleteMeeting('m1');
+    expect(deletes().map((batch) => batch.length)).toEqual([25, 6, 2]);
+    expect(deletes()[1]?.[0]).toEqual({ pk: 'M#m1', sk: 'ITEM#i3' });
+  });
+
+  it('is idempotent: deleting a meeting that is not there only removes the (absent) record', async () => {
+    ddb.on(QueryCommand).resolves({});
+    ddb.on(BatchWriteCommand).resolves({});
+    await expect(repo.deleteMeeting('m1')).resolves.toBeUndefined();
+    expect(deletes()).toEqual([
+      [
+        { pk: 'M#m1', sk: 'META' },
+        { pk: 'LIVE', sk: 'm1' },
+      ],
+    ]);
+  });
+});
+
+describe('key safety', () => {
+  const clock = { now: () => '2026-12-15T10:00:00.900Z' };
+  const repo = new DynamoMeetingRepository(doc, TABLE, clock, 0);
+  const connections = new DynamoConnectionRepository(doc, TABLE, clock);
+  const store = new DynamoConfigStore(doc, TABLE, clock);
+  const conn = (over: Partial<{ connectionId: string; meetingId: string }>) => ({ connectionId: 'c1', meetingId: 'm1', peer: 'p1', name: 'n', ...over });
+
+  const rejected = async (kind: string, run: () => Promise<unknown>): Promise<void> => {
+    const error = await run().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(InvalidKeyError);
+    expect(error).toMatchObject({ name: 'InvalidKeyError', kind, message: `Invalid ${kind}` });
+  };
+
+  it.each(['', 'm#1', 'm1#META', '#m1', 'a b', 'é', 'm1\n', 'x'.repeat(65), ['m1'] as unknown as string])(
+    'refuses the meeting id %j everywhere, before any request',
+    async (id) => {
+      await rejected('meeting id', () => repo.getMeeting(id));
+      await rejected('meeting id', () => repo.createMeeting(meeting({ id }), undefined));
+      await rejected('meeting id', () => repo.commit(meeting({ id }), 1, []));
+      await rejected('meeting id', () => repo.listEvents(id, 0, 10));
+      await rejected('meeting id', () => repo.deleteMeeting(id));
+      await rejected('meeting id', () => repo.listItems(id));
+      await rejected('meeting id', () => repo.listSegments(id));
+      await rejected('meeting id', () => repo.putSegments(id, [segment(1)]));
+      await rejected('meeting id', () => connections.addConnection(conn({ meetingId: id })));
+      await rejected('meeting id', () => connections.listConnections(id));
+      expect(ddb.calls()).toHaveLength(0);
+    },
+  );
+
+  it('accepts ids made of letters, digits, _ and - up to their longest length', async () => {
+    ddb.on(GetCommand).resolves({});
+    ddb.on(TransactWriteCommand).resolves({});
+    ddb.on(DeleteCommand).resolves({});
+    const id = `Az09_-${'x'.repeat(58)}`;
+    await repo.getMeeting(id);
+    expect(inputs<{ Key: unknown }>(GetCommand)[0]?.Key).toEqual({ pk: `M#${id}`, sk: 'META' });
+    const itemId = `Az09_-${'i'.repeat(34)}`;
+    expect(await repo.commit(meeting(), 1, [item(itemId, 1)])).toBe(true);
+    const connectionId = `Az09_=+/-${'c'.repeat(119)}`;
+    await connections.getConnection(connectionId);
+    expect(inputs<{ Key: unknown }>(GetCommand)[1]?.Key).toEqual({ pk: `CONN#${connectionId}`, sk: 'META' });
+    const sourceKey = `notion:Az09_-${'s'.repeat(67)}`;
+    await repo.findMeetingIdBySource(sourceKey);
+    expect(inputs<{ Key: unknown }>(GetCommand)[2]?.Key).toEqual({ pk: `SRC#${sourceKey}`, sk: 'META' });
+    const key = `Az09._:-${'k'.repeat(192)}`;
+    await store.delete(key);
+    expect(inputs<{ Key: unknown }>(DeleteCommand)[0]?.Key).toEqual({ pk: 'CFG', sk: key });
+  });
+
+  it.each(['', 'i#1', 'i 1', '#i1', 'i1#', 'x'.repeat(41)])('refuses to commit an item with the id %j', async (id) => {
+    await rejected('item id', () => repo.commit(meeting(), 1, [item(id, 1)]));
+    expect(ddb.calls()).toHaveLength(0);
+  });
+
+  it.each([-1, 1.5, Number.NaN, 100_000_000])('refuses the revision / sequence number %j', async (n) => {
+    await rejected('revision', () => repo.commit(meeting(), 1, [], event(n)));
+    await rejected('segment sequence', () => repo.putSegments('m1', [segment(n)]));
+    expect(ddb.calls()).toHaveLength(0);
+  });
+
+  it.each([-2, 0.5, Number.NaN, 100_000_000])('refuses to list events after revision %j', async (after) => {
+    await rejected('revision', () => repo.listEvents('m1', after, 10));
+    expect(ddb.calls()).toHaveLength(0);
+  });
+
+  it('accepts the first and the last sequence number', async () => {
+    ddb.on(BatchWriteCommand).resolves({});
+    ddb.on(TransactWriteCommand).resolves({});
+    await repo.putSegments('m1', [segment(0), segment(99_999_999)]);
+    expect(await repo.commit(meeting(), 1, [], event(0))).toBe(true);
+    expect(await repo.commit(meeting(), 1, [], event(99_999_999))).toBe(true);
+    expect(ddb.calls()).toHaveLength(3);
+  });
+
+  it.each(['', 'c#1', '#c1', 'c1#', 'c 1', 'x'.repeat(129)])('refuses the connection id %j', async (id) => {
+    await rejected('connection id', () => connections.addConnection(conn({ connectionId: id })));
+    await rejected('connection id', () => connections.getConnection(id));
+    await rejected('connection id', () => connections.removeConnection(id));
+    await rejected('connection id', () => connections.countUnauthenticated(id));
+    expect(ddb.calls()).toHaveLength(0);
+  });
+
+  it.each(['', 'notion', 'notion:', ':b1', 'Notion:b1', 'notion:b#1', 'x notion:b1', 'notion:b1 x', 'notion:b1:c', `notion:${'x'.repeat(74)}`])(
+    'refuses the source key %j',
+    async (sourceKey) => {
+      await rejected('source key', () => repo.createMeeting(meeting(), sourceKey));
+      await rejected('source key', () => repo.findMeetingIdBySource(sourceKey));
+      expect(ddb.calls()).toHaveLength(0);
+    },
+  );
+
+  it.each(['', 'k#1', 'k 1', '#k', 'k#', 'x'.repeat(201)])('refuses the config key %j', async (key) => {
+    await rejected('config key', () => store.get(key));
+    await rejected('config key', async () => store.setIfAbsent(key, 'v'));
+    await rejected('config key', () => store.set(key, 'v'));
+    await rejected('config key', () => store.delete(key));
+    expect(ddb.calls()).toHaveLength(0);
+  });
+
+  it.each(['k#', '#k', 'k k', 'x'.repeat(201)])('refuses the config key prefix %j', async (prefix) => {
+    await rejected('config key prefix', () => store.list(prefix));
+    expect(ddb.calls()).toHaveLength(0);
+  });
+});
+
 describe('data retention', () => {
   const DAY = 86_400;
   const clock = { now: () => '2026-12-15T10:00:00.900Z' };
@@ -363,19 +596,21 @@ describe('data retention', () => {
       { pk: 'M#m1', sk: 'META', writeCount: 8, data: m, ttl: created + 90 * DAY },
       { pk: 'LIVE', sk: 'm1', ttl: created + 90 * DAY },
       { pk: 'SRC#notion:b1', sk: 'META', meetingId: 'm1', ttl: created + 90 * DAY },
+      { pk: 'M#m1', sk: 'SRC#notion:b1', ttl: created + 90 * DAY },
     ]);
   });
 
-  it('keeps the same expiry on every later commit, for the meeting and its items alike', async () => {
+  it('keeps the same expiry on every later commit, for the meeting, its items and its replay events alike', async () => {
     ddb.on(TransactWriteCommand).resolves({});
     const a = item('i1', 1);
-    await repo.commit(m, 7, [a]);
+    await repo.commit(m, 7, [a], event(4, [a]));
     const [{ TransactItems }] = inputs<{ TransactItems: Array<{ Put: { Item: unknown } }> }>(TransactWriteCommand) as [
       { TransactItems: Array<{ Put: { Item: unknown } }> },
     ];
     expect(TransactItems.map((entry) => entry.Put.Item)).toEqual([
       { pk: 'M#m1', sk: 'META', writeCount: 8, data: m, ttl: created + 90 * DAY },
       { pk: 'M#m1', sk: 'ITEM#i1', data: a, ttl: created + 90 * DAY },
+      { pk: 'M#m1', sk: 'EVT#00000004', data: event(4, [a]), ttl: created + 90 * DAY },
     ]);
   });
 
@@ -419,62 +654,88 @@ describe('data retention', () => {
 describe('DynamoConnectionRepository', () => {
   const clock = { now: () => '2026-12-15T10:00:00.900Z' };
   const repo = new DynamoConnectionRepository(doc, TABLE, clock);
-  const ttl = Math.floor(Date.UTC(2026, 11, 15, 10, 0, 0) / 1000) + 86_400;
+  const now = Math.floor(Date.UTC(2026, 11, 15, 10, 0, 0) / 1000);
+  const ttl = now + 86_400;
+  const c1 = { connectionId: 'c1', meetingId: 'm1', peer: 'peer-1', name: '田中' };
 
-  it('registers a connection under the meeting and by id, expiring after 24h', async () => {
+  it('registers a connection under the meeting and by id, with who it is, expiring after 24h', async () => {
     ddb.on(TransactWriteCommand).resolves({});
-    await repo.addConnection('m1', 'c1');
+    await repo.addConnection(c1);
     expect(inputs(TransactWriteCommand)).toEqual([
       {
         TransactItems: [
-          { Put: { TableName: TABLE, Item: { pk: 'M#m1', sk: 'CONN#c1', connectionId: 'c1', ttl } } },
-          { Put: { TableName: TABLE, Item: { pk: 'CONN#c1', sk: 'META', meetingId: 'm1', ttl } } },
+          { Put: { TableName: TABLE, Item: { pk: 'M#m1', sk: 'CONN#c1', connectionId: 'c1', peer: 'peer-1', name: '田中', ttl } } },
+          { Put: { TableName: TABLE, Item: { pk: 'CONN#c1', sk: 'META', meetingId: 'm1', peer: 'peer-1', name: '田中', ttl } } },
         ],
       },
     ]);
   });
 
-  it('removes both rows of a known connection', async () => {
-    ddb.on(GetCommand).resolves({ Item: { pk: 'CONN#c1', sk: 'META', meetingId: 'm1', ttl } });
-    ddb.on(TransactWriteCommand).resolves({});
-    await repo.removeConnection('c1');
+  it('reads a registered connection', async () => {
+    ddb.on(GetCommand).resolves({ Item: { pk: 'CONN#c1', sk: 'META', meetingId: 'm1', peer: 'peer-1', name: '田中', ttl } });
+    expect(await repo.getConnection('c1')).toEqual(c1);
     expect(inputs(GetCommand)).toEqual([{ TableName: TABLE, Key: { pk: 'CONN#c1', sk: 'META' }, ConsistentRead: true }]);
-    expect(inputs(TransactWriteCommand)).toEqual([
-      {
-        TransactItems: [
-          { Delete: { TableName: TABLE, Key: { pk: 'M#m1', sk: 'CONN#c1' } } },
-          { Delete: { TableName: TABLE, Key: { pk: 'CONN#c1', sk: 'META' } } },
-        ],
-      },
+  });
+
+  it('knows nothing about a connection that never authenticated', async () => {
+    ddb.on(GetCommand).resolves({});
+    expect(await repo.getConnection('c1')).toBeUndefined();
+  });
+
+  it('removes both rows of a known connection and returns what was stored', async () => {
+    ddb
+      .on(DeleteCommand)
+      .resolvesOnce({ Attributes: { pk: 'CONN#c1', sk: 'META', meetingId: 'm1', peer: 'peer-1', name: '田中', ttl } })
+      .resolves({});
+    expect(await repo.removeConnection('c1')).toEqual(c1);
+    expect(inputs(DeleteCommand)).toEqual([
+      { TableName: TABLE, Key: { pk: 'CONN#c1', sk: 'META' }, ReturnValues: 'ALL_OLD' },
+      { TableName: TABLE, Key: { pk: 'M#m1', sk: 'CONN#c1' } },
     ]);
   });
 
-  it('does nothing when removing an unknown connection', async () => {
-    ddb.on(GetCommand).resolves({});
-    await repo.removeConnection('gone');
-    expect(ddb.commandCalls(TransactWriteCommand)).toHaveLength(0);
+  it('returns nothing when removing an unknown connection', async () => {
+    ddb.on(DeleteCommand).resolves({});
+    expect(await repo.removeConnection('gone')).toBeUndefined();
+    expect(ddb.commandCalls(DeleteCommand)).toHaveLength(1);
   });
 
-  it('lists the connection ids of a meeting across result pages', async () => {
+  it('lists the connections of a meeting across result pages', async () => {
     ddb
       .on(QueryCommand)
-      .resolvesOnce({ Items: [{ connectionId: 'c1' }], LastEvaluatedKey: { pk: 'M#m1', sk: 'CONN#c1' } })
-      .resolvesOnce({ Items: [{ connectionId: 'c2' }] });
-    expect(await repo.listConnections('m1')).toEqual(['c1', 'c2']);
+      .resolvesOnce({ Items: [{ connectionId: 'c1', peer: 'peer-1', name: '田中' }], LastEvaluatedKey: { pk: 'M#m1', sk: 'CONN#c1' } })
+      .resolvesOnce({ Items: [{ connectionId: 'c2', peer: 'peer-2', name: '' }] });
+    expect(await repo.listConnections('m1')).toEqual([c1, { connectionId: 'c2', meetingId: 'm1', peer: 'peer-2', name: '' }]);
     expect(inputs<{ ExpressionAttributeValues: unknown }>(QueryCommand)[0]?.ExpressionAttributeValues).toEqual({
       ':pk': 'M#m1',
       ':prefix': 'CONN#',
     });
   });
+
+  it('counts the messages of an unauthenticated connection atomically, in a row that expires by itself', async () => {
+    ddb.on(UpdateCommand).resolvesOnce({ Attributes: { n: 1 } }).resolvesOnce({ Attributes: { n: 2 } });
+    expect(await repo.countUnauthenticated('c1')).toBe(1);
+    expect(await repo.countUnauthenticated('c1')).toBe(2);
+    expect(inputs(UpdateCommand)[0]).toEqual({
+      TableName: TABLE,
+      Key: { pk: 'UNAUTH#c1', sk: 'META' },
+      UpdateExpression: 'ADD #n :one SET #ttl = if_not_exists(#ttl, :ttl)',
+      ExpressionAttributeNames: { '#n': 'n', '#ttl': 'ttl' },
+      ExpressionAttributeValues: { ':one': 1, ':ttl': now + 3 * 3600 },
+      ReturnValues: 'UPDATED_NEW',
+    });
+  });
 });
 
 describe('DynamoConfigStore', () => {
-  const store = new DynamoConfigStore(doc, TABLE);
+  const clock = { now: () => '2026-12-15T10:00:00.900Z' };
+  const now = Math.floor(Date.UTC(2026, 11, 15, 10, 0, 0) / 1000);
+  const store = new DynamoConfigStore(doc, TABLE, clock);
 
   it('reads a stored value', async () => {
-    ddb.on(GetCommand).resolves({ Item: { pk: 'CFG#k', sk: 'META', value: 'v' } });
+    ddb.on(GetCommand).resolves({ Item: { pk: 'CFG', sk: 'k', value: 'v' } });
     expect(await store.get('k')).toBe('v');
-    expect(inputs(GetCommand)).toEqual([{ TableName: TABLE, Key: { pk: 'CFG#k', sk: 'META' }, ConsistentRead: true }]);
+    expect(inputs(GetCommand)).toEqual([{ TableName: TABLE, Key: { pk: 'CFG', sk: 'k' }, ConsistentRead: true }]);
   });
 
   it('returns undefined for a missing key', async () => {
@@ -482,11 +743,40 @@ describe('DynamoConfigStore', () => {
     expect(await store.get('k')).toBeUndefined();
   });
 
-  it('writes a value only when the key is absent', async () => {
+  it('reads an entry until the second it expires, even though DynamoDB still stores it afterwards', async () => {
+    ddb
+      .on(GetCommand)
+      .resolvesOnce({ Item: { pk: 'CFG', sk: 'k', value: 'v', ttl: now + 1 } })
+      .resolvesOnce({ Item: { pk: 'CFG', sk: 'k', value: 'v', ttl: now } })
+      .resolvesOnce({ Item: { pk: 'CFG', sk: 'k', value: 'v', ttl: now - 1 } });
+    expect(await store.get('k')).toBe('v');
+    expect(await store.get('k')).toBeUndefined();
+    expect(await store.get('k')).toBeUndefined();
+  });
+
+  it('writes a value only when the key is absent or its entry has expired', async () => {
     ddb.on(PutCommand).resolves({});
     expect(await store.setIfAbsent('k', 'v')).toBe(true);
     expect(inputs(PutCommand)).toEqual([
-      { TableName: TABLE, Item: { pk: 'CFG#k', sk: 'META', value: 'v' }, ConditionExpression: 'attribute_not_exists(pk)' },
+      {
+        TableName: TABLE,
+        Item: { pk: 'CFG', sk: 'k', value: 'v' },
+        ConditionExpression: 'attribute_not_exists(pk) OR #ttl <= :now',
+        ExpressionAttributeNames: { '#ttl': 'ttl' },
+        ExpressionAttributeValues: { ':now': now },
+      },
+    ]);
+  });
+
+  it('lets an entry written with a time to live expire that many seconds from now', async () => {
+    ddb.on(PutCommand).resolves({});
+    expect(await store.setIfAbsent('whk:e1', '1', 172_800)).toBe(true);
+    await store.set('notion.handshakeArmedUntil', 'x', 600);
+    await store.set('zero', 'x', 0);
+    expect(inputs<{ Item: unknown }>(PutCommand).map((input) => input.Item)).toEqual([
+      { pk: 'CFG', sk: 'whk:e1', value: '1', ttl: now + 172_800 },
+      { pk: 'CFG', sk: 'notion.handshakeArmedUntil', value: 'x', ttl: now + 600 },
+      { pk: 'CFG', sk: 'zero', value: 'x', ttl: now },
     ]);
   });
 
@@ -499,11 +789,46 @@ describe('DynamoConfigStore', () => {
     const boom = named('AccessDeniedException');
     ddb.on(PutCommand).rejects(boom);
     await expect(store.setIfAbsent('k', 'v')).rejects.toBe(boom);
+    await expect(store.set('k', 'v')).rejects.toBe(boom);
+  });
+
+  it('sets or replaces a value unconditionally', async () => {
+    ddb.on(PutCommand).resolves({});
+    await store.set('k', 'v');
+    expect(inputs(PutCommand)).toEqual([{ TableName: TABLE, Item: { pk: 'CFG', sk: 'k', value: 'v' } }]);
+  });
+
+  it('lists the current entries whose key starts with a prefix', async () => {
+    ddb.on(QueryCommand).resolves({
+      Items: [
+        { pk: 'CFG', sk: 'push:a', value: 'A' },
+        { pk: 'CFG', sk: 'push:b', value: 'B', ttl: now },
+        { pk: 'CFG', sk: 'push:c', value: 'C', ttl: now + 60 },
+      ],
+    });
+    expect(await store.list('push:')).toEqual([
+      { key: 'push:a', value: 'A' },
+      { key: 'push:c', value: 'C' },
+    ]);
+    expect(inputs(QueryCommand)).toEqual([
+      {
+        TableName: TABLE,
+        KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+        ExpressionAttributeValues: { ':pk': 'CFG', ':prefix': 'push:' },
+        ConsistentRead: true,
+        ExclusiveStartKey: undefined,
+      },
+    ]);
+  });
+
+  it('lists everything for the empty prefix', async () => {
+    ddb.on(QueryCommand).resolves({ Items: [{ pk: 'CFG', sk: 'k', value: 'v' }] });
+    expect(await store.list('')).toEqual([{ key: 'k', value: 'v' }]);
   });
 
   it('deletes a value', async () => {
     ddb.on(DeleteCommand).resolves({});
     await store.delete('k');
-    expect(inputs(DeleteCommand)).toEqual([{ TableName: TABLE, Key: { pk: 'CFG#k', sk: 'META' } }]);
+    expect(inputs(DeleteCommand)).toEqual([{ TableName: TABLE, Key: { pk: 'CFG', sk: 'k' } }]);
   });
 });

@@ -1,16 +1,19 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { configFromContext, type StackConfig } from '../lib/config.js';
-import { MeetUpStack } from '../lib/meet-up-stack.js';
+import { CONTENT_SECURITY_POLICY, MeetUpStack, PERMISSIONS_POLICY } from '../lib/meet-up-stack.js';
+import { MeetUpWafStack } from '../lib/waf-stack.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const infraDir = path.resolve(here, '..');
 
 /** Synthesize with fixture handlers/web and bundling switched off: no dependency on app code or esbuild. */
-function synth(config: Partial<StackConfig> = {}, region = 'ap-northeast-1'): Template {
+function synth(config: Partial<StackConfig> = {}, region = 'ap-northeast-1', webAclArn?: string): Template {
   const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
   const stack = new MeetUpStack(app, 'MeetUpStack', {
     env: { account: '111111111111', region },
@@ -18,6 +21,7 @@ function synth(config: Partial<StackConfig> = {}, region = 'ap-northeast-1'): Te
     projectRoot: infraDir,
     webDistDir: path.join(here, 'fixtures', 'web'),
     config,
+    webAclArn,
   });
   return Template.fromStack(stack);
 }
@@ -93,11 +97,14 @@ describe('MeetUpStack (default configuration)', () => {
       });
     });
 
-    it('survives stack deletion and has point-in-time recovery off by default', () => {
+    it('survives stack deletion, cannot be deleted by accident and has point-in-time recovery on by default (SEC-8)', () => {
       template.hasResource('AWS::DynamoDB::Table', {
         DeletionPolicy: 'Retain',
         UpdateReplacePolicy: 'Retain',
-        Properties: { PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: false } },
+        Properties: {
+          DeletionProtectionEnabled: true,
+          PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
+        },
       });
     });
   });
@@ -147,8 +154,29 @@ describe('MeetUpStack (default configuration)', () => {
       });
     });
 
-    it('never reserves concurrency', () => {
-      for (const { fn } of Object.values(fns)) expect(fn.Properties).not.toHaveProperty('ReservedConcurrentExecutions');
+    it.each([
+      ['http', 20],
+      ['ws', 20],
+      ['tick', 10],
+      ['sweep', 1],
+    ] as const)('%s has a reserved concurrency of %d (SEC-6)', (name, reserved) => {
+      expect(fns[name].fn.Properties.ReservedConcurrentExecutions).toBe(reserved);
+    });
+
+    it('names for every function exactly the secrets it loads (SEC-8)', () => {
+      const names = (name: keyof typeof fns) => fns[name].fn.Properties.Environment.Variables.SECRET_NAMES;
+      expect(names('http')).toBe('admin-key,notion-token,origin-secret');
+      expect(names('ws')).toBe('origin-secret');
+      expect(names('tick')).toBe('notion-token');
+      expect(names('sweep')).toBe('notion-token');
+    });
+
+    it('never receives a secret through its environment', () => {
+      for (const { fn } of Object.values(fns)) {
+        const env = fn.Properties.Environment.Variables as Record<string, unknown>;
+        expect(JSON.stringify(env)).not.toContain('OriginSecret');
+        expect(Object.keys(env).filter((key) => /KEY|TOKEN|PASSWORD/i.test(key))).toEqual([]);
+      }
     });
 
     it('receives its wiring through environment variables', () => {
@@ -159,6 +187,7 @@ describe('MeetUpStack (default configuration)', () => {
         expect(env.SSM_PREFIX).toBe('/meet-up/');
         expect(env.LLM_PROVIDER).toBe('bedrock');
         expect(env.RETENTION_DAYS).toBe('90');
+        expect(env.PRESENCE_ENABLED).toBe('true');
         expect(env).not.toHaveProperty('LLM_MODEL');
         expect(env).not.toHaveProperty('BEDROCK_REGION');
         // Pacing is the app's own default unless a context flag says otherwise.
@@ -251,8 +280,8 @@ describe('MeetUpStack (default configuration)', () => {
       expect(tick).toEqual(expect.arrayContaining(['sqs:SendMessage', 'sqs:ReceiveMessage', 'sqs:DeleteMessage']));
     });
 
-    it('lets only http and tick push to WebSocket connections of the prod stage', () => {
-      for (const name of ['http', 'tick'] as const) {
+    it('lets http, ws and tick (not sweep) push to and close WebSocket connections of the prod stage', () => {
+      for (const name of ['http', 'ws', 'tick'] as const) {
         const statements = statementsFor(template, fns[name].fn).filter((s) =>
           asArray(s.Action).includes('execute-api:ManageConnections'),
         );
@@ -261,43 +290,45 @@ describe('MeetUpStack (default configuration)', () => {
           'arn:${AWS::Partition}:execute-api:ap-northeast-1:111111111111:${WsApi}/prod/*/@connections/*',
         );
       }
-      for (const name of ['ws', 'sweep'] as const) {
-        expect(serviceActions(statementsFor(template, fns[name].fn), 'execute-api')).toEqual([]);
-      }
+      expect(serviceActions(statementsFor(template, fns.sweep.fn), 'execute-api')).toEqual([]);
     });
 
-    it('lets every function read (not write) SSM parameters under /meet-up/ and decrypt them via the aws/ssm key only', () => {
-      for (const { fn } of Object.values(fns)) {
-        const statements = statementsFor(template, fn);
-        expect(serviceActions(statements, 'ssm')).toEqual([
-          'ssm:GetParameter',
-          'ssm:GetParameters',
-          'ssm:GetParametersByPath',
-        ]);
-        const ssm = statements.find((s) => asArray(s.Action).includes('ssm:GetParametersByPath'))!;
-        expect(asArray(ssm.Resource).map(render)).toEqual([
-          'arn:${AWS::Partition}:ssm:ap-northeast-1:111111111111:parameter/meet-up',
-          'arn:${AWS::Partition}:ssm:ap-northeast-1:111111111111:parameter/meet-up/*',
-        ]);
+    it.each([
+      ['http', ['admin-key', 'notion-token', 'origin-secret']],
+      ['ws', ['origin-secret']],
+      ['tick', ['notion-token']],
+      ['sweep', ['notion-token']],
+    ] as const)('lets %s read only the SSM parameters %j, by name, and decrypt them via the aws/ssm key only (SEC-8)', (name, secrets) => {
+      const statements = statementsFor(template, fns[name].fn);
+      // No GetParametersByPath / DescribeParameters: a function cannot even list what else is stored.
+      expect(serviceActions(statements, 'ssm')).toEqual(['ssm:GetParameters']);
+      const ssm = statements.find((s) => asArray(s.Action).includes('ssm:GetParameters'))!;
+      expect(asArray(ssm.Resource).map(render)).toEqual(
+        secrets.map((secret) => `arn:\${AWS::Partition}:ssm:ap-northeast-1:111111111111:parameter/meet-up/${secret}`),
+      );
 
-        expect(serviceActions(statements, 'kms')).toEqual(['kms:Decrypt']);
-        const kms = statements.find((s) => asArray(s.Action).includes('kms:Decrypt'))!;
-        const condition = kms.Condition as Record<string, Record<string, unknown>>;
-        expect(render(condition.StringEquals!['kms:ViaService'])).toBe('ssm.${AWS::Region}.${AWS::URLSuffix}');
-        expect(condition['ForAnyValue:StringEquals']).toEqual({ 'kms:ResourceAliases': 'alias/aws/ssm' });
-      }
+      expect(serviceActions(statements, 'kms')).toEqual(['kms:Decrypt']);
+      const kms = statements.find((s) => asArray(s.Action).includes('kms:Decrypt'))!;
+      const condition = kms.Condition as Record<string, Record<string, unknown>>;
+      expect(render(condition.StringEquals!['kms:ViaService'])).toBe('ssm.${AWS::Region}.${AWS::URLSuffix}');
+      expect(condition['ForAnyValue:StringEquals']).toEqual({ 'kms:ResourceAliases': 'alias/aws/ssm' });
     });
 
-    it('lets only tick invoke Bedrock, and only Anthropic models / inference profiles', () => {
+    it('lets only tick invoke Bedrock, only Anthropic models, pinned to this account and the stack region (SEC-8)', () => {
       const tick = statementsFor(template, fns.tick.fn);
       expect(serviceActions(tick, 'bedrock')).toEqual(['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream']);
       expect(serviceActions(tick, 'bedrock-mantle')).toEqual(['bedrock-mantle:CreateInference']);
-      const bedrock = tick.filter((s) => asArray(s.Action).some((a) => a.startsWith('bedrock')));
-      for (const s of bedrock) {
-        for (const resource of asArray(s.Resource)) {
-          expect(render(resource)).toMatch(/^arn:\$\{AWS::Partition\}:bedrock(-mantle)?:.*anthropic\.\*$/);
-        }
-      }
+      const resources = tick
+        .filter((s) => asArray(s.Action).some((a) => a.startsWith('bedrock')))
+        .flatMap((s) => asArray(s.Resource).map(render));
+      expect([...new Set(resources)].sort()).toEqual([
+        'arn:${AWS::Partition}:bedrock-mantle:ap-northeast-1:${AWS::AccountId}:*anthropic.*',
+        'arn:${AWS::Partition}:bedrock-mantle:ap-northeast-1::*anthropic.*',
+        'arn:${AWS::Partition}:bedrock:ap-northeast-1:${AWS::AccountId}:inference-profile/*anthropic.*',
+        'arn:${AWS::Partition}:bedrock:ap-northeast-1::foundation-model/anthropic.*',
+      ]);
+      // No region wildcard and no foreign account anywhere.
+      for (const resource of resources) expect(resource).toMatch(/^arn:\$\{AWS::Partition\}:bedrock(-mantle)?:ap-northeast-1:(\$\{AWS::AccountId\})?:/);
       for (const name of ['http', 'ws', 'sweep'] as const) {
         const actions = actionsOf(statementsFor(template, fns[name].fn));
         expect(actions.filter((a) => a.startsWith('bedrock'))).toEqual([]);
@@ -306,14 +337,18 @@ describe('MeetUpStack (default configuration)', () => {
   });
 
   describe('HTTP API', () => {
-    it('routes ANY /api/{proxy+} and POST /webhooks/notion (and nothing else) to the http Lambda', () => {
+    it('routes the board API, the admin API and the webhook (and nothing else) to the http Lambda', () => {
       const apis = template.findResources('AWS::ApiGatewayV2::Api', { Properties: { ProtocolType: 'HTTP' } });
       expect(Object.keys(apis)).toHaveLength(1);
       const apiId = Object.keys(apis)[0]!;
       const routes = Object.values(template.findResources('AWS::ApiGatewayV2::Route') as Record<string, Resource>).filter(
         (r) => r.Properties.ApiId.Ref === apiId,
       );
-      expect(routes.map((r) => r.Properties.RouteKey).sort()).toEqual(['ANY /api/{proxy+}', 'POST /webhooks/notion']);
+      expect(routes.map((r) => r.Properties.RouteKey).sort()).toEqual([
+        'ANY /api/admin/{proxy+}',
+        'ANY /api/{proxy+}',
+        'POST /webhooks/notion',
+      ]);
 
       const integrationsById = template.findResources('AWS::ApiGatewayV2::Integration') as Record<string, Resource>;
       for (const route of routes) {
@@ -326,12 +361,29 @@ describe('MeetUpStack (default configuration)', () => {
       }
     });
 
-    it('throttles the default stage to cap abuse', () => {
+    it('throttles per class of route: board API 20/50, webhook 5/20, admin 1/5 (SEC-6)', () => {
       template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
         StageName: '$default',
         AutoDeploy: true,
         DefaultRouteSettings: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 50 },
+        RouteSettings: {
+          'ANY /api/admin/{proxy+}': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 5 },
+          'POST /webhooks/notion': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 20 },
+        },
       });
+    });
+
+    it('creates the stage after the routes its per-route settings name', () => {
+      const stages = template.findResources('AWS::ApiGatewayV2::Stage', { Properties: { StageName: '$default' } }) as Record<string, Resource>;
+      const dependsOn = Object.values(stages)[0]!.DependsOn as string[];
+      const routes = template.findResources('AWS::ApiGatewayV2::Route') as Record<string, Resource>;
+      const keys = dependsOn.filter((id) => routes[id]).map((id) => routes[id]!.Properties.RouteKey).sort();
+      expect(keys).toEqual(['ANY /api/admin/{proxy+}', 'POST /webhooks/notion']);
+    });
+
+    it('answers no CORS preflight itself (everything is same-origin)', () => {
+      const api = Object.values(template.findResources('AWS::ApiGatewayV2::Api', { Properties: { ProtocolType: 'HTTP' } }) as Record<string, Resource>)[0]!;
+      expect(api.Properties).not.toHaveProperty('CorsConfiguration');
     });
   });
 
@@ -421,11 +473,12 @@ describe('MeetUpStack (default configuration)', () => {
 
     it('proxies /api/* and /webhooks/* to the HTTP API uncached, forwarding all viewer headers except Host', () => {
       const dist = distributionConfig(template);
-      const apiOrigin = dist.Origins.find((o: any) => o.CustomOriginConfig)!;
-      expect(render(apiOrigin.DomainName)).toBe(`\${HttpApi}.${EXECUTE_API}`);
+      const apiOrigin = dist.Origins.find((o: any) => render(o.DomainName) === `\${HttpApi}.${EXECUTE_API}`)!;
       expect(apiOrigin.CustomOriginConfig.OriginProtocolPolicy).toBe('https-only');
+      expect(apiOrigin.CustomOriginConfig.OriginSSLProtocols).toEqual(['TLSv1.2']);
+      expect(apiOrigin).not.toHaveProperty('OriginPath');
 
-      const behaviors = dist.CacheBehaviors as any[];
+      const behaviors = (dist.CacheBehaviors as any[]).filter((b) => b.PathPattern !== '/ws');
       expect(behaviors.map((b) => b.PathPattern).sort()).toEqual(['/api/*', '/webhooks/*']);
       for (const b of behaviors) {
         expect(b).toMatchObject({
@@ -438,11 +491,142 @@ describe('MeetUpStack (default configuration)', () => {
       }
     });
 
+    it('serves the WebSocket API on the same origin at /ws: stage as origin path, handshake headers only, never cached (SEC-6)', () => {
+      const dist = distributionConfig(template);
+      const wsOrigin = dist.Origins.find((o: any) => render(o.DomainName) === `\${WsApi}.${EXECUTE_API}`)!;
+      expect(wsOrigin.OriginPath).toBe('/prod');
+      expect(wsOrigin.CustomOriginConfig).toMatchObject({
+        OriginProtocolPolicy: 'https-only',
+        OriginSSLProtocols: ['TLSv1.2'],
+        OriginReadTimeout: 60,
+      });
+
+      const behavior = (dist.CacheBehaviors as any[]).find((b) => b.PathPattern === '/ws')!;
+      expect(behavior).toMatchObject({
+        TargetOriginId: wsOrigin.Id,
+        ViewerProtocolPolicy: 'https-only',
+        CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad', // Managed-CachingDisabled
+        Compress: false,
+      });
+      expect([...behavior.AllowedMethods].sort()).toEqual(['GET', 'HEAD']);
+
+      const policies = template.findResources('AWS::CloudFront::OriginRequestPolicy') as Record<string, Resource>;
+      expect(Object.keys(policies)).toEqual([behavior.OriginRequestPolicyId.Ref]);
+      expect(Object.values(policies)[0]!.Properties.OriginRequestPolicyConfig).toMatchObject({
+        HeadersConfig: {
+          HeaderBehavior: 'whitelist',
+          Headers: [
+            'Sec-WebSocket-Key',
+            'Sec-WebSocket-Version',
+            'Sec-WebSocket-Protocol',
+            'Sec-WebSocket-Accept',
+            'Sec-WebSocket-Extensions',
+          ],
+        },
+        // Credentials never travel in the URL or in cookies.
+        QueryStringsConfig: { QueryStringBehavior: 'none' },
+        CookiesConfig: { CookieBehavior: 'none' },
+      });
+    });
+
+    it('maps /ws to the root of the stage and drops the query string before the request leaves the edge', () => {
+      const behavior = (distributionConfig(template).CacheBehaviors as any[]).find((b) => b.PathPattern === '/ws')!;
+      expect(behavior.FunctionAssociations).toHaveLength(1);
+      expect(behavior.FunctionAssociations[0].EventType).toBe('viewer-request');
+      const functions = template.findResources('AWS::CloudFront::Function') as Record<string, Resource>;
+      expect(Object.keys(functions)).toHaveLength(1);
+      const { FunctionCode, FunctionConfig } = Object.values(functions)[0]!.Properties;
+      expect(FunctionConfig.Runtime).toBe('cloudfront-js-2.0');
+      // Run the function as CloudFront would.
+      const handler = new Function(`${FunctionCode}; return handler;`)() as (event: unknown) => Record<string, unknown>;
+      const request = { method: 'GET', uri: '/ws', querystring: { key: { value: 'secret' } }, headers: { host: { value: 'x' } } };
+      expect(handler({ request })).toEqual({ method: 'GET', uri: '/', querystring: {}, headers: { host: { value: 'x' } } });
+    });
+
+    it('presents the origin secret to both APIs, as a NoEcho parameter that is in no template, and not to S3 (SEC-6)', () => {
+      const parameters = template.findParameters('OriginSecret');
+      expect(parameters.OriginSecret).toMatchObject({
+        Type: 'String',
+        NoEcho: true,
+        MinLength: 32,
+        AllowedPattern: '^[A-Za-z0-9_-]+$',
+      });
+      expect(parameters.OriginSecret).not.toHaveProperty('Default');
+
+      const dist = distributionConfig(template);
+      const custom = dist.Origins.filter((o: any) => o.CustomOriginConfig);
+      expect(custom).toHaveLength(2);
+      for (const origin of custom) {
+        expect(origin.OriginCustomHeaders).toEqual([{ HeaderName: 'x-origin-verify', HeaderValue: { Ref: 'OriginSecret' } }]);
+      }
+      const s3Origin = dist.Origins.find((o: any) => o.S3OriginConfig)!;
+      expect(s3Origin).not.toHaveProperty('OriginCustomHeaders');
+
+      // The parameter is used for nothing else (not an output, not a Lambda variable).
+      const uses = JSON.stringify(template.toJSON()).match(/\{"Ref":"OriginSecret"\}/g) ?? [];
+      expect(uses).toHaveLength(2);
+    });
+
+    it('sends the security headers of SEC-6 with every response of every behaviour', () => {
+      const dist = distributionConfig(template);
+      const policies = template.findResources('AWS::CloudFront::ResponseHeadersPolicy') as Record<string, Resource>;
+      expect(Object.keys(policies)).toHaveLength(2);
+      const behaviors = [dist.DefaultCacheBehavior, ...(dist.CacheBehaviors as any[])];
+      expect(behaviors).toHaveLength(4);
+      for (const behavior of behaviors) {
+        const policy = policies[behavior.ResponseHeadersPolicyId.Ref]!.Properties.ResponseHeadersPolicyConfig;
+        expect(policy.SecurityHeadersConfig).toEqual({
+          ContentSecurityPolicy: {
+            ContentSecurityPolicy:
+              "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            Override: true,
+          },
+          StrictTransportSecurity: { AccessControlMaxAgeSec: 63072000, IncludeSubdomains: true, Override: true },
+          ContentTypeOptions: { Override: true },
+          ReferrerPolicy: { ReferrerPolicy: 'no-referrer', Override: true },
+          FrameOptions: { FrameOption: 'DENY', Override: true },
+        });
+        const custom = policy.CustomHeadersConfig.Items as Array<{ Header: string; Value: string; Override: boolean }>;
+        expect(custom.find((h) => h.Header === 'Permissions-Policy')).toEqual({
+          Header: 'Permissions-Policy',
+          Value: PERMISSIONS_POLICY,
+          Override: true,
+        });
+        // No CORS headers at all.
+        expect(policy).not.toHaveProperty('CorsConfig');
+      }
+      expect(CONTENT_SECURITY_POLICY).not.toMatch(/unsafe-inline|unsafe-eval|\*/);
+      expect(PERMISSIONS_POLICY).toContain('camera=()');
+      expect(PERMISSIONS_POLICY).toContain('microphone=()');
+      expect(PERMISSIONS_POLICY).toContain('geolocation=()');
+    });
+
+    it('marks API, webhook and WebSocket answers as never to be stored; the static site stays cacheable', () => {
+      const dist = distributionConfig(template);
+      const policies = template.findResources('AWS::CloudFront::ResponseHeadersPolicy') as Record<string, Resource>;
+      const cacheControl = (behavior: any) =>
+        (policies[behavior.ResponseHeadersPolicyId.Ref]!.Properties.ResponseHeadersPolicyConfig.CustomHeadersConfig.Items as any[]).find(
+          (h) => h.Header === 'Cache-Control',
+        );
+      for (const behavior of dist.CacheBehaviors as any[]) {
+        expect(cacheControl(behavior)).toEqual({ Header: 'Cache-Control', Value: 'no-store', Override: true });
+      }
+      expect(cacheControl(dist.DefaultCacheBehavior)).toBeUndefined();
+    });
+
+    it('uses the CloudFront default certificate and no WAF unless configured', () => {
+      const dist = distributionConfig(template);
+      expect(dist).not.toHaveProperty('Aliases');
+      expect(dist).not.toHaveProperty('ViewerCertificate');
+      expect(dist).not.toHaveProperty('WebACLId');
+      template.resourceCountIs('AWS::WAFv2::WebACL', 0);
+    });
+
     it('does not rewrite error responses (API 403/404 answers must reach the client unchanged)', () => {
       expect(distributionConfig(template)).not.toHaveProperty('CustomErrorResponses');
     });
 
-    it('deploys the built SPA plus a generated config.json pointing at same-origin API and the wss URL', () => {
+    it('deploys the built SPA plus a generated config.json that means "same origin" for the API and the WebSocket', () => {
       const deployments = Object.values(template.findResources('Custom::CDKBucketDeployment') as Record<string, Resource>);
       expect(deployments).toHaveLength(1);
       const props = deployments[0]!.Properties;
@@ -450,21 +634,132 @@ describe('MeetUpStack (default configuration)', () => {
       expect(props.SourceObjectKeys).toHaveLength(2);
       expect(props.DistributionId).toEqual({ Ref: expect.stringMatching(/^Distribution/) });
 
-      // Source.jsonData replaces deploy-time tokens through SourceMarkers.
-      const markers = props.SourceMarkers as Array<Record<string, unknown>>;
-      expect(Object.values(markers[0]!)).toEqual([]); // the static site asset has no tokens
-      expect(Object.values(markers[1]!).map(render)).toEqual(['${WsApi}', '${AWS::Region}', '${AWS::URLSuffix}']);
+      // Source.jsonData would replace deploy-time tokens through SourceMarkers. Neither source carries one:
+      // config.json is the constant {"apiBaseUrl":"","wsUrl":""} (see the next test for its content).
+      const markers = (props.SourceMarkers ?? [{}, {}]) as Array<Record<string, unknown>>;
+      expect(markers.map((marker) => Object.values(marker))).toEqual([[], []]);
+    });
+
+    it('never deploys source maps (SEC-6)', () => {
+      const [deployment] = Object.values(template.findResources('Custom::CDKBucketDeployment') as Record<string, Resource>);
+      expect(deployment!.Properties.Exclude ?? []).toEqual([]);
+      // The exclusion is applied when the asset is packaged: a *.map file in the build directory is not in the asset.
+      const withMap = fs.mkdtempSync(path.join(os.tmpdir(), 'meet-up-web-'));
+      fs.writeFileSync(path.join(withMap, 'index.html'), '<!doctype html>');
+      fs.mkdirSync(path.join(withMap, 'assets'));
+      fs.writeFileSync(path.join(withMap, 'assets', 'app.js'), '//');
+      fs.writeFileSync(path.join(withMap, 'assets', 'app.js.map'), '{}');
+      fs.writeFileSync(path.join(withMap, 'config.json'), '{"apiBaseUrl":"http://localhost"}');
+      const app = new App({ context: { 'aws:cdk:bundling-stacks': [] }, outdir: fs.mkdtempSync(path.join(os.tmpdir(), 'meet-up-out-')) });
+      new MeetUpStack(app, 'MeetUpStack', {
+        env: { account: '111111111111', region: 'ap-northeast-1' },
+        handlersDir: path.join(here, 'fixtures', 'handlers'),
+        projectRoot: infraDir,
+        webDistDir: withMap,
+      });
+      const out = app.synth().directory;
+      const staged = fs
+        .readdirSync(out, { recursive: true })
+        .map(String)
+        .filter((file) => !file.includes('node_modules'));
+      expect(staged.some((file) => file.endsWith(path.join('assets', 'app.js')))).toBe(true);
+      expect(staged.filter((file) => file.endsWith('.map'))).toEqual([]);
+      // ... and neither is the config.json of a local build: the only one deployed is the generated "same origin" one.
+      const configs = staged.filter((file) => file.endsWith('config.json'));
+      expect(configs).toHaveLength(1);
+      expect(JSON.parse(fs.readFileSync(path.join(out, configs[0]!), 'utf8'))).toEqual({ apiBaseUrl: '', wsUrl: '' });
+    });
+  });
+
+  describe('alarms (SEC-6)', () => {
+    const alarms = () => template.findResources('AWS::CloudWatch::Alarm') as Record<string, Resource>;
+    const alarm = (prefix: string): Resource => {
+      const found = Object.entries(alarms()).filter(([id]) => id.startsWith(prefix));
+      expect(found).toHaveLength(1);
+      return found[0]![1];
+    };
+
+    it('raises an alarm as soon as a tick lands in the dead-letter queue', () => {
+      expect(alarm('TickDlqNotEmptyAlarm').Properties).toMatchObject({
+        Namespace: 'AWS/SQS',
+        MetricName: 'ApproximateNumberOfMessagesVisible',
+        Dimensions: [{ Name: 'QueueName', Value: { 'Fn::GetAtt': [expect.stringMatching(/^TickDlq/), 'QueueName'] } }],
+        Statistic: 'Maximum',
+        Period: 300,
+        EvaluationPeriods: 1,
+        Threshold: 1,
+        ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+        TreatMissingData: 'notBreaching',
+      });
+    });
+
+    it.each(['http', 'ws', 'tick', 'sweep'] as const)('raises an alarm on any error of the %s function', (name) => {
+      const id = `${name.charAt(0).toUpperCase()}${name.slice(1)}ErrorsAlarm`;
+      expect(alarm(id).Properties).toMatchObject({
+        Namespace: 'AWS/Lambda',
+        MetricName: 'Errors',
+        Dimensions: [{ Name: 'FunctionName', Value: { Ref: fns[name].id } }],
+        Statistic: 'Sum',
+        Period: 300,
+        Threshold: 1,
+        ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+        TreatMissingData: 'notBreaching',
+      });
+    });
+
+    it('counts refused admin requests from the http log and raises an alarm on a spike', () => {
+      const filters = Object.values(template.findResources('AWS::Logs::MetricFilter') as Record<string, Resource>);
+      expect(filters).toHaveLength(1);
+      expect(filters[0]!.Properties).toMatchObject({
+        LogGroupName: { Ref: fns.http.fn.Properties.LoggingConfig.LogGroup.Ref },
+        // The line src/handlers/http.ts writes (ADMIN_REFUSED).
+        FilterPattern: '{ $.message = "admin request refused" }',
+        MetricTransformations: [
+          { MetricNamespace: 'MeetUp', MetricName: 'AdminRequestsRefused', MetricValue: '1', DefaultValue: 0 },
+        ],
+      });
+      expect(alarm('AdminRefusedAlarm').Properties).toMatchObject({
+        Namespace: 'MeetUp',
+        MetricName: 'AdminRequestsRefused',
+        Statistic: 'Sum',
+        Period: 300,
+        Threshold: 5,
+        ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+      });
+    });
+
+    it('raises an alarm on a burst of 4xx answers from the HTTP API', () => {
+      expect(alarm('ApiClientErrorsAlarm').Properties).toMatchObject({
+        Namespace: 'AWS/ApiGateway',
+        MetricName: '4xx',
+        Dimensions: [{ Name: 'ApiId', Value: { Ref: expect.stringMatching(/^HttpApi/) } }],
+        Statistic: 'Sum',
+        Period: 300,
+        Threshold: 200,
+      });
+    });
+
+    it('creates seven alarms and, without an e-mail address, no topic and no alarm action', () => {
+      expect(Object.keys(alarms())).toHaveLength(7);
+      template.resourceCountIs('AWS::SNS::Topic', 0);
+      for (const { Properties } of Object.values(alarms())) expect(Properties).not.toHaveProperty('AlarmActions');
     });
   });
 
   describe('outputs', () => {
-    it('exposes SiteUrl, WebhookUrl, WsUrl and TableName', () => {
+    it('exposes SiteUrl, WebhookUrl, WsUrl (same origin), DistributionDomainName and TableName', () => {
       const outputs = template.findOutputs('*') as Record<string, { Value: unknown }>;
-      expect(Object.keys(outputs).sort()).toEqual(['SiteUrl', 'TableName', 'WebhookUrl', 'WsUrl']);
+      expect(Object.keys(outputs).sort()).toEqual(['DistributionDomainName', 'SiteUrl', 'TableName', 'WebhookUrl', 'WsUrl']);
       expect(render(outputs.SiteUrl!.Value)).toBe('https://${Distribution.DomainName}');
       expect(render(outputs.WebhookUrl!.Value)).toBe('https://${Distribution.DomainName}/webhooks/notion');
-      expect(render(outputs.WsUrl!.Value)).toBe(`wss://\${WsApi}.${EXECUTE_API}/prod`);
+      expect(render(outputs.WsUrl!.Value)).toBe('wss://${Distribution.DomainName}/ws');
+      expect(render(outputs.DistributionDomainName!.Value)).toBe('${Distribution.DomainName}');
       expect(render(outputs.TableName!.Value)).toBe('${Table}');
+    });
+
+    it('names the raw API Gateway endpoints in no output (they refuse requests without the origin secret anyway)', () => {
+      const outputs = JSON.stringify(template.findOutputs('*'));
+      expect(outputs).not.toContain('execute-api');
     });
   });
 
@@ -492,10 +787,144 @@ describe('MeetUpStack configuration flags', () => {
     });
   });
 
-  it('pointInTimeRecovery=true turns PITR on', () => {
-    synth({ pointInTimeRecovery: true }).hasResourceProperties('AWS::DynamoDB::Table', {
-      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
+  it('pointInTimeRecovery=false turns PITR off; deletion protection stays', () => {
+    synth({ pointInTimeRecovery: false }).hasResourceProperties('AWS::DynamoDB::Table', {
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: false },
+      DeletionProtectionEnabled: true,
     });
+  });
+
+  it('presenceEnabled=false is passed to the functions', () => {
+    for (const { fn } of Object.values(appFunctions(synth({ presenceEnabled: false })))) {
+      expect(fn.Properties.Environment.Variables.PRESENCE_ENABLED).toBe('false');
+    }
+  });
+
+  it('reserved concurrency is configurable per function, 0 meaning none', () => {
+    const fns = appFunctions(synth({ httpConcurrency: 5, wsConcurrency: 0, tickConcurrency: 3, sweepConcurrency: 2 }));
+    expect(fns.http.fn.Properties.ReservedConcurrentExecutions).toBe(5);
+    expect(fns.ws.fn.Properties).not.toHaveProperty('ReservedConcurrentExecutions');
+    expect(fns.tick.fn.Properties.ReservedConcurrentExecutions).toBe(3);
+    expect(fns.sweep.fn.Properties.ReservedConcurrentExecutions).toBe(2);
+  });
+
+  it('the tick queue never delivers more messages at once than the tick function may run', () => {
+    synth().hasResourceProperties('AWS::Lambda::EventSourceMapping', { ScalingConfig: { MaximumConcurrency: 10 } });
+    synth({ tickConcurrency: 2 }).hasResourceProperties('AWS::Lambda::EventSourceMapping', { ScalingConfig: { MaximumConcurrency: 2 } });
+    // SQS accepts 2 at the least: with a reservation of 1, or none, the mapping is left unlimited.
+    for (const tickConcurrency of [1, 0]) {
+      const mapping = Object.values(synth({ tickConcurrency }).findResources('AWS::Lambda::EventSourceMapping') as Record<string, Resource>)[0]!;
+      expect(mapping.Properties).not.toHaveProperty('ScalingConfig');
+    }
+  });
+
+  it('throttle classes of the webhook and admin routes are configurable', () => {
+    synth({ webhookRateLimit: 2, webhookBurstLimit: 4, adminRateLimit: 0.5, adminBurstLimit: 3 }).hasResourceProperties(
+      'AWS::ApiGatewayV2::Stage',
+      {
+        StageName: '$default',
+        RouteSettings: {
+          'ANY /api/admin/{proxy+}': { ThrottlingRateLimit: 0.5, ThrottlingBurstLimit: 3 },
+          'POST /webhooks/notion': { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 4 },
+        },
+      },
+    );
+  });
+
+  it('alarmEmail adds an SNS topic (TLS only) with that subscriber, and every alarm notifies it', () => {
+    const template = synth({ alarmEmail: 'ops@example.com' });
+    template.resourceCountIs('AWS::SNS::Topic', 1);
+    template.hasResourceProperties('AWS::SNS::Subscription', { Protocol: 'email', Endpoint: 'ops@example.com' });
+    const topicId = Object.keys(template.findResources('AWS::SNS::Topic'))[0]!;
+    const alarms = Object.values(template.findResources('AWS::CloudWatch::Alarm') as Record<string, Resource>);
+    expect(alarms).toHaveLength(7);
+    for (const { Properties } of alarms) expect(Properties.AlarmActions).toEqual([{ Ref: topicId }]);
+    const policy = Object.values(template.findResources('AWS::SNS::TopicPolicy') as Record<string, Resource>)[0]!;
+    expect(JSON.stringify(policy.Properties.PolicyDocument)).toContain('"aws:SecureTransport":"false"');
+    expect(Object.keys(template.findOutputs('*'))).toContain('AlarmTopicArn');
+  });
+
+  it('domainName + certificateArn put the site on a custom domain with TLS 1.2 as the minimum (SEC-6)', () => {
+    const certificateArn = 'arn:aws:acm:us-east-1:111111111111:certificate/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9';
+    const template = synth({ domainName: 'board.example.com', certificateArn });
+    const dist = distributionConfig(template);
+    expect(dist.Aliases).toEqual(['board.example.com']);
+    expect(dist.ViewerCertificate).toEqual({
+      AcmCertificateArn: certificateArn,
+      MinimumProtocolVersion: 'TLSv1.2_2021',
+      SslSupportMethod: 'sni-only',
+    });
+    const outputs = template.findOutputs('*') as Record<string, { Value: unknown }>;
+    expect(outputs.SiteUrl!.Value).toBe('https://board.example.com');
+    expect(outputs.WebhookUrl!.Value).toBe('https://board.example.com/webhooks/notion');
+    expect(outputs.WsUrl!.Value).toBe('wss://board.example.com/ws');
+    expect(render(outputs.DistributionDomainName!.Value)).toBe('${Distribution.DomainName}');
+    for (const { fn } of Object.values(appFunctions(template))) {
+      expect(fn.Properties.Environment.Variables.PUBLIC_BASE_URL).toBe('https://board.example.com');
+    }
+  });
+
+  it('a web ACL (wafEnabled) is attached to the distribution', () => {
+    const arn = 'arn:aws:wafv2:us-east-1:111111111111:global/webacl/meet-up/abc';
+    expect(distributionConfig(synth({ wafEnabled: true }, 'ap-northeast-1', arn)).WebACLId).toBe(arn);
+  });
+
+  it('the WAF stack holds one CloudFront web ACL that blocks an IP above the rate limit and allows everything else', () => {
+    const app = new App();
+    const stack = new MeetUpWafStack(app, 'Waf', { env: { account: '111111111111', region: 'us-east-1' }, rateLimit: 750 });
+    const template = Template.fromStack(stack);
+    template.resourceCountIs('AWS::WAFv2::WebACL', 1);
+    template.hasResourceProperties('AWS::WAFv2::WebACL', {
+      Scope: 'CLOUDFRONT',
+      DefaultAction: { Allow: {} },
+      Rules: [
+        {
+          Name: 'RateLimitPerIp',
+          Priority: 0,
+          Action: { Block: {} },
+          Statement: { RateBasedStatement: { Limit: 750, AggregateKeyType: 'IP' } },
+          VisibilityConfig: Match.objectLike({ CloudWatchMetricsEnabled: true }),
+        },
+      ],
+    });
+    expect(stack.resolve(stack.webAclArn)).toEqual({ 'Fn::GetAtt': [expect.stringMatching(/^WebAcl/), 'Arn'] });
+  });
+
+  it('bedrockRegion / bedrockRegions pin the Bedrock policy to those regions', () => {
+    const resources = (config: Partial<StackConfig>): string[] => {
+      const template = synth(config);
+      return statementsFor(template, appFunctions(template).tick.fn)
+        .filter((s) => asArray(s.Action).includes('bedrock:InvokeModel'))
+        .flatMap((s) => asArray(s.Resource).map(render));
+    };
+    expect(resources({ bedrockRegion: 'us-west-2' })).toEqual([
+      'arn:${AWS::Partition}:bedrock:us-west-2::foundation-model/anthropic.*',
+      'arn:${AWS::Partition}:bedrock:us-west-2:${AWS::AccountId}:inference-profile/*anthropic.*',
+    ]);
+    expect(resources({ bedrockRegion: 'us-west-2', bedrockRegions: ['ap-northeast-1', 'ap-northeast-3'] })).toEqual([
+      'arn:${AWS::Partition}:bedrock:ap-northeast-1::foundation-model/anthropic.*',
+      'arn:${AWS::Partition}:bedrock:ap-northeast-3::foundation-model/anthropic.*',
+      'arn:${AWS::Partition}:bedrock:ap-northeast-1:${AWS::AccountId}:inference-profile/*anthropic.*',
+      'arn:${AWS::Partition}:bedrock:ap-northeast-3:${AWS::AccountId}:inference-profile/*anthropic.*',
+    ]);
+  });
+
+  it('llmProvider=anthropic gives tick the API key parameter instead of any Bedrock permission', () => {
+    const template = synth({ llmProvider: 'anthropic' });
+    const fns = appFunctions(template);
+    const tick = statementsFor(template, fns.tick.fn);
+    expect(actionsOf(tick).filter((a) => a.startsWith('bedrock'))).toEqual([]);
+    expect(fns.tick.fn.Properties.Environment.Variables.SECRET_NAMES).toBe('notion-token,anthropic-api-key');
+    const ssm = tick.find((s) => asArray(s.Action).includes('ssm:GetParameters'))!;
+    expect(asArray(ssm.Resource).map(render)).toEqual([
+      'arn:${AWS::Partition}:ssm:ap-northeast-1:111111111111:parameter/meet-up/notion-token',
+      'arn:${AWS::Partition}:ssm:ap-northeast-1:111111111111:parameter/meet-up/anthropic-api-key',
+    ]);
+    // Nobody else gets it.
+    for (const name of ['http', 'ws', 'sweep'] as const) {
+      expect(fns[name].fn.Properties.Environment.Variables.SECRET_NAMES).not.toContain('anthropic');
+      expect(JSON.stringify(statementsFor(template, fns[name].fn))).not.toContain('anthropic-api-key');
+    }
   });
 
   it('the retention period is passed to the functions, 0 included', () => {
@@ -566,9 +995,9 @@ describe('MeetUpStack configuration flags', () => {
   it('is region-agnostic: endpoints and ARNs follow the stack region', () => {
     const template = synth({}, 'us-west-2');
     const ssm = statementsFor(template, appFunctions(template).http.fn).find((s) =>
-      asArray(s.Action).includes('ssm:GetParameter'),
+      asArray(s.Action).includes('ssm:GetParameters'),
     )!;
-    expect(render(asArray(ssm.Resource)[0])).toBe('arn:${AWS::Partition}:ssm:us-west-2:111111111111:parameter/meet-up');
+    expect(render(asArray(ssm.Resource)[0])).toBe('arn:${AWS::Partition}:ssm:us-west-2:111111111111:parameter/meet-up/admin-key');
     expect(JSON.stringify(template.toJSON())).not.toContain('ap-northeast-1');
   });
 });
@@ -578,7 +1007,7 @@ describe('configFromContext', () => {
 
   it('uses the documented defaults when nothing is set', () => {
     expect(from({})).toEqual({
-      pointInTimeRecovery: false,
+      pointInTimeRecovery: true,
       sweepEnabled: true,
       sweepRateMinutes: 1,
       llmProvider: 'bedrock',
@@ -588,8 +1017,23 @@ describe('configFromContext', () => {
       budgetEmail: undefined,
       httpRateLimit: 20,
       httpBurstLimit: 50,
+      webhookRateLimit: 5,
+      webhookBurstLimit: 20,
+      adminRateLimit: 1,
+      adminBurstLimit: 5,
       wsRateLimit: 20,
       wsBurstLimit: 50,
+      httpConcurrency: 20,
+      wsConcurrency: 20,
+      tickConcurrency: 10,
+      sweepConcurrency: 1,
+      presenceEnabled: true,
+      wafEnabled: false,
+      wafRateLimit: 1000,
+      domainName: undefined,
+      certificateArn: undefined,
+      alarmEmail: undefined,
+      bedrockRegions: undefined,
       retentionDays: 90,
       pollIntervalSeconds: undefined,
       summarizeMinChars: undefined,
@@ -651,6 +1095,47 @@ describe('configFromContext', () => {
     });
   });
 
+  it('parses the security flags', () => {
+    const certificateArn = 'arn:aws:acm:us-east-1:111111111111:certificate/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9';
+    expect(
+      from({
+        pointInTimeRecovery: 'false',
+        presenceEnabled: 'false',
+        wafEnabled: 'true',
+        wafRateLimit: '300',
+        httpConcurrency: '0',
+        tickConcurrency: '4',
+        webhookRateLimit: '2.5',
+        adminBurstLimit: '3',
+        alarmEmail: ' ops@example.com ',
+        domainName: 'board.example.com',
+        certificateArn,
+        bedrockRegions: 'ap-northeast-1, ap-northeast-3,ap-northeast-1',
+      }),
+    ).toMatchObject({
+      pointInTimeRecovery: false,
+      presenceEnabled: false,
+      wafEnabled: true,
+      wafRateLimit: 300,
+      httpConcurrency: 0,
+      tickConcurrency: 4,
+      webhookRateLimit: 2.5,
+      adminBurstLimit: 3,
+      alarmEmail: 'ops@example.com',
+      domainName: 'board.example.com',
+      certificateArn,
+      bedrockRegions: ['ap-northeast-1', 'ap-northeast-3'],
+    });
+    expect(from({ bedrockRegions: ['us-west-2'] }).bedrockRegions).toEqual(['us-west-2']);
+    expect(from({ bedrockRegions: ' , ' }).bedrockRegions).toBeUndefined();
+  });
+
+  it('wants domainName and certificateArn together', () => {
+    const certificateArn = 'arn:aws:acm:us-east-1:111111111111:certificate/abc';
+    expect(() => from({ domainName: 'board.example.com' })).toThrow('context "domainName" and "certificateArn" must be given together');
+    expect(() => from({ certificateArn })).toThrow('must be given together');
+  });
+
   it('accepts real booleans/numbers from cdk.json and treats empty strings as unset', () => {
     expect(from({ sweepEnabled: false, budgetUsd: 3, budgetEmail: '', llmModel: '' })).toMatchObject({
       sweepEnabled: false,
@@ -678,6 +1163,20 @@ describe('configFromContext', () => {
     ['summarizeMinChars', '3601'],
     ['summarizeMaxWaitSeconds', '0'],
     ['summarizeMaxWaitSeconds', '3601'],
+    ['wafEnabled', 'on'],
+    ['wafRateLimit', '9'],
+    ['wafRateLimit', '2.5'],
+    ['httpConcurrency', '-1'],
+    ['tickConcurrency', '1.5'],
+    ['adminRateLimit', '0'],
+    ['webhookBurstLimit', '0.5'],
+    ['alarmEmail', 'not-an-address'],
+    ['budgetEmail', 'a@b'],
+    ['domainName', 'https://board.example.com'],
+    ['domainName', 'Board.Example.com'],
+    ['certificateArn', 'arn:aws:acm:ap-northeast-1:111111111111:certificate/abc'],
+    ['bedrockRegion', 'us-west-2; rm -rf'],
+    ['bedrockRegions', 'us-west-2,*'],
   ])('rejects invalid %s=%j with a message naming the key', (key, value) => {
     expect(() => from({ [key]: value })).toThrow(new RegExp(`context "${key}"`));
   });

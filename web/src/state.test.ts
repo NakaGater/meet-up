@@ -1,254 +1,303 @@
 import { describe, expect, it } from 'vitest';
-import { makeItem, makePatch, makeSnapshot } from './harness.test.kit.js';
-import {
-  KIND_LABEL,
-  ORIGIN_LABEL,
-  STATUS_LABELS,
-  applyPatch,
-  applySnapshot,
-  deletedItems,
-  itemsOfKind,
-  labeled,
-  mergeItem,
-  progress,
-  statusLabel,
-  toMarkdown,
-  topicName,
-} from './state.js';
+import type { BoardSnapshot, PresenceMessage } from '../../src/core/types.js';
+import { makeEvent, makeItem, makePatch, makeSnapshot } from './fakeBackend.kit.js';
+import { initialState, isReplay, lastEventRevision, MAX_NOTICES, MAX_PEERS, mergeItem, patchEffect, reduce, replayEvent, shownBoard, type Action, type AppState } from './state.js';
 
-describe('labels', () => {
-  it('names the sections', () => {
-    expect(KIND_LABEL).toEqual({
-      topic: '進捗',
-      decision: '決定事項',
-      open_question: '未決事項',
-      action_item: 'アクションアイテム',
+const run = (actions: Action[], from: AppState = initialState('田中', [])): AppState => actions.reduce(reduce, from);
+const board = (state: AppState): BoardSnapshot => state.board as BoardSnapshot;
+const issue = (id: string, over = {}) => makeItem({ id, kind: 'issue', ...over });
+const ready = (items = [issue('i1')], meeting = {}): AppState => run([{ type: 'snapshot', snapshot: makeSnapshot(items, meeting) }]);
+const presence = (peer: string, over: Partial<PresenceMessage> = {}): PresenceMessage => ({ type: 'presence', peer, name: `name-${peer}`, cursor: null, selection: '', ...over });
+
+describe('initial state', () => {
+  it('is loading, live, with nothing selected', () => {
+    expect(initialState('田中', ['n1'])).toEqual({
+      phase: 'loading',
+      board: undefined,
+      connected: false,
+      realtime: 'on',
+      events: [],
+      eventsStatus: 'idle',
+      replayAt: null,
+      transcript: [],
+      transcriptStatus: 'idle',
+      selection: [],
+      editing: '',
+      panel: '',
+      focusPin: '',
+      peers: [],
+      dismissed: ['n1'],
+      notices: [],
+      canUndo: false,
+      canRedo: false,
+      name: '田中',
     });
-  });
-
-  it('names every status of every kind', () => {
-    expect(STATUS_LABELS).toEqual({
-      topic: { pending: '未着手', active: '議論中', done: '完了' },
-      decision: { decided: '決定' },
-      open_question: { open: '未決', resolved: '解決済み' },
-      action_item: { todo: '未完了', done: '完了' },
-    });
-    expect(statusLabel('topic', 'active')).toBe('議論中');
-    expect(statusLabel('action_item', 'done')).toBe('完了');
-  });
-
-  it('shows an unknown status as is', () => {
-    expect(statusLabel('decision', 'weird')).toBe('weird');
-  });
-
-  it('names the origins', () => {
-    expect(ORIGIN_LABEL).toEqual({ ai: 'AI作成', human: '手動追加' });
-  });
-
-  it('labels a value only when there is one', () => {
-    expect(labeled('担当', '佐藤')).toBe('担当: 佐藤');
-    expect(labeled('担当', '')).toBe('');
   });
 });
 
-describe('applySnapshot', () => {
-  it('takes the first snapshot', () => {
-    const next = makeSnapshot();
-    expect(applySnapshot(undefined, next)).toBe(next);
+describe('snapshot', () => {
+  it('makes the board ready', () => {
+    const state = ready();
+    expect(state.phase).toBe('ready');
+    expect(board(state).items.map((item) => item.id)).toEqual(['i1']);
   });
-
-  it('replaces the board with a snapshot of the same or a newer revision', () => {
-    const prev = makeSnapshot([], { revision: 5 });
-    const same = makeSnapshot([makeItem({ id: 'i1' })], { revision: 5 });
-    const newer = makeSnapshot([], { revision: 6 });
-    expect(applySnapshot(prev, same)).toBe(same);
-    expect(applySnapshot(prev, newer)).toBe(newer);
+  it('replaces the board with a newer or equal revision', () => {
+    const newer = makeSnapshot([issue('i2')], { revision: 5 });
+    expect(run([{ type: 'snapshot', snapshot: newer }], ready()).board).toBe(newer);
+    const same = makeSnapshot([issue('i3')], { revision: 1 });
+    expect(run([{ type: 'snapshot', snapshot: same }], ready()).board).toBe(same);
   });
+  it('keeps the local board when the snapshot is older', () => {
+    const state = ready([issue('i1')], { revision: 5 });
+    const after = run([{ type: 'phase', phase: 'error' }, { type: 'snapshot', snapshot: makeSnapshot([], { revision: 4 }) }], state);
+    expect(after.board).toBe(state.board);
+    expect(after.phase).toBe('ready');
+  });
+});
 
-  it('keeps the board when the snapshot is older than what is shown', () => {
-    const prev = makeSnapshot([], { revision: 5 });
-    expect(applySnapshot(prev, makeSnapshot([], { revision: 4 }))).toBe(prev);
+describe('patchEffect', () => {
+  const local = makeSnapshot([], { revision: 5 });
+  it.each([
+    [4, 'stale'],
+    [5, 'stale'],
+    [6, 'apply'],
+    [7, 'gap'],
+    [20, 'gap'],
+  ])('revision %s on local 5 → %s', (revision, effect) => {
+    expect(patchEffect(local, makePatch(revision))).toBe(effect);
+  });
+  it('treats a patch for another meeting as stale', () => {
+    expect(patchEffect(local, { ...makePatch(6), meetingId: 'other' })).toBe('stale');
+  });
+});
+
+describe('patch', () => {
+  it('does nothing before the first snapshot', () => {
+    const state = initialState('x', []);
+    expect(reduce(state, { type: 'patch', patch: makePatch(2, [issue('i1')]) })).toBe(state);
+  });
+  it('merges items, meeting fields and the revision', () => {
+    const state = run([{ type: 'patch', patch: makePatch(2, [issue('i1', { text: '更新', version: 2 }), issue('i2')], { title: '新しい題', nextUp: '次' }) }], ready());
+    expect(board(state).items.map((item) => [item.id, item.text])).toEqual([['i1', '更新'], ['i2', 'item i2']]);
+    expect(board(state).meeting).toMatchObject({ revision: 2, title: '新しい題', nextUp: '次', status: 'live' });
+  });
+  it('keeps meeting fields when the patch carries none', () => {
+    const state = run([{ type: 'patch', patch: makePatch(2) }], ready([], { title: '題' }));
+    expect(board(state).meeting).toMatchObject({ revision: 2, title: '題' });
+  });
+  it('ignores stale patches entirely (same state)', () => {
+    const state = ready([issue('i1')], { revision: 5 });
+    expect(reduce(state, { type: 'patch', patch: makePatch(5, [issue('i1', { text: '古い', version: 9 })], { title: 'x' }) })).toBe(state);
+    expect(board(reduce(state, { type: 'patch', patch: makePatch(5, [issue('i9')]) })).items).toHaveLength(1);
+  });
+  it('ignores a patch for another meeting', () => {
+    const state = ready();
+    const after = reduce(state, { type: 'patch', patch: { ...makePatch(2, [issue('i9')]), meetingId: 'other' } });
+    expect(board(after)).toBe(board(state));
+  });
+  it('applies a patch after a gap (the store re-fetches)', () => {
+    const state = run([{ type: 'patch', patch: makePatch(9, [issue('i2')]) }], ready());
+    expect(board(state).meeting.revision).toBe(9);
+    expect(board(state).items).toHaveLength(2);
+  });
+  it('never lets a revision in the meeting fields override the patch revision', () => {
+    const state = run([{ type: 'patch', patch: makePatch(2, [], { revision: 99 }) }], ready());
+    expect(board(state).meeting.revision).toBe(2);
   });
 });
 
 describe('mergeItem', () => {
-  const board = makeSnapshot([makeItem({ id: 'i1', version: 2, text: '旧' }), makeItem({ id: 'i2' })]);
-
-  it('adds an unknown item and keeps the others', () => {
-    const added = makeItem({ id: 'i3' });
-    expect(mergeItem(board, added).items).toEqual([...board.items, added]);
+  const base = makeSnapshot([issue('i1', { version: 3, text: 'v3' }), issue('i2')]);
+  it('appends an unknown item', () => {
+    expect(mergeItem(base, issue('i3')).items.map((item) => item.id)).toEqual(['i1', 'i2', 'i3']);
   });
-
-  it('replaces an item with a newer or equal version in place', () => {
-    const newer = makeItem({ id: 'i1', version: 3, text: '新' });
-    expect(mergeItem(board, newer).items).toEqual([newer, board.items[1]]);
-    const equal = makeItem({ id: 'i1', version: 2, text: '同版' });
-    expect(mergeItem(board, equal).items[0]).toEqual(equal);
+  it('replaces an item in place with the same or a newer version', () => {
+    expect(mergeItem(base, issue('i1', { version: 4, text: 'v4' })).items.map((item) => item.text)).toEqual(['v4', 'item i2']);
+    expect(mergeItem(base, issue('i1', { version: 3, text: 'moved' })).items[0]?.text).toBe('moved');
   });
-
-  it('ignores a version older than the one shown', () => {
-    expect(mergeItem(board, makeItem({ id: 'i1', version: 1, text: '古い' }))).toBe(board);
+  it('never replaces a newer version with an older one', () => {
+    expect(mergeItem(base, issue('i1', { version: 2, text: 'old' }))).toBe(base);
+    const state = ready([issue('i1', { version: 3 })]);
+    expect(reduce(state, { type: 'item', item: issue('i1', { version: 2 }) })).toBe(state);
   });
-
-  it('does not modify the given board', () => {
-    mergeItem(board, makeItem({ id: 'i1', version: 9 }));
-    expect(board.items[0]?.version).toBe(2);
+  it('is what the "item" action does, and that needs a board', () => {
+    expect(board(run([{ type: 'item', item: issue('i1', { version: 2, text: '後' }) }], ready())).items[0]?.text).toBe('後');
+    const empty = initialState('x', []);
+    expect(reduce(empty, { type: 'item', item: issue('i1') })).toBe(empty);
   });
 });
 
-describe('applyPatch', () => {
-  const board = makeSnapshot([makeItem({ id: 'i1', text: '旧' })], { revision: 5, title: '定例', summary: '要約' });
-
-  it('applies the next revision: items by id, meeting fields, revision', () => {
-    const changed = makeItem({ id: 'i1', version: 2, text: '新' });
-    const added = makeItem({ id: 'i2' });
-    const result = applyPatch(board, makePatch(6, [changed, added], { summary: '新しい要約', status: 'ended' }));
-
-    expect(result.gap).toBe(false);
-    expect(result.state.items).toEqual([changed, added]);
-    expect(result.state.meeting).toEqual({ ...board.meeting, summary: '新しい要約', status: 'ended', revision: 6 });
-    expect(result.state.access).toBe('edit');
+describe('connection and phases', () => {
+  it('tracks the phase', () => {
+    expect(run([{ type: 'phase', phase: 'notfound' }]).phase).toBe('notfound');
   });
-
-  it('keeps meeting fields when the patch carries only items', () => {
-    const result = applyPatch(board, makePatch(6, []));
-    expect(result.state.meeting).toEqual({ ...board.meeting, revision: 6 });
+  it('tracks the connection and forgets the peers on every change', () => {
+    const withPeer = run([{ type: 'connected', connected: true }, { type: 'presence', message: presence('p1'), at: 1 }]);
+    expect(withPeer.connected).toBe(true);
+    expect(withPeer.peers).toHaveLength(1);
+    const dropped = run([{ type: 'connected', connected: false }], withPeer);
+    expect(dropped.connected).toBe(false);
+    expect(dropped.peers).toEqual([]);
   });
-
-  it('uses the revision of the patch even if the meeting part carries another one', () => {
-    expect(applyPatch(board, makePatch(6, [], { revision: 99 })).state.meeting.revision).toBe(6);
-  });
-
-  it.each([5, 4])('ignores a stale patch (revision %i when at 5)', (revision) => {
-    const result = applyPatch(board, makePatch(revision, [makeItem({ id: 'i1', version: 9, text: '古い' })], { title: 'x' }));
-    expect(result).toEqual({ state: board, gap: false });
-    expect(result.state).toBe(board);
-  });
-
-  it('applies a patch that skips revisions and reports the gap', () => {
-    const result = applyPatch(board, makePatch(7, [makeItem({ id: 'i9' })]));
-    expect(result.gap).toBe(true);
-    expect(result.state.meeting.revision).toBe(7);
-    expect(result.state.items.map((i) => i.id)).toEqual(['i1', 'i9']);
+  it('marks realtime as full and disconnected', () => {
+    const state = run([{ type: 'connected', connected: true }, { type: 'realtime_full' }]);
+    expect(state.realtime).toBe('full');
+    expect(state.connected).toBe(false);
   });
 });
 
-describe('selectors', () => {
-  const board = makeSnapshot([
-    makeItem({ id: 'i3', kind: 'topic', status: 'done', text: '予算', order: 3 }),
-    makeItem({ id: 'i1', kind: 'topic', status: 'active', text: '採用', order: 1 }),
-    makeItem({ id: 'i2', kind: 'topic', status: 'done', text: '消えた議題', order: 2, deleted: true }),
-    makeItem({ id: 'i4', kind: 'topic', status: 'pending', text: 'その他', order: 4 }),
-    makeItem({ id: 'i5', kind: 'decision', text: '決めた', order: 5 }),
-    makeItem({ id: 'i6', kind: 'action_item', status: 'done', text: '済んだ作業', order: 6 }),
-  ]);
-
-  it('lists the live items of a kind in board order', () => {
-    expect(itemsOfKind(board, 'topic').map((i) => i.text)).toEqual(['採用', '予算', 'その他']);
-    expect(itemsOfKind(board, 'decision').map((i) => i.text)).toEqual(['決めた']);
-    expect(itemsOfKind(board, 'open_question')).toEqual([]);
-  });
-
-  it('lists the deleted items of every kind in board order', () => {
-    const withDeleted = makeSnapshot([
-      ...board.items,
-      makeItem({ id: 'i7', kind: 'decision', text: '取り消し', order: 7, deleted: true }),
-      makeItem({ id: 'i0', kind: 'action_item', text: '不要な作業', order: 0, deleted: true }),
+describe('events', () => {
+  it('keeps events sorted and unique by revision; the newest copy wins', () => {
+    const first = makeEvent(2, [issue('i1')]);
+    const again = makeEvent(2, [issue('i1', { text: 'again' })]);
+    const state = run([
+      { type: 'events', events: [makeEvent(3, []), first] },
+      { type: 'events', events: [makeEvent(1, []), again] },
     ]);
-    expect(deletedItems(withDeleted).map((i) => i.text)).toEqual(['不要な作業', '消えた議題', '取り消し']);
-    expect(withDeleted.items.at(-1)?.id).toBe('i0');
-    expect(deletedItems(makeSnapshot([makeItem({ id: 'i1' })]))).toEqual([]);
+    expect(state.events.map((event) => event.revision)).toEqual([1, 2, 3]);
+    expect(state.events[1]).toBe(again);
+    expect(state.eventsStatus).toBe('ready');
+    expect(lastEventRevision(state)).toBe(3);
   });
-
-  it('does not reorder the board itself', () => {
-    itemsOfKind(board, 'topic');
-    expect(board.items[0]?.id).toBe('i3');
+  it('has no last revision without events', () => {
+    expect(lastEventRevision(initialState('x', []))).toBe(0);
   });
-
-  it('counts finished topics out of live topics', () => {
-    expect(progress(board)).toEqual({ done: 1, total: 3 });
-    expect(progress(makeSnapshot())).toEqual({ done: 0, total: 0 });
-  });
-
-  it('resolves the name of a live topic only', () => {
-    expect(topicName(board, 'i1')).toBe('採用');
-    expect(topicName(board, 'i2')).toBe('');
-    expect(topicName(board, 'i5')).toBe('');
-    expect(topicName(board, '')).toBe('');
+  it('tracks the loading status', () => {
+    expect(run([{ type: 'events_status', status: 'loading' }]).eventsStatus).toBe('loading');
   });
 });
 
-describe('toMarkdown', () => {
-  it('exports the whole board', () => {
-    const board = makeSnapshot(
-      [
-        makeItem({ id: 'i1', kind: 'topic', status: 'done', text: '採用計画' }),
-        makeItem({ id: 'i2', kind: 'topic', status: 'active', text: '予算', detail: '来期分' }),
-        makeItem({ id: 'i3', kind: 'topic', status: 'pending', text: 'その他' }),
-        makeItem({ id: 'i4', kind: 'decision', text: 'エンジニアを2名採用する', detail: '4月入社を目標', topicId: 'i1' }),
-        makeItem({ id: 'i5', kind: 'decision', text: '定例は継続' }),
-        makeItem({ id: 'i6', kind: 'open_question', status: 'open', text: '予算の上限は?', topicId: 'i2' }),
-        makeItem({ id: 'i7', kind: 'open_question', status: 'resolved', text: '会議室は?' }),
-        makeItem({ id: 'i8', kind: 'action_item', status: 'todo', text: '求人票を書く', owner: '佐藤', due: '来週金曜', topicId: 'i1' }),
-        makeItem({ id: 'i9', kind: 'action_item', status: 'done', text: '議事録共有', owner: '鈴木' }),
-        makeItem({ id: 'i10', kind: 'action_item', status: 'todo', text: '見積もり依頼', due: '月末' }),
-        makeItem({ id: 'i11', kind: 'action_item', status: 'todo', text: '削除済み', deleted: true }),
-      ],
-      { title: '週次定例', summary: '採用と予算を議論した。' },
-    );
-
-    expect(toMarkdown(board)).toBe(
-      [
-        '# 週次定例',
-        '',
-        '## 全体サマリー',
-        '採用と予算を議論した。',
-        '',
-        '## 進捗（1/3 完了）',
-        '- [x] 採用計画（完了）',
-        '- [ ] 予算（議論中）',
-        '  来期分',
-        '- [ ] その他（未着手）',
-        '',
-        '## 決定事項',
-        '- エンジニアを2名採用する（トピック: 採用計画）',
-        '  4月入社を目標',
-        '- 定例は継続',
-        '',
-        '## 未決事項',
-        '- [ ] 予算の上限は?（トピック: 予算）',
-        '- [x] 会議室は?',
-        '',
-        '## アクションアイテム',
-        '- [ ] 求人票を書く（トピック: 採用計画 / 担当: 佐藤 / 期限: 来週金曜）',
-        '- [x] 議事録共有（担当: 鈴木）',
-        '- [ ] 見積もり依頼（期限: 月末）',
-        '',
-      ].join('\n'),
-    );
+describe('transcript', () => {
+  it('stores the segments and the status', () => {
+    const segments = [{ seq: 1, sourceId: 's1', speaker: '', text: 'a' }];
+    expect(run([{ type: 'transcript_status', status: 'error' }]).transcriptStatus).toBe('error');
+    const state = run([{ type: 'transcript', segments }]);
+    expect(state.transcript).toBe(segments);
+    expect(state.transcriptStatus).toBe('ready');
   });
+});
 
-  it('marks empty parts', () => {
-    expect(toMarkdown(makeSnapshot([], { title: '空の会議' }))).toBe(
-      [
-        '# 空の会議',
-        '',
-        '## 全体サマリー',
-        '（なし）',
-        '',
-        '## 進捗（0/0 完了）',
-        '（なし）',
-        '',
-        '## 決定事項',
-        '（なし）',
-        '',
-        '## 未決事項',
-        '（なし）',
-        '',
-        '## アクションアイテム',
-        '（なし）',
-        '',
-      ].join('\n'),
-    );
+describe('replay', () => {
+  const events = [
+    makeEvent(1, [issue('i1', { text: '最初', order: 1 })], { meeting: { title: '昔の題' } }),
+    makeEvent(2, [issue('i2', { order: 2 })]),
+    makeEvent(4, [issue('i1', { text: '後で', order: 1, version: 2 })], { meeting: { nextUp: 'つぎ' } }),
+  ];
+  const loaded = (): AppState => run([{ type: 'events', events }], ready([issue('i1', { text: '今', version: 3 }), issue('i2'), issue('i3')], { revision: 6, title: '今の題', aiPaused: 'budget' }));
+
+  it('is live by default: the shown board is the live board', () => {
+    const state = loaded();
+    expect(isReplay(state)).toBe(false);
+    expect(shownBoard(state)).toBe(state.board);
+    expect(replayEvent(state)).toBeUndefined();
+  });
+  it('shows the board folded up to the cursor, read-only fields from the events over the live meeting', () => {
+    const state = run([{ type: 'replay', revision: 2 }], loaded());
+    expect(isReplay(state)).toBe(true);
+    const shown = shownBoard(state) as BoardSnapshot;
+    expect(shown.items.map((item) => [item.id, item.text])).toEqual([['i1', '最初'], ['i2', 'item i2']]);
+    expect(shown.meeting).toMatchObject({ id: 'm1', title: '昔の題', revision: 2, aiPaused: 'budget', nextUp: '' });
+  });
+  it('rests on the last event at or before the cursor', () => {
+    expect(replayEvent(run([{ type: 'replay', revision: 3 }], loaded()))).toBe(events[1]);
+    expect(replayEvent(run([{ type: 'replay', revision: 4 }], loaded()))).toBe(events[2]);
+    expect(replayEvent(run([{ type: 'replay', revision: 0 }], loaded()))).toBeUndefined();
+  });
+  it('returns the same object for unchanged input and a new one when anything changes', () => {
+    const state = run([{ type: 'replay', revision: 2 }], loaded());
+    const shown = shownBoard(state);
+    expect(shownBoard(state)).toBe(shown);
+    expect(shownBoard({ ...state, selection: ['i1'] })).toBe(shown);
+    const later = run([{ type: 'replay', revision: 4 }], state);
+    expect((shownBoard(later) as BoardSnapshot).items[0]?.text).toBe('後で');
+    expect(shownBoard(state)).toEqual(shown);
+    const moreEvents = run([{ type: 'events', events: [makeEvent(2, [issue('i2', { text: '差し替え', order: 2 })])] }], state);
+    expect((shownBoard(moreEvents) as BoardSnapshot).items[1]?.text).toBe('差し替え');
+    const retitled = run([{ type: 'patch', patch: makePatch(7, [], { aiPaused: '' }) }], state);
+    expect((shownBoard(retitled) as BoardSnapshot).meeting.aiPaused).toBe('');
+  });
+  it('has nothing to show before the first snapshot', () => {
+    expect(shownBoard(run([{ type: 'replay', revision: 2 }]))).toBeUndefined();
+  });
+  it('goes back to live', () => {
+    const state = run([{ type: 'replay', revision: 2 }, { type: 'replay', revision: null }], loaded());
+    expect(isReplay(state)).toBe(false);
+    expect(shownBoard(state)).toBe(state.board);
+  });
+  it('closes an open editor when entering the past and refuses to open one there', () => {
+    const editing = run([{ type: 'edit', id: 'i1' }], loaded());
+    expect(editing.editing).toBe('i1');
+    expect(run([{ type: 'replay', revision: null }], editing).editing).toBe('i1');
+    const past = run([{ type: 'replay', revision: 2 }], editing);
+    expect(past.editing).toBe('');
+    expect(run([{ type: 'edit', id: 'i2' }], past).editing).toBe('');
+  });
+});
+
+describe('ui state', () => {
+  it('selects ids without duplicates, keeping the order', () => {
+    expect(run([{ type: 'select', ids: ['i2', 'i1', 'i2'] }]).selection).toEqual(['i2', 'i1']);
+    expect(run([{ type: 'select', ids: ['i2'] }, { type: 'select', ids: [] }]).selection).toEqual([]);
+  });
+  it('opens and closes the editor', () => {
+    expect(run([{ type: 'edit', id: 'i1' }, { type: 'edit', id: '' }]).editing).toBe('');
+  });
+  it('switches the panel and the focus pin', () => {
+    const state = run([{ type: 'panel', panel: 'inbox' }, { type: 'pin', id: 'i4' }]);
+    expect(state.panel).toBe('inbox');
+    expect(state.focusPin).toBe('i4');
+  });
+  it('replaces the dismissed list, the undo flags and the name', () => {
+    const state = run([{ type: 'dismissed', ids: ['a', 'b'] }, { type: 'history', canUndo: true, canRedo: false }, { type: 'name', name: '山田' }]);
+    expect(state.dismissed).toEqual(['a', 'b']);
+    expect([state.canUndo, state.canRedo]).toEqual([true, false]);
+    expect(run([{ type: 'history', canUndo: false, canRedo: true }], state).canRedo).toBe(true);
+    expect(state.name).toBe('山田');
+  });
+});
+
+describe('presence', () => {
+  it('adds and updates peers', () => {
+    const state = run([
+      { type: 'presence', message: presence('p1'), at: 10 },
+      { type: 'presence', message: presence('p2', { cursor: { x: 1, y: 2 }, selection: 'i1' }), at: 20 },
+      { type: 'presence', message: presence('p1', { name: '改名', selection: 'i9' }), at: 30 },
+    ]);
+    expect(state.peers).toEqual([
+      { peer: 'p2', name: 'name-p2', cursor: { x: 1, y: 2 }, selection: 'i1', seenAt: 20 },
+      { peer: 'p1', name: '改名', cursor: null, selection: 'i9', seenAt: 30 },
+    ]);
+  });
+  it('removes a peer that is gone', () => {
+    const state = run([
+      { type: 'presence', message: presence('p1'), at: 10 },
+      { type: 'presence', message: presence('p2'), at: 10 },
+      { type: 'presence', message: presence('p1', { gone: true }), at: 20 },
+    ]);
+    expect(state.peers.map((peer) => peer.peer)).toEqual(['p2']);
+  });
+  it('expires peers not heard from since the cut-off', () => {
+    const state = run([
+      { type: 'presence', message: presence('p1'), at: 10 },
+      { type: 'presence', message: presence('p2'), at: 20 },
+      { type: 'expire_peers', before: 20 },
+    ]);
+    expect(state.peers.map((peer) => peer.peer)).toEqual(['p2']);
+  });
+  it('bounds the number of peers, dropping the longest silent', () => {
+    const actions: Action[] = Array.from({ length: MAX_PEERS + 1 }, (_, n) => ({ type: 'presence', message: presence(`p${n}`), at: n }));
+    const state = run(actions);
+    expect(state.peers).toHaveLength(MAX_PEERS);
+    expect(state.peers[0]?.peer).toBe('p1');
+  });
+});
+
+describe('notices', () => {
+  const notice = (id: number) => ({ id, tone: 'info' as const, text: `n${id}`, undo: false });
+  it('adds, bounds and closes notices', () => {
+    const actions: Action[] = Array.from({ length: MAX_NOTICES + 1 }, (_, n) => ({ type: 'notify', notice: notice(n) }));
+    const state = run(actions);
+    expect(state.notices.map((entry) => entry.id)).toEqual([1, 2, 3]);
+    expect(run([{ type: 'close_notice', id: 2 }], state).notices.map((entry) => entry.id)).toEqual([1, 3]);
   });
 });

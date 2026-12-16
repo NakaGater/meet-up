@@ -3,10 +3,10 @@
  * Used by unit tests, the local dev server and the offline E2E environment.
  */
 import type {
-  BoardLinks,
   Broadcaster,
   Clock,
   ConfigStore,
+  Connection,
   ConnectionRepository,
   IdGenerator,
   Logger,
@@ -18,10 +18,11 @@ import type {
 } from '../core/ports.js';
 import type {
   AiResult,
+  BoardEvent,
   BoardItem,
-  BoardPatch,
   DetectedMeetingBlock,
   Meeting,
+  ServerMessage,
   SourceTranscript,
   TranscriptSegment,
 } from '../core/types.js';
@@ -42,11 +43,54 @@ function childMap<K, V>(parent: Map<string, Map<K, V>>, id: string): Map<K, V> {
   return child;
 }
 
+export class MemoryConnectionRepository implements ConnectionRepository {
+  private readonly connections = new Map<string, Connection>();
+  private readonly unauthenticated = new Map<string, number>();
+
+  async addConnection(connection: Connection): Promise<void> {
+    this.connections.set(connection.connectionId, structuredClone(connection));
+  }
+
+  async getConnection(connectionId: string): Promise<Connection | undefined> {
+    return structuredClone(this.connections.get(connectionId));
+  }
+
+  async removeConnection(connectionId: string): Promise<Connection | undefined> {
+    const stored = this.connections.get(connectionId);
+    this.connections.delete(connectionId);
+    return stored;
+  }
+
+  async listConnections(meetingId: string): Promise<Connection[]> {
+    return [...this.connections.values()].filter((c) => c.meetingId === meetingId).map((c) => structuredClone(c));
+  }
+
+  async countUnauthenticated(connectionId: string): Promise<number> {
+    const count = (this.unauthenticated.get(connectionId) ?? 0) + 1;
+    this.unauthenticated.set(connectionId, count);
+    return count;
+  }
+
+  /** Forgets every connection of the meeting (part of `MeetingRepository.deleteMeeting`). */
+  removeMeeting(meetingId: string): void {
+    for (const connection of [...this.connections.values()]) {
+      if (connection.meetingId === meetingId) this.connections.delete(connection.connectionId);
+    }
+  }
+}
+
+/**
+ * Give it the connection repository of the same world, so that `deleteMeeting` also forgets the
+ * meeting's connections (in production both live in one table).
+ */
 export class MemoryMeetingRepository implements MeetingRepository {
   private readonly meetings = new Map<string, Meeting>();
   private readonly sources = new Map<string, string>();
   private readonly items = new Map<string, Map<string, BoardItem>>();
   private readonly segments = new Map<string, Map<number, TranscriptSegment>>();
+  private readonly events = new Map<string, Map<number, BoardEvent>>();
+
+  constructor(private readonly connections?: MemoryConnectionRepository) {}
 
   async getMeeting(id: string): Promise<Meeting | undefined> {
     return structuredClone(this.meetings.get(id));
@@ -66,7 +110,7 @@ export class MemoryMeetingRepository implements MeetingRepository {
     return this.sources.get(sourceKey);
   }
 
-  async commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[]): Promise<boolean> {
+  async commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[], event?: BoardEvent): Promise<boolean> {
     if (items.length > MAX_ITEMS_PER_COMMIT) {
       throw new Error(`at most ${MAX_ITEMS_PER_COMMIT} items per commit`);
     }
@@ -74,7 +118,25 @@ export class MemoryMeetingRepository implements MeetingRepository {
     this.meetings.set(meeting.id, structuredClone(meeting));
     const stored = childMap(this.items, meeting.id);
     for (const item of items) stored.set(item.id, structuredClone(item));
+    if (event) childMap(this.events, meeting.id).set(event.revision, structuredClone(event));
     return true;
+  }
+
+  async listEvents(meetingId: string, afterRevision: number, limit: number): Promise<BoardEvent[]> {
+    return sortedValues(this.events.get(meetingId), (event) => event.revision)
+      .filter((event) => event.revision > afterRevision)
+      .slice(0, limit);
+  }
+
+  async deleteMeeting(meetingId: string): Promise<void> {
+    this.meetings.delete(meetingId);
+    this.items.delete(meetingId);
+    this.segments.delete(meetingId);
+    this.events.delete(meetingId);
+    for (const [sourceKey, id] of [...this.sources]) {
+      if (id === meetingId) this.sources.delete(sourceKey);
+    }
+    this.connections?.removeMeeting(meetingId);
   }
 
   async listLiveMeetingIds(): Promise<string[]> {
@@ -95,37 +157,32 @@ export class MemoryMeetingRepository implements MeetingRepository {
   }
 }
 
-export class MemoryConnectionRepository implements ConnectionRepository {
-  private readonly meetingByConnection = new Map<string, string>();
-
-  async addConnection(meetingId: string, connectionId: string): Promise<void> {
-    this.meetingByConnection.set(connectionId, meetingId);
-  }
-
-  async removeConnection(connectionId: string): Promise<void> {
-    this.meetingByConnection.delete(connectionId);
-  }
-
-  async listConnections(meetingId: string): Promise<string[]> {
-    return [...this.meetingByConnection].filter(([, m]) => m === meetingId).map(([c]) => c);
-  }
-}
-
-/** Records every delivered patch. Connections listed in `gone` report as closed. */
+/**
+ * Records every delivered message and every forced close. Connections listed in `gone` report as
+ * closed; a closed connection is gone from then on.
+ */
 export class RecordingBroadcaster implements Broadcaster {
-  readonly sent: Array<{ connectionId: string; message: BoardPatch }> = [];
+  readonly sent: Array<{ connectionId: string; message: ServerMessage }> = [];
+  readonly closed: string[] = [];
   readonly gone = new Set<string>();
-  /** When set, every `send` rejects with this error. */
+  /** When set, every `send` and `close` rejects with this error. */
   failWith: Error | undefined;
 
-  async send(connectionId: string, message: BoardPatch): Promise<boolean> {
+  async send(connectionId: string, message: ServerMessage): Promise<boolean> {
     if (this.failWith) throw this.failWith;
     if (this.gone.has(connectionId)) return false;
     this.sent.push({ connectionId, message: structuredClone(message) });
     return true;
   }
 
-  messagesFor(connectionId: string): BoardPatch[] {
+  async close(connectionId: string): Promise<void> {
+    if (this.failWith) throw this.failWith;
+    if (this.gone.has(connectionId)) return;
+    this.gone.add(connectionId);
+    this.closed.push(connectionId);
+  }
+
+  messagesFor(connectionId: string): ServerMessage[] {
     return this.sent.filter((s) => s.connectionId === connectionId).map((s) => s.message);
   }
 }
@@ -164,11 +221,32 @@ interface FakeBlock {
   nextSegment: number;
 }
 
+export interface PostedBoardLink {
+  /** Page of the meeting block. */
+  pageId: string;
+  /** Where the callout was appended. */
+  parentId: string;
+  blockId: string;
+  /** The link the callout carries now. */
+  url: string;
+  /** Ids of the callout's blocks, as returned by `postBoardLink`. */
+  calloutBlockIds: string[];
+}
+
+/** One recorded write to the workspace. */
+export type NotionCall =
+  | { method: 'postBoardLink'; parentId: string; blockId: string; url: string }
+  | { method: 'updateBoardLink'; calloutBlockIds: string[]; url: string }
+  | { method: 'removeBoardLink'; calloutBlockIds: string[] };
+
 /** Scriptable Notion workspace: pages holding meeting-notes blocks with live transcripts. */
 export class FakeNotion implements NotionGateway {
   private readonly blocks = new Map<string, FakeBlock>();
-  /** Posted board links. `pageId` is the page of the meeting block, `parentId` where the link was appended. */
-  readonly boardLinks: Array<{ pageId: string; parentId: string; blockId: string } & BoardLinks> = [];
+  private calloutCount = 0;
+  /** The board-link callouts currently in the workspace. */
+  boardLinks: PostedBoardLink[] = [];
+  /** Every write (`postBoardLink`, `updateBoardLink`, `removeBoardLink`) that went through, in order. */
+  readonly calls: NotionCall[] = [];
   /** Set an error per method to make it reject until the entry is deleted. */
   readonly failures: Partial<Record<NotionMethod, Error>> = {};
 
@@ -243,10 +321,29 @@ export class FakeNotion implements NotionGateway {
     };
   }
 
-  async postBoardLink(parentId: string, blockId: string, links: BoardLinks): Promise<void> {
+  async postBoardLink(parentId: string, blockId: string, url: string): Promise<string[]> {
     this.failIfScripted('postBoardLink');
     if (parentId === '') throw new Error('cannot post a board link without a parent');
-    this.boardLinks.push({ pageId: this.blocks.get(blockId)?.block.pageId ?? '', parentId, blockId, ...links });
+    this.calloutCount += 1;
+    const calloutBlockIds = [`callout-${this.calloutCount}`];
+    this.calls.push({ method: 'postBoardLink', parentId, blockId, url });
+    this.boardLinks.push({ pageId: this.blocks.get(blockId)?.block.pageId ?? '', parentId, blockId, url, calloutBlockIds });
+    return [...calloutBlockIds];
+  }
+
+  /** Rewrites the callouts whose (one) block is among the given ids; unknown ids are ignored. */
+  async updateBoardLink(calloutBlockIds: string[], url: string): Promise<void> {
+    this.failIfScripted('updateBoardLink');
+    this.calls.push({ method: 'updateBoardLink', calloutBlockIds: [...calloutBlockIds], url });
+    for (const link of this.boardLinks) {
+      if (calloutBlockIds.includes(link.calloutBlockIds[0] as string)) link.url = url;
+    }
+  }
+
+  async removeBoardLink(calloutBlockIds: string[]): Promise<void> {
+    this.failIfScripted('removeBoardLink');
+    this.calls.push({ method: 'removeBoardLink', calloutBlockIds: [...calloutBlockIds] });
+    this.boardLinks = this.boardLinks.filter((link) => !calloutBlockIds.includes(link.calloutBlockIds[0] as string));
   }
 
   private mustGet(blockId: string): FakeBlock {
@@ -285,17 +382,43 @@ export class ScriptedSummarizer implements Summarizer {
   }
 }
 
-export class MemoryConfigStore implements ConfigStore {
-  private readonly values = new Map<string, string>();
+const wallClock: Clock = { now: () => new Date().toISOString() };
 
-  async get(key: string): Promise<string | undefined> {
-    return this.values.get(key);
+/** Entries with a TTL expire by `clock` (default: the wall clock) and are then as good as absent. */
+export class MemoryConfigStore implements ConfigStore {
+  private readonly values = new Map<string, { value: string; expiresAtMs: number }>();
+
+  constructor(private readonly clock: Clock = wallClock) {}
+
+  private live(key: string): string | undefined {
+    const entry = this.values.get(key);
+    if (entry && entry.expiresAtMs <= Date.parse(this.clock.now())) this.values.delete(key);
+    return this.values.get(key)?.value;
   }
 
-  async setIfAbsent(key: string, value: string): Promise<boolean> {
-    if (this.values.has(key)) return false;
-    this.values.set(key, value);
+  async get(key: string): Promise<string | undefined> {
+    return this.live(key);
+  }
+
+  async setIfAbsent(key: string, value: string, ttlSeconds?: number): Promise<boolean> {
+    if (this.live(key) !== undefined) return false;
+    await this.set(key, value, ttlSeconds);
     return true;
+  }
+
+  async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
+    const expiresAtMs = Date.parse(this.clock.now()) + (ttlSeconds ?? Infinity) * 1000;
+    this.values.set(key, { value, expiresAtMs });
+  }
+
+  async list(prefix: string): Promise<Array<{ key: string; value: string }>> {
+    return [...this.values.keys()]
+      .filter((key) => key.startsWith(prefix))
+      .sort()
+      .flatMap((key) => {
+        const value = this.live(key);
+        return value === undefined ? [] : [{ key, value }];
+      });
   }
 
   async delete(key: string): Promise<void> {
@@ -358,15 +481,17 @@ export const silentLogger: Logger = { info() {}, warn() {}, error() {} };
 
 /** One fresh instance of every in-memory port; structurally a `Deps` for `createApp`. */
 export function createMemoryWorld() {
+  const connections = new MemoryConnectionRepository();
+  const clock = new FixedClock();
   return {
-    meetings: new MemoryMeetingRepository(),
-    connections: new MemoryConnectionRepository(),
+    meetings: new MemoryMeetingRepository(connections),
+    connections,
     broadcaster: new RecordingBroadcaster(),
     scheduler: new RecordingScheduler(),
     notion: new FakeNotion(),
     summarizer: new ScriptedSummarizer(),
-    config: new MemoryConfigStore(),
-    clock: new FixedClock(),
+    config: new MemoryConfigStore(clock),
+    clock,
     ids: new SequentialIds(),
     log: new RecordingLogger(),
   };

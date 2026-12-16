@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createPanel, PANEL_ID } from './panel.js';
 import type { Status } from './session.js';
 
-const idle: Status = { phase: 'idle', editUrl: '', viewUrl: '', sent: 0, error: '' };
-const live: Status = { phase: 'live', editUrl: 'https://b.test/#/m/m1/e', viewUrl: 'https://b.test/#/m/m1/v', sent: 3, error: '' };
+const idle: Status = { phase: 'idle', url: '', sent: 0, error: '' };
+const live: Status = { phase: 'live', url: 'https://b.test/#/m/m1/k', sent: 3, error: '' };
 
 function setup() {
   const copied: string[] = [];
@@ -36,18 +36,23 @@ describe('floating panel', () => {
     expect(root.textContent).toContain('meet-up: Live · 3 lines sent');
     const link = byText('Open board') as HTMLAnchorElement;
     expect(shown(link)).toBe(true);
-    expect(link.getAttribute('href')).toBe(live.editUrl);
+    expect(link.getAttribute('href')).toBe(live.url);
     expect(link.target).toBe('_blank');
     expect(link.rel).toBe('noopener');
   });
 
-  it('copies the edit and view links of the latest status', () => {
+  it('copies the board link of the latest status', () => {
     const { panel, copied, byText } = setup();
-    panel.render({ ...live, editUrl: 'old-edit', viewUrl: 'old-view' });
+    panel.render({ ...live, url: 'old-link' });
     panel.render(live);
-    byText('Copy edit link').click();
-    byText('Copy view link').click();
-    expect(copied).toEqual([live.editUrl, live.viewUrl]);
+    byText('Copy link').click();
+    expect(copied).toEqual([live.url]);
+  });
+
+  it('offers exactly one link: open it or copy it (there is no view-only link)', () => {
+    const { panel, root } = setup();
+    panel.render(live);
+    expect([...root.querySelectorAll('a, button')].map((element) => element.textContent)).toEqual(['Open board', 'Copy link']);
   });
 
   it('keeps the link available after the meeting ended', () => {
@@ -64,7 +69,7 @@ describe('floating panel', () => {
     expect(root.textContent).toContain('meet-up: Waiting for a recording · 0 lines sent');
     expect(root.textContent).toContain('create meeting failed: HTTP 401');
     expect(shown(byText('Open board'))).toBe(false);
-    expect(shown(byText('Copy edit link'))).toBe(false);
+    expect(shown(byText('Copy link'))).toBe(false);
   });
 
   it('clears the error and hides again when back to a clean idle state', () => {

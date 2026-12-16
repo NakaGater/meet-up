@@ -1,25 +1,64 @@
 import type { APIGatewayProxyResultV2, APIGatewayProxyWebsocketEventV2 } from 'aws-lambda';
-import type { App } from '../app/app.js';
-import { wsConnect, wsDisconnect } from '../app/ws.js';
-import { getApp } from './bootstrap.js';
+import type { Logger } from '../core/ports.js';
+import { getApp, getOriginSecret, log } from './bootstrap.js';
+import { cameThroughCloudFront, lowerCaseHeaders } from './http.js';
 
-/** `$connect` requests carry the query string of `wss://.../?meetingId=..&key=..`. */
+/** `$connect` requests carry the headers of the WebSocket handshake. */
 export type WsEvent = APIGatewayProxyWebsocketEventV2 & {
-  queryStringParameters?: Record<string, string | undefined> | null;
+  headers?: Record<string, string | undefined> | null;
 };
 
-/** API Gateway WebSocket routes: `$connect` (200 accepts, anything else refuses), `$disconnect`, `$default`. */
-export function makeWsHandler(app: () => Promise<Pick<App, 'connect' | 'disconnect'>>) {
+/** What the WebSocket routes need from the app (protocol v2: authentication happens in the first message). */
+export interface WsApp {
+  /**
+   * One client frame as received (text, at most MAX_WS_MESSAGE_BYTES bytes, otherwise unvalidated).
+   * The app parses and validates it, authenticates the connection, relays presence, or counts the
+   * frame against an unauthenticated connection and closes it.
+   */
+  wsMessage(connectionId: string, raw: string): Promise<void>;
+  /** The connection closed (whether or not it ever authenticated). */
+  disconnect(connectionId: string): Promise<void>;
+}
+
+/** Largest client frame that is handed on, in bytes (SEC-6). */
+export const MAX_WS_MESSAGE_BYTES = 1024;
+
+/** The frame's text, or null when it is binary, missing or too large: such frames cost nothing further. */
+function frameText(event: WsEvent): string | null {
+  const { body } = event;
+  if (event.isBase64Encoded || typeof body !== 'string') return null;
+  return Buffer.byteLength(body) > MAX_WS_MESSAGE_BYTES ? null : body;
+}
+
+/**
+ * API Gateway WebSocket routes.
+ *  - `$connect`: accepted (200) only when the handshake came through CloudFront (origin secret
+ *    header), refused (403) otherwise. Nothing is registered and no credentials are looked at.
+ *  - `$disconnect`: tells the app.
+ *  - `$default` (every message): binary and oversized frames are dropped without further work
+ *    (the app is not even built); every other frame goes to the app as text, which validates it
+ *    and counts what an unauthenticated connection sends.
+ * A failure of the app is logged and answered 200: API Gateway would otherwise send its own
+ * error frame to the client.
+ */
+export function makeWsHandler(app: () => Promise<WsApp>, logger: Pick<Logger, 'error'>, originSecret: () => Promise<string>) {
   return async (event: WsEvent): Promise<APIGatewayProxyResultV2> => {
     const { routeKey, connectionId } = event.requestContext;
-    const target = (await app()) as App;
     if (routeKey === '$connect') {
-      const { status } = await wsConnect(target, connectionId, event.queryStringParameters ?? {});
-      return { statusCode: status };
+      return { statusCode: cameThroughCloudFront(lowerCaseHeaders(event.headers), await originSecret()) ? 200 : 403 };
     }
-    if (routeKey === '$disconnect') await wsDisconnect(target, connectionId);
+    try {
+      if (routeKey === '$disconnect') {
+        await (await app()).disconnect(connectionId);
+      } else {
+        const raw = frameText(event);
+        if (raw !== null) await (await app()).wsMessage(connectionId, raw);
+      }
+    } catch (error) {
+      logger.error('websocket route failed', { routeKey, error: String(error) });
+    }
     return { statusCode: 200 };
   };
 }
 
-export const handler = makeWsHandler(getApp);
+export const handler = makeWsHandler(getApp, log, getOriginSecret);

@@ -1,5 +1,5 @@
 import { boardLinkBlocks, parseMeetingBlock, parseTranscriptBlocks } from '../core/notion.js';
-import type { BoardLinks, NotionGateway } from '../core/ports.js';
+import type { NotionGateway } from '../core/ports.js';
 import type { DetectedMeetingBlock, SourceTranscript } from '../core/types.js';
 
 export const NOTION_VERSION = '2026-12-01';
@@ -31,12 +31,55 @@ export interface HttpNotionGatewayOptions {
   abortAfter?: (ms: number) => AbortSignal;
 }
 
+/** A value that is not a Notion id and therefore must not become part of a request path. The value is not repeated. */
+export class InvalidNotionIdError extends Error {
+  constructor() {
+    super('Not a Notion id: refusing to build a request path from it');
+    this.name = 'InvalidNotionIdError';
+  }
+}
+
+/** A UUID: 32 hexadecimal digits, with or without the dashes of the 8-4-4-4-12 form, and nothing else. */
+const UUID = /^([0-9a-f]{8})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{12})$/i;
+
+/**
+ * The canonical (lower-case, dashed) form of a Notion page/block id, or undefined when `id`
+ * is not one. Every id that goes into a request path passes through here first (SEC-5):
+ * ids arrive from webhooks, from stored data and from Notion's own answers, and none of
+ * them may steer a request to another endpoint.
+ */
+export function canonicalNotionId(id: unknown): string | undefined {
+  const found = typeof id === 'string' ? UUID.exec(id) : null;
+  return found ? found.slice(1).join('-').toLowerCase() : undefined;
+}
+
+function requireNotionId(id: unknown): string {
+  const canonical = canonicalNotionId(id);
+  if (canonical === undefined) throw new InvalidNotionIdError();
+  return canonical;
+}
+
+/** Request path of a block (or of something below it): the only place an id enters a path. */
+const blockPath = (id: unknown, suffix = ''): string => `/v1/blocks/${requireNotionId(id)}${suffix}`;
+
+const isId = (id: string | undefined): id is string => id !== undefined;
+
 /** Notion's answers for "no such block" / "this id is not a block". */
 function isNoSuchBlock(error: unknown): boolean {
   return error instanceof NotionHttpError && (error.status === 404 || error.status === 400);
 }
 
+/** The block is not there (any more): somebody deleted it, or the integration lost access to it. */
+function isGone(error: unknown): boolean {
+  return error instanceof NotionHttpError && error.status === 404;
+}
+
 const isBlock = (block: DetectedMeetingBlock | undefined): block is DetectedMeetingBlock => block !== undefined;
+
+/** What `PATCH /v1/blocks/{id}` takes to rewrite a block: the block as it would be created, minus `object` and `type`. */
+function blockUpdate(block: unknown): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(block as Record<string, unknown>).filter(([key]) => key !== 'object' && key !== 'type'));
+}
 
 export class HttpNotionGateway implements NotionGateway {
   private readonly baseUrl: string;
@@ -59,31 +102,41 @@ export class HttpNotionGateway implements NotionGateway {
    *  2. the page itself, retrieved as a block: a full-page meeting note IS the page
    *     (`blockId === pageId`). "Not found" / "not a block" answers are ignored;
    *  3. every hinted block not found yet, retrieved directly (it may be nested in
-   *     columns, toggles, ...). A hint that cannot be read is ignored.
+   *     columns, toggles, ...). A hint that is not a Notion id, or cannot be read, is ignored.
+   * Rejects (before any request) when `pageId` is not a Notion id.
    */
-  async findMeetingBlocks(pageId: string, blockIds: string[] = []): Promise<DetectedMeetingBlock[]> {
+  async findMeetingBlocks(pageId: string, blockIds?: string[]): Promise<DetectedMeetingBlock[]> {
+    const page = requireNotionId(pageId);
     const found = new Map<string, DetectedMeetingBlock>();
     const add = (raw: unknown): void => {
-      const block = parseMeetingBlock(raw, pageId);
+      const block = parseMeetingBlock(raw, page);
       if (block && !found.has(block.blockId)) found.set(block.blockId, block);
     };
-    (await this.listChildren(pageId)).forEach(add);
-    for (const id of new Set([pageId, ...blockIds])) {
+    (await this.listChildren(page)).forEach(add);
+    const ids = new Set([page]);
+    blockIds?.forEach((hint) => {
+      const id = canonicalNotionId(hint);
+      if (id !== undefined) ids.add(id);
+    });
+    for (const id of ids) {
       if (found.has(id)) continue;
+      const path = blockPath(id);
       try {
-        add(await this.request('GET', `/v1/blocks/${id}`));
+        add(await this.request('GET', path));
       } catch (error) {
-        if (id === pageId && !isNoSuchBlock(error)) throw error;
+        if (id === page && !isNoSuchBlock(error)) throw error;
       }
     }
     return [...found.values()];
   }
 
+  /** Rejects (before any request) when `blockId`, or the transcript block Notion names, is not a Notion id. */
   async fetchTranscript(blockId: string): Promise<SourceTranscript> {
-    const raw = await this.request('GET', `/v1/blocks/${blockId}`);
+    const id = requireNotionId(blockId);
+    const raw = await this.request('GET', blockPath(id));
     // Stryker disable next-line StringLiteral: equivalent - the page id argument only fills DetectedMeetingBlock.pageId, which a SourceTranscript does not carry
     const block = parseMeetingBlock(raw, '');
-    if (!block) throw new Error(`Notion block ${blockId} is not a meeting notes block`);
+    if (!block) throw new Error(`Notion block ${id} is not a meeting notes block`);
     return {
       state: block.state === 'ended' ? 'ended' : 'in_progress',
       title: block.title,
@@ -91,19 +144,57 @@ export class HttpNotionGateway implements NotionGateway {
     };
   }
 
-  async postBoardLink(parentId: string, blockId: string, links: BoardLinks): Promise<void> {
-    if (parentId === '') throw new Error(`Cannot post the board link: the parent of block ${blockId} is unknown`);
-    const children = boardLinkBlocks(links);
+  /** Rejects (before any request) when `blockId` or `parentId` is not a Notion id. */
+  async postBoardLink(parentId: string, blockId: string, url: string): Promise<string[]> {
+    const block = requireNotionId(blockId);
+    if (parentId === '') throw new Error(`Cannot post the board link: the parent of block ${block} is unknown`);
+    const parent = requireNotionId(parentId);
+    const children = boardLinkBlocks(url);
     // A full-page meeting note is its own parent: there is no sibling to place the link after.
-    const position = { type: 'after_block', after_block: { id: blockId } };
-    await this.request('PATCH', `/v1/blocks/${parentId}/children`, parentId === blockId ? { children } : { children, position });
+    const position = { type: 'after_block', after_block: { id: block } };
+    const out = await this.request('PATCH', blockPath(parent, '/children'), parent === block ? { children } : { children, position });
+    return resultsOf(out)
+      .map((created) => canonicalNotionId((created as { id?: unknown } | null)?.id))
+      .filter(isId);
+  }
+
+  /**
+   * Rewrites the posted blocks in place (`PATCH /v1/blocks/{id}`), so their ids stay valid:
+   * the n-th stored block becomes the n-th block of the callout for `url`. A stored block
+   * the new callout has no counterpart for is deleted. Ids that are not Notion ids are
+   * skipped; blocks that are gone are ignored.
+   */
+  async updateBoardLink(calloutBlockIds: string[], url: string): Promise<void> {
+    const blocks = boardLinkBlocks(url);
+    for (const [index, raw] of calloutBlockIds.entries()) {
+      const id = canonicalNotionId(raw);
+      if (id === undefined) continue;
+      const block = blocks[index];
+      await this.unlessGone(block === undefined ? ['DELETE', blockPath(id)] : ['PATCH', blockPath(id), blockUpdate(block)]);
+    }
+  }
+
+  /** Ids that are not Notion ids are skipped; blocks that are gone are ignored. */
+  async removeBoardLink(calloutBlockIds: string[]): Promise<void> {
+    for (const id of calloutBlockIds.map(canonicalNotionId).filter(isId)) {
+      await this.unlessGone(['DELETE', blockPath(id)]);
+    }
+  }
+
+  /** Runs a request, treating "the block is gone" as done. */
+  private async unlessGone(request: [method: string, path: string, body?: unknown]): Promise<void> {
+    try {
+      await this.request(...request);
+    } catch (error) {
+      if (!isGone(error)) throw error;
+    }
   }
 
   /** Every child block of `blockId`, following pagination from `cursor` on. */
   private async listChildren(blockId: string, cursor?: string): Promise<unknown[]> {
     const query = new URLSearchParams({ page_size: String(PAGE_SIZE) });
     if (cursor) query.set('start_cursor', cursor);
-    const page = (await this.request('GET', `/v1/blocks/${blockId}/children?${query}`)) as {
+    const page = (await this.request('GET', blockPath(blockId, `/children?${query}`))) as {
       has_more?: boolean;
       next_cursor?: string | null;
     };

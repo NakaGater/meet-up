@@ -3,7 +3,7 @@
  * Context values given on the command line are always strings, so everything is parsed defensively.
  */
 export interface StackConfig {
-  /** DynamoDB point-in-time recovery. Off by default: PITR is billed per GB-month. */
+  /** DynamoDB point-in-time recovery. On by default (SEC-8); billed per GB-month of table size. */
   pointInTimeRecovery: boolean;
   /** Create the EventBridge schedule that runs the sweep Lambda. */
   sweepEnabled: boolean;
@@ -15,12 +15,44 @@ export interface StackConfig {
   /** Monthly AWS Budgets limit in USD. The budget is only created when `budgetEmail` is set. */
   budgetUsd: number;
   budgetEmail?: string;
-  /** API Gateway HTTP API default-stage throttling (requests/second and burst). */
+  /**
+   * API Gateway throttling (requests/second and burst), one class per kind of route (SEC-6):
+   * `http*` = the board API (`/api/*`), `webhook*` = `POST /webhooks/notion`, `admin*` = `/api/admin/*`.
+   * A limit is shared by all callers of the route (API Gateway does not throttle per client).
+   */
   httpRateLimit: number;
   httpBurstLimit: number;
-  /** WebSocket stage throttling. */
+  webhookRateLimit: number;
+  webhookBurstLimit: number;
+  adminRateLimit: number;
+  adminBurstLimit: number;
+  /** WebSocket stage throttling (handshakes and messages). */
   wsRateLimit: number;
   wsBurstLimit: number;
+  /**
+   * Reserved concurrency per Lambda (SEC-6): caps what a flood can cost and keeps one function from
+   * starving the others. 0 = no reservation (needed in accounts whose concurrency quota is too small).
+   */
+  httpConcurrency: number;
+  wsConcurrency: number;
+  tickConcurrency: number;
+  sweepConcurrency: number;
+  /** Relay of cursors / selections between participants (`PRESENCE_ENABLED`). */
+  presenceEnabled: boolean;
+  /** Attach an AWS WAF web ACL with one rate-based rule to the distribution (about 6 USD/month plus requests). */
+  wafEnabled: boolean;
+  /** Requests per 5 minutes per client IP above which WAF blocks that IP. */
+  wafRateLimit: number;
+  /** Custom domain of the site, with `certificateArn` (an ACM certificate in us-east-1). Both or neither. */
+  domainName?: string;
+  certificateArn?: string;
+  /** E-mail address the CloudWatch alarms notify (through an SNS topic). Unset = alarms without notification. */
+  alarmEmail?: string;
+  /**
+   * Regions the tick function may call Bedrock in. Unset = `bedrockRegion`, else the stack's region.
+   * List every destination region when `llmModel` is a cross-region inference profile.
+   */
+  bedrockRegions?: string[];
   /** Days after which meeting data expires from DynamoDB (TTL). 0 = keep forever. */
   retentionDays: number;
   /**
@@ -40,15 +72,26 @@ export const TUNING_RANGES = {
 } as const;
 
 export const DEFAULT_CONFIG: StackConfig = {
-  pointInTimeRecovery: false,
+  pointInTimeRecovery: true,
   sweepEnabled: true,
   sweepRateMinutes: 1,
   llmProvider: 'bedrock',
   budgetUsd: 10,
   httpRateLimit: 20,
   httpBurstLimit: 50,
+  webhookRateLimit: 5,
+  webhookBurstLimit: 20,
+  adminRateLimit: 1,
+  adminBurstLimit: 5,
   wsRateLimit: 20,
   wsBurstLimit: 50,
+  httpConcurrency: 20,
+  wsConcurrency: 20,
+  tickConcurrency: 10,
+  sweepConcurrency: 1,
+  presenceEnabled: true,
+  wafEnabled: false,
+  wafRateLimit: 1000,
   retentionDays: 90,
 };
 
@@ -96,6 +139,43 @@ function optionalTuning(value: unknown, key: keyof typeof TUNING_RANGES): number
   return n;
 }
 
+function nonNegativeInt(value: unknown, fallback: number, key: string): number {
+  const n = nonNegative(value, fallback, key);
+  if (!Number.isInteger(n)) throw new Error(`context "${key}" must be an integer, got ${JSON.stringify(value)}`);
+  return n;
+}
+
+/** A value that ends up in a resource property or an ARN: it must look like what it claims to be. */
+function optionalMatching(value: unknown, pattern: RegExp, what: string, key: string): string | undefined {
+  const s = optionalString(value);
+  if (s !== undefined && !pattern.test(s)) throw new Error(`context "${key}" must be ${what}, got ${JSON.stringify(value)}`);
+  return s;
+}
+
+const REGION = /^[a-z]{2}(-[a-z]+)+-\d+$/;
+const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const CERTIFICATE_ARN = /^arn:aws[a-z-]*:acm:us-east-1:\d{12}:certificate\/[A-Za-z0-9-]+$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Comma-separated regions (or an array from cdk.json). Unset or empty = undefined. */
+function regionList(value: unknown, key: string): string[] | undefined {
+  const parts = (Array.isArray(value) ? value.map(String) : (optionalString(value) ?? '').split(','))
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  if (parts.length === 0) return undefined;
+  for (const part of parts) {
+    if (!REGION.test(part)) throw new Error(`context "${key}" must be a comma-separated list of AWS regions, got ${JSON.stringify(value)}`);
+  }
+  return [...new Set(parts)];
+}
+
+/** AWS WAF accepts rate limits from 10 to 2,000,000,000 requests per evaluation window. */
+function wafRate(value: unknown, fallback: number): number {
+  const n = positiveInt(value, fallback, 'wafRateLimit');
+  if (n < 10 || n > 2_000_000_000) throw new Error(`context "wafRateLimit" must be from 10 to 2000000000, got ${JSON.stringify(value)}`);
+  return n;
+}
+
 function optionalString(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   const s = String(value).trim();
@@ -105,19 +185,44 @@ function optionalString(value: unknown): string | undefined {
 /** Build a StackConfig from a context lookup (e.g. `(k) => app.node.tryGetContext(k)`). */
 export function configFromContext(get: Lookup): StackConfig {
   const d = DEFAULT_CONFIG;
+  const domainName = optionalMatching(get('domainName'), DOMAIN, 'a lower-case host name', 'domainName');
+  const certificateArn = optionalMatching(
+    get('certificateArn'),
+    CERTIFICATE_ARN,
+    'the ARN of an ACM certificate in us-east-1 (CloudFront only takes certificates from there)',
+    'certificateArn',
+  );
+  if ((domainName === undefined) !== (certificateArn === undefined)) {
+    throw new Error('context "domainName" and "certificateArn" must be given together');
+  }
   return {
     pointInTimeRecovery: bool(get('pointInTimeRecovery'), d.pointInTimeRecovery, 'pointInTimeRecovery'),
     sweepEnabled: bool(get('sweepEnabled'), d.sweepEnabled, 'sweepEnabled'),
     sweepRateMinutes: positiveInt(get('sweepRateMinutes'), d.sweepRateMinutes, 'sweepRateMinutes'),
     llmProvider: optionalString(get('llmProvider')) ?? d.llmProvider,
     llmModel: optionalString(get('llmModel')),
-    bedrockRegion: optionalString(get('bedrockRegion')),
+    bedrockRegion: optionalMatching(get('bedrockRegion'), REGION, 'an AWS region', 'bedrockRegion'),
+    bedrockRegions: regionList(get('bedrockRegions'), 'bedrockRegions'),
     budgetUsd: positive(get('budgetUsd'), d.budgetUsd, 'budgetUsd'),
-    budgetEmail: optionalString(get('budgetEmail')),
+    budgetEmail: optionalMatching(get('budgetEmail'), EMAIL, 'an e-mail address', 'budgetEmail'),
+    alarmEmail: optionalMatching(get('alarmEmail'), EMAIL, 'an e-mail address', 'alarmEmail'),
     httpRateLimit: positive(get('httpRateLimit'), d.httpRateLimit, 'httpRateLimit'),
     httpBurstLimit: positiveInt(get('httpBurstLimit'), d.httpBurstLimit, 'httpBurstLimit'),
+    webhookRateLimit: positive(get('webhookRateLimit'), d.webhookRateLimit, 'webhookRateLimit'),
+    webhookBurstLimit: positiveInt(get('webhookBurstLimit'), d.webhookBurstLimit, 'webhookBurstLimit'),
+    adminRateLimit: positive(get('adminRateLimit'), d.adminRateLimit, 'adminRateLimit'),
+    adminBurstLimit: positiveInt(get('adminBurstLimit'), d.adminBurstLimit, 'adminBurstLimit'),
     wsRateLimit: positive(get('wsRateLimit'), d.wsRateLimit, 'wsRateLimit'),
     wsBurstLimit: positiveInt(get('wsBurstLimit'), d.wsBurstLimit, 'wsBurstLimit'),
+    httpConcurrency: nonNegativeInt(get('httpConcurrency'), d.httpConcurrency, 'httpConcurrency'),
+    wsConcurrency: nonNegativeInt(get('wsConcurrency'), d.wsConcurrency, 'wsConcurrency'),
+    tickConcurrency: nonNegativeInt(get('tickConcurrency'), d.tickConcurrency, 'tickConcurrency'),
+    sweepConcurrency: nonNegativeInt(get('sweepConcurrency'), d.sweepConcurrency, 'sweepConcurrency'),
+    presenceEnabled: bool(get('presenceEnabled'), d.presenceEnabled, 'presenceEnabled'),
+    wafEnabled: bool(get('wafEnabled'), d.wafEnabled, 'wafEnabled'),
+    wafRateLimit: wafRate(get('wafRateLimit'), d.wafRateLimit),
+    domainName,
+    certificateArn,
     retentionDays: nonNegative(get('retentionDays'), d.retentionDays, 'retentionDays'),
     pollIntervalSeconds: optionalTuning(get('pollIntervalSeconds'), 'pollIntervalSeconds'),
     summarizeMinChars: optionalTuning(get('summarizeMinChars'), 'summarizeMinChars'),

@@ -4,7 +4,7 @@
  */
 import { validateHumanOp } from '../core/board.js';
 import type { App, IngestSegment } from './app.js';
-import { MAX_BODY_BYTES } from './config.js';
+import { MAX_BODY_BYTES, MAX_TOKEN_LABEL } from './config.js';
 import { AppError, STATUS_BY_CODE } from './errors.js';
 
 export interface HttpRequest {
@@ -22,23 +22,20 @@ export interface HttpResponse {
   body: string;
 }
 
-export const CORS_HEADERS: Record<string, string> = {
-  'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET,POST,OPTIONS',
-  'access-control-allow-headers': 'authorization,content-type',
-  'access-control-max-age': '86400',
-};
-
+/** SEC-6: everything is served from one origin, so no response carries a CORS header. */
 const JSON_HEADERS: Record<string, string> = {
-  ...CORS_HEADERS,
   'content-type': 'application/json; charset=utf-8',
   'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
 };
 
 interface Reply {
   status: number;
-  data: unknown;
+  /** Absent = empty body. */
+  data?: unknown;
 }
+
+const NO_CONTENT: Reply = { status: 204 };
 
 const BEARER = /^Bearer\s+(\S+)$/i;
 
@@ -67,6 +64,15 @@ function optionalString(value: unknown): string | undefined {
 
 const ok = (data: unknown): Reply => ({ status: 200, data });
 
+const REVISION = /^\d{1,15}$/;
+
+/** The `after` query parameter of the events route: a revision (absent = 0, from the start). */
+function afterRevision(raw: string | undefined): number {
+  if (raw === undefined) return 0;
+  if (!REVISION.test(raw)) throw new AppError('invalid', 'invalid after');
+  return Number(raw);
+}
+
 /** `id` is the `:id` path segment (only meaningful for patterns that have one). */
 type Handler = (app: App, id: string, key: string | undefined, request: HttpRequest) => Promise<Reply>;
 
@@ -79,6 +85,11 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
   ],
   ['GET', '/api/meetings/:id', async (app, id, key) => ok(await app.getSnapshot(id, key))],
   ['GET', '/api/meetings/:id/transcript', async (app, id, key) => ok(await app.getTranscript(id, key))],
+  [
+    'GET',
+    '/api/meetings/:id/events',
+    async (app, id, key, request) => ok(await app.getEvents(id, key, afterRevision(request.query.after))),
+  ],
   [
     'POST',
     '/api/meetings/:id/ops',
@@ -115,13 +126,33 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
       return { status: 201, data: await app.createMeetingManually(key, input) };
     },
   ],
+  ['POST', '/api/meetings/:id/rotate-keys', async (app, id, key) => ok(await app.rotateKeys(id, key))],
+  [
+    'DELETE',
+    '/api/meetings/:id',
+    async (app, id, key) => {
+      await app.deleteMeeting(id, key);
+      return NO_CONTENT;
+    },
+  ],
   ['GET', '/api/admin/setup', async (app, _id, key) => ok(await app.setupInfo(key))],
+  ['POST', '/api/admin/webhook-arm', async (app, _id, key) => ok(await app.armWebhook(key))],
   [
     'POST',
-    '/api/admin/webhook-reset',
-    async (app, _id, key) => {
-      await app.resetWebhook(key);
-      return ok({ ok: true });
+    '/api/admin/push-tokens',
+    async (app, _id, key, request) => {
+      const { label } = jsonObject(request.body);
+      if (typeof label !== 'string' || label.length > MAX_TOKEN_LABEL) throw new AppError('invalid', 'invalid label');
+      return { status: 201, data: await app.createPushToken(key, label) };
+    },
+  ],
+  ['GET', '/api/admin/push-tokens', async (app, _id, key) => ok(await app.listPushTokens(key))],
+  [
+    'DELETE',
+    '/api/admin/push-tokens/:id',
+    async (app, id, key) => {
+      await app.deletePushToken(key, id);
+      return NO_CONTENT;
     },
   ],
 ];
@@ -154,7 +185,8 @@ async function dispatch(app: App, request: HttpRequest): Promise<Reply> {
  * to their status code, anything else to 500 (`onError` receives the cause).
  */
 export async function route(app: App, request: HttpRequest, onError?: (error: unknown) => void): Promise<HttpResponse> {
-  if (request.method === 'OPTIONS') return { status: 204, headers: CORS_HEADERS, body: '' };
+  // No CORS (SEC-6): a preflight is answered, but allows nothing.
+  if (request.method === 'OPTIONS') return { status: 204, headers: {}, body: '' };
   let reply: Reply;
   try {
     reply = await dispatch(app, request);
@@ -166,5 +198,5 @@ export async function route(app: App, request: HttpRequest, onError?: (error: un
       reply = { status: 500, data: { error: 'internal' } };
     }
   }
-  return { status: reply.status, headers: JSON_HEADERS, body: JSON.stringify(reply.data) };
+  return { status: reply.status, headers: JSON_HEADERS, body: reply.data === undefined ? '' : JSON.stringify(reply.data) };
 }

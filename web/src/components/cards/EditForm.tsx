@@ -1,0 +1,102 @@
+/** Inline editor of one card: the fields of its kind, saved as a single `update` op with only what changed. */
+import type { JSX } from 'preact';
+import { useState } from 'preact/hooks';
+import { MAX_DETAIL, MAX_PLANNED_MINUTES, MAX_SHORT, MAX_TEXT } from '../../../../src/core/board.js';
+import type { EditableField } from '../../../../src/core/types.js';
+import { FIELD_LABEL, KIND_LABEL, OPTION_MODE_LABEL, STATUS_LABELS } from '../../labels.js';
+import { changedFields, draftOf, EDIT_FIELDS, toggleId, type Draft } from './edit.js';
+import type { ItemProps } from './parts.js';
+
+const LONG: Partial<Record<EditableField, number>> = { text: MAX_TEXT, detail: MAX_DETAIL, rationale: MAX_DETAIL, rejectedReason: MAX_TEXT };
+
+export function EditForm({ item, ctx }: ItemProps): JSX.Element {
+  const { model, store } = ctx;
+  const [draft, setDraft] = useState<Draft>(() => draftOf(item));
+  const [busy, setBusy] = useState(false);
+  const set = (field: EditableField, value: string): void => setDraft((current) => ({ ...current, [field]: value }));
+  const options = (model.node(item.id)?.children ?? []).filter((child) => child.item.kind === 'option').map((child) => child.item);
+
+  const save = async (event: Event): Promise<void> => {
+    event.preventDefault();
+    const fields = changedFields(item, draft);
+    if (Object.keys(fields).length === 0) return store.stopEdit();
+    setBusy(true);
+    const result = await store.execute({ op: 'update', id: item.id, baseVersion: item.version, fields });
+    setBusy(false);
+    // On a conflict the editor stays open with the user's words; saving again overwrites knowingly.
+    if (result.status === 'ok') store.stopEdit();
+  };
+
+  const control = (field: EditableField): JSX.Element => {
+    const value = draft[field] as string;
+    const id = `edit-${item.id}-${field}`;
+    const onInput = (event: Event): void => set(field, (event.currentTarget as HTMLInputElement).value);
+    if (field === 'status') {
+      return (
+        <select id={id} value={value} onChange={onInput}>
+          {Object.entries(STATUS_LABELS[item.kind]).map(([status, label]) => (
+            <option value={status}>{label}</option>
+          ))}
+        </select>
+      );
+    }
+    if (field === 'optionMode') {
+      return (
+        <select id={id} value={value} onChange={onInput}>
+          <option value="">未設定</option>
+          <option value="xor">{OPTION_MODE_LABEL.xor}</option>
+          <option value="any">{OPTION_MODE_LABEL.any}</option>
+        </select>
+      );
+    }
+    if (field === 'plannedMinutes') return <input id={id} type="number" min="0" max={MAX_PLANNED_MINUTES} step="1" value={value} onInput={onInput} />;
+    const long = LONG[field];
+    if (long) return <textarea id={id} rows={2} maxLength={long} value={value} onInput={onInput} />;
+    return <input id={id} type="text" maxLength={MAX_SHORT} value={value} onInput={onInput} />;
+  };
+
+  return (
+    <form class="editform" aria-label={`${KIND_LABEL[item.kind]}を編集`} onSubmit={(event) => void save(event)} onKeyDown={(event) => event.key === 'Escape' && store.stopEdit()}>
+      {EDIT_FIELDS[item.kind].map((field) =>
+        field === 'chosen' ? (
+          <fieldset class="ef">
+            <legend>{FIELD_LABEL.chosen}</legend>
+            {options.map((option) => (
+              <label class="check">
+                <input
+                  type="checkbox"
+                  checked={(draft.chosen as string).split(',').includes(option.id)}
+                  onChange={(event) =>
+                    set(
+                      'chosen',
+                      toggleId(
+                        draft.chosen as string,
+                        option.id,
+                        event.currentTarget.checked,
+                        options.map((candidate) => candidate.id),
+                      ),
+                    )
+                  }
+                />
+                {option.text}
+              </label>
+            ))}
+          </fieldset>
+        ) : (
+          <div class="ef">
+            <label for={`edit-${item.id}-${field}`}>{FIELD_LABEL[field]}</label>
+            {control(field)}
+          </div>
+        ),
+      )}
+      <div class="efb">
+        <button type="submit" class="btn" data-tone="primary" disabled={busy}>
+          保存
+        </button>
+        <button type="button" class="btn" onClick={() => store.stopEdit()}>
+          キャンセル
+        </button>
+      </div>
+    </form>
+  );
+}

@@ -6,7 +6,7 @@ const SELECTOR_KEYS = ['root', 'recording', 'line', 'title'] as const;
 
 const fill = (settings: Settings): void => {
   field('apiBase').value = settings.apiBase;
-  field('adminKey').value = settings.adminKey;
+  field('pushToken').value = settings.pushToken;
   for (const key of SELECTOR_KEYS) field(key).value = settings.selectors[key];
 };
 
@@ -18,11 +18,11 @@ document.getElementById('form')!.addEventListener('submit', (event) => {
   event.preventDefault();
   const settings = normalizeSettings({
     apiBase: field('apiBase').value,
-    adminKey: field('adminKey').value,
+    pushToken: field('pushToken').value,
     selectors: Object.fromEntries(SELECTOR_KEYS.map((key) => [key, field(key).value])),
   });
   const pattern = originPattern(settings.apiBase);
-  if (pattern === '') return say('API base URL is not a valid URL.');
+  if (pattern === '') return say('Board URL must be an https:// URL (http:// only for localhost).');
   // Must be requested synchronously inside the click/submit gesture.
   void chrome.permissions
     .request({ origins: [pattern] })

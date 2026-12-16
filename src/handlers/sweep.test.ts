@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { handler, makeSweepHandler } from './sweep.js';
+
+// The composition root needs AWS; the entrypoint export is wired to it and only checked for existence here.
+vi.mock('./bootstrap.js', () => ({
+  getApp: async () => ({}),
+  getOriginSecret: async () => '',
+  log: { info: () => {}, warn: () => {}, error: () => {} },
+}));
 
 describe('sweep handler', () => {
   it('runs one sweep and reports how many meetings it created', async () => {
@@ -8,8 +15,8 @@ describe('sweep handler', () => {
       sweep: async () => {
         sweeps++;
         return [
-          { meetingId: 'm1', editUrl: 'e1', viewUrl: 'v1' },
-          { meetingId: 'm2', editUrl: 'e2', viewUrl: 'v2' },
+          { meetingId: 'm1', url: 'u1' },
+          { meetingId: 'm2', url: 'u2' },
         ];
       },
     }));

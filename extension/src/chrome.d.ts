@@ -7,10 +7,12 @@ declare namespace chrome {
     };
   }
   namespace runtime {
+    /** This extension's id. */
+    const id: string;
     function sendMessage(message: unknown): Promise<unknown>;
     const onMessage: {
       addListener(
-        listener: (message: unknown, sender: unknown, sendResponse: (response: unknown) => void) => boolean | void,
+        listener: (message: unknown, sender: { id?: string } | undefined, sendResponse: (response: unknown) => void) => boolean | void,
       ): void;
     };
   }

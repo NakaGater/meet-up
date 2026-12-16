@@ -21,6 +21,7 @@ import {
   priceUsage,
   scaleUsage,
   storageGb,
+  presenceMessagesPerMeeting,
   summarizeIntervalSeconds,
   sweepInvocationsPerMonth,
   ticksPerMeeting,
@@ -69,10 +70,14 @@ function unitModel(): CostModel {
       llm: { endpointPriceMultiplier: 1 },
       humanEdit: { perMeetingHour: 30, ddbReadUnits: 1, ddbWriteUnits: 4, patchKb: 0 },
       httpRequest: { lambdaSeconds: 1, memoryMb: 1024, responseKb: 0, logKb: 0 },
+      // Off in the unit model (activeShare 0) so the hand-checked figures below stay simple; see 'presence'.
+      presence: { activeShare: 0, messagesPerSecond: 1, messageKb: 0, lambdaSeconds: 1, ddbReadUnits: 2, logKb: 0 },
       viewer: {
         apiRequests: 3,
         ddbReadUnitsPerApiRequest: 2,
         wsConnects: 1,
+        wsInvocationsPerConnect: 2,
+        wsMessagesPerConnect: 0,
         wsLambdaSeconds: 1,
         wsMemoryMb: 1024,
         wsDdbWriteUnitsPerConnect: 4,
@@ -82,8 +87,8 @@ function unitModel(): CostModel {
       },
       webhook: { perMeetingHour: 10, lambdaSeconds: 2, ddbReadUnits: 2 },
       sweep: { rateMinutes: 1, lambdaSeconds: 1, memoryMb: 256, ddbReadUnits: 10, logKb: 0 },
-      idle: { sqsEmptyReceivesPerMonth: 1000, kmsRequestsPerMonth: 100, s3StorageGb: 0 },
-      storage: { ddbKbPerMeetingHour: 1024, retentionMonths: 12 },
+      idle: { sqsEmptyReceivesPerMonth: 1000, kmsRequestsPerMonth: 100, s3StorageGb: 0, alarms: 0, customMetrics: 0 },
+      storage: { ddbKbPerMeetingHour: 1024, retentionMonths: 12, pointInTimeRecovery: false },
     },
     scenarios: [{ name: 'only', meetingsPerMonth: 10, durationMinutes: 60, viewers: 4 }],
   };
@@ -149,8 +154,21 @@ describe('meetingUsage', () => {
     expect(u.ddbReadUnits).toBe(720 + 60 + 30 + 20 + 24 + 4);
   });
 
-  it('routes SPA and API traffic through CloudFront', () => {
-    expect(u.cloudFrontRequests).toBe(52 + 4 * 5);
+  it('routes SPA, API and WebSocket handshakes through CloudFront', () => {
+    // 52 API requests + 4 viewers x 5 SPA requests + 4 WebSocket connects
+    expect(u.cloudFrontRequests).toBe(52 + 4 * 5 + 4);
+  });
+
+  it('counts the invocations and messages of the WebSocket auth exchange per connect', () => {
+    const v2 = withAssumptions(unitModel(), { viewer: { wsConnects: 2, wsInvocationsPerConnect: 3, wsMessagesPerConnect: 2 } }).assumptions;
+    const m = meetingUsage(v2, { durationMinutes: 60, viewers: 4 });
+    // 8 connects x 3 invocations ($connect, auth, $disconnect) instead of 4 x 2
+    expect(m.lambdaRequests).toBe(240 + 52 + 24);
+    expect(m.lambdaGbSeconds).toBe(240 + 120 + 42 + 20 + 24);
+    // patches as before + 8 connects x (auth + auth_ok)
+    expect(m.wsMessages).toBe((60 + 30) * 4 + 16);
+    expect(m.cloudFrontRequests).toBe(52 + 4 * 5 + 8);
+    expect(m.ddbWriteUnits).toBe(480 + 480 + 120 + 8 * 4);
   });
 
   it('scales with meeting length and audience', () => {
@@ -172,8 +190,45 @@ describe('meetingUsage', () => {
     }).assumptions;
     const s = meetingUsage(sized, { durationMinutes: 60, viewers: 4 });
     expect(s.logsGb).toBeCloseTo(240 / 1024, 10); // 240 ticks x 1 MB
-    expect(s.dataTransferOutGb).toBeCloseTo((60 * 4) / 1024, 10); // 60 patches x 4 viewers x 1 MB
-    expect(s.cloudFrontGb).toBeCloseTo(2, 10); // 4 viewers x 512 MB
+    // WebSocket frames leave through CloudFront: 4 viewers x 512 MB of SPA + 60 patches x 4 viewers x 1 MB
+    expect(s.cloudFrontGb).toBeCloseTo(2 + (60 * 4) / 1024, 10);
+    expect(s.dataTransferOutGb).toBe(0);
+  });
+});
+
+describe('presence', () => {
+  const on = withAssumptions(unitModel(), {
+    presence: { activeShare: 0.1, messagesPerSecond: 1, messageKb: 1024, lambdaSeconds: 2, ddbReadUnits: 2, logKb: 1024 },
+  }).assumptions;
+  const off = unitModel().assumptions;
+
+  it('each participant sends one message per second during the active share of the meeting', () => {
+    expect(presenceMessagesPerMeeting(on, { durationMinutes: 60, viewers: 4 })).toBe(1440); // 4 x 3600 s x 10%
+    expect(presenceMessagesPerMeeting(on, { durationMinutes: 30, viewers: 8 })).toBe(1440);
+    expect(presenceMessagesPerMeeting(off, { durationMinutes: 60, viewers: 4 })).toBe(0);
+  });
+
+  it('every message is billed once coming in and once per other participant going out, and runs the ws function once', () => {
+    const base = meetingUsage(off, { durationMinutes: 60, viewers: 4 });
+    const u = meetingUsage(on, { durationMinutes: 60, viewers: 4 });
+    expect(u.wsMessages - base.wsMessages).toBe(1440 + 1440 * 3);
+    expect(u.lambdaRequests - base.lambdaRequests).toBe(1440);
+    expect(u.lambdaGbSeconds - base.lambdaGbSeconds).toBe(1440 * 2 * 1); // 2 s at 1024 MB
+    expect(u.ddbReadUnits - base.ddbReadUnits).toBe(2880);
+    expect(u.cloudFrontGb - base.cloudFrontGb).toBeCloseTo((1440 * 3) / 1024, 10); // relayed copies x 1 MB
+    expect(u.logsGb - base.logsGb).toBeCloseTo(1440 / 1024, 10);
+    // nothing is stored and no other service is involved
+    expect(u.ddbWriteUnits).toBe(base.ddbWriteUnits);
+    expect(u.httpApiRequests).toBe(base.httpApiRequests);
+    expect(u.sqsRequests).toBe(base.sqsRequests);
+  });
+
+  it('a single participant relays to nobody; without participants there is no presence at all', () => {
+    const alone = meetingUsage(on, { durationMinutes: 60, viewers: 1 });
+    const aloneOff = meetingUsage(off, { durationMinutes: 60, viewers: 1 });
+    expect(alone.wsMessages - aloneOff.wsMessages).toBe(360);
+    expect(alone.cloudFrontGb).toBe(aloneOff.cloudFrontGb);
+    expect(meetingUsage(on, { durationMinutes: 60, viewers: 0 }).wsMessages).toBe(0);
   });
 });
 
@@ -192,6 +247,21 @@ describe('idleUsage / monthlyUsage', () => {
     expect(idle.llmCalls).toBe(0);
     expect(idle.wsMessages).toBe(0);
     expect(idle.httpApiRequests).toBe(0);
+    expect(idle.alarms).toBe(0);
+  });
+
+  it('idle usage includes the alarms and custom metrics of the stack', () => {
+    const idle = idleUsage(withAssumptions(model, { idle: { alarms: 7, customMetrics: 1 } }).assumptions);
+    expect(idle.alarms).toBe(7);
+    expect(idle.customMetrics).toBe(1);
+  });
+
+  it('point-in-time recovery is billed on the retained table size, only when it is on', () => {
+    const scenario = model.scenarios[0]!;
+    expect(monthlyUsage(a, scenario).ddbPitrGb).toBe(0);
+    const pitr = withAssumptions(model, { storage: { pointInTimeRecovery: true } }).assumptions;
+    expect(monthlyUsage(pitr, scenario).ddbPitrGb).toBeCloseTo(120 / 1024, 12);
+    expect(monthlyUsage(pitr, scenario).ddbStorageGb).toBeCloseTo(120 / 1024, 12);
   });
 
   it('a month is idle usage plus N meetings plus retained storage', () => {
@@ -292,13 +362,35 @@ describe('priceUsage', () => {
     expect(lines(10, true)).toBe(0);
   });
 
+  it('charges point-in-time recovery per GB-month with no free allowance', () => {
+    const model = unitModel();
+    model.freeTier.ddbStorageGb.value = 25;
+    model.prices.ddbPitrGbMonth.value = 0.25;
+    const pitr = (freeTier: boolean) => cost(priceUsage({ ...emptyUsage(), ddbPitrGb: 8 }, model, { freeTier }), 'DynamoDB');
+    expect(pitr(false)).toBe(2);
+    expect(pitr(true)).toBe(2);
+  });
+
+  it('charges alarms and custom metrics per month, beyond the free ones', () => {
+    const model = unitModel();
+    model.prices.cwAlarmMonth.value = 0.1;
+    model.prices.cwCustomMetricMonth.value = 0.3;
+    model.freeTier.cwAlarms.value = 10;
+    model.freeTier.cwCustomMetrics.value = 10;
+    const cw = (alarms: number, customMetrics: number, freeTier: boolean) =>
+      cost(priceUsage({ ...emptyUsage(), alarms, customMetrics }, model, { freeTier }), 'CloudWatch (logs, alarms)');
+    expect(cw(7, 1, false)).toBeCloseTo(1.0, 12);
+    expect(cw(7, 1, true)).toBe(0);
+    expect(cw(12, 11, true)).toBeCloseTo(0.2 + 0.3, 12);
+  });
+
   it('charges log ingestion plus two weeks of storage; the free allowance covers ingestion first', () => {
     const model = unitModel();
     model.prices.logsIngestGb.value = 10;
     model.prices.logsStorageGbMonth.value = 2;
     model.freeTier.logsIngestGb.value = 5;
     const logs = (gb: number, freeTier: boolean) =>
-      cost(priceUsage({ ...emptyUsage(), logsGb: gb }, model, { freeTier }), 'CloudWatch Logs');
+      cost(priceUsage({ ...emptyUsage(), logsGb: gb }, model, { freeTier }), 'CloudWatch (logs, alarms)');
     expect(logs(8, false)).toBe(8 * 10 + 4 * 2); // 8 GB ingested, 4 GB-months stored
     expect(logs(8, true)).toBe(3 * 10 + 4 * 2); // allowance used up by ingestion
     expect(logs(4, true)).toBe(1 * 2); // 1 GB of allowance left for 2 GB-months of storage
@@ -429,8 +521,12 @@ describe('withAssumptions / costLevers', () => {
 
     const noSweep = computeScenario(withAssumptions(model, { sweep: { rateMinutes: 0 } }), medium).monthlyWithoutFreeTier;
     expect(byName['Disable the sweep (webhook-only detection)']).toBeCloseTo(base - noSweep, 9);
-    // Halving 500 output tokens over 8,000 calls at $0.50/MTok saves exactly $1.00.
-    expect(byName['Halve LLM output tokens (effort low / terser ops)']).toBeCloseTo(1.0, 9);
+    // Halving 900 output tokens over 8,000 calls at $0.50/MTok saves exactly $1.80.
+    expect(byName['Halve LLM output tokens (effort low / terser ops)']).toBeCloseTo(1.8, 9);
+    const noPresence = computeScenario(withAssumptions(model, { presence: { activeShare: 0 } }), medium).monthlyWithoutFreeTier;
+    expect(byName['Turn presence off (no shared cursors)']).toBeCloseTo(base - noPresence, 9);
+    // 100 meetings x 3 months x 600 KB of table at $0.228 per GB-month.
+    expect(byName['Turn point-in-time recovery off']).toBeCloseTo(((100 * 3 * 600) / (1024 * 1024)) * 0.228, 9);
     // 1,000 fewer input tokens over 8,000 calls at $0.10/MTok saves exactly $0.80.
     expect(byName['Cap board state sent to the model (-1,000 input tokens)']).toBeCloseTo(0.8, 9);
 
@@ -498,8 +594,8 @@ describe('formatting', () => {
     for (const text of ['idle', 'small', 'medium', 'large', 'Top cost drivers', 'Cost-reduction levers', 'not verified', 'prices.llmInputPerMTok']) {
       expect(report).toContain(text);
     }
-    expect(report).toMatch(/^medium\s+100\s+60\s+8\s+\$0\.0500\s+\$5\.57\s+\$4\.44\s+\$0\.0557$/m);
-    expect(report).toMatch(/^idle\s+0\s+-\s+-\s+-\s+\$0\.5085\s+\$0\.0617\s+-$/m);
+    expect(report).toMatch(/^medium\s+100\s+60\s+8\s+\$0\.1238\s+\$13\.98\s+\$11\.63\s+\$0\.1398$/m);
+    expect(report).toMatch(/^idle\s+0\s+-\s+-\s+-\s+\$1\.51\s+\$0\.0617\s+-$/m);
   });
 });
 
@@ -522,27 +618,47 @@ describe('docs/cost-model.json (the published model)', () => {
     expect(sweepInvocationsPerMonth(model.assumptions)).toBe(43_200);
     const u = meetingUsage(model.assumptions, { durationMinutes: 60, viewers: 8 });
     expect(u.sqsRequests).toBe(720);
-    expect(u.wsMessages).toBe((80 + 30) * 8);
-    expect(u.llmInputTokens).toBe(200_000);
-    expect(u.llmOutputTokens).toBe(40_000);
-    expect(u.llmCacheReadTokens).toBe(79 * 1_200);
-    expect(u.llmCacheWriteTokens).toBe(1_200);
+    // patches (80 AI + 30 human) x 8, auth exchanges 16 connects x 2, presence 2,880 in + 2,880 x 7 out
+    expect(u.wsMessages).toBe((80 + 30) * 8 + 32 + 2_880 + 20_160);
+    expect(u.llmInputTokens).toBe(440_000);
+    expect(u.llmOutputTokens).toBe(72_000);
+    expect(u.llmCacheReadTokens).toBe(79 * 2_500);
+    expect(u.llmCacheWriteTokens).toBe(2_500);
+    expect(u.dataTransferOutGb).toBe(0); // everything leaves through CloudFront
   });
 
-  it('prices one meeting of LLM usage at $0.0411 (Haiku 5.5: $0.10 in / $0.50 out / $0.01 cache read / $0.125 cache write)', () => {
-    // 200,000 x 0.10 + 40,000 x 0.50 + 94,800 x 0.01 + 1,200 x 0.125, per million
-    expect(cost(scenario('medium').perMeetingLines, 'LLM (Claude Haiku 5.5)')).toBeCloseTo(0.041098, 9);
+  it('prices one meeting of LLM usage at $0.0823 (Haiku 5.5: $0.10 in / $0.50 out / $0.01 cache read / $0.125 cache write)', () => {
+    // 440,000 x 0.10 + 72,000 x 0.50 + 197,500 x 0.01 + 2,500 x 0.125, per million
+    expect(cost(scenario('medium').perMeetingLines, 'LLM (Claude Haiku 5.5)')).toBeCloseTo(0.0822875, 9);
+  });
+
+  it('prices one meeting of presence (8 participants) at about three cents, almost all of it WebSocket messages', () => {
+    const medium = model.scenarios.find((s) => s.name === 'medium')!;
+    const without = computeScenario(withAssumptions(model, { presence: { activeShare: 0 } }), medium);
+    const presence = scenario('medium').perMeeting - without.perMeeting;
+    expect(presence).toBeCloseTo(0.032, 3);
+    // 23,040 messages x $1.26 per million
+    const ws = cost(scenario('medium').perMeetingLines, 'API Gateway WebSocket') - cost(without.perMeetingLines, 'API Gateway WebSocket');
+    expect(ws).toBeCloseTo(0.0290304, 9);
+  });
+
+  it('keeps meeting data for the 90-day retention period, with point-in-time recovery on', () => {
+    expect(model.assumptions.storage).toMatchObject({ retentionMonths: 3, pointInTimeRecovery: true });
+    const medium = model.scenarios.find((s) => s.name === 'medium')!;
+    // 100 meetings x 3 months x 600 KB
+    expect(storageGb(model.assumptions, medium)).toBeCloseTo(180_000 / (1024 * 1024), 12);
+    expect(scenario('medium').usage.ddbPitrGb).toBeCloseTo(180_000 / (1024 * 1024), 12);
   });
 
   it('reproduces the published headline numbers', () => {
     const idle = computeIdle(model);
-    expect(idle.monthlyWithoutFreeTier).toBeCloseTo(0.5085, 4);
+    expect(idle.monthlyWithoutFreeTier).toBeCloseTo(1.5085, 4);
     expect(idle.monthlyWithFreeTier).toBeCloseTo(0.0617, 4);
 
     const expected = {
-      small: { perMeeting: 0.0494, list: 1.5105, free: 0.9308 },
-      medium: { perMeeting: 0.05, list: 5.5718, free: 4.4409 },
-      large: { perMeeting: 0.0505, list: 26.0923, free: 22.1298 },
+      small: { perMeeting: 0.1097, list: 3.7204, free: 2.1107 },
+      medium: { perMeeting: 0.1238, list: 13.9812, free: 11.6326 },
+      large: { perMeeting: 0.1417, list: 72.784, free: 66.5736 },
     };
     for (const [name, e] of Object.entries(expected)) {
       const r = scenario(name);
@@ -552,14 +668,17 @@ describe('docs/cost-model.json (the published model)', () => {
     }
   });
 
-  it('idle cost is the always-on sweep + queue polling, and is almost entirely inside the free tier', () => {
+  it('idle cost is the always-on sweep + queue polling + alarms, and is almost entirely inside the free tier', () => {
     const idle = computeIdle(model);
     // 43,200 x 0.25 GB-s x $0.0000133334 + 43,200 x $0.0000002
     expect(cost(idle.linesWithoutFreeTier, 'Lambda')).toBeCloseTo(0.1526407, 6);
     expect(cost(idle.linesWithoutFreeTier, 'SQS')).toBeCloseTo(0.2592, 9);
     expect(cost(idle.linesWithFreeTier, 'Lambda')).toBe(0);
     expect(cost(idle.linesWithFreeTier, 'SQS')).toBe(0);
-    expect(idle.topDrivers.map((d) => d.service)).toEqual(['SQS', 'Lambda', 'DynamoDB']);
+    // 7 alarms x $0.10 + 1 custom metric x $0.30 + the sweep's log lines
+    expect(cost(idle.linesWithoutFreeTier, 'CloudWatch (logs, alarms)')).toBeCloseTo(1.0 + 0.0319908, 6);
+    expect(cost(idle.linesWithFreeTier, 'CloudWatch (logs, alarms)')).toBe(0);
+    expect(idle.topDrivers.map((d) => d.service)).toEqual(['CloudWatch (logs, alarms)', 'SQS', 'Lambda']);
   });
 
   it('the LLM is the top cost driver in every scenario with meetings', () => {

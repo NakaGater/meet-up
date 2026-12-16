@@ -1,6 +1,13 @@
 import type { SQSEvent } from 'aws-lambda';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { handler, makeTickHandler } from './tick.js';
+
+// The composition root needs AWS; the entrypoint export is wired to it and only checked for existence here.
+vi.mock('./bootstrap.js', () => ({
+  getApp: async () => ({}),
+  getOriginSecret: async () => '',
+  log: { info: () => {}, warn: () => {}, error: () => {} },
+}));
 
 const event = (...bodies: string[]): SQSEvent =>
   ({ Records: bodies.map((body, index) => ({ messageId: `msg-${index + 1}`, body })) }) as SQSEvent;

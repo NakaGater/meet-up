@@ -3,13 +3,14 @@
   "schemaVersion": 1,
   "currency": "USD",
   "region": "ap-northeast-1",
-  "asOf": "2026-12-15",
+  "asOf": "2026-12-16",
   "notes": [
     "All AWS unit prices are first-tier public list prices for Asia Pacific (Tokyo), excluding tax (Japanese consumption tax 10% is added on the AWS invoice).",
     "verified=true means the number was read on 2026-12-15 from the machine-readable AWS Price List Bulk API (pricing.us-east-1.amazonaws.com). The aws.amazon.com pricing pages themselves were not reachable from the build environment.",
     "\"With free tier\" applies only the always-free monthly allowances listed under freeTier, and assumes this is the only workload in the AWS account. 12-month-only allowances (API Gateway, S3) are NOT applied.",
     "Notion API calls are free. AWS Budgets (a plain cost budget with e-mail alerts) and SSM standard parameters are free.",
-    "LLM cost uses the Anthropic first-party Claude Haiku 5.5 price as a proxy for Bedrock (see prices.llm*). Bedrock regional / JP-geo endpoints carry a 10% premium over the global endpoint according to Anthropic's Bedrock documentation: set assumptions.llm.endpointPriceMultiplier to 1.1 to model that."
+    "LLM cost uses the Anthropic first-party Claude Haiku 5.5 price as a proxy for Bedrock (see prices.llm*). Bedrock regional / JP-geo endpoints carry a 10% premium over the global endpoint according to Anthropic's Bedrock documentation: set assumptions.llm.endpointPriceMultiplier to 1.1 to model that.",
+    "v2 (2026-12-16): the WebSocket API is an origin of the CloudFront distribution (frames to browsers are CloudFront data transfer, each connection is one CloudFront request); presence relay, replay-event storage, larger LLM prompts (docs/ux.html), point-in-time recovery and CloudWatch alarms are part of the model. Reserved Lambda concurrency, API Gateway throttling, DynamoDB deletion protection and the response-headers policy cost nothing."
   ],
   "prices": {
     "lambdaArmGbSecond": {
@@ -74,6 +75,14 @@
       "asOf": "2026-12-10",
       "note": "Beyond the first 25 GB-month (free)."
     },
+    "ddbPitrGbMonth": {
+      "value": 0.228,
+      "unit": "USD per GB-month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonDynamoDB/current/ap-northeast-1/index.json (usagetype APN1-TimedPITRStorage-ByteHrs)",
+      "asOf": "2026-12-10",
+      "note": "Point-in-time recovery (continuous backup), billed on the size of the table. No free allowance. On by default in the stack (SEC-8)."
+    },
     "sqsRequest": {
       "value": 4e-07,
       "unit": "USD per request",
@@ -88,7 +97,7 @@
       "verified": true,
       "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudFront/current/index.json (usagetype JP-DataTransfer-Out-Bytes)",
       "asOf": "2026-10-19",
-      "note": "Japan edge locations, first 10 TB/month."
+      "note": "Japan edge locations, first 10 TB/month. Also what WebSocket frames to the browsers cost (the WebSocket API is an origin of the distribution)."
     },
     "cloudFrontRequest": {
       "value": 1.2e-06,
@@ -96,7 +105,7 @@
       "verified": true,
       "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudFront/current/index.json (usagetype JP-Requests-Tier2-HTTPS / JP-Requests-HTTPS-Proxy)",
       "asOf": "2026-10-19",
-      "note": "Same price for cached (S3) and proxied (API) HTTPS requests in Japan."
+      "note": "Same price for cached (S3) and proxied (API) HTTPS requests in Japan. A WebSocket connection is one request (the handshake)."
     },
     "s3StorageGbMonth": {
       "value": 0.025,
@@ -122,13 +131,29 @@
       "asOf": "2026-12-11",
       "note": "Billed on compressed size; the model conservatively uses the uncompressed size and the 14-day retention configured in the stack."
     },
+    "cwAlarmMonth": {
+      "value": 0.1,
+      "unit": "USD per alarm-month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/ap-northeast-1/index.json (usagetype APN1-CW:AlarmMonitorUsage)",
+      "asOf": "2026-12-11",
+      "note": "Standard-resolution alarm on one metric."
+    },
+    "cwCustomMetricMonth": {
+      "value": 0.3,
+      "unit": "USD per metric-month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/ap-northeast-1/index.json (usagetype APN1-CW:MetricMonitorUsage)",
+      "asOf": "2026-12-11",
+      "note": "First 10,000 custom metrics. The stack has one (refused admin requests, from a log metric filter; the filter itself is free)."
+    },
     "dataTransferOutGb": {
       "value": 0.114,
       "unit": "USD per GB",
       "verified": true,
       "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSDataTransfer/current/ap-northeast-1/index.json (usagetype APN1-DataTransfer-Out-Bytes)",
       "asOf": "2026-12-10",
-      "note": "Internet egress from API Gateway (WebSocket pushes). HTTP API responses leave through CloudFront instead."
+      "note": "Internet egress that does not go through CloudFront. Since the WebSocket is served through CloudFront too (SEC-6), the model has no such traffic any more; the price is kept for deployments that bypass CloudFront."
     },
     "kmsRequest": {
       "value": 3e-06,
@@ -237,6 +262,20 @@
       "asOf": "2026-12-15",
       "note": "CloudWatch Logs always-free allowance (5 GB ingestion)."
     },
+    "cwAlarms": {
+      "value": 10,
+      "unit": "alarms",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/ap-northeast-1/index.json (usagetype Global-CW:AlarmMonitorUsage)",
+      "asOf": "2026-12-11"
+    },
+    "cwCustomMetrics": {
+      "value": 10,
+      "unit": "metrics",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/ap-northeast-1/index.json (usagetype Global-CW:MetricMonitorUsage)",
+      "asOf": "2026-12-11"
+    },
     "dataTransferOutGb": {
       "value": 100,
       "unit": "GB per month",
@@ -260,15 +299,15 @@
     },
     "summarize": {
       "intervalSeconds": 45,
-      "cachedPrefixTokens": 1200,
-      "inputTokens": 2500,
-      "outputTokens": 500,
+      "cachedPrefixTokens": 2500,
+      "inputTokens": 5500,
+      "outputTokens": 900,
       "cacheWritesPerMeeting": 1,
       "extraLambdaSeconds": 4,
       "ddbReadUnits": 3,
-      "ddbWriteUnits": 8,
-      "patchKb": 2,
-      "$comment": "One LLM call every ~45 s of live meeting (maxWaitSeconds=45): 80 calls per hour. Per call: 1,200 cached tokens (system prompt + tool schema; first call of a meeting writes the cache, later calls read it - the 45 s cadence keeps the 5-minute cache warm), 2,500 uncached input tokens (board state as JSON lines, up to ~2,000 tokens for a mature board, + context + ~225 new transcript tokens: Japanese speech ~300 chars/min, ~1 token per char, 45 s of speech), 500 output tokens INCLUDING any adaptive-thinking tokens (Haiku 5.5 thinks by default and bills thinking as output). The call adds ~4 s to that tick's Lambda duration. Applying the result is a transaction touching the meeting row and ~3 items (2 WRU each = 8 WRU). Each call produces one board patch of ~2 KB pushed to every viewer."
+      "ddbWriteUnits": 14,
+      "patchKb": 4,
+      "$comment": "One LLM call every ~45 s of live meeting (maxWaitSeconds=45): 80 calls per hour. Per call, for the v2 discussion map (docs/ux.html, estimates - not measured): 2,500 cached tokens (system prompt + tool schema; first call of a meeting writes the cache, later calls read it - the 45 s cadence keeps the 5-minute cache warm), 5,500 uncached input tokens (the board as an indented tree with relations and evidence numbers, 2-3x the items of v1, finished topics collapsed, + context + ~225 new transcript tokens: Japanese speech ~300 chars/min, ~1 token per char, 45 s of speech), 900 output tokens INCLUDING any adaptive-thinking tokens (Haiku 5.5 thinks by default and bills thinking as output). The call adds ~4 s to that tick's Lambda duration. Applying the result is one transaction: the meeting row, ~3 items and the replay event that repeats them (~7 KB, 2 WRU per KB = 14 WRU). Each call produces one board patch of ~4 KB pushed to every viewer. The per-meeting budget of 600 calls (SEC-1) is not reached by a 60-minute meeting (80 calls)."
     },
     "llm": {
       "endpointPriceMultiplier": 1.0,
@@ -277,9 +316,9 @@
     "humanEdit": {
       "perMeetingHour": 30,
       "ddbReadUnits": 3,
-      "ddbWriteUnits": 4,
-      "patchKb": 1,
-      "$comment": "~30 human edits per hour of meeting. Each is one HTTP request (see httpRequest) plus a 2-item transaction (4 WRU) and a patch broadcast to every viewer."
+      "ddbWriteUnits": 8,
+      "patchKb": 2,
+      "$comment": "~30 human operations per hour of meeting (edits, confirmations, card moves, stamps). Each is one HTTP request (see httpRequest) plus one transaction: meeting row, the item and the replay event that repeats it (~4 KB = 8 WRU), and a ~2 KB patch broadcast to every viewer."
     },
     "httpRequest": {
       "lambdaSeconds": 0.15,
@@ -288,17 +327,28 @@
       "logKb": 1,
       "$comment": "Any request through CloudFront -> HTTP API -> http Lambda: 1 CloudFront HTTPS request, 1 HTTP API request, 1 Lambda invocation of 150 ms at 256 MB, ~5 KB out through CloudFront."
     },
+    "presence": {
+      "activeShare": 0.1,
+      "messagesPerSecond": 1,
+      "messageKb": 0.2,
+      "lambdaSeconds": 0.05,
+      "ddbReadUnits": 2,
+      "logKb": 0.3,
+      "$comment": "Shared cursors and selections (WebSocket protocol v2). Each participant sends 1 presence message per second during 10% of the meeting (pointer moving over the map; the server drops anything faster than 5 per second). Every message is one billed WebSocket message in, one ws Lambda invocation (~50 ms at 256 MB; 2 RRU: the sender's connection row and the list of the meeting's connections; ~0.3 KB of Lambda platform log lines) and N-1 billed messages out (~0.2 KB each, through CloudFront). Nothing is stored. With 8 participants and 60 minutes: 2,880 in + 20,160 out. Turn off with -c presenceEnabled=false."
+    },
     "viewer": {
       "apiRequests": 3,
       "ddbReadUnitsPerApiRequest": 4,
       "wsConnects": 2,
+      "wsInvocationsPerConnect": 3,
+      "wsMessagesPerConnect": 2,
       "wsLambdaSeconds": 0.1,
       "wsMemoryMb": 256,
-      "wsDdbWriteUnitsPerConnect": 4,
-      "wsDdbReadUnitsPerConnect": 1,
+      "wsDdbWriteUnitsPerConnect": 5,
+      "wsDdbReadUnitsPerConnect": 3,
       "spaRequests": 6,
       "spaMb": 0.5,
-      "$comment": "Per viewer per meeting: one SPA load (6 CloudFront requests, 0.5 MB), 3 API reads (snapshot twice incl. one reconnect, transcript once), 2 WebSocket connects (each = $connect + $disconnect Lambda invocations, 2 connection rows written and later deleted), connected for the whole meeting."
+      "$comment": "Per viewer per meeting: one SPA load (6 CloudFront requests, 0.5 MB), 3 API reads (snapshot twice incl. one reconnect, transcript once), 2 WebSocket connects, connected for the whole meeting. A connect is one CloudFront request (the handshake) and 3 ws Lambda invocations: $connect (origin-secret check only), the auth message (meeting lookup + connection count = 3 RRU; 2 connection rows written and later deleted + the unauthenticated-message counter = 5 WRU; answered with auth_ok: 2 billed messages) and $disconnect."
     },
     "webhook": {
       "perMeetingHour": 60,
@@ -318,12 +368,15 @@
       "sqsEmptyReceivesPerMonth": 648000,
       "kmsRequestsPerMonth": 1000,
       "s3StorageGb": 0.005,
-      "$comment": "Always-on usage: the Lambda SQS event source long-polls the (mostly empty) tick queue - modelled as 5 pollers x 3 receives/min = 648,000 requests/month; SSM SecureString decrypts on cold starts (~1,000/month); 5 MB of SPA assets in S3."
+      "$comment": "Always-on usage: the Lambda SQS event source long-polls the (mostly empty) tick queue - modelled as 5 pollers x 3 receives/min = 648,000 requests/month; SSM SecureString decrypts on cold starts (~1,000/month); 5 MB of SPA assets in S3; 7 CloudWatch alarms and 1 custom metric (SEC-6; inside the always-free 10 + 10 when this is the only workload of the account). Not modelled because they are below a hundredth of a cent: the CloudFront Function on /ws (0.10 USD per million, one run per WebSocket connect) and SNS e-mails of alarms. NOT included because they are opt-in: AWS WAF (-c wafEnabled=true: 5 USD per web ACL + 1 USD per rule per month + 0.60 USD per million requests, i.e. about 6 USD/month) and a custom domain (Route 53 hosted zone 0.50 USD/month; the ACM certificate is free).",
+      "alarms": 7,
+      "customMetrics": 1
     },
     "storage": {
-      "ddbKbPerMeetingHour": 200,
-      "retentionMonths": 12,
-      "$comment": "Meetings are never deleted. ~200 KB per meeting-hour (18,000 chars of transcript in UTF-8 plus items and overhead). Monthly storage is costed at the steady state after 12 months of retention."
+      "ddbKbPerMeetingHour": 600,
+      "retentionMonths": 3,
+      "$comment": "Meeting data expires 90 days after the meeting was created (RETENTION_DAYS=90, the stack default), so storage is costed at the steady state of 3 months of meetings. ~600 KB per meeting-hour: ~150 KB of transcript rows (18,000 chars in UTF-8 plus keys and overhead), ~150 KB of board items (v2 items carry more fields; tombstones included) and ~300 KB of replay events (80 AI commits x ~3 KB + 30 human operations x ~2 KB: every event repeats the items it changed). Point-in-time recovery (on by default) is billed on the same table size at prices.ddbPitrGbMonth, without a free allowance.",
+      "pointInTimeRecovery": true
     }
   },
   "scenarios": [

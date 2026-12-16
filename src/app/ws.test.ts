@@ -1,46 +1,194 @@
 import { describe, expect, it } from 'vitest';
-import { createMemoryWorld } from '../local/memory.js';
-import { createApp } from './app.js';
-import { defaultConfig } from './config.js';
-import { wsConnect, wsDisconnect } from './ws.js';
+import { displayName, parseClientMessage, RelayLimiter } from './ws.js';
 
-async function setup() {
-  const world = createMemoryWorld();
-  const app = createApp(world, defaultConfig({ adminKey: 'admin' }));
-  const created = await app.createMeetingManually('admin', {});
-  return { ...world, app, meetingId: created.meetingId, viewKey: created.viewUrl.split('/').at(-1) };
-}
+describe('displayName', () => {
+  it('keeps an ordinary name', () => {
+    expect(displayName('田中 太郎')).toBe('田中 太郎');
+    expect(displayName("O'Brien-Smith")).toBe("O'Brien-Smith");
+  });
 
-describe('WebSocket lifecycle', () => {
-  it('accepts a connection that presents a valid key and feeds it patches', async () => {
-    const w = await setup();
-    expect(await wsConnect(w.app, 'c1', { meetingId: w.meetingId, key: w.viewKey })).toEqual({ status: 200 });
-    expect(await w.connections.listConnections(w.meetingId)).toEqual(['c1']);
+  it('trims, before and after cutting to 40 characters', () => {
+    expect(displayName('  Ann  ')).toBe('Ann');
+    expect(displayName(`${' '.repeat(50)}Bob`)).toBe('Bob');
+    expect(displayName(`${'x'.repeat(39)} y`)).toBe('x'.repeat(39));
+    expect(displayName('x'.repeat(40))).toBe('x'.repeat(40));
+    expect(displayName('x'.repeat(41))).toBe('x'.repeat(40));
+  });
+
+  it('counts characters, not UTF-16 units', () => {
+    expect(displayName('😀'.repeat(41))).toBe('😀'.repeat(40));
+  });
+
+  it('removes control characters, invisible formatting and line separators', () => {
+    expect(displayName('A\u0000n\u0007n\u009f')).toBe('Ann');
+    expect(displayName('Bo\tb\r\n')).toBe('Bob');
+    expect(displayName('C\u200ba\u200dt\u202e\ufeff')).toBe('Cat');
+    expect(displayName('D\u2028a\u2029n')).toBe('Dan');
+    expect(displayName('\u0000\u200b')).toBe('');
+  });
+
+  it('is empty for anything that is not a string', () => {
+    for (const value of [undefined, null, 5, {}, ['Ann'], true]) expect(displayName(value)).toBe('');
+  });
+
+  it('rewrites every spelling of the reserved name AI', () => {
+    for (const spoof of ['AI', 'ai', 'aI', ' AI ', 'ＡＩ', 'ａｉ', 'A I', 'A\u3000I', 'A\u200bI', '\u202eAI', 'A I']) {
+      expect(displayName(spoof)).toBe('AI（参加者）');
+    }
+  });
+
+  it('leaves names alone that only contain it', () => {
+    for (const name of ['AIko', 'Kai', 'A.I.', 'AI2', 'AI（参加者）', 'A', 'I']) expect(displayName(name)).toBe(name);
+  });
+});
+
+describe('parseClientMessage', () => {
+  const auth = { type: 'auth', meetingId: 'm-1', key: 'k', name: 'Ann' };
+  const presence = { type: 'presence', cursor: { x: 1, y: 2 }, selection: 'i1' };
+  const parse = (value: unknown): unknown => parseClientMessage(JSON.stringify(value));
+
+  it('accepts an auth message and cleans the name', () => {
+    expect(parse(auth)).toEqual(auth);
+    expect(parse({ ...auth, name: ' ａｉ ' })).toEqual({ ...auth, name: 'AI（参加者）' });
+    expect(parse({ ...auth, name: '' })).toEqual({ ...auth, name: '' });
+    expect(parse({ ...auth, meetingId: 'A_b-9'.padEnd(64, 'x') })).toMatchObject({ type: 'auth' });
+  });
+
+  it('carries no unknown property over', () => {
+    expect(parse({ ...auth, admin: true, cursor: null })).toStrictEqual(auth);
+    expect(parse({ ...presence, name: 'AI', peer: 'p', gone: true })).toStrictEqual(presence);
   });
 
   it.each([
-    ['a wrong key', (w: { meetingId: string }) => ({ meetingId: w.meetingId, key: 'wrong' })],
-    ['no key', (w: { meetingId: string }) => ({ meetingId: w.meetingId })],
-    ['an unknown meeting', (w: { viewKey?: string }) => ({ meetingId: 'ghost', key: w.viewKey })],
-    ['no meeting id', (w: { viewKey?: string }) => ({ key: w.viewKey })],
-  ])('refuses %s with 404', async (_name, query) => {
-    const w = await setup();
-    expect(await wsConnect(w.app, 'c1', query(w))).toEqual({ status: 404 });
-    expect(await w.connections.listConnections(w.meetingId)).toEqual([]);
+    ['no meeting id', { ...auth, meetingId: undefined }],
+    ['an empty meeting id', { ...auth, meetingId: '' }],
+    ['a meeting id of 65 characters', { ...auth, meetingId: 'x'.repeat(65) }],
+    ['a meeting id with a slash', { ...auth, meetingId: 'a/b' }],
+    ['a meeting id with a newline', { ...auth, meetingId: 'ab\n' }],
+    ['a meeting id that is not a string', { ...auth, meetingId: ['m-1'] }],
+    ['no key', { ...auth, key: undefined }],
+    ['an empty key', { ...auth, key: '' }],
+    ['a key that is not a string', { ...auth, key: 7 }],
+    ['no name', { ...auth, name: undefined }],
+    ['a name that is not a string', { ...auth, name: { toString: 'x' } }],
+  ])('calls an auth message with %s malformed', (_name, message) => {
+    expect(parse(message)).toEqual({ type: 'malformed' });
   });
 
-  it('lets unexpected failures surface', async () => {
-    const w = await setup();
-    w.connections.addConnection = async () => {
-      throw new Error('database down');
+  it('accepts presence with a cursor, without one, with and without a selection', () => {
+    expect(parse(presence)).toEqual(presence);
+    expect(parse({ ...presence, cursor: null })).toEqual({ ...presence, cursor: null });
+    expect(parse({ ...presence, selection: '' })).toEqual({ ...presence, selection: '' });
+    expect(parse({ ...presence, cursor: { x: -100000, y: 100000, z: 5 } })).toStrictEqual({ ...presence, cursor: { x: -100000, y: 100000 } });
+    expect(parse({ ...presence, cursor: { x: 0.25, y: -0 } })).toMatchObject({ cursor: { x: 0.25 } });
+  });
+
+  it.each([
+    ['x beyond the canvas', { ...presence, cursor: { x: 100001, y: 0 } }],
+    ['x beyond the canvas on the left', { ...presence, cursor: { x: -100000.01, y: 0 } }],
+    ['y beyond the canvas', { ...presence, cursor: { x: 0, y: -100001 } }],
+    ['a string coordinate', { ...presence, cursor: { x: '1', y: 2 } }],
+    ['a missing coordinate', { ...presence, cursor: { y: 2 } }],
+    ['a null coordinate', { ...presence, cursor: { x: 1, y: null } }],
+    ['an array cursor', { ...presence, cursor: [1, 2] }],
+    ['a numeric cursor', { ...presence, cursor: 5 }],
+    ['a string cursor', { ...presence, cursor: 'x' }],
+    ['no cursor', { ...presence, cursor: undefined }],
+    ['no selection', { ...presence, selection: undefined }],
+    ['a selection that is not a string', { ...presence, selection: 1 }],
+    ['a selection that is not an id', { ...presence, selection: 'i 1' }],
+    ['a selection of 41 characters', { ...presence, selection: 'x'.repeat(41) }],
+  ])('calls presence with %s malformed', (_name, message) => {
+    expect(parse(message)).toEqual({ type: 'malformed' });
+  });
+
+  it('calls presence with infinite coordinates malformed', () => {
+    expect(parseClientMessage('{"type":"presence","cursor":{"x":1e999,"y":0},"selection":""}')).toEqual({ type: 'malformed' });
+    expect(parseClientMessage('{"type":"presence","cursor":{"x":0,"y":-1e999},"selection":""}')).toEqual({ type: 'malformed' });
+  });
+
+  it('limits presence to 512 bytes', () => {
+    const sized = (bytes: number): string => {
+      const frame = JSON.stringify({ ...presence, pad: 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify({ ...presence, pad: '' }))) });
+      expect(Buffer.byteLength(frame)).toBe(bytes);
+      return frame;
     };
-    await expect(wsConnect(w.app, 'c1', { meetingId: w.meetingId, key: w.viewKey })).rejects.toThrow('database down');
+    expect(parseClientMessage(sized(512))).toEqual(presence);
+    expect(parseClientMessage(sized(513))).toEqual({ type: 'malformed' });
+    expect(parseClientMessage(JSON.stringify({ ...presence, pad: 'あ'.repeat(150) }))).toEqual({ type: 'malformed' });
   });
 
-  it('forgets a connection on disconnect', async () => {
-    const w = await setup();
-    await wsConnect(w.app, 'c1', { meetingId: w.meetingId, key: w.viewKey });
-    await wsDisconnect(w.app, 'c1');
-    expect(await w.connections.listConnections(w.meetingId)).toEqual([]);
+  it('limits any frame to 1024 bytes, measured in bytes', () => {
+    const sized = (bytes: number): string => {
+      const frame = JSON.stringify({ ...auth, name: 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify({ ...auth, name: '' }))) });
+      expect(Buffer.byteLength(frame)).toBe(bytes);
+      return frame;
+    };
+    expect(parseClientMessage(sized(1024))).toMatchObject({ type: 'auth' });
+    expect(parseClientMessage(sized(1025))).toEqual({ type: 'too_large' });
+    expect(parseClientMessage(JSON.stringify({ ...auth, name: 'あ'.repeat(330) }))).toEqual({ type: 'too_large' });
+    expect(parseClientMessage('x'.repeat(5000))).toEqual({ type: 'too_large' });
+  });
+
+  it('calls what is not a string too large: there is nothing to parse', () => {
+    for (const value of [undefined, null, 5, auth, Buffer.from(JSON.stringify(auth))]) {
+      expect(parseClientMessage(value)).toEqual({ type: 'too_large' });
+    }
+  });
+
+  it.each(['', '{', 'null', 'true', '5', '"auth"', '[]', '[{"type":"auth"}]', '{}', '{"type":"patch"}', '{"type":"auth_ok","peer":"x"}', '{"type":["auth"]}'])(
+    'calls %j malformed',
+    (raw) => {
+      expect(parseClientMessage(raw)).toEqual({ type: 'malformed' });
+    },
+  );
+
+  it('calls a frame of another type malformed even when it carries the fields of a known one', () => {
+    expect(parse({ ...presence, type: 'patch' })).toEqual({ type: 'malformed' });
+    expect(parse({ ...presence, type: undefined })).toEqual({ type: 'malformed' });
+    expect(parse({ ...auth, type: 'presence' })).toEqual({ type: 'malformed' });
+    expect(parse({ ...presence, ...auth })).toEqual(auth);
+  });
+
+  it('does not read fields from the prototype', () => {
+    expect(parseClientMessage('{"type":"auth","__proto__":{"meetingId":"m-1","key":"k","name":"x"}}')).toEqual({ type: 'malformed' });
+  });
+});
+
+describe('RelayLimiter', () => {
+  it('allows one relay per interval and connection', () => {
+    const limiter = new RelayLimiter(200, 100);
+    expect(limiter.allow('a', 1000)).toBe(true);
+    expect(limiter.allow('a', 1000)).toBe(false);
+    expect(limiter.allow('a', 1199)).toBe(false);
+    expect(limiter.allow('b', 1199)).toBe(true);
+    expect(limiter.allow('a', 1200)).toBe(true);
+    expect(limiter.allow('a', 1399)).toBe(false);
+    expect(limiter.allow('a', 1400)).toBe(true);
+  });
+
+  it('measures from the last relay it allowed, not from the last attempt', () => {
+    const limiter = new RelayLimiter(200, 100);
+    limiter.allow('a', 0);
+    for (let t = 10; t < 200; t += 10) expect(limiter.allow('a', t)).toBe(false);
+    expect(limiter.allow('a', 200)).toBe(true);
+  });
+
+  it('remembers `capacity` connections, then starts over rather than grow', () => {
+    const limiter = new RelayLimiter(200, 2);
+    expect(limiter.allow('a', 0)).toBe(true);
+    expect(limiter.allow('b', 0)).toBe(true);
+    // Both are remembered, and a known connection never triggers the reset.
+    expect(limiter.allow('a', 1)).toBe(false);
+    expect(limiter.allow('b', 1)).toBe(false);
+    // A third one does not fit: everything is forgotten, the newcomer is remembered.
+    expect(limiter.allow('c', 2)).toBe(true);
+    expect(limiter.allow('c', 3)).toBe(false);
+    expect(limiter.allow('a', 3)).toBe(true);
+    // Now c and a are remembered: b is the one that does not fit.
+    expect(limiter.allow('c', 4)).toBe(false);
+    expect(limiter.allow('a', 4)).toBe(false);
+    expect(limiter.allow('b', 4)).toBe(true);
+    expect(limiter.allow('a', 5)).toBe(true);
   });
 });

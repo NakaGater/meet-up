@@ -17,6 +17,11 @@ describe('defaultConfig', () => {
       maxSummarizeFailures: 3,
       maxCharsPerSummarize: 12000,
       chainStaleSeconds: 300,
+      maxSegmentsPerMeeting: 20000,
+      maxTranscriptChars: 2000000,
+      maxConnectionsPerMeeting: 50,
+      maxLlmCallsPerMeeting: 600,
+      presenceEnabled: true,
     });
   });
 

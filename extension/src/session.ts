@@ -3,8 +3,8 @@ import type { Observation } from './extract.js';
 
 export interface Status {
   phase: 'idle' | 'live' | 'ended';
-  editUrl: string;
-  viewUrl: string;
+  /** The board link ('' before the first meeting). */
+  url: string;
   /** Transcript lines confirmed by the backend for the current meeting. */
   sent: number;
   /** Last failure ('' when the last observation was fully processed). */
@@ -33,7 +33,7 @@ export const MAX_BATCH = 200;
 export function createSession(deps: SessionDeps): { tick(): Promise<void> } {
   let meeting: Meeting | undefined;
   let lastRecordingAt = 0;
-  let status: Status = { phase: 'idle', editUrl: '', viewUrl: '', sent: 0, error: '' };
+  let status: Status = { phase: 'idle', url: '', sent: 0, error: '' };
   let queue: Promise<void> = Promise.resolve();
   const sent = new Map<string, string>();
 
@@ -50,7 +50,7 @@ export function createSession(deps: SessionDeps): { tick(): Promise<void> } {
         if (!observation.recording) return;
         meeting = await deps.api.createMeeting(observation.title);
         sent.clear();
-        emit({ phase: 'live', editUrl: meeting.editUrl, viewUrl: meeting.viewUrl, sent: 0 });
+        emit({ phase: 'live', url: meeting.url, sent: 0 });
       }
       if (observation.recording) lastRecordingAt = now;
       const pending = observation.segments
