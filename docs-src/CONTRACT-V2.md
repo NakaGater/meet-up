@@ -136,3 +136,66 @@ replay, share, shortcuts. Pure logic in tested modules: `layout.ts` (auto-layout
 positions; inputs: BoardView + measured sizes; output: rects), `edges.ts` (connector paths), `viewport.ts`
 (pan/zoom/fit math), `selection.ts`, `history.ts` (undo/redo of the user's own ops as inverse HumanOps),
 `replay` via core. Mobile defaults to アウトライン. View-only access hides all editing affordances.
+
+## Security requirements (from the independent audit; all are MUST unless marked opt-in)
+Audit findings H1–H3, M1–M5, L1–L6 → decisions by the lead:
+- SEC-1 Caps (H1, M4). Domain: `MAX_ITEMS` 600, `MAX_AI_REMOVES` 5 per AI batch. App config: `maxSegmentsPerMeeting` 20000 and
+  `maxTranscriptChars` 2_000_000 (ingest/poll beyond → rejected 409 `full` / ignored with one warning log),
+  `maxConnectionsPerMeeting` 50 (auth → `auth_failed`), `maxLlmCallsPerMeeting` 600 (Meeting.llmCalls counter; when
+  exhausted summarisation stops, meeting keeps working, snapshot exposes `aiPaused: 'budget'`). Prompt: tombstones
+  passed as at most 50 one-line entries (kind + text only).
+- SEC-2 Revocation & erasure (H2). `POST /api/meetings/{id}/rotate-keys` (edit key or admin): new edit key
+  returned once, old keys invalid immediately, all connections of the meeting dropped, Notion callout rewritten
+  best-effort. `DELETE /api/meetings/{id}` (edit key or admin): hard-deletes META, items, segments, events,
+  connections, source binding, LIVE row, and removes the Notion callout best-effort; idempotent 204.
+  Meeting stores `calloutBlockIds: string[]` returned by `postBoardLink`. Web: share dialog with
+  「リンクを再発行」 and a danger zone 「会議データを完全に削除」 requiring the meeting title to be typed.
+- SEC-3 Key derivation (M3). `viewKey = base64url(HMAC-SHA256(key = editKey, msg = 'meet-up:view:v1'))` (pure function
+  in src/core/auth.ts, browser-safe variant via WebCrypto in web) so an editor's client can produce the view-only
+  link without the server storing keys; server still stores only the two hashes. Share dialog offers
+  「編集リンクをコピー」 and 「閲覧専用リンクをコピー」. `NOTION_LINK_MODE` = `edit+view` (default; documented trust boundary:
+  everyone who can read the Notion page can edit the board) | `view`.
+- SEC-4 Least-privilege credentials (H3). The admin key never leaves the operator. New revocable push tokens:
+  `POST /api/admin/push-tokens {label}` → `{id, token}` (token shown once, hash stored), `GET` (ids/labels/created/
+  lastUsed), `DELETE /api/admin/push-tokens/{id}`. A push token authorises only `POST /api/meetings` for
+  push-source meetings (title only), max 20 meetings per token per day. Admin `POST /api/meetings {notionPage}` only
+  for blocks in progress or ended within `recentlyEndedWindowSeconds`; the "first unbound block in any state"
+  fallback is removed. Admin key: min length 32 enforced at bootstrap (startup error otherwise); compared with
+  `timingSafeEqual` on hashes. Extension: uses a push token; background relay validates `sender.id ===
+  chrome.runtime.id`, allows only the three known paths (regex-validated ids) and builds URLs with `new URL(path,
+  base)` then asserts `url.origin === base origin`.
+- SEC-5 Webhook (M1). Trust-on-first-use is removed: `POST /api/admin/webhook-arm` opens a 10-minute window
+  (`notion.handshakeArmedUntil`); a `verification_token` handshake is accepted only inside it (and closes it);
+  `webhook-reset` is replaced by arming again (which also allows replacing the token). Events: every id taken
+  from a webhook (entity.id, updated_blocks ids) must normalise to a UUID via `parseNotionPageId` or the entry is
+  dropped; the Notion adapter also validates ids before building any URL path. Replay: dedupe on event `id`
+  (`ConfigStore.setIfAbsent('whk:'+id)` with a 48 h TTL → add optional ttlSeconds to setIfAbsent) and ignore events
+  whose `timestamp` is older than 48 h.
+- SEC-6 Edge & abuse (M2, L1). Everything is served through CloudFront on one origin: `/api/*`, `/webhooks/*`
+  and `/ws` (WebSocket API as an origin) — the SPA uses same-origin `wss://<site>/ws`; CloudFront adds a secret
+  origin header (`x-origin-verify`, value generated at deploy and stored in SSM/Secrets param or CDK-generated
+  random) that the http and ws Lambdas require (constant-time compare; requests without it → 403) so the raw
+  execute-api endpoints are useless. No CORS headers at all in production responses (same origin; the extension
+  fetches from its background with host permissions). Response-headers policy on ALL behaviours: CSP
+  (`default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self';
+  frame-ancestors 'none'; base-uri 'none'; form-action 'none'`), HSTS, nosniff, Referrer-Policy no-referrer,
+  Permissions-Policy minimal. Separate API Gateway throttles per route class (webhook / api / admin stricter).
+  Reserved concurrency per Lambda (context, defaults http 20, ws 20, tick 10, sweep 1). No source maps deployed.
+  WAF rate-based rule is opt-in (`wafEnabled`, costs ≈ $6+/month — state it). Optional custom domain + ACM cert
+  (TLS 1.2_2021 minimum); with the default CloudFront certificate the minimum TLS version cannot be raised —
+  document. CloudWatch alarms (DLQ depth > 0, Lambda errors, 4xx/401 spike on admin routes) → SNS e-mail when
+  `alarmEmail` is given. `$default` WebSocket route stays (auth/presence need it) but messages > 1 KB or
+  malformed are dropped without further work, and unauthenticated connections get at most 3 messages before being
+  closed.
+- SEC-7 Dev server (M5). Random admin key per run (printed once), `Host` header allowlist (localhost/127.0.0.1
+  + port), no CORS, `/dev/*` only when not `NODE_ENV=production` and only from loopback.
+- SEC-8 IAM & data (L4). SSM read scoped per function to the parameters it needs (http: admin-key, notion-token,
+  origin secret; tick: notion-token, anthropic-api-key; sweep: notion-token; ws: origin secret). Bedrock policy
+  pinned to this account + the configured region(s). DynamoDB: PITR on by default (context to disable),
+  deletion protection on. Budget alert recommended in the runbook.
+- SEC-9 Output safety (L2, L3). Markdown export escapes user text. The UI renders text only (no HTML, no
+  auto-linking of user content except `https:` URLs rendered as plain text). Prompt-injection clause + delimiting
+  in the prompt; AI removes capped; everything the AI deletes is restorable from 削除済み.
+- SEC-10 Supply chain & privacy. GitHub Actions pinned by commit SHA. Docs must state: which Notion pages are
+  processed (exactly those shared with the integration — that sharing is the opt-in), what is sent to the LLM
+  provider, retention, how to erase a meeting (SEC-2), region.
