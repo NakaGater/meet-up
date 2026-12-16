@@ -1,7 +1,7 @@
 /**
  * S1: the screenshots of the documentation (device scale factor 2), taken from the full demo meeting:
  * the three views, the catch-up panel, the timeline replay, the end confirmation, the ended board,
- * the dark scheme and the phone layout. Directory: docs/assets/screens/ (E2E_SHOTS_DIR overrides).
+ * the dark scheme and the phone layout. Directory: docs/assets/screenshots/ (E2E_SHOTS_DIR overrides).
  */
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -12,7 +12,7 @@ import type { Page } from './harness.js';
 import { PHONE, boardWhere, cardOf, detectedMeeting, issueFrame, lines, settled, sim, speak, viewButton, viewLabel, card, cardText, LINE, type Scenario } from './world.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const SHOTS = process.env.E2E_SHOTS_DIR ?? path.join(root, 'docs/assets/screens');
+export const SHOTS = process.env.E2E_SHOTS_DIR ?? path.join(root, 'docs/assets/screenshots');
 
 async function shoot(page: Page, name: string): Promise<void> {
   // Highlights of fresh changes ("更新") fade after a moment; shoot the calm board.
@@ -36,7 +36,10 @@ export const shots: Scenario[] = [
       await settled(issueFrame(page, cardText(32)), 'the live-follow camera');
       await shoot(page, 'ux-map-detail');
       await page.getByRole('group', { name: 'ズーム' }).getByRole('button', { name: '全体を表示' }).click();
-      await settled(page.getByRole('group', { name: /^議題：リリース時期/ }), 'the map camera');
+      await settled(page.getByRole('group', { name: /^議題/ }), 'the map camera');
+      await shoot(page, 'ux-overview');
+      await page.getByRole('group', { name: 'ズーム' }).getByRole('button', { name: '拡大' }).click();
+      await settled(page.getByRole('group', { name: /^議題/ }), 'the zoomed map camera');
       await shoot(page, 'ux-map');
 
       await viewButton(page, 'focus').click();
@@ -63,6 +66,27 @@ export const shots: Scenario[] = [
       await shoot(page, 'ux-replay');
       await page.getByRole('contentinfo').getByRole('button', { name: 'ライブに戻る' }).click();
       await absent(page.getByText('過去の時点を表示中'), 'the replay banner');
+
+      // An open editor, and the notice of a concurrent edit.
+      await viewButton(page, 'outline').click();
+      const fact = card(page, '前提・事実', cardText(LINE.fact));
+      await fact.click();
+      await fact.getByRole('button', { name: '編集', exact: true }).click();
+      const form = page.getByRole('form', { name: '前提・事実を編集' });
+      await form.getByRole('textbox', { name: '内容' }).fill(`${cardText(LINE.fact)}（要確認）`);
+      await shoot(page, 'board-editing');
+      const other = await env.open(meeting, { name: '鈴木', view: 'outline' });
+      const otherFact = card(other, '前提・事実', cardText(LINE.fact));
+      await otherFact.click();
+      await otherFact.getByRole('button', { name: '編集', exact: true }).click();
+      const otherForm = other.getByRole('form', { name: '前提・事実を編集' });
+      await otherForm.getByRole('textbox', { name: '内容' }).fill(`${cardText(LINE.fact)}（出典あり）`);
+      await otherForm.getByRole('button', { name: '保存' }).click();
+      await visible(card(other, '前提・事実', `${cardText(LINE.fact)}（出典あり）`), 'the other participant saved first');
+      await form.getByRole('button', { name: '保存' }).click();
+      await visible(page.getByRole('group', { name: '他の参加者の変更' }), 'the notice of the concurrent edit');
+      await shoot(page, 'board-conflict');
+      await form.getByRole('button', { name: 'キャンセル' }).click();
 
       // End confirmation, then the ended board.
       await viewButton(page, 'outline').click();

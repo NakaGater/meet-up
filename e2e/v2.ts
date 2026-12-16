@@ -362,6 +362,7 @@ export const v2: Scenario[] = [
       const form = a.getByRole('form', { name: '要約の編集' });
       await form.getByRole('textbox', { name: '要約' }).fill('リリースはA案で進め、告知はメールとアプリの両方で行う。');
       await form.getByRole('button', { name: '保存' }).click();
+      await eventually('focus is back on the summary edit button', () => activeLabel(a), (label) => label === '要約を編集');
       for (const page of [a, b]) {
         await visible(summaryOf(page).getByText('リリースはA案で進め、告知はメールとアプリの両方で行う。'), 'the edited summary');
         await visible(summaryOf(page).getByText('人が編集した要約です。AI は書き換えません'), 'the lock note');
@@ -513,10 +514,9 @@ export const v2: Scenario[] = [
       await tabTo(page, '保存');
       await page.keyboard.press('Enter');
       await visible(card(page, 'リスク', 'キーボードだけで直したリスク'), 'the keyboard edit is shown');
+      equal(await activeLabel(page), 'リスク：キーボードだけで直したリスク', 'after saving, the focus is back on the card');
       equal(byText(await snapshot(meeting), 'キーボードだけで直したリスク').kind, 'risk', 'and stored');
-      // Escape closes an editor without saving.
-      await page.keyboard.press('Tab');
-      await tabTo(page, `リスク：キーボードだけで直したリスク`);
+      // Escape closes an editor without saving, and the focus stays on the card.
       await page.keyboard.press('Enter');
       await tabTo(page, '編集');
       await page.keyboard.press('Enter');
@@ -526,6 +526,7 @@ export const v2: Scenario[] = [
       await page.keyboard.press('Escape');
       await absent(page.getByRole('form', { name: 'リスクを編集' }), 'the editor after Escape');
       await visible(card(page, 'リスク', 'キーボードだけで直したリスク'), 'Escape did not save');
+      equal(await activeLabel(page), 'リスク：キーボードだけで直したリスク', 'after Escape, the focus is back on the card');
 
       // Map: select a card with the keyboard, zoom and toggle follow with keys.
       await page.keyboard.press('m');
@@ -535,10 +536,12 @@ export const v2: Scenario[] = [
       await visible(page.getByRole('form', { name: '選択肢を編集' }), 'Enter on a map card opens its editor');
       await page.keyboard.press('Escape');
       await absent(page.getByRole('form', { name: '選択肢を編集' }), 'the editor after Escape');
+      equal(await activeLabel(page), `選択肢：${cardText(LINE.optionA)}`, 'the focus returns to the map card');
       await visible(page.getByRole('group', { name: '選択中のカード' }), 'the card stays selected');
+      await page.keyboard.press('Escape');
+      await absent(page.getByRole('group', { name: '選択中のカード' }), 'Escape clears the selection');
       const zoom = page.getByRole('group', { name: 'ズーム' }).getByRole('button', { name: /^表示倍率/ });
       const level = await zoom.getAttribute('aria-label');
-      await tabTo(page, '縮小');
       await page.keyboard.press('0');
       await eventually('the 0 key resets the zoom to 100%', async () => zoom.getAttribute('aria-label'), (label) => label === '表示倍率 100%（押すと 100%）' && label !== level);
 
@@ -552,8 +555,8 @@ export const v2: Scenario[] = [
         await visible(viewLabel(page, view), `the ${view} view`);
         await probe(`${view} view`);
       }
-      await page.getByRole('button', { name: 'ここまでの要点' }).click();
-      await visible(page.getByRole('tabpanel', { name: 'ここまでの要点' }), 'the catch-up panel');
+      await page.keyboard.press('g');
+      await visible(page.getByRole('tabpanel', { name: 'ここまでの要点' }), 'G opens the catch-up panel');
       await probe('catch-up panel');
       await page.getByRole('tab', { name: '文字起こし' }).click();
       await visible(page.getByRole('tabpanel', { name: '文字起こし' }).getByRole('listitem').first(), 'the transcript');

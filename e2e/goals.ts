@@ -240,7 +240,7 @@ export const goals: Scenario[] = [
   },
   {
     id: 'G4b',
-    title: 'editing (conflict): saving a card that somebody else changed while the editor was open is reported, not silently overwritten',
+    title: 'editing (conflict): saving a card somebody else changed meanwhile is reported with their value; nothing is overwritten; the latest content can be adopted',
     async run(env) {
       const meeting = await detectedMeeting(TITLE);
       await speak(meeting, lines(1, 13), cardOf(LINE.risk));
@@ -261,10 +261,17 @@ export const goals: Scenario[] = [
       await visible(card(b, '前提・事実', 'Bが先に保存した'), 'B saved first');
       await factForm.getByRole('button', { name: '保存' }).click();
       await visible(a.getByRole('alert').getByText('他の参加者が先に更新しました'), 'A is told that somebody updated the card first');
-      await visible(factForm, 'A\'s editor stays open with A\'s words');
+      const theirs = a.getByRole('group', { name: '他の参加者の変更' });
+      await visible(theirs.getByText(/Bが先に保存した/), 'A is shown the value B saved');
+      await visible(factForm, 'A\'s editor stays open');
+      equal(await factForm.getByRole('textbox', { name: '内容' }).inputValue(), 'Aが先に編集した', 'A\'s typed words are kept');
+      equal(byText(await snapshot(meeting), 'Bが先に保存した').kind, 'fact', 'B\'s value was not overwritten on the server');
+      equal((await snapshot(meeting)).items.some((item) => item.text === 'Aが先に編集した'), false, 'A\'s stale save was not applied');
+      // Adopting the latest content replaces the draft with B's value.
+      await theirs.getByRole('button', { name: '最新の内容を取り込む' }).click();
+      equal(await factForm.getByRole('textbox', { name: '内容' }).inputValue(), 'Bが先に保存した', 'the draft now holds the latest content');
       await factForm.getByRole('button', { name: 'キャンセル' }).click();
-      await visible(card(a, '前提・事実', 'Bが先に保存した'), 'A now sees B\'s version');
-
+      await visible(card(a, '前提・事実', 'Bが先に保存した'), 'A sees B\'s version');
     },
   },
   {
