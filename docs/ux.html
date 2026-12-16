@@ -19,13 +19,44 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#answer">結論：いまの項目セットは「必要」だが「十分」ではない</a><ol><li><a href="#missing">何が欠けていたか</a></li></ol></li><li><a href="#principles">設計の原則</a></li><li><a href="#model">情報モデル</a><ol><li><a href="#model-kinds">扱うもの</a></li><li><a href="#model-states">論点と決定の状態</a></li><li><a href="#model-relations">カードどうしの関係</a></li><li><a href="#model-trust">確かさと根拠</a></li><li><a href="#model-nudges">進行のヒント</a></li></ol></li><li><a href="#views">3 つの表示</a><ol><li><a href="#view-map">マップ：議論の全体像（PC の既定）</a></li><li><a href="#view-focus">フォーカス：いま決めること（共有画面・進行役向け）</a></li><li><a href="#view-outline">アウトライン：決定と宿題の一覧（スマホの既定・書き出し用）</a></li><li><a href="#view-chrome">どの表示にも共通するもの</a></li></ol></li><li><a href="#interaction">操作の設計</a><ol><li><a href="#ix-confirm">確認チップ：いちばん大事な操作</a></li><li><a href="#ix-evidence">根拠をたどる</a></li><li><a href="#ix-replay">議論の流れを再生する</a></li><li><a href="#ix-keyboard">キーボードとアクセシビリティ</a></li></ol></li><li><a href="#deviations">当初の方針から変えた点</a></li><li><a href="#simulated">プロトタイプで模擬しているもの</a></li><li><a href="#impl">実装するには何を変えるか</a><ol><li><a href="#impl-domain">データモデル（src/core/types.ts）</a></li><li><a href="#impl-ops">AI と人の操作（AiOp・HumanOp）</a></li><li><a href="#impl-prompt">プロンプトとツールスキーマ（src/core/prompt.ts）</a></li><li><a href="#impl-cost">LLM の費用</a></li><li><a href="#impl-realtime">リアルタイム通信</a></li><li><a href="#impl-replay">リプレイ</a></li><li><a href="#impl-web">画面（web/）</a></li></ol></li><li><a href="#plan">段階的な実装計画</a></li><li><a href="#risks">リスクと未検証の前提</a></li><li><a href="#questions">オーナーへの確認事項</a></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#status">実装との対応：出荷したもの、変えたもの、まだ足りないもの</a><ol><li><a href="#status-shipped">プロトタイプのとおり出荷したもの</a></li><li><a href="#status-differs">プロトタイプと実装で違うもの</a></li><li><a href="#status-gaps">既知のギャップ</a></li></ol></li><li><a href="#answer">結論：いまの項目セットは「必要」だが「十分」ではない</a><ol><li><a href="#missing">何が欠けていたか</a></li></ol></li><li><a href="#principles">設計の原則</a></li><li><a href="#model">情報モデル</a><ol><li><a href="#model-kinds">扱うもの</a></li><li><a href="#model-states">論点と決定の状態</a></li><li><a href="#model-relations">カードどうしの関係</a></li><li><a href="#model-trust">確かさと根拠</a></li><li><a href="#model-nudges">進行のヒント</a></li></ol></li><li><a href="#views">3 つの表示</a><ol><li><a href="#view-map">マップ：議論の全体像（PC の既定）</a></li><li><a href="#view-focus">フォーカス：いま決めること（共有画面・進行役向け）</a></li><li><a href="#view-outline">アウトライン：決定と宿題の一覧（スマホの既定・書き出し用）</a></li><li><a href="#view-chrome">どの表示にも共通するもの</a></li></ol></li><li><a href="#interaction">操作の設計</a><ol><li><a href="#ix-confirm">確認チップ：いちばん大事な操作</a></li><li><a href="#ix-evidence">根拠をたどる</a></li><li><a href="#ix-replay">議論の流れを再生する</a></li><li><a href="#ix-keyboard">キーボードとアクセシビリティ</a></li></ol></li><li><a href="#deviations">当初の方針から変えた点</a></li><li><a href="#simulated">プロトタイプで模擬しているもの</a></li><li><a href="#impl">実装するには何を変えるか</a><ol><li><a href="#impl-domain">データモデル（src/core/types.ts）</a></li><li><a href="#impl-ops">AI と人の操作（AiOp・HumanOp）</a></li><li><a href="#impl-prompt">プロンプトとツールスキーマ（src/core/prompt.ts）</a></li><li><a href="#impl-cost">LLM の費用</a></li><li><a href="#impl-realtime">リアルタイム通信</a></li><li><a href="#impl-replay">リプレイ</a></li><li><a href="#impl-web">画面（web/）</a></li></ol></li><li><a href="#plan">段階的な実装計画</a></li><li><a href="#risks">リスクと未検証の前提</a></li><li><a href="#questions">オーナーへの確認事項</a></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">UX 設計（プロトタイプと実装の対応）</li></ol></nav>
 <h1 class="page-title">UX 設計（プロトタイプと実装の対応）</h1>
 <p class="lead">ボードの項目と見せ方の設計です。会議に本当に必要な情報は何か、それをどう見せ、どう操作するか。動くプロトタイプとともに示し、どこまでが実装に入り、何が変わり、何が未実装かを明記します。</p>
-<div class="callout warn"><span class="label">このページの位置づけ</span><p>これは<strong>次の版に向けた提案</strong>です。ここに書いた画面と機能は、まだ本体（<code>src/</code>・<code>web/</code>）には実装していません。いま動いている画面の仕様は<a href="spec.html">仕様</a>が正です。動かして確かめられるのは、サンプルデータで動く<a href="prototype/index.html">プロトタイプ</a>だけです。</p></div>
+<div class="callout"><span class="label">このページの位置づけ</span><p>このページは、v2 の画面（<code>web/</code>）を作る前に書いた<strong>UX の設計と、プロトタイプ（<code>docs/prototype/</code>）</strong>の記録です。<strong>設計の提案は v2 で実装済みです。</strong>どこまでプロトタイプのとおりか、どこが違うか、まだ足りないものは、次の <a href="#status">実装との対応</a> にまとめました。それより後ろの節（「実装するには何を変えるか」「段階的な実装計画」「オーナーへの確認事項」）は、当時の判断の記録として残しています。現在の仕様は <a href="spec.html">仕様</a>、使い方は <a href="guide.html#participant">手引き</a> を参照してください。</p></div>
+
+<section class="card">
+<h2 id="status">実装との対応：出荷したもの、変えたもの、まだ足りないもの<a class="anchor" href="#status" aria-label="この見出しへのリンク">#</a></h2>
+<h3 id="status-shipped">プロトタイプのとおり出荷したもの<a class="anchor" href="#status-shipped" aria-label="この見出しへのリンク">#</a></h3>
+<ul>
+<li>情報モデル：議題・論点・選択肢・賛成の根拠・懸念・前提・リスク・未決・アクション・パーキング・付箋・関係の線。決定は論点の状態（発散中 → 収束中 → 仮決定 → 決定／持ち越し）で、AI は仮決定まで、確定は人（<a href="spec.html#board-model">モデル</a>）。</li>
+<li>3 つの表示（マップ／フォーカス／アウトライン）、PC の既定はマップ、スマートフォンの既定はアウトライン。</li>
+<li>確認チップ（「これは決定で合っていますか？ 確定／まだ」「この内容で合っていますか？ 合っている／違う」）、要確認の一覧（ヒント 8 種）。</li>
+<li>根拠の発話をたどる、議論の流れの再生（タイムライン）、カーソルと選択の共有（プレゼンス）、スタンプ（同意・質問・懸念）、元に戻す／やり直す、ミニマップ、AI を追う、配色の切り替え。</li>
+<li>v2 で追加：「ここまでの要点」パネル、要約の手動編集とロック、履歴の消去、鍵の再発行と会議データの削除、AI 呼び出し上限に達したときの表示。</li>
+</ul>
+<h3 id="status-differs">プロトタイプと実装で違うもの<a class="anchor" href="#status-differs" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>項目</th><th>プロトタイプ</th><th>実装（v2）</th></tr></thead>
+<tbody>
+<tr><th>カードの操作の帯</th><td>カードの中に出る</td><td>選択したカードの上に<strong>浮かぶ選択バー</strong>（<code>SelectionBar</code>）。カード内の帯はマップでは隠します。</td></tr>
+<tr><th>カードをつなぐ</th><td>カード右端の丸（●）をドラッグ、または <kbd>C</kbd></td><td><strong>クリックで進める方式</strong>：「線」ツール（<kbd>C</kbd>）で元のカードをクリック → 先のカードをクリック → 関係の種類を選ぶ小さな選択肢。ドラッグでは引きません。</td></tr>
+<tr><th>関係の種類</th><td>対立・支持・先に必要・発展</td><td>これに<strong>回答</strong>（<code>answers</code>）を加えた 5 種類。「答えられていない懸念」の判定に使います。</td></tr>
+<tr><th>確信度</th><td>0〜1 の数値の案</td><td><code>high</code> / <code>low</code> の 2 段階。</td></tr>
+<tr><th>閲覧専用の表示</th><td>—</td><td>ありません。リンクを開ける人は誰でも編集できます（<a href="spec.html#access">共有モデル</a>）。</td></tr>
+<tr><th>状態の保存</th><td>デモ用の模擬</td><td>サーバーが保存し、全員に配信します。同時編集は版で検出し、AI の保存とは書き込みリースで調整します。</td></tr>
+</tbody></table></div>
+<h3 id="status-gaps">既知のギャップ<a class="anchor" href="#status-gaps" aria-label="この見出しへのリンク">#</a></h3>
+<ul>
+<li><strong>ショートカット <kbd>C</kbd> の重複</strong>：ヘルプは「ここまでの要点パネル」と案内していますが、マップにフォーカスがあるときは線ツールにもなります（<a href="guide.html#shortcuts">ショートカット</a>）。</li>
+<li><strong>実機での検証が未了</strong>：本物の Notion の文字起こしと、本物の Claude での論点・選択肢の抽出の質は確かめていません。プロトタイプの「約 40 分の会議」のような質が出るかは未確認です（<a href="quality.html#gaps">既知のギャップ</a>）。</li>
+<li><strong>大きな盤面</strong>：生きたカードは 600 枚が上限です。マップは DOM 描画なので、数百枚までを想定しています。</li>
+<li><strong>履歴の限界</strong>：位置の移動とスタンプは再生に残りません。イベントは 1 会議 3,000 件までです。</li>
+<li><strong>アクセシビリティの検証</strong>：キーボード操作と読み上げの属性は実装していますが、実際の支援技術での確認は行っていません。</li>
+</ul>
+</section>
 
 <section class="card">
 <h2 id="answer">結論：いまの項目セットは「必要」だが「十分」ではない<a class="anchor" href="#answer" aria-label="この見出しへのリンク">#</a></h2>

@@ -75,3 +75,19 @@ export function useKeyDown(handler: (event: KeyboardEvent) => void): void {
     return () => document.removeEventListener('keydown', listen);
   });
 }
+
+/**
+ * Keyboard focus stays where the user is: when `open` turns false (an editor closed) and the page has lost
+ * its focus (the editor held it and is gone), it goes to `target()`. Focus the user moved elsewhere is left alone.
+ */
+export function useRestoreFocus(open: boolean, target: () => HTMLElement | null | undefined): void {
+  const was = useRef(open);
+  const latest = useRef(target);
+  latest.current = target;
+  useEffect(() => {
+    const closed = was.current && !open;
+    was.current = open;
+    const active = document.activeElement;
+    if (closed && (active === null || active === document.body)) latest.current()?.focus();
+  }, [open]);
+}

@@ -239,7 +239,7 @@
 <div class="callout why"><span class="label">決定</span><p><strong>会議ごとに鍵は 1 つ。リンクを開ける人は、読むことも編集することもできます。閲覧専用リンクは v2 で廃止しました（オーナーの決定）。</strong>v1 には編集リンクと閲覧専用リンクがありましたが、会議の Notion ページを読める人は両方のリンクを見られるため、権限を分ける効果が実質的にありませんでした。分けたふりをするより、事実をそのまま製品にしました。</p></div>
 <ul>
 <li><strong>信頼の境界</strong>：Notion のページを読める人、またはリンクを渡された人は、ボードを読み書きできます。ボードのリンクは、AI ミーティングノートと同じページに書き込まれます。</li>
-<li><strong>鍵</strong>：<code>Meeting.editKeyHash</code>（SHA-256）だけを保存します。<code>access</code> や <code>viewKeyHash</code> はありません。リンク（<code>BoardLinks</code>）は 1 つの URL です。</li>
+<li><strong>鍵</strong>：<code>Meeting.editKeyHash</code>（SHA-256）だけを保存します。閲覧用の鍵のハッシュも、権限を表す <code>access</code> の項目もありません。リンク（<code>BoardLinks</code>）は 1 つの URL です。</li>
 <li><strong>漏れたとき</strong>：参加者は共有ダイアログの「リンクを再発行」で新しい鍵を作れます（古い鍵は即座に無効、全接続が切断、Notion の囲みは書き換え）。「会議データを完全に削除」（会議名の入力が必要）で、ボード・文字起こし・履歴・接続・Notion の囲みをすべて消せます。</li>
 <li><strong>ログインなし</strong>：アカウント・パスワードはありません。管理者だけが、運用者専用の管理者キーで管理用のエンドポイントを使います。</li>
 <li><strong>どの Notion ページが処理されるか</strong>：Notion の連携（インテグレーション）に共有したページだけです。その共有が、本システムへの参加の意思表示（オプトイン）です。</li>

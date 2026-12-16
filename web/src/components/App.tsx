@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { toMarkdown } from '../../../src/core/view.js';
 import { createApi, sleepOn } from '../api.js';
 import type { Env } from '../env.js';
-import { useKeyDown, useMount, useStoreState } from '../hooks.js';
+import { useKeyDown, useMount, useRestoreFocus, useStoreState } from '../hooks.js';
 import { hasModifier, isTyping } from '../keys.js';
 import { VIEW_LABEL } from '../labels.js';
 import { createPrefs, nextTheme, resolveTheme, type Prefs } from '../prefs.js';
@@ -59,6 +59,13 @@ function Shell({ env, MapView, route, prefs, store, ctx }: SessionProps & { stor
   const [timelineOpen, setTimelineOpen] = useState(prefs.timelineOpen);
   const main = useRef<HTMLElement>(null);
   const view = resolveView(route, prefs.view(), env.isPhone());
+  // A closed card editor hands the keyboard back to its card (or, when the card is gone, to the view).
+  const editedId = useRef('');
+  if (model.editing !== '') editedId.current = model.editing;
+  useRestoreFocus(model.editing !== '', () => {
+    const card = [...document.querySelectorAll<HTMLElement>('[data-id]')].find((element) => element.getAttribute('data-id') === editedId.current && element.tabIndex >= 0);
+    return card ?? main.current;
+  });
   useEffect(() => {
     document.documentElement.dataset.theme = resolveTheme(theme, env.prefersDark());
   });

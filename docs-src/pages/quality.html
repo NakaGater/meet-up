@@ -9,6 +9,7 @@
 <div class="tile stat"><div class="name">ミューテーションスコア</div><div class="value" data-headline="mutation">未計測</div><div class="note">生存 <span data-field="mutation.total.survived" data-format="int">未計測</span>・カバーなし <span data-field="mutation.total.noCoverage" data-format="int">未計測</span>／有効 <span data-field="mutation.total.valid" data-format="int">未計測</span> 個</div></div>
 <div class="tile stat"><div class="name">E2E（ブラウザ通しテスト）</div><div class="value" data-headline="e2e">未計測</div><div class="note">Playwright・オフライン環境</div></div>
 </div>
+<div class="callout"><span class="label">v2 について</span><p>この数値は、v2（議論の地図）に書き直したコードのテストの集計です。v1 の数値（テスト数、E2E の件数など）とは比べられません。集計は最後にまとめて更新します。<code>docs/assets/data.js</code> が古いままのあいだ、表示される数値が v2 を反映していない場合があります。</p></div>
 <div class="callout warn">
 <span class="label">注意：この数値が意味すること・しないこと</span>
 <p>これらの数値は「コードが、テストに書かれた振る舞いどおりに動く」ことを示します。<strong>本物の Notion・本物の Claude・本物の AWS に対しては一度も実行していません。</strong>外部サービスとの境界は、調査で分かった仕様に基づく模擬（モック）で置き換えてテストしています。したがって「外部サービスが想定どおりに振る舞うか」はこの数値の範囲外で、<a href="#gaps">既知のギャップ</a> に実験手順つきで列挙しています。</p>
@@ -63,6 +64,7 @@
 <dt>等価ミュータント</dt><dd>コードの文字は違うのに、外から見た動作がまったく変わらないミュータント。例：ある変数の初期値を別の値に変えても、その値を読む前に必ず上書きされるなら、動作は変わりません。動作が同じなので、どんなテストを書いても検出できません。これは「テスト不足」ではないため、理由を明記したうえで対象から除外します。</dd>
 <dt>除外（ignored）</dt><dd>下の「除外コメントの全一覧」にある <code>// Stryker disable</code> によって、ミュータントを作らない・数えないとした箇所。</dd>
 </dl>
+<div class="callout"><span class="label">v2 の方針</span><p>v2 の書き直しでは、各担当が自分のファイルについて <strong>生存 0・カバーなし 0</strong> を満たすことを条件にしました（スコープを絞った Stryker の実行。結果は <code>reports/stryker-inc-*.json</code> に増分として残る）。生存したミュータントは、意味のあるテストを足して殺すか、コードを単純にして消します。<code>// Stryker disable</code> は、証明できる等価ミュータントとログ・AI へのプロンプトの文言に限り、理由を必ず書きます。AI へのプロンプトとスキーマの説明文は「文言は振る舞いではない」として固定しません（その代わり、スキーマの形・上限・禁止事項はテストで固定します）。全体の数値は <code>npm run mutation</code> の結果から最後に集計します。</p></div>
 <div class="callout why">
 <span class="label">判断理由：除外を認めたのは 3 種類だけ</span>
 <p>除外は「100% を取り繕う抜け道」になりうるので、認める条件を次の 3 つに限りました。(1) <strong>証明できる等価ミュータント</strong>（理由をコードに書く）。(2) <strong>ログの文言</strong>（人が読むためのメッセージで、文言を変えても動作は変わらない。ログが「出ること」と付随データはテストしている）と <strong>LLM 向けの文章</strong>（プロンプトとスキーマの説明文。言い回しをテストで固定すると改善のたびにテストを書き換えることになり、振る舞いテストの趣旨に反する）。(3) <strong>ロジックを持たない起動用コード</strong>（本物の AWS クライアントやブラウザのグローバルを組み立てるだけのファイル。分岐がなく、単体では実行できない）。</p>
@@ -111,24 +113,36 @@
 <h2 id="e2e">E2E（ブラウザ通しテスト）</h2>
 <p>E2E（End-to-End）テストは、利用者と同じようにブラウザを操作してシステム全体を通しで確かめるテストです。<code>npm run e2e</code>（実体は <code>e2e/run.mjs</code>）が、ローカルサーバー（<code>src/local/server.ts</code>）を起動し、Playwright という自動操作ツールで Chromium ブラウザを動かします。</p>
 <p>ローカルサーバーは、本番と<strong>同じ</strong>アプリケーション層（<code>createApp</code>）、<strong>同じ</strong> HTTP ルーターと WebSocket 処理、<strong>同じ</strong>ビルド済みの画面を使います。本番と違うのは外側だけです。データはメモリ上、Notion は模擬（<code>/dev/*</code> の操作用エンドポイントで録音開始や発話を再現）、要約は LLM ではなく規則ベースの <code>DemoSummarizer</code> です。Webhook は模擬 Notion が本物と同じ形式で署名して、本番と同じ <code>/webhooks/notion</code> に送ります。</p>
-<p>シナリオは受け入れ目標ごとに独立しており（それぞれが自分用の模擬会議を録音します）、<code>node e2e/run.mjs G2 G4</code> のように一部だけ実行することもできます。下の表は <code>e2e/suite.ts</code> に定義されているシナリオの説明、その下の表が実行結果です（結果はこのページのデータ <code>MEETUP_DATA</code> から表示しており、本文に件数を書き写してはいません）。</p>
+<p>シナリオは受け入れ目標ごとに独立しており（それぞれが自分用の模擬会議を録音します）、<code>node e2e/run.mjs G2 G4</code> のように一部だけ実行することもできます。下の表は <code>e2e/goals.ts</code>・<code>e2e/v2.ts</code>・<code>e2e/shots.ts</code> に定義されているシナリオの説明、その下の表が実行結果です（結果はこのページのデータ <code>MEETUP_DATA</code> から表示しており、本文に件数を書き写してはいません）。</p>
 <div class="table-wrap"><table>
 <thead><tr><th>ID</th><th>確かめること</th></tr></thead>
 <tbody>
-<tr><th>G1</th><td>自動検知：署名つきの Webhook で会議がちょうど 1 つ作られる（同じ通知を何度・同時に送っても増えない）。編集リンクと閲覧専用リンクが Notion のページに書き込まれる。署名のない・偽の通知は拒否される。</td></tr>
-<tr><th>G2</th><td>リアルタイム：発話を流すと、再読み込みなしでトピック・決定事項・未決事項・アクションアイテム・サマリーが更新される。進捗の表示、トピックへのひもづけ、発言の訂正による決定事項の差し替え、スマートフォン幅での表示、文字起こしの表示。</td></tr>
-<tr><th>G3</th><td>共有：2 人の参加者に同じボードが見える。Notion に書き込まれた閲覧専用リンクで開くと「閲覧のみ」で編集ボタンが出ない。キーが違うと何も見えない。リンクなしで開くと案内だけが出る。</td></tr>
-<tr><th>G4</th><td>編集：人の修正が AI の更新に勝つ。削除した項目を AI が復活させない。手動で追加できる。「AIに戻す」で再び AI が更新する。2 人が同時に同じ項目を編集すると後の人に通知され、再保存できる。サマリーの書き換え。「削除済み」の一覧からの復元。</td></tr>
-<tr><th>G5</th><td>ライフサイクル：通信が切れても自動で再接続して追いつく。Notion で録音が終わるとボードが「終了」になり、すべてのトピックが完了になって最終のサマリーが入る。画面の「会議を終了」ボタンでも終了できる。後から開いた人にも最終状態が見える。</td></tr>
-<tr><th>G6</th><td>遅れて届く文字起こし：録音を止めた後に届いた発話も、ボードが閉じる前に反映される。</td></tr>
-<tr><th>G7</th><td>鎖の復旧：tick の鎖が切れた会議は更新が止まり、定期巡回が動くと再開する。</td></tr>
+<tr><th>G1a</th><td>自動検知（Webhook）：Notion のミーティングノートから会議が作られ、ボードのリンクがページに書き戻される。</td></tr>
+<tr><th>G1b</th><td>自動検知（定期巡回）：誰も知らせなかったミーティングノートを定期巡回が見つけ、リンクを書き込む。</td></tr>
+<tr><th>G2</th><td>リアルタイム：発話を流すと、再読み込みなしで議題・論点・選択肢・賛否の根拠・仮決定が現れる。遅れて届いた行・訂正された行も反映される。</td></tr>
+<tr><th>G3</th><td>共有：2 つ目のブラウザに同じボードが見える。鍵が違う・ないと拒否される。URL のクエリにも Referer にも鍵が出ない。</td></tr>
+<tr><th>G4</th><td>編集：編集が他のブラウザに届く。人が直した欄は AI の次の更新に勝つ。「AIに戻す」で解除。削除したカードの復元。</td></tr>
+<tr><th>G4b</th><td>編集の競合：他の人が変えたカードを保存すると、黙って上書きされず通知される。</td></tr>
+<tr><th>G5a</th><td>会議の終了（録音終了）：録音の終了 → 排出 → 最終整理 → 終了。Markdown の書き出しに決定が載る。</td></tr>
+<tr><th>G5b</th><td>会議の終了（ボタン）：「会議を終了」が 1 回だけ確認し、最終整理をして終わる。</td></tr>
+<tr><th>G6a</th><td>復旧（tick の鎖）：tick が失われると止まり、次の定期巡回で再開して追いつく。</td></tr>
+<tr><th>G6b</th><td>復旧（接続）：切れた接続が再接続し、ボードと他の人のプレゼンスを取り直す。</td></tr>
+<tr><th>G7</th><td>上限：1 会議の書き込み速度の制限が 429（<code>Retry-After</code>）で返り、画面が再試行し、続けば知らせる（429 と 503）。</td></tr>
+<tr><th>V1</th><td>マップ：カードのドラッグ（保存・共有される）、付箋の追加、「対立」でつなぐ、線の削除、元に戻す／やり直す。</td></tr>
+<tr><th>V2</th><td>決定の流れ：仮決定の確定（AI は覆せない）、別の仮決定の差し戻し、理由つきの選択肢の不採用。</td></tr>
+<tr><th>V3</th><td>再生：タイムラインをさかのぼってライブに戻る。履歴の消去で通知が出て、ボードは残る。</td></tr>
+<tr><th>V4</th><td>プレゼンス：参加者が名前で見える。悪意のある表示名は文字として描画され、ダイアログは出ない。</td></tr>
+<tr><th>V5</th><td>要約の編集（ロック／「AI に任せる」）と、「ここまでの要点」の内容。</td></tr>
+<tr><th>V6</th><td>鍵と削除：リンクの再発行で古いリンクが使えなくなり（Notion も更新）、会議の削除で「見つからない」表示と 404。</td></tr>
+<tr><th>V7</th><td>キーボードとアクセシビリティ：キーボードだけで表示の切り替えとカードの編集ができ、操作できる要素すべてにアクセシブルな名前がある。</td></tr>
+<tr><th>S1</th><td>ドキュメント用のスクリーンショットの撮影（表示、要点パネル、再生、終了の確認、終了後、ダーク、スマートフォン）。</td></tr>
 </tbody></table></div>
 <p class="small">上の表は本ページ作成時点（各ページ下部のコミット）の <code>e2e/suite.ts</code> に基づきます。シナリオが追加・変更された場合、実行結果の表には自動的に現れますが、上の説明には現れません。</p>
 <div id="q-e2e"><p class="unmeasured">未計測</p></div>
 <p class="small">シナリオ中にブラウザのコンソールエラーやページのエラーが 1 つでも出ると、そのシナリオは失敗になります。失敗時の画面は <code>reports/e2e/</code> に保存されます。</p>
 <h3 id="e2e-flake">E2E が見つけた不具合：最初の読み込みが止まる</h3>
-<p>E2E の実行中に、ボードが最初の読み込みで「読み込み中…」のまま進まないことがある、という現象が見つかりました。原因はテスト環境ではなく<strong>画面の不具合</strong>でした。<code>web/src/components/Board.tsx</code> は、画面を最初に描いた 1 コマ後に状態の変化の通知を受け取り始めていましたが、そのあいだに届いた最初の応答（非常に速い API の応答や WebSocket の接続）を誰も受け取らず、画面が古い状態のまま止まっていました。通知を受け取り始める時点で最新の状態を読み直すように修正しました。</p>
-<p>修正前は、条件をそろえた再現実験で 150 回の読み込みのうち 98 回が止まり、修正後は 60 回のうち 0 回でした。再発を防ぐテストを追加しています：{{t:web/src/components/Board.test.tsx|shows a board that arrived in that gap}}、{{t:web/src/components/Board.test.tsx|shows the not-found message when the refusal arrived in that gap}}、{{t:web/src/components/Board.test.tsx|keeps following the store afterwards}}。</p>
+<p>E2E の実行中に、ボードが最初の読み込みで「読み込み中…」のまま進まないことがある、という現象が見つかりました。原因はテスト環境ではなく<strong>画面の不具合</strong>でした。<code>v1 の画面（Board.tsx）</code> は、画面を最初に描いた 1 コマ後に状態の変化の通知を受け取り始めていましたが、そのあいだに届いた最初の応答（非常に速い API の応答や WebSocket の接続）を誰も受け取らず、画面が古い状態のまま止まっていました。通知を受け取り始める時点で最新の状態を読み直すように修正しました。</p>
+<p>修正前は、条件をそろえた再現実験で 150 回の読み込みのうち 98 回が止まり、修正後は 60 回のうち 0 回でした。再発を防ぐテストを追加しています：再発防止のテストは、v1 の画面（<code>Board.tsx</code>）に対するものでした。v2 の画面は作り直したため、同じ種類の不具合を E2E（G2、G3）が引き続き見張っています。</p>
 <div class="callout why"><span class="label">この件から分かること</span><p>部品ごとのテストはすべて成功していました。部品を本物のブラウザの上で組み合わせて初めて現れる、タイミングに依存する不具合です。E2E を「不安定なテスト」として再実行で済ませず、原因まで追ったことで見つかりました。</p></div>
 <p class="small">E2E は画面のスクリーンショット（<code>docs/assets/screenshots/</code>）も生成し、<a href="guide.html#local">利用の手引き</a> で使用しています。</p>
 </section>
@@ -165,6 +179,7 @@
 
 <section class="card">
 <h2 id="review">独立レビューとその対応</h2>
+<div class="callout"><span class="label">v2 のレビュー</span><p>v2 では、以下の v1 のレビューに加えて、2 回の独立した監査を受けました（第 3 回は進行中）。指摘と対応は <a href="security.html#audit1">セキュリティのページ</a> に表でまとめています。以下の v1 の表は、経緯の記録として残しています（仕様の ID は v2 で振り直したため、v1 の ID は載せていません）。</p></div>
 <p>実装がひととおり終わった時点で、実装に関わっていないエージェントが、コード全体を「本番で何が壊れるか」という観点で読み直しました。このレビューは 14 件を指摘しました（コードから確認できたもの 11 件：重大度 高 5・中 5・低 1、疑いにとどまるもの 3 件）。指摘はテストが全件成功している状態で見つかったものです。つまり、<strong>テストとミューテーションテストは「書いた仕様どおりに動くこと」は保証しますが、「仕様そのものの抜け」は保証しません</strong>。それを補うのがこのレビューです。</p>
 <p>対応欄の英字（A〜L、Q）は、実装時に対策に付けた記号です。それぞれに振る舞いテストが追加されています。</p>
 <div class="table-wrap"><table>
@@ -177,10 +192,10 @@
 <tr><th>5</th><td>高</td><td>Notion が終了を報告した時点で会議を閉じるため、遅れて届く文字起こしを取りこぼす</td><td>E：終了報告の後も文字起こしが落ち着くまで待つ（60 秒〜15 分）。録音中は無発話でも閉じない</td><td>解決</td><td>{{t:src/core/transcript.test.ts|keeps draining while new segments still arrive}}、E2E G6</td></tr>
 <tr><th>6</th><td>中</td><td>同時に走った 2 つの tick が、同じ文字起こしを 2 回要約する</td><td>A：tick の確保とリース。他の tick が要約済みの区間の結果は捨てる</td><td>解決</td><td>{{t:src/app/app.test.ts|lets only one of two racing deliveries of the same tick through}}</td></tr>
 <tr><th>7</th><td>中</td><td>1 つの会議の tick の鎖が複数に増えうる</td><td>A：tick に通し番号（<code>tickSeq</code>）を付け、会議が待つ番号だけを処理する</td><td>解決</td><td>{{t:src/app/app.test.ts|acts on a tick message only once, however often it is delivered}}</td></tr>
-<tr><th>8</th><td>中</td><td>Webhook の検証トークンを一度保存すると置き換えられない</td><td>F：管理者用の消去 API（<code>POST /api/admin/webhook-reset</code>）</td><td>解決</td><td>{{t:src/app/app.test.ts|forgets the verification token so that the next handshake is accepted}}</td></tr>
-<tr><th>9</th><td>中</td><td>配信が 1 回失われると、そのブラウザのボードが古いままになる</td><td>K：接続中も 60 秒ごとに全体を取り直す</td><td>解決</td><td>{{t:web/src/store.test.ts|still polls the snapshot while connected, but only every 60 seconds}}</td></tr>
+<tr><th>8</th><td>中</td><td>Webhook の検証トークンを一度保存すると置き換えられない</td><td>F：管理者用の消去 API（v1）。v2 では「初回の信頼」自体を廃止し、武装した窓だけが握手を受け付ける（<a href="security.html#audit1">M1</a>）</td><td>解決（v2 で置き換え）</td><td>{{t:src/app/app.test.ts|makes a webhook URL with a fresh random path when armed, and stores only its hash}}</td></tr>
+<tr><th>9</th><td>中</td><td>配信が 1 回失われると、そのブラウザのボードが古いままになる</td><td>K：接続中も 60 秒ごとに全体を取り直す</td><td>解決</td><td>v2 の画面でも接続中は 60 秒、切断中は 15 秒ごとに取り直す（<code>web/src/store.ts</code>）</td></tr>
 <tr><th>10</th><td>中</td><td>検知がページ直下の子ブロックしか見ず、Webhook の「更新されたブロック」を無視している</td><td>G：Webhook が名指ししたブロックも調べ、リンクはブロックの実際の親に書き込む</td><td>解決</td><td>{{t:src/adapters/notion-http.test.ts|retrieves hinted blocks directly, so that nested meeting blocks are found}}</td></tr>
-<tr><th>11</th><td>低</td><td>文字起こしと会議のデータが無期限に残る</td><td>J：保存期間（既定 90 日）を導入し、会議の行が一斉に消えるようにした</td><td>解決</td><td>{{t:src/adapters/dynamo.test.ts|keeps the same expiry on every later commit, for the meeting and its items alike}}</td></tr>
+<tr><th>11</th><td>低</td><td>文字起こしと会議のデータが無期限に残る</td><td>J：保存期間（既定 90 日）を導入し、会議の行が一斉に消えるようにした</td><td>解決</td><td>{{t:src/adapters/dynamo.test.ts|keeps the same expiry on every later commit, for the meeting, its items and its replay events alike}}</td></tr>
 <tr><th>12</th><td>疑い</td><td>Bedrock の Messages API 用の IAM アクション名・リソース ARN が誤っている可能性がある</td><td>机上では確認できない。初回デプロイ時に実際の呼び出しで確かめる必要がある（<a href="quality.html#gap-bedrock">手順</a>）</td><td><strong>未解決</strong></td><td>—</td></tr>
 <tr><th>13</th><td>疑い</td><td>Notion が文字起こしを 1 つのブロックに書き足していく形式の場合、ブロック全体が毎回「変更」として送り直される</td><td>H：ブロックを行・文で区切り、書き足しても前の区切りが変わらないようにした</td><td>解決（Notion の実際の形式は未確認）</td><td>{{t:src/core/notion.test.ts|leaves earlier chunks untouched when a block grows}}</td></tr>
 <tr><th>14</th><td>疑い</td><td>ページ全体がミーティングノートである形式（全画面のミーティングノート）を扱えていない</td><td>G：ページ自身をブロックとして取得して調べる</td><td>解決（Notion の実際の形式は未確認）</td><td>{{t:src/adapters/notion-http.test.ts|finds a full-page meeting note: the page itself is the meeting block}}</td></tr>
@@ -190,11 +205,11 @@
 <div class="table-wrap"><table>
 <thead><tr><th>穴</th><th>対応</th><th>仕様</th></tr></thead>
 <tbody>
-<tr><th>会議が終わっても、議論中のままのトピックや途中のサマリーが残る</th><td>終了時に必ず「締め」を行う（未要約分がなくても締めの呼び出しを 1 回）</td><td><span class="id">SPEC-RT-14</span></td></tr>
-<tr><th>自動検知された会議の閲覧専用リンクを知る手段がない</th><td>Notion に編集リンクと閲覧専用リンクの両方を書き込む</td><td><span class="id">SPEC-DET-03</span></td></tr>
-<tr><th>画面から会議を終了できない・削除した項目を後から戻せない</th><td>「会議を終了」（確認つき）と「削除済み」の一覧・復元</td><td><span class="id">SPEC-EDT-16</span>、<span class="id">SPEC-EDT-17</span></td></tr>
-<tr><th>tick の間隔や要約の条件を変えるにはコードの変更が必要</th><td>デプロイ時の設定にした</td><td><span class="id">SPEC-OPS-06</span></td></tr>
-<tr><th>tick の鎖が切れた会議が自動復旧しない</th><td>定期巡回による自動復旧</td><td><span class="id">SPEC-RT-15</span></td></tr>
+<tr><th>会議が終わっても、議論中のままのトピックや途中のサマリーが残る</th><td>終了時に必ず「締め」を行う（未要約分がなくても締めの呼び出しを 1 回）</td><td>（v2 で仕様を振り直し。<a href="spec.html#ac">受け入れ基準</a>）</td></tr>
+<tr><th>自動検知された会議のリンクを知る手段がない</th><td>Notion にボードのリンクを書き込む（v2 では閲覧専用リンクを廃止し、リンクは 1 つ）</td><td>（v2 で仕様を振り直し。<a href="spec.html#ac">受け入れ基準</a>）</td></tr>
+<tr><th>画面から会議を終了できない・削除した項目を後から戻せない</th><td>「会議を終了」（確認つき）と「削除済み」の一覧・復元</td><td>（v2 で仕様を振り直し。<a href="spec.html#ac">受け入れ基準</a>）</td></tr>
+<tr><th>tick の間隔や要約の条件を変えるにはコードの変更が必要</th><td>デプロイ時の設定にした</td><td>（v2 で仕様を振り直し。<a href="spec.html#ac">受け入れ基準</a>）</td></tr>
+<tr><th>tick の鎖が切れた会議が自動復旧しない</th><td>定期巡回による自動復旧</td><td>（v2 で仕様を振り直し。<a href="spec.html#ac">受け入れ基準</a>）</td></tr>
 <tr><th>E2E で最初の読み込みがまれに止まる</th><td>原因は画面の不具合で、修正済み（<a href="#e2e-flake">下記</a>）</td><td>—</td></tr>
 </tbody></table></div>
 <h3 id="review-open">いまも残っている点</h3>
@@ -210,6 +225,16 @@
 <section class="card">
 <h2 id="gaps">既知のギャップと未検証の前提</h2>
 <p>ここが、このドキュメント一式の中で最も重要な節の一つです。作業環境（ネットワークを制限したサンドボックス）からは本物の Notion・AWS に接続できず、Notion の開発者向けドキュメント（developers.notion.com）も閲覧できませんでした。そのため、以下の前提は<strong>確かめられていません</strong>。それぞれについて、外れた場合の影響、あらかじめ組み込んだ対策、そしてオーナーが実際に確かめるための実験手順を示します。</p>
+
+<div class="callout"><span class="label">v2 で加わった、正直な限界</span>
+<ul>
+<li><strong>WebSocket を CloudFront 経由にする構成、秘密ヘッダー、流量制限、CSP の実機での動作</strong>は未検証です（<a href="security.html#unverified">未検証事項</a> 1〜5）。</li>
+<li><strong>画面（マップ）の見た目と操作感</strong>は、Chromium の通しテストと手元のスクリーンショットでしか確かめていません。Safari・Firefox・実機のタッチ操作は未確認です。アクセシビリティも、実際の支援技術では確かめていません。</li>
+<li><strong>論点・選択肢・決定の抽出の質</strong>（本物の Claude による）は未評価です。デモの要約器は台本どおりに動く代用品です。</li>
+<li><strong>負荷試験</strong>と、プレゼンスや書き込みの洪水に対する実測はありません（上限は設計値と単体テストで確かめています）。</li>
+
+<li>第 3 回の監査（Web クライアント）は進行中で、修正が済むまで、この節の「いまも残っている点」には含まれていません。</li>
+</ul></div>
 
 <h3 id="gap-transcript">1. Notion は録音中の文字起こしを API で返すか</h3>
 <div class="callout unverified"><span class="label">未検証・影響：大（G2 の成否を左右する）</span>

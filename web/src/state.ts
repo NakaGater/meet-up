@@ -12,23 +12,17 @@
  *  - replay cursor: `replayAt` null = live; a revision = the board folded from the events up to it
  *    (read-only). `shownBoard` is what every view renders.
  */
-import { ID_PATTERN } from '../../src/core/board.js';
 import { foldEvents } from '../../src/core/replay.js';
-import type { BoardEvent, BoardItem, BoardPatch, BoardSnapshot, PresenceMessage, TranscriptSegment } from '../../src/core/types.js';
+import type { BoardEvent, BoardItem, BoardPatch, BoardSnapshot, TranscriptSegment } from '../../src/core/types.js';
 
 export type PanelName = 'inbox' | 'transcript' | 'catchup' | '';
 export type Phase = 'loading' | 'ready' | 'notfound' | 'error' | 'deleted';
+/**
+ * Whether the server accepts our key: 'retrying' while a refusal (401/403, which a proxy or firewall can
+ * produce for a moment) is being retried, 'denied' once the retries ran out (the user can try again).
+ */
+export type Access = 'ok' | 'retrying' | 'denied';
 export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error';
-
-/** Another participant, as last heard over the socket. */
-export interface Peer {
-  peer: string;
-  name: string;
-  cursor: { x: number; y: number } | null;
-  selection: string;
-  /** Local clock (ms) of the last message. */
-  seenAt: number;
-}
 
 export interface Notice {
   id: number;
@@ -41,6 +35,7 @@ export interface Notice {
 
 export interface AppState {
   phase: Phase;
+  access: Access;
   /** The live board; undefined until the first snapshot. */
   board: BoardSnapshot | undefined;
   connected: boolean;
@@ -60,7 +55,6 @@ export interface AppState {
   panel: PanelName;
   /** Issue pinned in the focus view ('' = follow the discussion). */
   focusPin: string;
-  peers: Peer[];
   /** Nudge ids this user dismissed. */
   dismissed: string[];
   notices: Notice[];
@@ -75,6 +69,7 @@ export type Action =
   | { type: 'patch'; patch: BoardPatch }
   | { type: 'item'; item: BoardItem }
   | { type: 'phase'; phase: Phase }
+  | { type: 'access'; access: Access }
   | { type: 'connected'; connected: boolean }
   | { type: 'realtime_full' }
   | { type: 'events'; events: BoardEvent[]; through?: number }
@@ -87,8 +82,6 @@ export type Action =
   | { type: 'edit'; id: string }
   | { type: 'panel'; panel: PanelName }
   | { type: 'pin'; id: string }
-  | { type: 'presence'; message: PresenceMessage; at: number }
-  | { type: 'expire_peers'; before: number }
   | { type: 'dismissed'; ids: string[] }
   | { type: 'notify'; notice: Notice }
   | { type: 'close_notice'; id: number }
@@ -97,14 +90,11 @@ export type Action =
 
 /** Notices shown at once (oldest dropped). */
 export const MAX_NOTICES = 3;
-/** Participants tracked at once (the server caps connections per meeting at 50). */
-export const MAX_PEERS = 50;
-/** Longest participant name shown (code points); the server's own limit is the same. */
-export const MAX_PEER_NAME = 100;
 
 export function initialState(name: string, dismissed: string[]): AppState {
   return {
     phase: 'loading',
+    access: 'ok',
     board: undefined,
     connected: false,
     realtime: 'on',
@@ -118,7 +108,6 @@ export function initialState(name: string, dismissed: string[]): AppState {
     editing: '',
     panel: '',
     focusPin: '',
-    peers: [],
     dismissed,
     notices: [],
     canUndo: false,
@@ -168,16 +157,6 @@ function mergeEvents(known: BoardEvent[], incoming: BoardEvent[]): BoardEvent[] 
   return [...byRevision.values()].sort((a, b) => a.revision - b.revision);
 }
 
-function applyPresence(peers: Peer[], message: PresenceMessage, at: number): Peer[] {
-  const others = peers.filter((peer) => peer.peer !== message.peer);
-  if (message.gone) return others;
-  const { peer, cursor } = message;
-  // Everything here comes from another client: the name is bounded, the selection must look like a card id.
-  const name = [...message.name].slice(0, MAX_PEER_NAME).join('');
-  const selection = ID_PATTERN.test(message.selection) ? message.selection : '';
-  return [...others, { peer, name, cursor, selection, seenAt: at }].slice(-MAX_PEERS);
-}
-
 function withBoard(state: AppState, change: (board: BoardSnapshot) => BoardSnapshot): AppState {
   if (!state.board) return state;
   const board = change(state.board);
@@ -188,7 +167,7 @@ export function reduce(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'snapshot': {
       const stale = state.board !== undefined && action.snapshot.meeting.revision < state.board.meeting.revision;
-      return followHistory(state, { ...state, phase: 'ready', board: stale ? state.board : action.snapshot });
+      return followHistory(state, { ...state, phase: 'ready', access: 'ok', board: stale ? state.board : action.snapshot });
     }
     case 'patch':
       return followHistory(state, withBoard(state, (board) => applyPatch(board, action.patch)));
@@ -198,9 +177,10 @@ export function reduce(state: AppState, action: Action): AppState {
       return withBoard(state, (board) => mergeItem(board, action.item));
     case 'phase':
       return { ...state, phase: action.phase };
+    case 'access':
+      return { ...state, access: action.access };
     case 'connected':
-      // Whoever we knew may have left while we were away; they announce themselves again.
-      return { ...state, connected: action.connected, peers: [] };
+      return { ...state, connected: action.connected };
     case 'realtime_full':
       return { ...state, connected: false, realtime: 'full' };
     case 'events':
@@ -223,10 +203,6 @@ export function reduce(state: AppState, action: Action): AppState {
       return { ...state, panel: action.panel };
     case 'pin':
       return { ...state, focusPin: action.id };
-    case 'presence':
-      return { ...state, peers: applyPresence(state.peers, action.message, action.at) };
-    case 'expire_peers':
-      return { ...state, peers: state.peers.filter((peer) => peer.seenAt >= action.before) };
     case 'dismissed':
       return { ...state, dismissed: action.ids };
     case 'notify':

@@ -21,6 +21,10 @@ for (const p of pages) { const h = readFileSync(dir + p, 'utf8');
     if (tag === 'doctype' || VOID.has(tag) || rest.endsWith('/')) continue;
     if (!close) stack.push(tag); else { const top = stack.pop(); if (top !== tag) { bad++; console.log(p, 'TAG MISMATCH: expected </' + top + '> got </' + tag + '> near', body.slice(m.index - 80, m.index + 20).replace(/\n/g, ' ')); break; } } }
   if (stack.length) { bad++; console.log(p, 'UNCLOSED', stack.slice(-5)); }
+  // retired product notions must not appear (v2: one link per meeting; the secret webhook path replaced trust on first use)
+  const text = body.replace(/<[^>]+>/g, ' ');
+  for (const [re, why] of [[/viewKey|viewKeyHash/, 'viewKey'], [/webhook-reset/, 'webhook-reset (removed route)']]) { if (re.test(text) && !/quality\.html|worklog\.html/.test(p)) { bad++; console.log(p, 'RETIRED TERM', why); } }
+  if (/閲覧(専用)?(リンク|キー)/.test(text) && !/(ありません|廃止|ない|存在しない|なく|ません|v1|しない)/.test(text.match(/.{0,60}閲覧(専用)?(リンク|キー).{0,60}/)?.[0] ?? '') && !/worklog|quality/.test(p)) { bad++; console.log(p, 'VIEW-ONLY LINK presented as current?', text.match(/.{0,40}閲覧(専用)?(リンク|キー).{0,40}/)[0]); }
   if (/\{\{|<!--DEVIATIONS/.test(h)) { bad++; console.log(p, 'UNEXPANDED MACRO'); }
 }
 if (bad) process.exitCode = 1;

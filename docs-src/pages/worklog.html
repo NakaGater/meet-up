@@ -8,6 +8,36 @@
 </section>
 
 <section class="card">
+<h2 id="v2">v2 の書き直し（議論の地図）</h2>
+<p>v1（議題・決定・未決・アクションの 4 つの一覧）は、オーナーの問い「この項目は議論を進めるうえで必要十分か」への答えとして、UX 設計とプロトタイプ（<a href="ux.html">UX 設計</a>）を作り、<strong>議論の地図</strong>に置き換えました。移行はありません（v1 は一度もデプロイされていないため、データ形式を丸ごと置き換えました）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>順</th><th>コミットの要約</th><th>内容</th></tr></thead>
+<tbody>
+<tr><th>1</th><td><code>docs(ux): UX redesign — interactive prototype</code></td><td>UX の再設計とプロトタイプ（マップ／フォーカス／アウトライン）</td></tr>
+<tr><th>2</th><td><code>wip: discussion-map data contract and working contract</code></td><td>議論の地図のデータ契約と作業用の契約（種類、状態、操作、AI の規則）</td></tr>
+<tr><th>3</th><td><code>feat(core): v2 discussion-map domain</code>、<code>feat(llm): v2 prompt, tool schema …</code></td><td>ボード・表示・ヒント・再生・ワイヤー形式の書き直し。プロンプトとツールスキーマ</td></tr>
+<tr><th>4</th><td><code>docs(contract): security requirements from independent audit</code>、<code>contract: remove view-only access</code></td><td>1 回目の監査の要件 SEC-1〜10 と、閲覧専用リンクの廃止（オーナーの決定）</td></tr>
+<tr><th>5</th><td><code>feat(v2): app layer, adapters, handlers, infra and extension converted; SEC-1..SEC-8 implemented</code></td><td>アプリ層・アダプター・インフラ・拡張機能の v2 化と、SEC の実装</td></tr>
+<tr><th>6</th><td><code>feat(local): local server v2 …</code></td><td>ローカルサーバーの v2 化と開発サーバーの堅牢化</td></tr>
+<tr><th>7</th><td><code>feat(web): v2 foundation …</code>、<code>feat(web): v2 map canvas view …</code></td><td>画面の土台（ストア、アウトライン、フォーカス、要確認、文字起こし、タイムライン）とマップ</td></tr>
+<tr><th>8</th><td><code>fix(security): second-audit hardening N1-N10 …</code></td><td>2 回目の監査への対応（バイト数の上限、LLM の先行予約と AI リース、書き込み速度の制限、秘密の Webhook パス、WAF の既定有効、履歴の上限、アクセスログ）</td></tr>
+<tr><th>9</th><td><code>feat(web): adopt second-audit API changes; summary editing, catch-up panel, history clearing …</code></td><td>画面を 2 回目の監査後の API に合わせ、要約の編集、「ここまでの要点」、履歴の消去などを追加</td></tr>
+<tr><th>10</th><td><code>wip: third-audit fixes, e2e v2 rewrite and docs sync</code>、<code>test(e2e): v2 suite</code></td><td>3 回目の監査（Web クライアント）の修正の途中、E2E の書き直し、ドキュメントの更新</td></tr>
+</tbody></table></div>
+<h3 id="v2-audits">独立監査</h3>
+<p>v2 は、実装の途中と後に独立した監査を受けました。1 回目は H1〜H3・M1〜M5・L1〜L6、2 回目は N1〜N10、3 回目（Web クライアント）は W1・I1・R1・W2・R2〜R4・X1〜X2・I2 です。指摘、重大度、対応は <a href="security.html#audit1">セキュリティのページ</a> に表にまとめました。<strong>3 回目は修正中です。</strong></p>
+<h3 id="v2-decisions">v2 での主な判断</h3>
+<ul>
+<li><strong>決定は種類ではなく論点の状態にした。</strong>AI は仮決定まで、確定は人。</li>
+<li><strong>閲覧専用リンクを廃止した（オーナーの決定）。</strong>リンクを開ける人は編集できる。理由は <a href="spec.html#access">共有モデル</a>。</li>
+<li><strong>モデル利用の方針を変えた。</strong>この記録には、方針の具体的な内容は残っていません（コミットとソースの説明からは読み取れませんでした）。必要ならリードに確認して追記してください。</li>
+<li><strong>WAF を既定で有効にした。</strong>固定費は月 11 米ドル増える（<a href="cost.html">費用</a>）。</li>
+<li><strong>先に予約してから LLM を呼ぶ。</strong>1 会議 600 回で止める（<a href="architecture.html#adr-budget">ADR-10</a>）。</li>
+<li>以下の節は v1 の作業の記録です。v2 の仕様と矛盾する記述（閲覧専用リンク、v1 のデータ型など）は、当時の判断として残しています。</li>
+</ul>
+</section>
+
+<section class="card">
 <h2 id="organisation">作業の進め方</h2>
 <h3 id="team">体制</h3>
 <p>1 つの<strong>リード</strong>（全体の指揮役）と、担当範囲を分けた複数の<strong>専門エージェント</strong>が並行して作業しました。並行作業で互いの成果物が噛み合うように、リードは最初に 2 つのものを固定しました。</p>

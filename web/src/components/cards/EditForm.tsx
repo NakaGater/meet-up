@@ -3,16 +3,21 @@ import type { JSX } from 'preact';
 import { useRef, useState } from 'preact/hooks';
 import { useMount } from '../../hooks.js';
 import { MAX_DETAIL, MAX_PLANNED_MINUTES, MAX_SHORT, MAX_TEXT } from '../../../../src/core/board.js';
-import type { EditableField } from '../../../../src/core/types.js';
+import type { BoardItem, EditableField } from '../../../../src/core/types.js';
 import { FIELD_LABEL, KIND_LABEL, OPTION_MODE_LABEL, STATUS_LABELS } from '../../labels.js';
-import { changedFields, draftOf, EDIT_FIELDS, NOTE_PLACEHOLDER, toggleId, type Draft } from './edit.js';
+import { changedFields, draftOf, EDIT_FIELDS, fieldValue, NOTE_PLACEHOLDER, toggleId, type Draft } from './edit.js';
 import type { ItemProps } from './parts.js';
 
 const LONG: Partial<Record<EditableField, number>> = { text: MAX_TEXT, detail: MAX_DETAIL, rationale: MAX_DETAIL, rejectedReason: MAX_TEXT };
 
-export function EditForm({ item, ctx }: ItemProps): JSX.Element {
+export function EditForm({ item: live, ctx }: ItemProps): JSX.Element {
   const { model, store } = ctx;
-  const [draft, setDraft] = useState<Draft>(() => draftOf(item));
+  // What the user started from: the version they save against stays fixed while the editor is open,
+  // so a change by someone else is a conflict (never a silent overwrite).
+  const [item, setBase] = useState<BoardItem>(live);
+  const [draft, setDraft] = useState<Draft>(() => draftOf(live));
+  /** The version someone else saved first, once a save ran into it. */
+  const [newer, setNewer] = useState<BoardItem | undefined>();
   const [busy, setBusy] = useState(false);
   const text = useRef<HTMLTextAreaElement>(null);
   // The editor opens on the card's words; a note that still says its placeholder has it selected, so typing replaces it.
@@ -30,8 +35,19 @@ export function EditForm({ item, ctx }: ItemProps): JSX.Element {
     setBusy(true);
     const result = await store.execute({ op: 'update', id: item.id, baseVersion: item.version, fields });
     setBusy(false);
-    // On a conflict the editor stays open with the user's words; saving again overwrites knowingly.
     if (result.status === 'ok') store.stopEdit();
+    // On a conflict the editor stays open with the user's words, now on top of the newer version: fields the
+    // user did not touch show the other person's values, and saving again overwrites the rest knowingly.
+    if (result.status === 'conflict') {
+      setDraft({ ...draftOf(result.current), ...fields });
+      setBase(result.current);
+      setNewer(result.current);
+    }
+  };
+  /** Gives up the user's words in favour of what the other person saved. */
+  const adopt = (current: BoardItem): void => {
+    setDraft(draftOf(current));
+    setNewer(undefined);
   };
 
   const control = (field: EditableField): JSX.Element => {
@@ -96,6 +112,7 @@ export function EditForm({ item, ctx }: ItemProps): JSX.Element {
           </div>
         ),
       )}
+      {newer && <Conflict current={newer} draft={draft} onAdopt={() => adopt(newer)} />}
       <div class="efb">
         <button type="submit" class="btn" data-tone="primary" disabled={busy}>
           保存
@@ -105,5 +122,26 @@ export function EditForm({ item, ctx }: ItemProps): JSX.Element {
         </button>
       </div>
     </form>
+  );
+}
+
+/** After a conflict: what the other person saved in the fields the user also changed, and a way to take it. */
+function Conflict({ current, draft, onAdopt }: { current: BoardItem; draft: Draft; onAdopt(): void }): JSX.Element {
+  const differing = EDIT_FIELDS[current.kind].filter((field) => field !== 'chosen' && (draft[field] ?? '') !== fieldValue(current, field));
+  const mine = differing.length > 0;
+  return (
+    <div class="ef" role="group" aria-label="他の参加者の変更">
+      <p class="hint">{mine ? '他の参加者が先に保存した内容です。保存すると、あなたの入力で上書きされます。' : '他の参加者の変更を取り込みました。'}</p>
+      {differing.map((field) => (
+        <p class="hint">
+          {FIELD_LABEL[field]}：{fieldValue(current, field)}
+        </p>
+      ))}
+      {mine && (
+        <button type="button" class="btn" onClick={onAdopt}>
+          最新の内容を取り込む
+        </button>
+      )}
+    </div>
   );
 }

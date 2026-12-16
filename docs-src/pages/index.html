@@ -2,14 +2,14 @@
 <h2 id="what">これは何か（5 文で）</h2>
 <ol>
 <li><strong>meet-up</strong> は、Notion の AI ミーティングノート（会議を録音して文字起こしする Notion の機能）が始まったことを自動で検知します。</li>
-<li>検知すると、その会議専用の Web ページ（<strong>ボード</strong>）を作り、編集できるリンクと閲覧専用リンクを Notion のページに書き込みます。</li>
-<li>会議中は文字起こしを定期的に読み取り、AI（Claude）が「進捗・決定事項・未決事項・アクションアイテム・全体サマリー」に整理して、ボードをリアルタイムに更新します。</li>
-<li>参加者はリンクを共有するだけでボードを見られ、AI の誤りやニュアンスをその場で直せます。人が直した箇所を AI は上書きしません。</li>
+<li>検知すると、その会議専用の Web ページ（<strong>ボード</strong>）を作り、リンクを Notion のページに書き込みます。リンクは 1 つで、<strong>リンクを開ける人は誰でも読み書きできます</strong>。</li>
+<li>会議中は文字起こしを定期的に読み取り、AI（Claude）が議論を「議題 → 論点 → 選択肢 → 賛否の根拠」の地図（と関係の線、仮決定、未決、アクション、全体の要約）に整理して、ボードをリアルタイムに更新します。</li>
+<li>参加者はリンクを共有するだけでボードを開け、AI の誤りをその場で直せます。人が直した箇所を AI は上書きせず、決定を確定できるのは人だけです。</li>
 <li>全体は AWS のサーバーレス構成で動き、会議がないあいだの費用はほぼゼロです。</li>
 </ol>
 </section>
 
-<div class="callout why"><span class="label">次の版の提案</span><p>ボードの項目と見せ方を作り直す提案を <a href="ux.html">UX 設計</a>にまとめました。サンプルデータで動く<a href="prototype/index.html">プロトタイプ</a>もあります（未実装の提案です）。</p></div>
+<div class="callout"><span class="label">v2（議論の地図）の版です</span><p>このドキュメントは v2 に合わせて書き直しました。v2 は、v1 の 4 つの一覧を「議論の地図」に置き換え、2 回の独立したセキュリティ監査を反映しています（3 回目は修正中）。デザインの経緯とプロトタイプは <a href="ux.html">UX 設計</a>、セキュリティは <a href="security.html">セキュリティ</a> にあります。<strong>本物の AWS・Notion・Claude では、まだ動かしていません。</strong></p></div>
 
 <section class="card">
 <h2 id="morning">朝いちばんに読む</h2>
@@ -27,7 +27,8 @@
 <li>動くシステム一式：業務ルール、ユースケース、AWS 用の接続部品と Lambda、ボードの画面、AWS の構成定義（CDK）、コスト計算プログラム。</li>
 <li>手元の PC だけで全体を動かせるローカル環境とデモ（<code>npm run dev -- --demo</code>。<a href="guide.html#local">3 分で試す</a>）。</li>
 <li>振る舞いテスト、ミューテーションテスト、ブラウザ通しテスト（<a href="quality.html">品質と検証</a>）。</li>
-<li>独立レビュー（14 件の指摘）と、それを受けた堅牢化（<a href="quality.html#review">内容</a>）。</li>
+<li>議論の地図の 3 つの表示（マップ・フォーカス・アウトライン）、仮決定と確定、タイムラインの再生、プレゼンス（<a href="guide.html#participant">参加者向けの手引き</a>）。</li>
+<li>独立レビュー（v1：14 件）と、2 回の独立監査（H/M/L 14 件、N1〜N10）、それを受けた堅牢化。3 回目の監査（Web クライアント）は修正中です（<a href="security.html">セキュリティ</a>）。</li>
 <li>このドキュメント一式。GitHub Pages でも公開されます（下の<a href="#map">「ドキュメントの地図」</a>）。</li>
 </ul>
 
@@ -38,7 +39,7 @@
 <tbody>
 <tr><th>G1 会議の開始を検知して自動で開始する</th><td><span class="badge ok">実装済み</span></td><td>Webhook と定期巡回の両経路、重複防止、署名検証</td><td>Notion が返すデータの形、Webhook が届くタイミング</td><td><a href="spec.html#ac-det">SPEC-DET</a>、<a href="quality.html#e2e">E2E G1</a></td></tr>
 <tr><th>G2 議論の進行をリアルタイムに反映する</th><td><span class="badge ok">実装済み</span></td><td>取得・差分・要約の判断・配信・再接続</td><td><strong>Notion が録音中に文字起こしを返すか</strong>（最重要）。本物の Claude の要約品質</td><td><a href="spec.html#ac-rt">SPEC-RT</a>、<a href="quality.html#e2e">E2E G2・G5</a></td></tr>
-<tr><th>G3 参加者がページを共有できる</th><td><span class="badge ok">実装済み</span></td><td>編集リンク・閲覧リンク、キーの秘匿</td><td>—</td><td><a href="spec.html#ac-shr">SPEC-SHR</a>、<a href="quality.html#e2e">E2E G3</a></td></tr>
+<tr><th>G3 参加者がページを共有できる</th><td><span class="badge ok">実装済み</span></td><td>リンク 1 つ（鍵はハッシュだけ保存、URL の # 以降）、再発行と完全削除</td><td>—</td><td><a href="spec.html#ac-shr">SPEC-SHR</a>、<a href="quality.html#e2e">E2E G3</a></td></tr>
 <tr><th>G4 参加者がページを編集できる</th><td><span class="badge ok">実装済み</span></td><td>編集・削除・追加・ロック・競合の検知</td><td>—</td><td><a href="spec.html#ac-edt">SPEC-EDT</a>、<a href="quality.html#e2e">E2E G4</a></td></tr>
 <tr><th>振る舞いテスト／ミューテーションテスト</th><td><span class="badge ok">実施</span></td><td colspan="2">結果は上のタイルと <a href="quality.html">品質と検証</a>。ミューテーションテストは全体を通しで実行した結果です</td><td><a href="quality.html#results-modules">結果</a></td></tr>
 <tr><th>AWS の最小コスト構成と試算</th><td><span class="badge ok">作成済み</span></td><td colspan="2">未使用時は月 1 米ドル未満の試算。一部の単価（特に Bedrock 上の Claude）は未検証</td><td><a href="cost.html">コスト試算</a></td></tr>
@@ -53,7 +54,8 @@
 <li><strong>本物の Claude で要約していません。</strong>プロンプトと出力の検証は実装済みですが、要約の品質は未確認です。</li>
 
 
-<li>トピックの並べ替え、画面からのトピックへのひもづけの変更、キーの失効・再発行などはありません（<a href="spec.html#non-goals">対象外の一覧</a>）。</li>
+<li>閲覧専用リンク、ログイン、参加者ごとの権限はありません（<a href="spec.html#non-goals">対象外の一覧</a>）。</li>
+<li><strong>3 回目のセキュリティ監査（Web クライアント）の修正は進行中です</strong>（<a href="security.html#audit3">状況</a>）。</li>
 <li>Chrome 拡張は本物の Notion の画面で動かしたことがなく、調整が必要な見込みです。</li>
 
 </ul>
@@ -68,21 +70,23 @@
 </ol>
 <p><strong>初回デプロイのチェックリスト</strong></p>
 <ul class="check">
-<li>予算アラートのメールアドレスを付けてデプロイした（<code>-c budgetEmail=…</code>）</li>
-<li>デプロイ直後に Notion の Webhook 購読を作り、検証トークンが一致することを確認した</li>
+<li>予算アラートとアラームのメールアドレスを付けてデプロイした（<code>-c budgetEmail=…</code>、<code>-c alarmEmail=…</code>）</li>
+<li>SSM の管理者キーは 32 文字以上、オリジン秘密はスタックパラメーターと同じ値にした</li>
+<li>Webhook を武装し（<code>webhook-arm</code>）、10 分以内に購読を作って検証トークンを貼った</li>
+<li><a href="security.html#unverified">未検証事項</a>のスモークテスト（WebSocket、オリジン秘密、流量制限）を行った</li>
 <li>ミーティングノートを置くページをインテグレーションに共有した</li>
 <li>録音を始めて 1 分以内に Notion のページへリンクが書き込まれた</li>
 <li>録音中にボードが埋まるかどうかを確認した（埋まらなければ下の判断 1 へ）</li>
 <li>tick のログに権限エラー（AccessDenied）が出ていない</li>
 <li>録音を止めて 1〜2 分でボードが「終了」になった</li>
-<li>DLQ のメッセージ数を監視するアラームを作った（任意）</li>
+<li>アラームのメール購読を承認した</li>
 </ul>
 <p><strong>判断が必要なこと</strong></p>
 <div class="table-wrap"><table>
 <thead><tr><th>#</th><th>判断</th><th>選択肢</th><th>現在の既定</th></tr></thead>
 <tbody>
 <tr><th>1</th><td>録音中の文字起こしが API で取れなかった場合の方針</td><td>(a) 会議直後に議事録ができる道具として使う／(b) Chrome 拡張を調整して使う／(c) 別の文字起こし手段を送り込み API につなぐ</td><td>(a) の動作になる</td></tr>
-<tr><th>2</th><td>Notion のページを見られる人全員に編集を許してよいか</td><td>現状維持（編集リンクと閲覧専用リンクの両方を Notion に書く）／閲覧専用リンクだけを書く（コードの変更が必要）</td><td>両方を書く</td></tr>
+<tr><th>2</th><td>Notion のページを見られる人全員に編集を許してよいか</td><td>オーナーの決定により、リンクは 1 つで、開ける人は誰でも編集できる（閲覧専用リンクは廃止）</td><td>決定済み</td></tr>
 <tr><th>3</th><td>会議データの保存期間</td><td>日数を指定／無期限</td><td>90 日</td></tr>
 <tr><th>4</th><td>LLM の経路</td><td>Bedrock／Anthropic 直販 API</td><td>Bedrock（価格・権限が未検証）</td></tr>
 <tr><th>5</th><td>反映の速さと費用の釣り合い</td><td>既定（15 秒ごとに取得、400 文字または 45 秒で要約）のまま／デプロイ時の設定で間隔を延ばして費用を下げる（<a href="cost.html#levers">費用の下げ方</a>）</td><td>既定のまま</td></tr>
@@ -96,9 +100,10 @@
 <div class="table-wrap"><table>
 <thead><tr><th>ページ</th><th>答える問い</th><th>こんなときに読む</th></tr></thead>
 <tbody>
-<tr><th><a href="spec.html">仕様</a></th><td>何をするシステムか。正確な規則は何か</td><td>挙動が正しいか判断したい。AI と人の編集がどう折り合うか知りたい</td></tr>
-<tr><th><a href="ux.html">UX設計</a></th><td>ボードの項目と見せ方はこれでよいか。次にどう作り直すか</td><td>画面の再設計の提案を読みたい。<a href="prototype/index.html">プロトタイプ</a>を触りたい</td></tr>
+<tr><th><a href="spec.html">仕様</a></th><td>何をするシステムか。正確な規則と上限は何か</td><td>挙動が正しいか判断したい。AI と人の編集がどう折り合うか知りたい</td></tr>
+<tr><th><a href="ux.html">UX設計</a></th><td>ボードの項目と見せ方はなぜこうなったか。プロトタイプと実装の違いは</td><td>画面の設計の経緯を知りたい。<a href="prototype/index.html">プロトタイプ</a>を触りたい</td></tr>
 <tr><th><a href="architecture.html">設計</a></th><td>どう作られているか。なぜそうしたか</td><td>構成を理解したい。判断を見直したい。障害時の挙動を知りたい</td></tr>
+<tr><th><a href="security.html">セキュリティ</a></th><td>何を守り、何を信頼し、何が未検証か。監査の結果は</td><td>導入を判断したい。リンクが漏れたときの対処を知りたい</td></tr>
 <tr><th><a href="api.html">API</a></th><td>エンドポイント・データ形式・設定値は何か</td><td>API を呼ぶ。設定を変える。データを直接見る</td></tr>
 <tr><th><a href="guide.html">手引き</a></th><td>どう動かし、どう使い、どう運用するか</td><td>試す。デプロイする。困った</td></tr>
 <tr><th><a href="quality.html">品質</a></th><td>何をどこまで確かめたか。何が未確認か</td><td>信頼してよい範囲を知りたい。数値を再現したい</td></tr>
@@ -110,7 +115,7 @@
 <ul>
 <li><strong>原稿</strong>は <code>docs-src/</code> にあります（<code>pages/*.html</code> が各ページの本文、<code>defs.mjs</code> が図）。<code>docs/*.html</code> は生成物なので直接は編集しません。</li>
 <li><code>npm run docs:build</code> で <code>docs/*.html</code> を生成します。このとき、本文が引用しているテスト名が実際のテストファイルに存在するかを 1 件ずつ照合し、存在しなければ失敗します。</li>
-<li><code>npm run docs:data</code> でテスト・カバレッジ・E2E を実行して数値を作り直します。<code>npm run docs:check</code> でリンクとアンカーの切れを検査します。</li>
+<li><code>npm run docs:data</code> でテスト・カバレッジ・E2E を実行して数値を作り直します。<code>npm run docs:check</code> でリンク・アンカーの切れと、廃止した用語（閲覧用の鍵の名前、現行機能としての閲覧専用リンク）の混入を検査します。</li>
 <li><strong>公開</strong>：<code>docs/</code> は、リポジトリへの push のたびに GitHub Actions（<code>.github/workflows/pages.yml</code>）が GitHub Pages に公開します。公開先は <code>https://nakagater.github.io/meet-up/</code> の見込みです。<strong>最初に 1 回だけ、リポジトリの Settings → Pages → Source を「GitHub Actions」に設定する必要があります。</strong><code>docs/</code> は外部のファイルや CDN に依存しないので、ファイルをそのままブラウザで開いても同じように読めます。</li>
 </ul>
 </section>
@@ -124,7 +129,7 @@
 │  ├─ adapters/    DynamoDB・SQS・SSM・API Gateway・Notion・Claude との接続
 │  ├─ handlers/    AWS Lambda の入口（http / ws / tick / sweep）
 │  └─ local/       ローカルサーバー、模擬 Notion、デモ用の要約器
-├─ web/            ボードの画面（Preact）
+├─ web/            ボードの画面（マップ・フォーカス・アウトライン）
 ├─ infra/          AWS の構成定義（CDK）とそのテスト、コスト計算
 ├─ extension/      Chrome 拡張（任意・実験的）
 ├─ e2e/            ブラウザ通しテスト
@@ -152,11 +157,15 @@
 <dl class="defs">
 <dt>AI ミーティングノート</dt><dd>Notion の機能。会議を録音し、文字起こしと要約を Notion のページ内のブロックとして作ります。API 上のブロック種別は <code>meeting_notes</code>。</dd>
 <dt>ボード</dt><dd>本システムが会議ごとに作る Web ページ。</dd>
-<dt>項目</dt><dd>ボード上の 1 行。種類はトピック・決定事項・未決事項・アクションアイテムの 4 つ。</dd>
-<dt>トピック</dt><dd>議題。状態（未着手・議論中・完了）で会議の進捗を表します。</dd>
+<dt>カード（項目）</dt><dd>ボード上の 1 枚。種類は議題・論点・選択肢・賛成の根拠・懸念・前提・リスク・未決・アクション・パーキング・付箋（と関係の線）（<a href="spec.html#board-model">モデル</a>）。</dd>
+<dt>議題・論点・選択肢</dt><dd>議題はアジェンダの 1 項目、論点はその中の答えを出したい問い、選択肢はその問いへの案。</dd>
+<dt>仮決定・決定</dt><dd>AI が「合意した」と読んだ論点の状態が仮決定。人が確定すると決定になります。</dd>
+<dt>プレゼンス</dt><dd>同じボードを開いている人のカーソルと選択（保存しない）。</dd>
 <dt>全体サマリー</dt><dd>「いま会議がどうなっているか」の短い説明。</dd>
-<dt>編集キー／閲覧キー</dt><dd>ボードの URL に含まれる推測不能な文字列。編集キーは閲覧と編集、閲覧キーは閲覧だけを許します。</dd>
-<dt>管理キー</dt><dd>管理用 API（会議の手動作成、Webhook の設定確認）を呼ぶための鍵。運用者だけが持ちます。</dd>
+<dt>会議の鍵</dt><dd>ボードの URL の # 以降にある推測不能な文字列。1 会議に 1 つで、知っている人は読み書きできます。</dd>
+<dt>管理者キー</dt><dd>管理用 API（会議の手動作成、Webhook の武装、push トークンの発行）を呼ぶための鍵。運用者だけが持ちます。32 文字以上。</dd>
+<dt>push トークン</dt><dd>拡張機能に渡す、失効できる最小権限の鍵。題名だけの会議を作れます。</dd>
+<dt>リース</dt><dd>「しばらく私が書く」という予約。tick の二重実行を防ぐものと、AI の保存を優先するものがあります。</dd>
 <dt>ケイパビリティ URL</dt><dd>URL を知っていること自体が権限になる URL。</dd>
 <dt>ロック</dt><dd>人が編集した欄に付く印。AI はロックされた欄を変更できません。</dd>
 <dt>墓標（トゥームストーン）</dt><dd>削除された項目を、消さずに「削除済み」として残したもの。AI が同じ項目を復活させないために使います。</dd>

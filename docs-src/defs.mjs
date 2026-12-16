@@ -28,18 +28,19 @@ const txt = (x, y, s, anchor = 'middle', cls = 'sub') => `<text class="${cls}" x
 /* ---------------- hexagonal ---------------- */
 {
   const p = 'hex';
+  const top = (x, y, w, h, t, sub) => `<rect class="box" x="${x}" y="${y}" width="${w}" height="${h}" rx="8"/><text class="ttl" x="${x + w / 2}" y="${y + 22}" text-anchor="middle">${esc(t)}</text><text class="sub" x="${x + w / 2}" y="${y + 40}" text-anchor="middle">${esc(sub)}</text>`;
   const list = (x, y, items) => items.map((t, i) => `<text x="${x}" y="${y + i * 17}" class="sub">${esc(t)}</text>`).join('');
   D.hex = svgDoc(p, 1060, 500, 'ヘキサゴナル構造（層と依存の向き）', '入口（handlers と local サーバー、web の画面）が app のユースケースを呼び、app は core の純粋関数と ports のインターフェースだけに依存する。adapters と local が ports を実装する。web は core の型と純粋関数だけを読む。', [
     zone(10, 10, 220, 480, '入口（駆動側）'),
-    box(25, 40, 190, 130, 'src/handlers', 'Lambda エントリーポイント', ''),
-    list(40, 112, ['http.ts  ← HTTP API（要 x-origin-verify）', 'ws.ts    ← WebSocket 3 ルート', 'tick.ts  ← SQS', 'sweep.ts ← EventBridge']),
+    top(25, 40, 190, 130, 'src/handlers', 'Lambda エントリーポイント'),
+    list(36, 100, ['http.ts ← HTTP API', 'ws.ts ← WebSocket 3 ルート', 'tick.ts ← SQS', 'sweep.ts ← EventBridge']),
     box(25, 190, 190, 90, 'src/local/server.ts', 'ローカル開発サーバー\n(node:http + ws)', ''),
-    box(25, 300, 190, 80, 'web/（Preact SPA）', 'core の型・純粋関数を\nそのまま使う', 'ext'),
+    box(25, 300, 190, 80, 'web/（単一ページの画面）', 'core の型・純粋関数を\nそのまま使う', 'ext'),
     box(25, 400, 190, 76, 'bootstrap.ts / main.ts', '組み立て（依存の注入）', 'why'),
     zone(260, 10, 250, 480, 'src/app（ユースケース）'),
     box(275, 40, 220, 56, 'http.ts / ws.ts', '経路表 route() ・ フレーム検証', ''),
-    box(275, 110, 220, 370, 'app.ts  createApp(deps, config)', '', 'core'),
-    list(288, 180, ['handleWebhook / armWebhook', 'detectPage / sweep（鎖の復旧）', 'createMeetingManually', 'tick（取得→差分→予約→要約→終了）', 'getSnapshot / getTranscript / getEvents', 'applyOp（人の編集） / clearHistory', 'ingestSegments / endMeeting', 'rotateKeys / deleteMeeting', 'wsMessage（auth・presence）', 'push トークン・setupInfo', '', '共通: tryTransact()', '  楽観ロック・AI リース・書込み制限', '  reserveCall()（LLM 予約）']),
+    top(275, 110, 220, 370, 'app.ts  createApp(deps, config)', 'ユースケース'),
+    list(288, 170, ['handleWebhook / armWebhook', 'detectPage / sweep（鎖の復旧）', 'createMeetingManually', 'tick（取得→差分→予約→要約→終了）', 'getSnapshot / getTranscript / getEvents', 'applyOp（人の編集） / clearHistory', 'ingestSegments / endMeeting', 'rotateKeys / deleteMeeting', 'wsMessage（auth・presence）', 'push トークン・setupInfo', '', '共通: tryTransact()', '  楽観ロック・AI リース・書込み制限', '  reserveCall()（LLM 予約）']),
     zone(540, 10, 230, 480, 'src/core（純粋・I/O なし）'),
     box(555, 36, 200, 44, 'types.ts / ports.ts', 'データ型・I/O の契約', 'why'),
     box(555, 88, 200, 44, 'board.ts / text.ts', '編集ルール・文字の衛生', 'ok'),
@@ -49,10 +50,10 @@ const txt = (x, y, s, anchor = 'middle', cls = 'sub') => `<text class="${cls}" x
     box(555, 296, 200, 44, 'prompt.ts', 'プロンプト・ツール・解析', 'ok'),
     box(555, 348, 200, 44, 'notion.ts / auth.ts', 'Webhook 解析・鍵の照合', 'ok'),
     zone(800, 10, 250, 480, 'ports の実装（被駆動側）'),
-    box(815, 40, 220, 250, 'src/adapters', '本番用', ''),
-    list(828, 100, ['dynamo.ts   DynamoDB（1 テーブル）', 'apigw.ts    WebSocket 配信', 'sqs.ts      tick の予約', 'ssm.ts      秘密情報（関数ごと）', 'notion-http.ts  Notion API', 'claude.ts   Claude（Bedrock/直販）', 'system.ts   時計・乱数・ログ']),
-    box(815, 310, 220, 160, 'src/local', 'オフライン用', ''),
-    list(828, 370, ['memory.ts  インメモリ実装', '  + FakeNotion（模擬 Notion）', 'demo-summarizer.ts', '  （LLM なしの規則ベース）']),
+    top(815, 40, 220, 250, 'src/adapters', '本番用'),
+    list(828, 104, ['dynamo.ts   DynamoDB（1 テーブル）', 'apigw.ts    WebSocket 配信', 'sqs.ts      tick の予約', 'ssm.ts      秘密情報（関数ごと）', 'notion-http.ts  Notion API', 'claude.ts   Claude（Bedrock/直販）', 'system.ts   時計・乱数・ログ']),
+    top(815, 310, 220, 160, 'src/local', 'オフライン用'),
+    list(828, 372, ['memory.ts  インメモリ実装', '  + FakeNotion（模擬 Notion）', 'demo-summarizer.ts', '  （LLM なしの規則ベース）']),
     arrow(p, [[215, 70], [275, 70]], ''),
     arrow(p, [[385, 96], [385, 110]], ''),
     arrow(p, [[495, 200], [555, 110]], '純粋関数を\n呼ぶ', { lx: 530, ly: 190 }),
@@ -115,19 +116,19 @@ const txt = (x, y, s, anchor = 'middle', cls = 'sub') => `<text class="${cls}" x
   const p = 'km';
   D.kinds = svgDoc(p, 1000, 440, '議論の地図のカード（種類と親子関係）', '議題の下に論点、論点の下に選択肢、選択肢の下に賛成の根拠と懸念が並ぶ。前提・リスク・未決・アクション・パーキング・付箋は議題か論点の下に置ける。関係（link）は 2 枚のカードを結ぶ線で、カードではない。決定は論点の状態である。', [
     box(20, 20, 200, 60, '議題 topic', '状態: pending / active / done\n予定時間・累計時間', 'core'),
-    box(20, 120, 200, 70, '論点 issue', '問い。状態: diverging → converging\n→ tentative → decided / deferred', 'why'),
+    box(20, 120, 240, 70, '論点 issue', '問い。状態: diverging →\nconverging → tentative →\ndecided / deferred', 'why'),
     box(20, 230, 200, 60, '選択肢 option', '状態: open / rejected /\nwithdrawn（採用は論点側）', 'ok'),
     box(20, 330, 200, 50, '賛成の根拠 pro', '選択肢または論点の下', 'ok'),
     box(250, 330, 200, 50, '懸念・反対 con', '選択肢または論点の下', 'warn'),
-    box(500, 120, 220, 110, '議題か論点の下に置けるカード', '前提・事実 fact ／ リスク risk\n未決 open_question ／ アクション action_item\nパーキング parking ／ 付箋 note（人だけ）', ''),
-    box(760, 120, 220, 110, '関係 link（線）', 'opposes 対立 ／ supports 支持\nblocks 先に必要 ／ leads 発展\nanswers 回答', 'ext'),
+    box(480, 120, 260, 110, '議題か論点の下に置けるカード', '前提・事実 fact ／ リスク risk\n未決 open_question ／ アクション action_item\nパーキング parking ／ 付箋 note（人だけ）', ''),
+    box(780, 120, 200, 110, '関係 link（線）', 'opposes 対立 ／ supports 支持\nblocks 先に必要 ／ leads 発展\nanswers 回答', 'ext'),
     box(500, 270, 480, 110, '論点が持つ「決定」の情報', 'optionMode: xor（どれか 1 つ）／ any（両立可）\nchosen（採用した選択肢）・rationale（理由）\nrejectedEvidence（人が「まだ」と答えた根拠）\nreconsider（確定済みの決定への再検討の提案）・revisits（戻った回数）', 'core'),
     arrow(p, [[120, 80], [120, 120]], ''),
     arrow(p, [[120, 190], [120, 230]], ''),
     arrow(p, [[70, 290], [70, 330]], ''),
     arrow(p, [[170, 290], [300, 330]], ''),
-    arrow(p, [[220, 155], [500, 165]], '論点の下にも置ける', { lx: 360, ly: 150, dash: true }),
-    arrow(p, [[720, 175], [760, 175]], '', { both: true, dash: true }),
+    arrow(p, [[260, 155], [480, 165]], '論点の下にも置ける', { lx: 370, ly: 150, dash: true }),
+    arrow(p, [[740, 175], [780, 175]], '', { both: true, dash: true }),
     arrow(p, [[220, 160], [500, 300]], '', { dash: true }),
   ]);
 }
@@ -149,7 +150,7 @@ const txt = (x, y, s, anchor = 'middle', cls = 'sub') => `<text class="${cls}" x
     entity(20, 360, 320, 'CONN#<c> / META ・ UNAUTH#<c> / META', ['接続 → 会議の逆引き（peer, name）', '認証前のメッセージ回数（最大 3）', 'どちらも TTL で自動削除'], ''),
     entity(380, 370, 320, 'SRC#<sourceKey> / META', ['sourceKey = notion:<blockId>', 'meetingId（1 つのブロックから', '会議が二重に作られない保証）'], 'why'),
     entity(740, 300, 320, 'LIVE / <meetingId>', ['稼働中の会議の索引', '鎖の復旧（sweep）が読む', 'ended で行を削除'], ''),
-    entity(380, 480, 680, 'CFG / <key>  ＝ 設定ストア（値または原子的カウンター）', ['notion.verificationToken ・ notion.handshakeArmedUntil ・ notion.webhookPathHash（秘密パスのハッシュ）', 'whk:<eventId>（Webhook の重複排除 48h） ・ push:<id>（push トークン: ハッシュ・ラベル） ・ pushuse:<id> ・ pushcount:<id>:<日>', 'deleted-source:<key>（削除した会議のブロックを再検知しない墓標。内容は持たない）'], 'warn'),
+    entity(380, 480, 680, 'CFG / <key>  ＝ 設定ストア（値または原子的カウンター）', ['notion.verificationToken ・ notion.handshakeArmedUntil ・ notion.webhookPathHash（秘密パスのハッシュ）', 'whk:<eventId>（Webhook の重複排除 48h） ・ push:<id>（push トークン: ハッシュ・ラベル）', 'pushuse:<id> ・ pushcount:<id>:<日>（1 日の作成数）', 'deleted-source:<key>（削除した会議のブロックを再検知しない墓標。内容は持たない）'], 'warn'),
     arrow(p, [[340, 80], [380, 80]], '1 : 多'),
     arrow(p, [[700, 70], [740, 70]], '1 : 多'),
     arrow(p, [[160, 20], [160, 6], [900, 6], [900, 20]], '', { dash: true }),
