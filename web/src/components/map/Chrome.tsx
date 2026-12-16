@@ -194,13 +194,15 @@ export interface RelationPickerProps {
   /** The types that can be added between the two cards (at least one). */
   types: readonly LinkType[];
   at: Point;
+  /** Opens above the point instead of below it. */
+  up: boolean;
   onChoose: (type: LinkType) => void;
 }
 
-export function RelationPicker({ types, at, onChoose }: RelationPickerProps): JSX.Element {
+export function RelationPicker({ types, at, up, onChoose }: RelationPickerProps): JSX.Element {
   const box = useFirstButton();
   return (
-    <div ref={box} class={C.pop} role="dialog" aria-label="関係の種類" style={pinStyle(at)}>
+    <div ref={box} class={C.pop} role="dialog" aria-label="関係の種類" data-up={up} style={pinStyle(at)}>
       <p>どういう関係ですか？</p>
       {LINK_TYPES.filter(([type]) => types.includes(type)).map(([type, name, meaning]) => (
         <button type="button" onClick={() => onChoose(type)}>
@@ -219,13 +221,14 @@ export interface EdgeInfoProps {
   ctx: Ctx;
   link: BoardItem;
   at: Point;
+  up: boolean;
   onRemove: () => void;
 }
 
-export function EdgeInfo({ ctx, link, at, onRemove }: EdgeInfoProps): JSX.Element {
+export function EdgeInfo({ ctx, link, at, up, onRemove }: EdgeInfoProps): JSX.Element {
   const box = useFirstButton();
   return (
-    <div ref={box} class={C.pop} role="dialog" aria-label="関係" style={pinStyle(at)}>
+    <div ref={box} class={C.pop} role="dialog" aria-label="関係" data-up={up} style={pinStyle(at)}>
       <p>
         <i class={C.swatch} data-type={link.linkType} />
         <b>{linkLabel(link.linkType)}</b>

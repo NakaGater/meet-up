@@ -17,6 +17,11 @@ To switch over, change ONE import in `web/src/main.tsx` (and the same line in `w
 `import { MapPlaceholder as MapView } from './components/MapPlaceholder.js'` → `import { MapView } from './components/map/MapView.js'`.
 `MapView` is re-rendered by its parent on every store change with a fresh `ctx`; you do not need to subscribe.
 
+**Status:** the shell exists (`components/App.tsx`), and `web/src/main.tsx` and `web/dev/main.tsx` already import
+`./components/map/MapView.js`. The shell also passes `ui` (`Ui` in ctx.ts: `jump(id)`, `openDialog`, …) to every view;
+the map may ignore it. Dev harness: `node web/dev/build.mjs` → serve `dist/web-dev/` over http (module scripts do not
+load from file://), e.g. `#/m/demo/k1/map`; query `?s=empty|ended|paused|notfound|noname&theme=dark`.
+
 ## `Ctx` (web/src/components/ctx.ts)
 
 ```ts
@@ -137,4 +142,4 @@ docs/prototype/style.css: `#map`, `.frame`, `.f-topic`, `.f-issue`, `.edge`, `.b
 backend `web/src/fakeBackend.kit.ts` (runs the real `applyHumanOp`, pushes patches, records `backend.ops`,
 `backend.change(items)` simulates the AI, `backend.push(presenceMessage)` a peer). `makeItem`, `makeSnapshot`,
 `makeEvent`, `FakeTimers` are re-exported from the harness. Dev fixture harness for screenshots: `web/dev/`
-(see web/dev/README in that folder once present; `node web/dev/build.mjs` → `dist/web-dev/index.html`).
+(`node web/dev/build.mjs` → `dist/web-dev/`, see Status above).

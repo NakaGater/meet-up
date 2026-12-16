@@ -3,6 +3,7 @@ import { fireEvent, screen, within } from '@testing-library/preact';
 import { describe, expect, it } from 'vitest';
 import { minimapModel, minimapPointToWorld } from '../../map/minimap.js';
 import { applyWheel, centerOn, fit, panBy, pinchMove, pinchStart, visibleRect, zoomStep, zoomTo, type Viewport } from '../../map/viewport.js';
+import { wheelInput } from './camera.js';
 import { board, card, inside, near, ORIGIN, showMap, SIZE, type MapHarness } from './map.test.kit.js';
 import { MINI } from './Minimap.js';
 
@@ -62,7 +63,7 @@ describe('MapView: moving around', () => {
     const frames = h.env.requested;
     const wheel = (init: { deltaX?: number; deltaY?: number; deltaMode?: number; ctrlKey?: boolean; metaKey?: boolean }): boolean => {
       const input = { deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, metaKey: false, ...init };
-      vp = applyWheel(vp, { ...input, x: 420, y: 260 });
+      vp = applyWheel(vp, wheelInput(input, { x: 420, y: 260 }));
       return fireEvent.wheel(h.region, { ...input, clientX: 420 + ORIGIN.x, clientY: 260 + ORIGIN.y });
     };
     expect(wheel({ deltaX: 30, deltaY: 50 })).toBe(false);

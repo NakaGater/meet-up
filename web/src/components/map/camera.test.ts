@@ -3,8 +3,8 @@ import { buildView } from '../../../../src/core/view.js';
 import { makeItem } from '../../fakeBackend.kit.js';
 import { FOLLOW_QUIET_MS } from '../../map/follow.js';
 import { layoutBoard, type Layout, type Rect } from '../../map/layout.js';
-import { fit, focusOn, visibleRect } from '../../map/viewport.js';
-import { barAnchor, changedCards, contains, followCamera, gridStyle, liveCamera, placeCards, rectOf, revealCamera, worldTransform } from './camera.js';
+import { fit, focusOn, visibleRect, WHEEL_LINE_PX } from '../../map/viewport.js';
+import { barAnchor, changedCards, contains, followCamera, gridStyle, liveCamera, placeCards, POP_INSET_X, POP_ROOM, popAnchor, rectOf, revealCamera, wheelInput, worldTransform, ZOOM_WHEEL_CAP } from './camera.js';
 
 const items = [
   makeItem({ id: 't1', kind: 'topic', status: 'active', order: 1 }),
@@ -169,5 +169,44 @@ describe('changedCards', () => {
     expect(change({ version: 2, deleted: true }).size).toBe(0);
     const link = makeItem({ id: 'l', kind: 'link', linkType: 'leads', from: 'a', to: 'p1' });
     expect(changedCards(before, [...items, link], '田中').size).toBe(0);
+  });
+});
+
+describe('wheelInput', () => {
+  const at = { x: 7, y: 9 };
+  const plain = { deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, metaKey: false };
+
+  it('passes a plain wheel through in px, at the pointer', () => {
+    expect(wheelInput({ ...plain, deltaX: -200, deltaY: 300 }, at)).toEqual({ ...plain, deltaX: -200, deltaY: 300, x: 7, y: 9 });
+    expect(wheelInput({ ...plain, deltaX: 1, deltaY: 3, deltaMode: 1 }, at)).toEqual({ ...plain, deltaX: WHEEL_LINE_PX, deltaY: 3 * WHEEL_LINE_PX, x: 7, y: 9 });
+  });
+
+  it('caps a zoom step in both directions, with ctrl or ⌘, and leaves small steps alone', () => {
+    expect(wheelInput({ ...plain, deltaY: 120, ctrlKey: true }, at)).toEqual({ ...plain, deltaY: ZOOM_WHEEL_CAP, ctrlKey: true, x: 7, y: 9 });
+    expect(wheelInput({ ...plain, deltaY: -120, metaKey: true }, at)).toEqual({ ...plain, deltaY: -ZOOM_WHEEL_CAP, metaKey: true, x: 7, y: 9 });
+    expect(wheelInput({ ...plain, deltaY: 3, deltaMode: 1, ctrlKey: true }, at).deltaY).toBe(ZOOM_WHEEL_CAP);
+    expect(wheelInput({ ...plain, deltaY: -4, ctrlKey: true }, at).deltaY).toBe(-4);
+    expect(wheelInput({ ...plain, deltaY: 4, metaKey: true }, at).deltaY).toBe(4);
+    expect(wheelInput({ ...plain, deltaX: 90, deltaY: 4, metaKey: true }, at).deltaX).toBe(90);
+  });
+});
+
+describe('popAnchor', () => {
+  const size = { w: 1000, h: 600 };
+
+  it('leaves a point in the middle where it is, opening downwards', () => {
+    expect(popAnchor({ x: 500, y: 100 }, size)).toEqual({ at: { x: 500, y: 100 }, up: false });
+    expect(popAnchor({ x: POP_INSET_X, y: 600 - POP_ROOM }, size)).toEqual({ at: { x: POP_INSET_X, y: 600 - POP_ROOM }, up: false });
+    expect(popAnchor({ x: 1000 - POP_INSET_X, y: 0 }, size).at.x).toBe(1000 - POP_INSET_X);
+  });
+
+  it('keeps the popover inside the canvas sideways', () => {
+    expect(popAnchor({ x: 3, y: 100 }, size).at).toEqual({ x: POP_INSET_X, y: 100 });
+    expect(popAnchor({ x: 990, y: 100 }, size).at).toEqual({ x: 1000 - POP_INSET_X, y: 100 });
+    expect(popAnchor({ x: 100, y: 100 }, { w: 200, h: 600 }).at.x).toBe(POP_INSET_X);
+  });
+
+  it('opens upwards when there is not enough room below', () => {
+    expect(popAnchor({ x: 500, y: 600 - POP_ROOM + 1 }, size).up).toBe(true);
   });
 });

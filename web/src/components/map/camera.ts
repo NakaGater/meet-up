@@ -3,7 +3,7 @@ import type { BoardItem } from '../../../../src/core/types.js';
 import type { BoardView } from '../../../../src/core/view.js';
 import { followDecision } from '../../map/follow.js';
 import { bottom, right, unionRects, type Layout, type Point, type Rect, type Size } from '../../map/layout.js';
-import { fit, focusOn, lookAt, visibleRect, worldToScreen, type Viewport } from '../../map/viewport.js';
+import { fit, focusOn, lookAt, normalizeWheel, visibleRect, worldToScreen, type Viewport, type WheelInput } from '../../map/viewport.js';
 
 /** Dot grid: one dot every this many world px at full zoom. */
 export const GRID_DOT = 24;
@@ -19,6 +19,12 @@ export const FRAME_MARGIN = 60;
 export const BAR_GAP = 12;
 export const BAR_INSET_X = 150;
 export const BAR_INSET_Y = 52;
+
+/** Zooming with the wheel moves at most this many px per event: a mouse wheel notch (~100 px) is one comfortable step, a touchpad pinch (a few px) is untouched. */
+export const ZOOM_WHEEL_CAP = 30;
+/** Popovers stay this far (half their widest width) inside the canvas and open upwards when less than this much room is left below. */
+export const POP_INSET_X = 190;
+export const POP_ROOM = 280;
 
 /** True when `inner` lies completely inside `outer`. */
 export function contains(outer: Rect, inner: Rect): boolean {
@@ -107,4 +113,16 @@ export function changedCards(before: ReadonlyMap<string, BoardItem>, items: read
     out.set(item.id, old ? 'changed' : 'new');
   }
   return out;
+}
+
+/** A wheel event at canvas point `at` as the engine's input, in px, with zoom steps capped (see ZOOM_WHEEL_CAP). */
+export function wheelInput(event: Pick<WheelInput, 'deltaX' | 'deltaY' | 'deltaMode' | 'ctrlKey' | 'metaKey'>, at: Point): WheelInput {
+  const { dx, dy } = normalizeWheel(event);
+  const zoom = event.ctrlKey || event.metaKey;
+  return { deltaX: dx, deltaY: zoom ? Math.max(-ZOOM_WHEEL_CAP, Math.min(ZOOM_WHEEL_CAP, dy)) : dy, deltaMode: 0, ctrlKey: event.ctrlKey, metaKey: event.metaKey, x: at.x, y: at.y };
+}
+
+/** Where a popover for canvas point `at` goes: kept inside the canvas sideways, and above the point (`up`) near the bottom edge. */
+export function popAnchor(at: Point, size: Size): { at: Point; up: boolean } {
+  return { at: { x: Math.max(POP_INSET_X, Math.min(size.w - POP_INSET_X, at.x)), y: at.y }, up: at.y + POP_ROOM > size.h };
 }

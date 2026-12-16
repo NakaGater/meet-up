@@ -566,6 +566,8 @@ button.tick:hover, button.tick:focus-visible { transform: rotate(45deg) scale(1.
 .map-pop > button small { color: var(--ink3); font-weight: 500; margin-left: auto; padding-left: 12px; font-size: 11.5px; }
 .map-pop > .btn { margin-top: 10px; align-self: flex-start; }
 @keyframes map-pop { from { opacity: 0; transform: scale(.85) translateY(8px); } }
+@keyframes map-popup { from { opacity: 0; transform: translate(-50%, calc(-100% - 8px)) scale(.96); } }
+.map-pop[data-up="true"] { transform: translate(-50%, calc(-100% - 12px)); animation-name: map-popup; }
 @keyframes map-popin { from { opacity: 0; transform: translate(-50%, 8px) scale(.96); } }
 @keyframes map-fade { from { opacity: 0; } }
 @keyframes map-glow { 0%, 35% { box-shadow: 0 0 0 4px color-mix(in srgb, #ffc93c 70%, transparent), var(--sh2); } 100% { box-shadow: 0 0 0 4px transparent, var(--sh1); } }

@@ -20,7 +20,7 @@ import { applyWheel, centerOn, fit, IDENTITY, levelOfDetail, panBy, pinchMove, p
 import { Card } from '../cards/Card.js';
 import type { MapViewProps } from '../ctx.js';
 import { cached, type Cached } from './cache.js';
-import { barAnchor, changedCards, followCamera, gridStyle, liveCamera, placeCards, rectOf, revealCamera, worldTransform } from './camera.js';
+import { barAnchor, changedCards, followCamera, gridStyle, liveCamera, placeCards, popAnchor, rectOf, revealCamera, wheelInput, worldTransform } from './camera.js';
 import { CONNECT_TARGET_HINT, EdgeInfo, FollowToggle, Legend, RelationPicker, SelectionBar, TOOL_HINT, Tools, ZoomControls, type Tool } from './Chrome.js';
 import { C } from './cls.js';
 import { BracketLabels, Edges } from './Edges.js';
@@ -96,6 +96,8 @@ interface Live {
   /** Primary selection last seen, and the one the map itself made (no camera move for that). */
   primary: string;
   own: string | undefined;
+  /** The card being edited and its height when the camera last made sure it is in view. */
+  edited: string;
   heights: Map<string, number>;
   footers: Map<string, number>;
   /** Replaced whenever a measurement changes. */
@@ -162,6 +164,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     known: undefined,
     primary: '',
     own: undefined,
+    edited: '',
     heights: new Map(),
     footers: new Map(),
     sizes: {},
@@ -277,6 +280,15 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     const own = live.own;
     live.own = undefined;
     const next = primary === own ? undefined : revealCamera(live.vp, shown, primary, size);
+    if (next) jump(next);
+  });
+
+  // An editor makes its card taller: the card being edited is kept in view as it grows.
+  useLayoutEffect(() => {
+    const edited = `${model.editing} ${rectOf(shown, model.editing)?.h}`;
+    if (!live.placed || edited === live.edited) return;
+    live.edited = edited;
+    const next = revealCamera(live.vp, shown, model.editing, size);
     if (next) jump(next);
   });
 
@@ -464,8 +476,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
   const onWheel = (event: WheelEvent): void => {
     if (!onCanvas(event.target)) return;
     event.preventDefault();
-    const p = local(event);
-    steer(applyWheel(live.vp, { deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode, ctrlKey: event.ctrlKey, metaKey: event.metaKey, x: p.x, y: p.y }), false);
+    steer(applyWheel(live.vp, wheelInput(event, local(event))), false);
   };
 
   /* ---------- keyboard ---------- */
@@ -634,8 +645,8 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
         {hint}
       </p>
       {bar && chosen.length > 0 && <SelectionBar ctx={ctx} items={chosen} at={bar} onConnect={() => setTool('connect')} onUnpin={unpinSelected} onDelete={removeSelected} />}
-      {live.picker && <RelationPicker types={availableLinkTypes(view, live.picker.from, live.picker.to)} at={live.picker.at} onChoose={addLink} />}
-      {route && link && <EdgeInfo ctx={ctx} link={link} at={worldToScreen(vp, route.labelPoint)} onRemove={removeEdge} />}
+      {live.picker && <RelationPicker types={availableLinkTypes(view, live.picker.from, live.picker.to)} {...popAnchor(live.picker.at, size)} onChoose={addLink} />}
+      {route && link && <EdgeInfo ctx={ctx} link={link} {...popAnchor(worldToScreen(vp, route.labelPoint), size)} onRemove={removeEdge} />}
     </div>
   );
 }

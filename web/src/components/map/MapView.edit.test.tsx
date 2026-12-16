@@ -4,9 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { makeEvent, makeItem } from '../../harness.test.kit.js';
 import { routeEdges } from '../../map/edges.js';
 import { centerOf } from '../../map/layout.js';
-import { screenToWorld } from '../../map/viewport.js';
+import { focusOn, screenToWorld } from '../../map/viewport.js';
 import { viewOf } from '../../model.js';
-import { board, boxOf, card, inside, ORIGIN, placeOf, showMap, type MapHarness } from './map.test.kit.js';
+import { POP_INSET_X, popAnchor } from './camera.js';
+import { board, boxOf, card, inside, near, ORIGIN, placeOf, showMap, SIZE, type MapHarness } from './map.test.kit.js';
 
 const selected = (h: MapHarness): string[] => h.store.getState().selection;
 const tool = (name: string): HTMLElement => within(screen.getByRole('toolbar', { name: 'マップの道具' })).getByRole('button', { name });
@@ -469,8 +470,10 @@ describe('MapView: connecting cards', () => {
     h.down(card('選択肢：一斉リリース'), inside(h.rect('o1')));
     await h.tick();
     const dialog = screen.getByRole('dialog', { name: '関係の種類' });
-    expect(dialog.style.left).toBe(`${press.clientX - ORIGIN.x}px`);
-    expect(dialog.style.top).toBe(`${press.clientY - ORIGIN.y}px`);
+    const anchor = popAnchor({ x: press.clientX - ORIGIN.x, y: press.clientY - ORIGIN.y }, SIZE);
+    expect(dialog.style.left).toBe(`${anchor.at.x}px`);
+    expect(dialog.style.top).toBe(`${anchor.at.y}px`);
+    expect(dialog.getAttribute('data-up')).toBe(String(anchor.up));
     expect(within(dialog).getByText('どういう関係ですか？')).toBeTruthy();
     const choices = within(dialog).getAllByRole('button');
     expect(choices.map((choice) => choice.querySelector('b')?.textContent)).toEqual(['対立', '支持', 'ブロック', '派生', '応答']);
@@ -603,8 +606,10 @@ describe('MapView: relations', () => {
     expect(selected(h)).toEqual([]);
     const dialog = screen.getByRole('dialog', { name: '関係' });
     const vp = h.camera();
-    expect(dialog.style.left).toBe(`${(routes[0]?.labelPoint.x ?? 0) + vp.x}px`);
-    expect(dialog.style.top).toBe(`${(routes[0]?.labelPoint.y ?? 0) + vp.y}px`);
+    const anchor = popAnchor({ x: (routes[0]?.labelPoint.x ?? 0) + vp.x, y: (routes[0]?.labelPoint.y ?? 0) + vp.y }, SIZE);
+    expect(dialog.style.left).toBe(`${anchor.at.x}px`);
+    expect(dialog.style.top).toBe(`${anchor.at.y}px`);
+    expect(dialog.getAttribute('data-up')).toBe(String(anchor.up));
     expect(within(dialog).getByText('対立')).toBeTruthy();
     expect(dialog.querySelector('[data-type]')?.getAttribute('data-type')).toBe('opposes');
     expect(within(dialog).getByText('露出が大きい ⇄ 影響を抑えられる')).toBeTruthy();
@@ -745,6 +750,81 @@ describe('MapView: replay is read-only', () => {
     h.store.replayTo(1);
     await h.tick();
     expect(h.region.getAttribute('data-tool')).toBe('hand');
+  });
+});
+
+describe('MapView: popovers near the edges', () => {
+  it('opens a relation’s details above it near the bottom edge and keeps it inside the canvas sideways', async () => {
+    const h = await full();
+    const routes = routeEdges(viewOf(h.store.getState().board?.items ?? []), h.layout());
+    const at = routes.find((route) => route.id === 'l2')?.labelPoint ?? { x: 0, y: 0 };
+    // bring the relation's middle to the bottom-left corner
+    const vp = h.camera();
+    fireEvent.wheel(h.region, { deltaX: at.x + vp.x - 20, deltaY: at.y + vp.y - (SIZE.h - 30) });
+    await h.tick();
+    fireEvent.click(screen.getByRole('button', { name: /^支持/ }));
+    const dialog = screen.getByRole('dialog', { name: '関係' });
+    expect(dialog.getAttribute('data-up')).toBe('true');
+    expect(parseFloat(dialog.style.left)).toBeCloseTo(POP_INSET_X, 3);
+    expect(parseFloat(dialog.style.top)).toBeCloseTo(SIZE.h - 30, 3);
+  });
+
+  it('opens the relation picker above the pointer near the bottom edge', async () => {
+    const h = await full();
+    const o1 = h.rect('o1');
+    const vp = h.camera();
+    fireEvent.wheel(h.region, { deltaX: 0, deltaY: o1.y + vp.y - (SIZE.h - 60) });
+    await h.tick();
+    await h.user.click(tool('線'));
+    h.down(card('前提・事実：審査は 2 営業日'), inside(h.rect('f1')));
+    h.down(card('選択肢：一斉リリース'), inside(o1));
+    await h.tick();
+    expect(screen.getByRole('dialog', { name: '関係の種類' }).getAttribute('data-up')).toBe('true');
+  });
+});
+
+describe('MapView: editing in view', () => {
+  it('keeps the card being edited in view when its editor makes it taller', async () => {
+    const h = await full();
+    const p1 = h.rect('p1');
+    const vp = h.camera();
+    // the card sits just above the bottom edge
+    fireEvent.wheel(h.region, { deltaX: 0, deltaY: p1.y + p1.h + vp.y - (SIZE.h - 5) });
+    await h.tick();
+    const before = h.camera();
+    await h.user.dblClick(card('賛成の根拠：露出が大きい'));
+    await h.tick();
+    expect(h.camera()).toEqual(before);
+    h.env.heights.set('p1', 260);
+    await h.tick();
+    const grown = { ...p1, h: 260 };
+    expect(h.camera()).toEqual(near(focusOn(before, grown, SIZE)));
+    expect(h.camera()).not.toEqual(near(before));
+    // moving away while editing is respected until the editor changes size again
+    fireEvent.wheel(h.region, { deltaX: 0, deltaY: -300 });
+    await h.tick();
+    const away = h.camera();
+    await h.tick();
+    expect(h.camera()).toEqual(away);
+    h.env.heights.set('p1', 300);
+    await h.tick();
+    expect(h.camera()).not.toEqual(away);
+  });
+
+  it('does the same for the next card that is edited', async () => {
+    const h = await full();
+    h.store.startEdit('o5');
+    await h.tick();
+    const there = h.camera();
+    h.store.startEdit('n1');
+    await h.tick();
+    expect(h.camera()).not.toEqual(there);
+    h.store.stopEdit();
+    await h.tick();
+    const after = h.camera();
+    h.store.startEdit('n1');
+    await h.tick();
+    expect(h.camera()).toEqual(after);
   });
 });
 
