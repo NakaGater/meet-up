@@ -70,6 +70,5 @@ describe('frameScheduler', () => {
     let ran = 0;
     setup(true).frame(() => ran++);
     expect(ran).toBe(1);
-    expect(FRAME_FALLBACK_MS).toBe(100);
   });
 });

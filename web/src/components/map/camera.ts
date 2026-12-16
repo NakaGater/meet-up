@@ -47,6 +47,47 @@ export function placeCards(layout: Layout, positions: ReadonlyMap<string, Point>
   return { ...layout, cards };
 }
 
+/** Cards this far (as a share of the screen's width and height) beyond the screen still follow the layout at once. */
+export const NEAR_MARGIN = 0.5;
+
+/**
+ * The part of the world in and around the screen, in which cards are kept exactly where the layout puts them.
+ * What lies further away is invisible: it is not moved until it comes near, so a change elsewhere on a big board
+ * costs the browser nothing. Undefined while the canvas has no size yet (everything counts as near).
+ */
+export function nearbyRect(vp: Viewport, size: Size): Rect | undefined {
+  if (size.w === 0 || size.h === 0) return undefined;
+  const seen = visibleRect(vp, size);
+  const dx = seen.w * NEAR_MARGIN, dy = seen.h * NEAR_MARGIN;
+  return { x: seen.x - dx, y: seen.y - dy, w: seen.w + 2 * dx, h: seen.h + 2 * dy };
+}
+
+/** Equality of what an item holds: numbers, strings, flags, and (nested) lists and records of them. */
+function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameData((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+}
+
+/**
+ * True when `next` is `before` moved to another place, and nothing else: a card shows whether it is pinned,
+ * not where. Such a card keeps its content (and the browser keeps its text and icons) while the box around it moves.
+ */
+export function movedOnly(before: BoardItem, next: BoardItem): boolean {
+  return (before.pos === null) === (next.pos === null) && sameData({ ...before, pos: null }, { ...next, pos: null });
+}
+
+/** How many cards of `next` stand elsewhere than in `before` (new cards do not count). */
+export function movedCount(before: ReadonlyMap<string, Point>, next: ReadonlyMap<string, Point>): number {
+  let moved = 0;
+  for (const [id, at] of next) {
+    const old = before.get(id);
+    if (old && (old.x !== at.x || old.y !== at.y)) moved++;
+  }
+  return moved;
+}
+
 /** CSS of the dot grid behind the world: it moves with the camera and thins out when zoomed far out. */
 export function gridStyle(vp: Viewport): { backgroundSize: string; backgroundPosition: string } {
   const step = GRID_DOT * vp.k * (vp.k < 0.4 ? 4 : vp.k < 0.8 ? 2 : 1);

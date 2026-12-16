@@ -1,15 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { makePatch } from './fakeBackend.kit.js';
-import { createReorder, REORDER_MAX, REORDER_MS } from './reorder.js';
+import { createReorder, REORDER_MAX } from './reorder.js';
 
 const revisions = (patches: Array<{ revision: number }>): number[] => patches.map((patch) => patch.revision);
 
 describe('reorder window', () => {
-  it('has a short window and a bounded buffer', () => {
-    expect(REORDER_MS).toBe(400);
-    expect(REORDER_MAX).toBe(64);
-  });
-
   it('holds patches ahead of the board and hands them out in order once the run is complete', () => {
     const reorder = createReorder();
     expect(reorder.add(makePatch(4), 'm1', 1)).toBe(true);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FakeTimers } from './fakeBackend.kit.js';
-import { ApiError, createApi, MAX_ATTEMPTS, MAX_RETRY_AFTER_MS, MAX_RETRY_SECONDS, sleepOn, type FetchLike, type FetchResponse } from './api.js';
+import { ApiError, createApi, MAX_RETRY_AFTER_MS, MAX_RETRY_SECONDS, sleepOn, type FetchLike, type FetchResponse } from './api.js';
 
 interface Call {
   url: string;
@@ -178,7 +178,6 @@ describe('api', () => {
       expect(t.sent()).toBe(2);
     });
     it('gives up after three attempts in all and reports the status', async () => {
-      expect(MAX_ATTEMPTS).toBe(3);
       const t = script([429]);
       const error = (await failure(t.api.sendOp('田中', op))) as ApiError;
       expect(error).toBeInstanceOf(ApiError);

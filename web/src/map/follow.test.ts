@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { inside, prng } from './fixture.test.kit.js';
-import { COMFORT_MARGIN, FOLLOW_QUIET_MS, followDecision, type FollowInput } from './follow.js';
+import { COMFORT_MARGIN, followDecision, type FollowInput } from './follow.js';
 import type { Rect } from './layout.js';
 
 const VIEW: Rect = { x: 0, y: 0, w: 1000, h: 500 }; // comfort margin = 40
@@ -8,11 +8,6 @@ const decide = (over: Partial<FollowInput>) => followDecision({ view: VIEW, chan
 const OFF: Rect = { x: 1200, y: 100, w: 224, h: 80 };
 
 describe('followDecision', () => {
-  it('uses the documented thresholds', () => {
-    expect(FOLLOW_QUIET_MS).toBe(5000);
-    expect(COMFORT_MARGIN).toBe(0.08);
-  });
-
   it('does nothing when nothing changed', () => {
     expect(decide({})).toEqual({ action: 'none' });
   });

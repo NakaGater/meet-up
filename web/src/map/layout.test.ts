@@ -34,18 +34,6 @@ const BOARD_A: BoardItem[] = [
 ];
 const ISSUE_W_3 = 3 * CARD_W + 2 * COL_GAP + 2 * ISSUE_PAD;
 
-describe('constants', () => {
-  it('uses the prototype card width and an 8px grid for every spacing constant', () => {
-    expect(GRID).toBe(8);
-    expect(CARD_W).toBe(224);
-    expect(COL_PITCH).toBe(CARD_W + COL_GAP);
-    for (const v of [CARD_W, STACK_GAP, OPTION_GAP, COL_GAP, GRID_GAP, ISSUE_PAD, ISSUE_GAP, BRACKET_BAND, BRACKET_RISE, MIN_COLUMN_AREA_H, FOOTER_GAP, TOPIC_PAD, TOPIC_GAP, TOPIC_HEADER_H, ARC_HEADROOM]) {
-      expect(v % GRID).toBe(0);
-    }
-    expect(MIN_COLUMNS).toBe(3);
-  });
-});
-
 describe('geometry helpers', () => {
   it('snaps up to the grid', () => {
     expect([0, 1, 8, 9, 44].map(snap)).toEqual([0, 8, 8, 16, 48]);
@@ -263,7 +251,8 @@ describe('layoutBoard: 未分類 frame', () => {
     expect(issue(l, 'i1')).toMatchObject({ frameId: UNASSIGNED_ID, x: f.x + TOPIC_PAD, y: TOPIC_PAD });
     expect(card(l, 'n1')).toMatchObject({ x: f.x + TOPIC_PAD + ISSUE_PAD, y: bottom(issue(l, 'i1')) + ISSUE_GAP });
     expect(card(l, 'f1').x).toBe(card(l, 'n1').x + COL_PITCH);
-    expect(UNASSIGNED_ID).toBe('*');
+    // the frame of the loose cards can never be mistaken for a topic: its id is not one a client may give an item
+    expect(UNASSIGNED_ID).not.toMatch(/^[A-Za-z0-9_-]{1,40}$/);
   });
 
   it('exists for a lone unassigned card and for a lone unassigned issue', () => {

@@ -4,7 +4,7 @@ import { makeItem } from '../../fakeBackend.kit.js';
 import { FOLLOW_QUIET_MS } from '../../map/follow.js';
 import { layoutBoard, type Layout, type Rect } from '../../map/layout.js';
 import { fit, focusOn, visibleRect, WHEEL_LINE_PX } from '../../map/viewport.js';
-import { barAnchor, changedCards, contains, followCamera, gridStyle, liveCamera, placeCards, POP_INSET_X, POP_ROOM, popAnchor, rectOf, revealCamera, wheelInput, worldTransform, ZOOM_WHEEL_CAP } from './camera.js';
+import { barAnchor, changedCards, contains, followCamera, gridStyle, liveCamera, movedCount, movedOnly, nearbyRect, placeCards, POP_INSET_X, POP_ROOM, popAnchor, rectOf, revealCamera, wheelInput, worldTransform, ZOOM_WHEEL_CAP } from './camera.js';
 
 const items = [
   makeItem({ id: 't1', kind: 'topic', status: 'active', order: 1 }),
@@ -208,5 +208,78 @@ describe('popAnchor', () => {
 
   it('opens upwards when there is not enough room below', () => {
     expect(popAnchor({ x: 500, y: 600 - POP_ROOM + 1 }, size).up).toBe(true);
+  });
+});
+
+describe('nearbyRect', () => {
+  it('has no limit until the canvas has a size', () => {
+    expect(nearbyRect({ x: 0, y: 0, k: 1 }, { w: 0, h: 600 })).toBeUndefined();
+    expect(nearbyRect({ x: 0, y: 0, k: 1 }, { w: 1000, h: 0 })).toBeUndefined();
+  });
+  it.each([
+    [{ x: 0, y: 0, k: 1 }],
+    [{ x: -3000, y: 450, k: 0.5 }],
+    [{ x: 120, y: -80, k: 2.5 }],
+  ])('surrounds the screen evenly, by more than a card, at any camera (%j)', (vp) => {
+    const area = nearbyRect(vp, SIZE) as Rect;
+    const seen = visibleRect(vp, SIZE);
+    expect(contains(area, seen)).toBe(true);
+    const around = [seen.x - area.x, seen.y - area.y, area.x + area.w - (seen.x + seen.w), area.y + area.h - (seen.y + seen.h)];
+    expect(around[0]).toBeCloseTo(around[2] as number, 6);
+    expect(around[1]).toBeCloseTo(around[3] as number, 6);
+    // a whole card (224 px wide, 80 high) just beyond the screen's edge is still near, one a screen away is not
+    expect(around[0]).toBeGreaterThan(224 / vp.k);
+    expect(around[1]).toBeGreaterThan(80 / vp.k);
+    expect(around[0]).toBeLessThan(2 * seen.w);
+    expect(around[1]).toBeLessThan(2 * seen.h);
+  });
+});
+
+describe('movedCount', () => {
+  const at = (...points: Array<[string, number, number]>): Map<string, { x: number; y: number }> => new Map(points.map(([id, x, y]) => [id, { x, y }]));
+  it('counts the cards that stand somewhere else, in either coordinate', () => {
+    expect(movedCount(at(['a', 0, 0], ['b', 5, 5], ['c', 1, 1], ['d', 2, 2]), at(['a', 0, 0], ['b', 6, 5], ['c', 1, 2], ['d', 2, 2]))).toBe(2);
+  });
+  it('does not count cards that are new or gone, nor the same board again', () => {
+    expect(movedCount(at(['a', 0, 0], ['b', 1, 1]), at(['a', 0, 0], ['n', 9, 9]))).toBe(0);
+    expect(movedCount(at(), at(['a', 1, 1]))).toBe(0);
+    expect(movedCount(at(['a', 1, 1]), at())).toBe(0);
+  });
+});
+
+describe('movedOnly', () => {
+  const pinned = makeItem({ id: 'n1', kind: 'note', text: 'メモ', evidence: ['s1', 's2'], reactions: { like: ['田中'] }, pos: { x: 1, y: 2 } });
+  /** What the server sends again: equal in every way, but not one object shared with the other. */
+  const copy = (over: object = {}) => ({ ...structuredClone(pinned), ...over });
+  it('is true for the same card at another place, however the data was copied', () => {
+    expect(movedOnly(pinned, copy())).toBe(true);
+    expect(movedOnly(pinned, copy({ pos: { x: 900, y: -40 } }))).toBe(true);
+    expect(movedOnly(pinned, pinned)).toBe(true);
+  });
+  it('is false as soon as anything the card shows differs', () => {
+    expect(movedOnly(pinned, copy({ text: 'メモ！' }))).toBe(false);
+    expect(movedOnly(pinned, copy({ evidence: ['s1'] }))).toBe(false);
+    expect(movedOnly(pinned, copy({ evidence: ['s2', 's1'] }))).toBe(false);
+    expect(movedOnly(pinned, copy({ reactions: { like: ['田中', '鈴木'] } }))).toBe(false);
+    expect(movedOnly(pinned, copy({ reactions: {} }))).toBe(false);
+    expect(movedOnly(pinned, copy({ reactions: [] }))).toBe(false);
+    expect(movedOnly(pinned, copy({ version: 2 }))).toBe(false);
+  });
+  it('is false when the card gets pinned or let go, because the toolbar offers to unpin only a pinned card', () => {
+    expect(movedOnly(pinned, copy({ pos: null }))).toBe(false);
+    expect(movedOnly(copy({ pos: null }), pinned)).toBe(false);
+    expect(movedOnly(copy({ pos: null }), copy({ pos: null }))).toBe(true);
+  });
+  it('tells a number, nothing and an empty list or record apart, whichever side holds which', () => {
+    const holding = (value: unknown) => copy({ version: value }) as never;
+    const kinds = [3, null, {}, [], 'x'];
+    for (const [i, a] of kinds.entries()) {
+      for (const [j, b] of kinds.entries()) expect(movedOnly(holding(a), holding(b))).toBe(i === j);
+    }
+  });
+  it('is false for a card with a field more or less', () => {
+    const { text: _text, ...without } = copy();
+    expect(movedOnly(pinned, without as never)).toBe(false);
+    expect(movedOnly(without as never, pinned)).toBe(false);
   });
 });

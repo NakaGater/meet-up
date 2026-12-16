@@ -485,6 +485,7 @@ button.tick:hover, button.tick:focus-visible { transform: rotate(45deg) scale(1.
 /* cards */
 .map-card { z-index: 1; }
 .map-card[data-dragging="true"] { transition: none !important; z-index: 10; }
+.map-card[data-still="true"] { transition: none !important; } /* a reflow of many cards at once snaps instead of gliding */
 .map-card[data-dragging="true"] .cb { box-shadow: var(--sh3); transform: rotate(-1deg) scale(1.02); }
 .map-card[data-drop="true"] .cb { outline: 2px dashed var(--focus); outline-offset: 3px; }
 .map-card[data-offered="false"] { opacity: .35; } .map-card[data-offered="false"] .card { cursor: not-allowed; }

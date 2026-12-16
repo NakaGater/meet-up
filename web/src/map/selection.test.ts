@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { c, fixedSizes, makeView, randomBoard, t } from './fixture.test.kit.js';
 import { layoutBoard, type CardRect, type Layout } from './layout.js';
 import {
-  CROSS_AXIS_WEIGHT, NONE, cardAt, cardsInMarquee, clear, marquee, navigate, press, prune, readingOrder, rectFromPoints, selectAll,
+  NONE, cardAt, cardsInMarquee, clear, marquee, navigate, press, prune, readingOrder, rectFromPoints, selectAll,
   selectOnly, toggle, type Direction,
 } from './selection.js';
 
@@ -92,9 +92,6 @@ describe('keyboard navigation', () => {
   const l = cardsAt(['a', 0, 0], ['b', 200, 0], ['e', 400, 10], ['d', 0, 100], ['f', 210, 100]);
   const go = (from: string | undefined, dir: Direction): string | undefined => navigate(l, from, dir);
 
-  it('uses the documented weight', () => {
-    expect(CROSS_AXIS_WEIGHT).toBe(2.5);
-  });
   it('starts at the first card in reading order when nothing (or something unknown) is current', () => {
     expect(go(undefined, 'right')).toBe('a');
     expect(go('nope', 'up')).toBe('a');

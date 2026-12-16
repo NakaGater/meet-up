@@ -4,7 +4,7 @@ import { c, fixedSizes, link, makeView, pathPoints, prng, randomBoard, strictlyI
 import {
   ANCHOR_INSET, ARC_BASE, ARC_FROM, ARC_MAX, ARC_SLOPE, ARC_STEP, ARC_TO, ARROW_GAP, BRACKET_DROP, BRACKET_RADIUS, CORNER_RADIUS,
   GUTTER_MIN_GAP, GUTTER_OFFSET, GUTTER_STEP, MAX_DEPTH, MIN_OVERLAP, PARALLEL_GAP, START_GAP, ZIG_AMPLITUDE, ZIG_MIN_SEGMENTS, ZIG_STEP,
-  routeEdges, spread, xorBrackets, type EdgePath,
+  routeEdges, spread, xorBrackets, type EdgePath, type RouteMemo,
 } from './edges.js';
 import { ARC_HEADROOM, UNASSIGNED_ID, bottom, layoutBoard, right, type CardRect, type Layout, type Point, type Rect } from './layout.js';
 
@@ -361,6 +361,152 @@ describe('routeEdges: what is drawn', () => {
     }
     expect(direct).toBeGreaterThan(150);
     expect(arcs).toBeGreaterThan(150);
+  });
+});
+
+/** A random board with relations of every type between random cards (some of them parallel). */
+function boardWithRelations(seed: number): { view: ReturnType<typeof makeView>; layout: Layout } {
+  const { items, sizes } = randomBoard(seed, 0.1);
+  const rnd = prng(seed * 31);
+  const cards = items.filter((i) => i.kind !== 'topic' && i.kind !== 'issue');
+  const types: LinkType[] = ['opposes', 'supports', 'blocks', 'leads', 'answers'];
+  const links: BoardItem[] = [];
+  for (let k = 0; k < 40 && cards.length > 1; k++) {
+    const a = cards[Math.floor(rnd() * cards.length)] as BoardItem, b = cards[Math.floor(rnd() * cards.length)] as BoardItem;
+    if (a.id !== b.id) links.push(link(`l${k}`, types[k % types.length] as LinkType, a.id, b.id));
+  }
+  const view = makeView([...items, ...links]);
+  return { view, layout: layoutBoard(view, sizes) };
+}
+const AREA: Rect = { x: 300, y: 100, w: 500, h: 400 };
+
+describe('routeEdges: saving work on a big board', () => {
+  it('draws every relation the same with or without an area, when the area is everything', () => {
+    for (let seed = 1; seed <= 15; seed++) {
+      const { view, layout } = boardWithRelations(seed);
+      expect(routeEdges(view, layout, { reach: { x: -1e6, y: -1e6, w: 2e6, h: 2e6 } })).toEqual(routeEdges(view, layout));
+    }
+  });
+
+  it('never leaves a relation undrawn that passes through the area (random boards, random areas)', () => {
+    let skipped = 0, drawn = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      const { view, layout } = boardWithRelations(seed);
+      const rnd = prng(seed * 101);
+      const full = routeEdges(view, layout);
+      const reach: Rect = { x: -400 + rnd() * 2400, y: -400 + rnd() * 1600, w: 100 + rnd() * 600, h: 100 + rnd() * 500 };
+      const some = routeEdges(view, layout, { reach });
+      expect(some.map((edge) => edge.id)).toEqual(full.map((edge) => edge.id));
+      some.forEach((edge, index) => {
+        const whole = full[index] as EdgePath;
+        const passes = pathPoints(whole.d).some((point) => point.x >= reach.x && point.x <= reach.x + reach.w && point.y >= reach.y && point.y <= reach.y + reach.h);
+        if (edge.d === '') skipped++;
+        else drawn++;
+        if (passes) expect(edge.d).toBe(whole.d);
+        if (edge.d !== '') expect(edge).toEqual(whole);
+        else expect(edge).toMatchObject({ id: whole.id, from: whole.from, to: whole.to, linkType: whole.linkType, crossTopic: whole.crossTopic });
+      });
+    }
+    expect(skipped).toBeGreaterThan(100);
+    expect(drawn).toBeGreaterThan(100);
+  });
+
+  it('draws a relation for any area its path touches, however many parallel relations lean out of the way', () => {
+    const view = makeView([...BOARD, ...Array.from({ length: 150 }, (_, index) => link(`l${index}`, 'supports', 'f1', 'f2'))]);
+    const layout = layoutBoard(view, fixedSizes(40, { i1: 32, i2: 32 }));
+    const edges = routeEdges(view, layout);
+    const bounds = layout.bounds;
+    let farthest = 0;
+    for (const edge of edges) {
+      const points = pathPoints(edge.d);
+      // the start, the end and the middle of a path lie on it (the other points are only where it bends towards)
+      for (const point of [points[0], edge.labelPoint, points.at(-1)] as Point[]) {
+        const reach: Rect = { x: point.x - 1, y: point.y - 1, w: 2, h: 2 };
+        expect(routeEdges(view, layout, { reach }).find((candidate) => candidate.id === edge.id)?.d).toBe(edge.d);
+        farthest = Math.max(farthest, bounds.x - point.x, bounds.y - point.y);
+      }
+    }
+    expect(farthest).toBeGreaterThan(0);
+  });
+
+  it('draws the relations it was told to keep, wherever they are', () => {
+    const { view, layout } = boardWithRelations(3);
+    const far: Rect = { x: 1e6, y: 1e6, w: 10, h: 10 };
+    const none = routeEdges(view, layout, { reach: far });
+    expect(none.every((edge) => edge.d === '')).toBe(true);
+    const kept = routeEdges(view, layout, { reach: far, keep: new Set([none[2]?.id as string]) });
+    expect(kept.map((edge) => edge.d !== '')).toEqual(none.map((_, index) => index === 2));
+    expect(kept[2]).toEqual(routeEdges(view, layout)[2]);
+  });
+
+  it('draws only the relations between topics when asked to (zoomed far out nothing else shows)', () => {
+    let arcs = 0, others = 0;
+    for (let seed = 1; seed <= 15; seed++) {
+      const { view, layout } = boardWithRelations(seed);
+      const full = routeEdges(view, layout);
+      routeEdges(view, layout, { arcsOnly: true }).forEach((edge, index) => {
+        const whole = full[index] as EdgePath;
+        expect(edge.crossTopic).toBe(whole.crossTopic);
+        if (whole.crossTopic) arcs++;
+        else others++;
+        expect(edge.d).toBe(whole.crossTopic ? whole.d : '');
+      });
+    }
+    expect(arcs).toBeGreaterThan(20);
+    expect(others).toBeGreaterThan(20);
+  });
+
+  it('gives the same paths with a memo as without, however the board changes, and makes again only what moved', () => {
+    const memo = new Map<string, RouteMemo>();
+    const { view, layout } = boardWithRelations(5);
+    expect(routeEdges(view, layout, { memo })).toEqual(routeEdges(view, layout));
+    const remembered = new Map([...memo].map(([id, entry]) => [id, entry.geometry]));
+    expect(remembered.size).toBeGreaterThan(5);
+    // the same board again: every path is the one remembered
+    expect(routeEdges(view, layout, { memo })).toEqual(routeEdges(view, layout));
+    for (const [id, entry] of memo) expect(entry.geometry).toBe(remembered.get(id));
+    // one card moves: only the relations of that card are made again
+    const moved = [...layout.cards.keys()].find((id) => view.links.some((l) => l.from === id)) as string;
+    const shifted: Layout = { ...layout, cards: new Map(layout.cards).set(moved, { ...(layout.cards.get(moved) as CardRect), x: 9000, y: 9000, pinned: true }) };
+    expect(routeEdges(view, shifted, { memo })).toEqual(routeEdges(view, shifted));
+    for (const [id, entry] of memo) {
+      const link = view.links.find((l) => l.id === id) as BoardItem;
+      expect(entry.geometry === remembered.get(id)).toBe(link.from !== moved && link.to !== moved);
+    }
+  });
+
+  it.each([1, 2, 3, 4])('never serves a path made for another board: the memo follows cards that grow, relations that change type, and parallel relations (seed %i)', (seed) => {
+    const memo = new Map<string, RouteMemo>();
+    const { items, sizes } = randomBoard(seed, 0.1);
+    const board = boardWithRelations(seed);
+    routeEdges(board.view, board.layout, { memo });
+    const retyped = board.view.links.map((l, index) => ({ ...l, linkType: (['supports', 'opposes', 'leads', 'blocks', 'answers'] as const)[index % 5] as LinkType }));
+    const parallel = board.view.links.slice(0, 6).map((l, index) => link(`p${index}`, 'supports', l.from, l.to));
+    const boards = [
+      { view: board.view, layout: layoutBoard(board.view, (id, kind, width) => sizes(id, kind, width) + 37) },
+      { view: makeView([...items, ...retyped]), layout: board.layout },
+      { view: makeView([...items, ...parallel, ...board.view.links]), layout: board.layout },
+    ];
+    for (const next of boards) {
+      expect(routeEdges(next.view, next.layout, { memo })).toEqual(routeEdges(next.view, next.layout));
+      expect(routeEdges(next.view, next.layout, { memo })).toEqual(routeEdges(next.view, next.layout));
+    }
+  });
+
+  it('forgets the paths of relations that are gone or undrawn, and never lets the memo make the area ineffective', () => {
+    const memo = new Map<string, RouteMemo>();
+    const { view, layout } = boardWithRelations(7);
+    const full = routeEdges(view, layout, { memo });
+    expect(memo.size).toBe(full.length);
+    const far: Rect = { x: 1e6, y: 1e6, w: 10, h: 10 };
+    expect(routeEdges(view, layout, { memo, reach: far }).every((edge, index) => edge.d === (full[index] as EdgePath).d)).toBe(true);
+    // paths that are already made stay (they are right); edges made for the first time far away are not made at all
+    const cold = new Map<string, RouteMemo>();
+    expect(routeEdges(view, layout, { memo: cold, reach: far }).every((edge) => edge.d === '')).toBe(true);
+    expect(cold.size).toBe(0);
+    const fewer = { ...view, links: view.links.slice(0, 3) };
+    routeEdges(fewer, layout, { memo });
+    expect(memo.size).toBeLessThanOrEqual(3);
   });
 });
 

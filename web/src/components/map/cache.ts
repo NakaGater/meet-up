@@ -16,3 +16,8 @@ export function cached<T>(cache: Map<string, Cached<T>>, key: string, inputs: re
   cache.set(key, { inputs, value });
   return value;
 }
+
+/** Forgets what was made for any key but `keep`, so what is gone from the screen is not held on to. */
+export function forgetExcept<T>(cache: Map<string, Cached<T>>, keep: ReadonlySet<string>): void {
+  for (const key of cache.keys()) if (!keep.has(key)) cache.delete(key);
+}

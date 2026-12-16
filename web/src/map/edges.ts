@@ -9,14 +9,14 @@
  */
 import type { LinkType } from '../../../src/core/types.js';
 import type { BoardView } from '../../../src/core/view.js';
-import { ARC_HEADROOM, bottom, centerOf, intersects, type FrameRect, type IssueRect, type Layout, type Point, type Rect } from './layout.js';
+import { ARC_HEADROOM, bottom, centerOf, intersects, unionRects, type FrameRect, type IssueRect, type Layout, type Point, type Rect } from './layout.js';
 
 export interface EdgePath {
   id: string;
   linkType: LinkType;
   from: string;
   to: string;
-  /** SVG path data (absolute commands). */
+  /** SVG path data (absolute commands); '' for a relation far from the area asked for (see `RouteOptions.reach`). */
   d: string;
   /** Where the relation's label / mark goes (on the path). */
   labelPoint: Point;
@@ -60,6 +60,8 @@ export const ARC_SLOPE = 0.08;
 export const ARC_STEP = 24;
 /** A cubic rises to at most 3/4 of its control height (plus the arrow gap), so this keeps every arc inside the layout's headroom. */
 export const ARC_MAX = (ARC_HEADROOM - ARROW_GAP) / 0.75;
+/** Room around the rectangles a relation joins that its path can reach: the highest arc, and a step sideways for every lane before it. */
+const reachOf = (lane: number): number => ARC_MAX + lane * PARALLEL_GAP;
 /** Length of a bracket's legs and radius of its corners. */
 export const BRACKET_DROP = 12;
 export const BRACKET_RADIUS = 6;
@@ -165,8 +167,29 @@ function arc(ra: Rect, rb: Rect, frameA: Rect, frameB: Rect, n: number): Geometr
   };
 }
 
+/** The path of a relation that was not made because it is far from the area asked for: nothing to draw. */
+const NOT_DRAWN: Geometry['d'] = '';
+
+/** What `routeEdges` can be told to save work on a big board. */
+export interface RouteOptions {
+  /** World area in view. A relation that cannot reach it (see `reachOf`) gets no path (`d` is ''), unless it is in `keep`. */
+  reach?: Rect;
+  /** Only relations between topics get a path (zoomed far out nothing else is visible); the others are given none. */
+  arcsOnly?: boolean;
+  /** Relations that get their path whatever `reach` says (the one whose details are open). */
+  keep?: ReadonlySet<string>;
+  /** Paths made before, by relation id: one is reused while the rectangles it joins stand where they stood. Updated by the call. */
+  memo?: Map<string, RouteMemo>;
+}
+export interface RouteMemo {
+  key: string;
+  geometry: Geometry;
+}
+
+const boxKey = (r: Rect): number[] => [r.x, r.y, r.w, r.h];
+
 /** One path per visible relation whose two ends are laid out, in the order of `view.links`. */
-export function routeEdges(view: BoardView, layout: Layout): EdgePath[] {
+export function routeEdges(view: BoardView, layout: Layout, { reach, arcsOnly = false, keep, memo }: RouteOptions = {}): EdgePath[] {
   /** How many relations used the lane between these two ids before (0 for the first). */
   const lanes = (): ((pair: string[]) => number) => {
     const seen = new Map<string, number>();
@@ -179,23 +202,44 @@ export function routeEdges(view: BoardView, layout: Layout): EdgePath[] {
   };
   const arcLane = lanes(), directLane = lanes();
   const out: EdgePath[] = [];
+  const used = new Set<string>();
   for (const link of view.links) {
     const { id, from, to, linkType } = link;
     const a = locate(from, view, layout), b = locate(to, view, layout);
     if (!a || !b || linkType === '' || from === to) continue;
-    let geometry: Geometry;
+    used.add(id);
+    // what the path is made from: the rectangles it joins, its lane, and the way it is drawn
+    let joined: Rect[], lane: number, make: () => Geometry;
     const crossTopic = a.frame !== undefined && b.frame !== undefined && a.frame !== b.frame && !a.pinned && !b.pinned;
     if (crossTopic) {
       const ra = a.over as IssueRect | FrameRect, rb = b.over as IssueRect | FrameRect;
-      geometry = arc(ra, rb, a.frame as Rect, b.frame as Rect, arcLane([ra.id, rb.id]));
+      const n = arcLane([ra.id, rb.id]);
+      joined = [ra, rb, a.frame as Rect, b.frame as Rect];
+      lane = n;
+      make = () => arc(ra, rb, a.frame as Rect, b.frame as Rect, n);
     } else {
       const n = directLane([from, to].sort());
       const ra = anchorRect(a, b), rb = anchorRect(b, a);
       const apart = Math.max(ra.y, rb.y) - Math.min(bottom(ra), bottom(rb));
-      geometry = ra.x === rb.x && apart >= GUTTER_MIN_GAP ? gutter(ra, rb, n) : direct(ra, rb, linkType, n);
+      const alongGutter = ra.x === rb.x && apart >= GUTTER_MIN_GAP;
+      joined = [ra, rb];
+      lane = n;
+      make = () => (alongGutter ? gutter(ra, rb, n) : direct(ra, rb, linkType, n));
+    }
+    // an arc joins four rectangles and a direct line two, so the rectangles tell the two ways of drawing apart
+    const key = JSON.stringify([linkType, lane, joined.map(boxKey)]);
+    let geometry = memo?.get(id)?.key === key ? (memo.get(id) as RouteMemo).geometry : undefined;
+    if (!geometry) {
+      const area = unionRects(joined) as Rect;
+      const room = reachOf(lane);
+      const near = (!arcsOnly || crossTopic) && (reach === undefined || keep?.has(id) === true || intersects({ x: area.x - room, y: area.y - room, w: area.w + 2 * room, h: area.h + 2 * room }, reach));
+      geometry = near ? make() : { d: NOT_DRAWN, labelPoint: centerOf(area) };
+      if (near) memo?.set(id, { key, geometry });
+      else memo?.delete(id);
     }
     out.push({ id, linkType, from, to, ...geometry, crossTopic });
   }
+  if (memo) for (const id of memo.keys()) if (!used.has(id)) memo.delete(id);
   return out;
 }
 

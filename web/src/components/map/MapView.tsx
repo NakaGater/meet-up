@@ -13,15 +13,15 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BoardItem, LinkType } from '../../../../src/core/types.js';
 import { useMount } from '../../hooks.js';
 import { hasModifier, isTyping } from '../../keys.js';
-import { routeEdges, xorBrackets } from '../../map/edges.js';
-import { CARD_W, centerOf, layoutBoard, type Point, type Rect, type Size } from '../../map/layout.js';
+import { routeEdges, xorBrackets, type RouteMemo } from '../../map/edges.js';
+import { CARD_W, centerOf, intersects, layoutBoard, type Point, type Rect, type Size } from '../../map/layout.js';
 import { marquee, navigate, press, rectFromPoints, selectAll, type Direction } from '../../map/selection.js';
 import { applyWheel, centerOn, fit, IDENTITY, levelOfDetail, panBy, pinchMove, pinchStart, screenToWorld, worldToScreen, zoomStep, zoomTo, type Pinch, type Viewport } from '../../map/viewport.js';
 import { NOTE_PLACEHOLDER } from '../cards/edit.js';
 import { Card } from '../cards/Card.js';
 import type { MapViewProps } from '../ctx.js';
 import { cached, type Cached } from './cache.js';
-import { barAnchor, changedCards, followCamera, gridStyle, liveCamera, placeCards, popAnchor, rectOf, revealCamera, wheelInput, worldTransform } from './camera.js';
+import { barAnchor, changedCards, followCamera, gridStyle, liveCamera, movedCount, movedOnly, nearbyRect, placeCards, popAnchor, rectOf, revealCamera, wheelInput, worldTransform } from './camera.js';
 import { CONNECT_TARGET_HINT, EdgeInfo, FollowToggle, Legend, RelationPicker, SelectionBar, TOOL_HINT, Tools, ZoomControls, type Tool } from './Chrome.js';
 import { C } from './cls.js';
 import { BracketLabels, Edges } from './Edges.js';
@@ -38,6 +38,8 @@ export const DRAG_THRESHOLD = 4;
 /** Arrow keys without a selection move the canvas by this many px; Shift+arrow moves the selected cards by NUDGE. */
 export const PAN_STEP = 80;
 export const NUDGE = 16;
+/** More cards than this changing place at once (a pin reflowing a column) do not glide: they would be a hundred animations at once. */
+export const GLIDING_MAX = 12;
 /** How long a card that was just added or changed by someone else stays highlighted. */
 export const PULSE_MS = 2400;
 /** A new sticky note starts with this text (the editor opens on it) and hangs this far below the pointer's top. */
@@ -105,6 +107,14 @@ interface Live {
   /** Replaced whenever a measurement changes. */
   sizes: object;
   cards: Map<string, Cached<VNode>>;
+  /** Paths of the relations made before. */
+  routes: Map<string, RouteMemo>;
+  /** The item each card was last drawn from (a card that was only moved keeps it). */
+  drawn: Map<string, BoardItem>;
+  /** Whether the cards that moved at the last layout change glide to their places (false: they snap). */
+  gliding: boolean;
+  /** Where each card stood the last time the layout changed. */
+  stood: ReadonlyMap<string, Point>;
   /** The content of each card, apart from the box that places it. */
   bodies: Map<string, Cached<VNode>>;
   cancelFrame: (() => void) | undefined;
@@ -173,6 +183,10 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     footers: new Map(),
     sizes: {},
     cards: new Map(),
+    routes: new Map(),
+    drawn: new Map(),
+    gliding: true,
+    stood: new Map(),
     bodies: new Map(),
     cancelFrame: undefined,
   }));
@@ -202,7 +216,16 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
   const lod = levelOfDetail(vp.k);
   const layout = useMemo(() => layoutBoard(view, (id) => live.heights.get(id) ?? 0, { footer: (id) => live.footers.get(id) ?? 0 }), [view, live.sizes]);
   const shown = useMemo(() => placeCards(layout, live.positions), [layout, live.positions]);
-  const routes = useMemo(() => routeEdges(view, shown), [view, shown]);
+  const near = nearbyRect(vp, size);
+  // Relations far off screen (or, zoomed far out, inside a topic) are not drawn (the open one always is); the others are made again only when an end moved.
+  const routes = useMemo(() => routeEdges(view, shown, { reach: near, arcsOnly: lod === 'plate', keep: new Set([live.edge]), memo: live.routes }), [view, shown, lod, live.edge, near?.x, near?.y, near?.w, near?.h]);
+  const gliding = useMemo(() => {
+    const moved = movedCount(live.stood, shown.cards);
+    live.stood = shown.cards;
+    // laying out the same places again (a new measurement) neither starts nor ends a reflow; before the first look nothing glides anyway
+    if (live.settled && moved > 0) live.gliding = moved <= GLIDING_MAX;
+    return live.gliding;
+  }, [shown]);
   const brackets = useMemo(() => xorBrackets(layout), [layout]);
   const primary = [...selection][0] ?? '';
   const measured = (ids: Iterable<string>): boolean => [...ids].every((id) => !layout.cards.has(id) || live.heights.has(id));
@@ -579,15 +602,21 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
   const dragged = live.gesture?.type === 'card' && live.gesture.moved ? live.gesture.from : undefined;
   const low = new Set(model.nudges.filter((nudge) => nudge.kind === 'low_confidence').map((nudge) => nudge.targetId));
   const cards = [...shown.cards].map(([id, rect]) => {
-    const item = view.byId.get(id) as BoardItem;
+    const current = view.byId.get(id) as BoardItem;
+    const before = live.drawn.get(id);
+    // Stryker disable next-line ConditionalExpression: equivalent, `movedOnly(item, item)` is true; the identity check only spares walking the card
+    const item = before && (before === current || movedOnly(before, current)) ? before : current;
+    live.drawn.set(id, item);
     const offered = source === '' ? undefined : source === id || availableLinkTypes(view, source, id).length > 0;
     const state = [dragged?.has(id) === true, live.pulses.get(id), live.drop === id, offered] as const;
     // The content of a card does not depend on where it is: moving a card (or the cards a pin reflows) only updates the box.
-    const body = cached(live.bodies, id, [item, view.byId.get(item.parentId), selection.has(id), Object.is(model.editing, id), editable, model.letterOf(id), model.me, model.meeting.createdAt, low.has(id), model.unanswered.has(id)], () => (
+    const body = cached(live.bodies, id, [item, view.byId.get(current.parentId), selection.has(id), Object.is(model.editing, id), editable, model.letterOf(id), model.me, model.meeting.createdAt, low.has(id), model.unanswered.has(id)], () => (
       <Card item={item} ctx={ctx} onSelect={NOOP} />
     ));
-    return cached(live.cards, id, [body, rect.x, rect.y, ...state], () => (
-      <Measured key={id} env={env} id={id} report={reports.header} class={C.card} style={{ transform: translate(rect), width: `${CARD_W}px` }} data-dragging={state[0]} data-pulse={state[1]} data-drop={state[2]} data-offered={state[3]}>
+    // A card far off screen stays where it was drawn until it comes near (nobody can see it move).
+    const nearby = near === undefined || intersects(rect, near);
+    return cached(live.cards, id, [body, nearby, nearby && rect.x, nearby && rect.y, nearby && gliding, ...state], () => (
+      <Measured key={id} env={env} id={id} report={reports.header} class={C.card} style={{ transform: translate(rect), width: `${CARD_W}px` }} data-dragging={state[0]} data-pulse={state[1]} data-drop={state[2]} data-offered={state[3]} data-still={!gliding}>
         {body}
       </Measured>
     ));

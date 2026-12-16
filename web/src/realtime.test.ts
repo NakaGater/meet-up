@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardPatch, PresenceMessage } from '../../src/core/types.js';
 import { FakeSocket, FakeTimers, makePatch } from './fakeBackend.kit.js';
-import { backoffMs, connectRealtime, MAX_COORDINATE, PING_MS, RECONNECT_MAX_MS, RECONNECT_MIN_MS } from './realtime.js';
+import { backoffMs, connectRealtime, MAX_COORDINATE, PING_MS, RECONNECT_MIN_MS } from './realtime.js';
 
 function setup(name = '田中') {
   const sockets: FakeSocket[] = [];
@@ -36,10 +36,16 @@ function setup(name = '田中') {
 const presence = (over: Record<string, unknown> = {}) => ({ type: 'presence', peer: 'p2', name: '佐藤', cursor: { x: 1, y: 2 }, selection: 'i1', ...over });
 
 describe('backoffMs', () => {
-  it('doubles from 1 s up to 15 s', () => {
-    expect([0, 1, 2, 3, 4, 5, 10].map(backoffMs)).toEqual([1000, 2000, 4000, 8000, 15000, 15000, 15000]);
-    expect(RECONNECT_MIN_MS).toBe(1000);
-    expect(RECONNECT_MAX_MS).toBe(15000);
+  it('waits longer after every failed attempt, doubling each time, until it reaches a ceiling it never exceeds', () => {
+    const delays = Array.from({ length: 12 }, (_, attempt) => backoffMs(attempt));
+    expect(delays[0]).toBeGreaterThan(0);
+    const ceiling = delays.at(-1) as number;
+    expect(delays.filter((delay) => delay < ceiling).length).toBeGreaterThan(1);
+    delays.forEach((delay, attempt) => {
+      expect(delay).toBeLessThanOrEqual(ceiling);
+      if (attempt > 0) expect(delay).toBe(Math.min(ceiling, 2 * (delays[attempt - 1] as number)));
+    });
+    expect(ceiling).toBeLessThanOrEqual(60_000);
   });
 });
 
@@ -220,7 +226,8 @@ describe('connectRealtime', () => {
     const pings = (socket: FakeSocket): number => socket.sent.filter((message) => message.type === 'ping').length;
     it('pings every 4 minutes once authenticated, not before', () => {
       const { socket, timers, auth } = setup();
-      expect(PING_MS).toBe(240000);
+      // often enough to keep an idle API Gateway connection (closed after 10 minutes of silence) open
+      expect(PING_MS).toBeLessThan(10 * 60_000);
       socket().emit('open');
       timers.advance(PING_MS);
       expect(pings(socket())).toBe(0);

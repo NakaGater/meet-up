@@ -10,7 +10,7 @@ import type { BoardView } from '../../../../src/core/view.js';
 import { OPTION_MODE_LABEL } from '../../labels.js';
 import type { BracketPath, EdgePath } from '../../map/edges.js';
 import type { Point, Rect } from '../../map/layout.js';
-import { cached, type Cached } from './cache.js';
+import { cached, forgetExcept, type Cached } from './cache.js';
 import { C } from './cls.js';
 import { LINK_TYPES, linkLabel, linkSentence } from './links.js';
 
@@ -45,7 +45,7 @@ export function BracketLabels({ brackets }: { brackets: BracketPath[] }): JSX.El
   );
 }
 
-/** The words and the picture of one relation; a button named by what it says. */
+/** One relation: a button named by what it says, with its picture (none while it is far off screen: `edge.d` is empty). */
 interface EdgeViewProps {
   edge: EdgePath;
   name: string;
@@ -74,32 +74,45 @@ function EdgeView({ edge, name, sentence, emphasised, pressed, onPick }: EdgeVie
         onPick(edge.id);
       }}
     >
-      <path class={C.hit} d={edge.d} />
-      <path class={C.line} d={edge.d} />
-      <g transform={`translate(${edge.labelPoint.x},${edge.labelPoint.y})`}>
-        {edge.linkType === 'opposes' && !emphasised ? (
-          <g class={C.bolt} role="img" aria-label="対立の印">
-            <circle r="11" />
-            <path d="M1,-7 L-4,1 H0 L-1,7 L4,-1 H0z" />
+      {edge.d !== '' && (
+        <>
+          <path class={C.hit} d={edge.d} />
+          <path class={C.line} d={edge.d} />
+          <g transform={`translate(${edge.labelPoint.x},${edge.labelPoint.y})`}>
+            {edge.linkType === 'opposes' && !emphasised ? (
+              <g class={C.bolt} role="img" aria-label="対立の印">
+                <circle r="11" />
+                <path d="M1,-7 L-4,1 H0 L-1,7 L4,-1 H0z" />
+              </g>
+            ) : (
+              (edge.crossTopic || emphasised) && (
+                <text class={C.label} text-anchor="middle" dominant-baseline="central">
+                  {name}
+                </text>
+              )
+            )}
           </g>
-        ) : (
-          (edge.crossTopic || emphasised) && (
-            <text class={C.label} text-anchor="middle" dominant-baseline="central">
-              {name}
-            </text>
-          )
-        )}
-      </g>
+        </>
+      )}
     </g>
   );
 }
 
+/** The dot or plus at the end of each leg of a bracket. */
+// Stryker disable next-line ArrowFunction: decoration of an aria-hidden bracket (see the marks below)
+const BracketMarks = ({ marks }: { marks: Point[] }): JSX.Element => (
+  <>
+    {
+      // Stryker disable next-line ArrowFunction: the end marks of an aria-hidden bracket are decoration; the words on the bracket are what is tested
+      marks.map((mark) => <circle cx={mark.x} cy={mark.y} r="3" />)
+    }
+  </>
+);
+
 export function Edges({ view, routes, brackets, selection, picked, rubber, marquee, onPick }: EdgesProps): JSX.Element {
   // A relation is drawn again only when something it shows changed: moving one card redraws the relations of that card.
   const [drawn] = useState(() => new Map<string, Cached<VNode>>());
-  const live = new Set<string>();
   const lines = routes.map((edge) => {
-    live.add(edge.id);
     const name = linkLabel(edge.linkType);
     const sentence = linkSentence(view, edge);
     const emphasised = picked === edge.id || selection.has(edge.from) || selection.has(edge.to);
@@ -108,7 +121,8 @@ export function Edges({ view, routes, brackets, selection, picked, rubber, marqu
       <EdgeView key={edge.id} edge={edge} name={name} sentence={sentence} emphasised={emphasised} pressed={pressed} onPick={onPick} />
     ));
   });
-  for (const id of drawn.keys()) if (!live.has(id)) drawn.delete(id);
+  // Stryker disable next-line ArrowFunction,CallExpression: equivalent, which entries are kept decides only how soon a redraw may reuse them, never what is drawn
+  forgetExcept(drawn, new Set(routes.map((edge) => edge.id)));
   return (
     <svg class={C.edges} width="1" height="1">
       <defs>
@@ -121,9 +135,7 @@ export function Edges({ view, routes, brackets, selection, picked, rubber, marqu
       {brackets.map((bracket) => (
         <g key={bracket.issueId} class={C.bracket} data-mode={bracket.mode} aria-hidden="true">
           <path d={bracket.d} />
-          {bracket.marks.map((mark) => (
-            <circle cx={mark.x} cy={mark.y} r="3" />
-          ))}
+          <BracketMarks marks={bracket.marks} />
         </g>
       ))}
       {lines}
