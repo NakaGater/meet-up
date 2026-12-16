@@ -126,15 +126,12 @@ window.MEETUP_DATA = (function () {
     { t: '29:40', id: 'I4', set: { decision: { opt: ['I4P', 'I4R'], status: 'tentative', rationale: '外部 QA で並列化し、範囲も主要 3 手段に絞って 4〜5 営業日に収める。', conf: 0.62, ev: ['29:40'] } }, log: { type: 'tentative', text: '仮決定：外部 QA + 範囲を絞る（併用）' } },
     { t: '29:40', id: 'I4Q', set: { rejected: '今回のリリースには間に合わない（次回以降で着手）' } },
     { t: '35:30', id: 'I5', set: { state: 'diverging' } },
-    { t: '29:20', id: 'T1', set: { state: 'done' } },
   ];
 
   /* ファシリテーションのヒント */
   const nudges = [
     { id: 'N1', type: 'loop', at: '17:40', until: '19:30', target: 'I2', title: '堂々巡りの気配', text: '「工数が足りない」と「離脱率が課題」の応酬が 3 往復しています。第三の案を探してみませんか？' },
     { id: 'N2', type: 'time', at: '20:10', until: '21:40', target: 'T2', title: '予定時間を超過', text: '議題 2 は予定 8 分に対して 8 分 40 秒経過しています。' },
-    { id: 'N6', type: 'owner', at: '9:40', target: 'O1', title: '担当が決まっていません', text: '「年末のストア審査は何日かかるか」を誰が確認するか、まだ出ていません。' },
-    { id: 'N5', type: 'owner', at: '21:30', target: 'AC3', title: '期限がありません', text: '「権限要求画面を実装する」に期限が出ていません。' },
     { id: 'N3', type: 'unanswered', at: '36:00', target: 'I5U2', title: '答えられていない懸念', text: '高橋さんの「告知を見ても 90% は新 UI にならない」に、まだ誰も応えていません。' },
     { id: 'N4', type: 'next', at: '38:00', target: 'O3', title: '次に決めるとよいこと', text: 'LP のスクリーンショットを新旧どちらにするかが決まれば、告知の時期（論点 4）を決められます。' },
   ];

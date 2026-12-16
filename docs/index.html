@@ -13,7 +13,7 @@
 <header class="site-header">
 <div class="inner">
 <a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>meet-up</span></a>
-<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html" aria-current="page">入口</a><a href="spec.html">仕様</a><a href="architecture.html">設計</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html">コスト</a><a href="worklog.html">作業記録</a></nav>
+<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html" aria-current="page">入口</a><a href="spec.html">仕様</a><a href="ux.html">UX設計</a><a href="architecture.html">設計</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html">コスト</a><a href="worklog.html">作業記録</a></nav>
 </div>
 </header>
 <div class="layout">
@@ -35,6 +35,8 @@
 <li>全体は AWS のサーバーレス構成で動き、会議がないあいだの費用はほぼゼロです。</li>
 </ol>
 </section>
+
+<div class="callout why"><span class="label">次の版の提案</span><p>ボードの項目と見せ方を作り直す提案を <a href="ux.html">UX 設計</a>にまとめました。サンプルデータで動く<a href="prototype/index.html">プロトタイプ</a>もあります（未実装の提案です）。</p></div>
 
 <section class="card">
 <h2 id="morning">朝いちばんに読む<a class="anchor" href="#morning" aria-label="この見出しへのリンク">#</a></h2>
@@ -122,6 +124,7 @@
 <thead><tr><th>ページ</th><th>答える問い</th><th>こんなときに読む</th></tr></thead>
 <tbody>
 <tr><th><a href="spec.html">仕様</a></th><td>何をするシステムか。正確な規則は何か</td><td>挙動が正しいか判断したい。AI と人の編集がどう折り合うか知りたい</td></tr>
+<tr><th><a href="ux.html">UX設計</a></th><td>ボードの項目と見せ方はこれでよいか。次にどう作り直すか</td><td>画面の再設計の提案を読みたい。<a href="prototype/index.html">プロトタイプ</a>を触りたい</td></tr>
 <tr><th><a href="architecture.html">設計</a></th><td>どう作られているか。なぜそうしたか</td><td>構成を理解したい。判断を見直したい。障害時の挙動を知りたい</td></tr>
 <tr><th><a href="api.html">API</a></th><td>エンドポイント・データ形式・設定値は何か</td><td>API を呼ぶ。設定を変える。データを直接見る</td></tr>
 <tr><th><a href="guide.html">手引き</a></th><td>どう動かし、どう使い、どう運用するか</td><td>試す。デプロイする。困った</td></tr>

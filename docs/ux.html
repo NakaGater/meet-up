@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>UX 設計（次の版の提案） | meet-up ドキュメント</title>
+<meta name="description" content="ボードの項目と見せ方を作り直す提案です。会議に本当に必要な情報は何か、それをどう見せ、どう操作するかを、動くプロトタイプとともに示します。実装に必要な変更、段階的な計画、リスク、オーナーへの確認事項も扱います。">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="site-header">
+<div class="inner">
+<a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>meet-up</span></a>
+<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="ux.html" aria-current="page">UX設計</a><a href="architecture.html">設計</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html">コスト</a><a href="worklog.html">作業記録</a></nav>
+</div>
+</header>
+<div class="layout">
+<details class="toc" open>
+<summary>このページの目次</summary>
+<nav aria-label="このページの目次"><ol><li><a href="#answer">結論：いまの項目セットは「必要」だが「十分」ではない</a><ol><li><a href="#missing">何が欠けていたか</a></li></ol></li><li><a href="#principles">設計の原則</a></li><li><a href="#model">情報モデル</a><ol><li><a href="#model-kinds">扱うもの</a></li><li><a href="#model-states">論点と決定の状態</a></li><li><a href="#model-relations">カードどうしの関係</a></li><li><a href="#model-trust">確かさと根拠</a></li><li><a href="#model-nudges">進行のヒント</a></li></ol></li><li><a href="#views">3 つの表示</a><ol><li><a href="#view-map">マップ：議論の全体像（PC の既定）</a></li><li><a href="#view-focus">フォーカス：いま決めること（共有画面・進行役向け）</a></li><li><a href="#view-outline">アウトライン：決定と宿題の一覧（スマホの既定・書き出し用）</a></li><li><a href="#view-chrome">どの表示にも共通するもの</a></li></ol></li><li><a href="#interaction">操作の設計</a><ol><li><a href="#ix-confirm">確認チップ：いちばん大事な操作</a></li><li><a href="#ix-evidence">根拠をたどる</a></li><li><a href="#ix-replay">議論の流れを再生する</a></li><li><a href="#ix-keyboard">キーボードとアクセシビリティ</a></li></ol></li><li><a href="#deviations">当初の方針から変えた点</a></li><li><a href="#simulated">プロトタイプで模擬しているもの</a></li><li><a href="#impl">実装するには何を変えるか</a><ol><li><a href="#impl-domain">データモデル（src/core/types.ts）</a></li><li><a href="#impl-ops">AI と人の操作（AiOp・HumanOp）</a></li><li><a href="#impl-prompt">プロンプトとツールスキーマ（src/core/prompt.ts）</a></li><li><a href="#impl-cost">LLM の費用</a></li><li><a href="#impl-realtime">リアルタイム通信</a></li><li><a href="#impl-replay">リプレイ</a></li><li><a href="#impl-web">画面（web/）</a></li></ol></li><li><a href="#plan">段階的な実装計画</a></li><li><a href="#risks">リスクと未検証の前提</a></li><li><a href="#questions">オーナーへの確認事項</a></li></ol></nav>
+</details>
+<main id="main">
+<nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">UX 設計（次の版の提案）</li></ol></nav>
+<h1 class="page-title">UX 設計（次の版の提案）</h1>
+<p class="lead">ボードの項目と見せ方を作り直す提案です。会議に本当に必要な情報は何か、それをどう見せ、どう操作するかを、動くプロトタイプとともに示します。実装に必要な変更、段階的な計画、リスク、オーナーへの確認事項も扱います。</p>
+<div class="callout warn"><span class="label">このページの位置づけ</span><p>これは<strong>次の版に向けた提案</strong>です。ここに書いた画面と機能は、まだ本体（<code>src/</code>・<code>web/</code>）には実装していません。いま動いている画面の仕様は<a href="spec.html">仕様</a>が正です。動かして確かめられるのは、サンプルデータで動く<a href="prototype/index.html">プロトタイプ</a>だけです。</p></div>
+
+<section class="card">
+<h2 id="answer">結論：いまの項目セットは「必要」だが「十分」ではない<a class="anchor" href="#answer" aria-label="この見出しへのリンク">#</a></h2>
+<p>オーナーの問いは「全体サマリー・進捗・決定事項・未決事項・アクションアイテムという項目は、議論を進めるうえで必要十分か」でした。答えは<strong>いいえ</strong>です。4 つとも要りますが、どれも会議の<strong>結果</strong>であって、<strong>議論そのもの</strong>ではありません。いまのボードは、終わった後の議事録としては読めても、会議中に「次に何を決めればよいか」を教えてくれません。</p>
+<figure class="shot"><div class="frame"><a href="prototype/index.html"><img src="assets/screenshots/ux-map.png" alt="プロトタイプのマップ表示。議題ごとの枠が左から右に並び、各論点の中に選択肢が横に並び、その下に賛成の根拠と懸念の付箋が積まれている" loading="lazy"></a></div><figcaption>図：提案する画面（マップ表示）。画像を押すとプロトタイプが開きます。左から右へ議題が進み、論点ごとに選択肢・根拠・決定がまとまります。</figcaption></figure>
+<p><a href="prototype/index.html"><strong>プロトタイプを開く</strong></a>（下のバーの「デモ再生」で、約 40 分の会議が 1 分強で早送りされます。<kbd>?</kbd> で操作一覧）。</p>
+
+<h3 id="missing">何が欠けていたか<a class="anchor" href="#missing" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>欠けていたもの</th><th>ないと何が困るか</th><th>今回の案</th></tr></thead>
+<tbody>
+<tr><th>論点（いま答えを出そうとしている問い）</th><td>「決定事項」だけが並び、何の問いへの答えなのかが分からない。問いが曖昧なまま話が進んでいても気づけない</td><td>論点を最上位の単位にする。決定・選択肢・根拠はすべて論点にぶら下がる</td></tr>
+<tr><th>選択肢と、その根拠・懸念</th><td>何と何を比べたのか、なぜ他の案を捨てたのかが残らない。翌週に同じ議論を繰り返す</td><td>論点ごとに選択肢を横に並べ、賛成の根拠と懸念を下に積む。不採用の案も理由つきで残す</td></tr>
+<tr><th>選択肢どうしの関係（排反か、両立できるか）</th><td>「どれか 1 つを選ぶ話」と「組み合わせてよい話」が区別できず、決め方を間違える</td><td>論点ごとに「排反」「両立可」を明示する</td></tr>
+<tr><th>意見の対立</th><td>誰と誰が何を巡ってぶつかっているかが文章に埋もれる。答えられていない懸念が流れる</td><td>対立する根拠どうしを赤い稲妻で結び、「対立軸：商機 vs 品質」のように一言で表す。応答のない懸念には「未回答」の印</td></tr>
+<tr><th>決定の確かさ</th><td>AI が「決定」と書いたものが本当に合意なのか、誰も確かめていない。<strong>いまの画面のいちばんの弱点</strong></td><td>AI が見つけた決定は「仮決定」。参加者がボタン 1 つで「確定」にする</td></tr>
+<tr><th>経緯（決定が覆ったこと）</th><td>いったん決めたことが後で変わっても、最新の文だけが残り、なぜ変わったかが消える</td><td>論点ごとに「仮決定 → 撤回 → 仮決定 → 確定」の経緯を残す。タイムラインでその時点のボードを再生できる</td></tr>
+<tr><th>現在地と時間</th><td>いまどの議題の何分目か、予定を超えていないかが分からない</td><td>議題ごとの経過時間と予定時間。いま話している議題の強調</td></tr>
+<tr><th>根拠となった発話</th><td>AI の要約が正しいか確かめるのに、文字起こし全体を読み返すしかない</td><td>すべての AI カードから、元になった発話へ 1 クリックで飛べる</td></tr>
+<tr><th>前提・事実、リスク</th><td>数字や制約が決定の理由の中に溶けてしまい、前提が崩れたときに気づけない</td><td>独立したカードにし、どの選択肢を支えているかを線で結ぶ</td></tr>
+<tr><th>脱線した話題の置き場</th><td>脱線を止めにくい。止めると話題が失われる</td><td>パーキングロット（後で拾う話題の置き場）</td></tr>
+<tr><th>担当・期限の抜けの指摘</th><td>担当のないアクションが、誰にも気づかれずに終わる</td><td>抜けを「要確認」に出し、その場で担当や期限を選べる</td></tr>
+<tr><th>途中参加者への要約</th><td>遅れて入った人が追いつけない</td><td>「ここまでの要点」パネル</td></tr>
+</tbody></table></div>
+<p>この整理は、会議の進行技法として知られている IBIS（論点・立場・論拠の 3 つで議論を構造化する方法。対話マッピングとも呼ばれます）に、パーキングロットと決定記録（決定と理由と却下案を残す習慣）を足したものです。</p>
+<div class="callout"><span class="label">逆に、増やしすぎないために</span><p>項目を増やすと画面は必ず複雑になります。そこで「全体サマリー」は独立した欄をやめ、「ここまでの要点」パネルに移しました。「進捗」は議題の枠とタイムラインに吸収しました。カードの種類は 8 つ（選択肢、賛成の根拠、懸念・反対、前提・事実、リスク、未決、アクション、パーキングロット）に、人が貼るメモを加えた 9 つに絞っています。</p></div>
+</section>
+
+<section class="card">
+<h2 id="principles">設計の原則<a class="anchor" href="#principles" aria-label="この見出しへのリンク">#</a></h2>
+<ol>
+<li><strong>構造は AI が作り、確定は人がする。</strong>AI は聞き間違えます。だから AI の出力はすべて「下書き」として見せ、人は重要なところだけを軽い操作（1 クリック）で確かめます。自由に書き直すこともできますが、それを主な操作にはしません。</li>
+<li><strong>1 つのデータを 3 つの見方で。</strong>全体を見渡す「マップ」、いま決めることだけを大きく映す「フォーカス」、結果を読む「アウトライン」。切り替えても同じものが同じ色・同じ言葉で出ます。</li>
+<li><strong>色は意味だけに使う。</strong>緑は賛成の根拠、赤は懸念と対立、青は決定、琥珀は未決と要確認、青緑はアクション、紫は論点。飾りの色は使いません。</li>
+<li><strong>自動配置が基本。人が動かしたものは動かさない。</strong>会議中に配置を整える余裕は誰にもありません。置き場所は AI が決め、人が動かしたカードだけ位置を固定します。</li>
+<li><strong>いつでも根拠に戻れる。</strong>どのカードも元の発話を示せます。示せないものは「人が追加した」と分かるようにします。</li>
+<li><strong>ヒントは静かに。</strong>進行への助言は脇に小さく出し、閉じられます。会議を止める通知は出しません。</li>
+</ol>
+</section>
+
+<section class="card">
+<h2 id="model">情報モデル<a class="anchor" href="#model" aria-label="この見出しへのリンク">#</a></h2>
+<h3 id="model-kinds">扱うもの<a class="anchor" href="#model-kinds" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>もの</th><th>意味</th><th>主な属性</th></tr></thead>
+<tbody>
+<tr><th>議題</th><td>会議の区切り。左から右へ時間順に並ぶ</td><td>題名、状態（議論中・済）、経過時間、予定時間</td></tr>
+<tr><th>論点</th><td>答えを出そうとしている 1 つの問い</td><td>問い、状態、選択肢の関係（排反・両立可）、決定、経緯</td></tr>
+<tr><th>選択肢</th><td>論点への答えの候補</td><td>内容、提案者、採否（決定・仮決定・不採用・撤回）と理由</td></tr>
+<tr><th>賛成の根拠／懸念・反対</th><td>ある選択肢についての論拠</td><td>内容、発言者、未回答かどうか</td></tr>
+<tr><th>前提・事実</th><td>数字や制約など、議論の土台</td><td>内容、どの選択肢を支えるか</td></tr>
+<tr><th>リスク</th><td>特定の選択肢に限らない懸念</td><td>内容</td></tr>
+<tr><th>未決</th><td>この場で決まらなかったこと</td><td>内容、誰が確認するか、いつまでに、何を止めているか</td></tr>
+<tr><th>アクション</th><td>会議後にやること</td><td>内容、担当、期限</td></tr>
+<tr><th>パーキングロット</th><td>脱線した話題。後で拾う</td><td>内容</td></tr>
+</tbody></table></div>
+
+<h3 id="model-states">論点と決定の状態<a class="anchor" href="#model-states" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>状態</th><th>意味</th><th>次に起きること</th></tr></thead>
+<tbody>
+<tr><th>発散中</th><td>選択肢や根拠が出ている途中</td><td>議論が絞られると「収束中」へ</td></tr>
+<tr><th>収束中</th><td>有力な案に絞られてきた</td><td>AI が合意の発話を見つけると「仮決定」へ</td></tr>
+<tr><th>仮決定</th><td>AI が「決まったらしい」と判断した。<strong>人はまだ確かめていない</strong></td><td>参加者が「確定」を押すと「決定」。「まだ」を押すと「収束中」に戻る</td></tr>
+<tr><th>決定</th><td>参加者が確定した。誰が確定したかを記録する</td><td>前提が崩れれば「再検討中」へ</td></tr>
+<tr><th>再検討中</th><td>いったん出た結論が取り下げられた</td><td>再び収束・決定へ</td></tr>
+<tr><th>持ち越し</th><td>決まらないまま会議が終わった</td><td>次回へ</td></tr>
+</tbody></table></div>
+
+<h3 id="model-relations">カードどうしの関係<a class="anchor" href="#model-relations" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>関係</th><th>意味</th><th>見た目</th></tr></thead>
+<tbody>
+<tr><th>排反／両立可</th><td>1 つの論点の選択肢が、どれか 1 つなのか、組み合わせられるのか</td><td>選択肢の上の括弧。排反は黒の実線、両立可は点線に「＋」</td></tr>
+<tr><th>対立</th><td>2 つの根拠が正面からぶつかっている</td><td>赤いギザギザの線と稲妻の印。論点の見出しに「対立軸」</td></tr>
+<tr><th>支持</th><td>事実が選択肢を支えている</td><td>緑の実線の矢印</td></tr>
+<tr><th>ブロック</th><td>これが決まらないと相手が進まない</td><td>琥珀色の破線の矢印</td></tr>
+<tr><th>派生</th><td>ここから生まれた、またはここに影響した。議題をまたぐことが多い</td><td>灰色の点線。議題をまたぐときは枠の上を弧で渡す</td></tr>
+</tbody></table></div>
+
+<h3 id="model-trust">確かさと根拠<a class="anchor" href="#model-trust" aria-label="この見出しへのリンク">#</a></h3>
+<ul>
+<li><strong>根拠</strong>：AI が作ったカードは、元になった発話（1 つ以上）を必ず持ちます。カードから発話へ、発話からカードへ、両方向にたどれます。</li>
+<li><strong>確信度</strong>：AI が自信のないカードは、破線の枠と「要確認」の印で示します。数値そのものは根拠の吹き出しの中にだけ出します。数値を前面に出すと、根拠のない精密さに見えるためです。</li>
+<li><strong>発言者</strong>：分かるときだけ頭文字を出し、分からないときは「?」にします。Notion の文字起こしには話者の区別がないため、実際には「?」が多くなります（<a href="#risks">リスク</a>）。</li>
+</ul>
+
+<h3 id="model-nudges">進行のヒント<a class="anchor" href="#model-nudges" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>ヒント</th><th>出す条件（案）</th><th>消える条件</th></tr></thead>
+<tbody>
+<tr><th>堂々巡りの気配</th><td>同じ論点で、新しい選択肢も根拠も増えないまま、同じ趣旨の発言が 3 往復した</td><td>新しい選択肢が出る、または論点の状態が変わる</td></tr>
+<tr><th>予定時間を超過</th><td>議題の経過時間が予定を超えた</td><td>次の議題に移る</td></tr>
+<tr><th>答えられていない懸念</th><td>懸念が出てから約 90 秒、それに触れる発言がない</td><td>応答が出る、または人が閉じる</td></tr>
+<tr><th>担当・期限がない</th><td>アクションや未決に担当・期限がない</td><td>人が埋める</td></tr>
+<tr><th>次に決めるとよいこと</th><td>未決のうち、他を止めている数がいちばん多いもの</td><td>それが決まる</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="card">
+<h2 id="views">3 つの表示<a class="anchor" href="#views" aria-label="この見出しへのリンク">#</a></h2>
+<p>表示は上部のボタン、またはキー（<kbd>M</kbd>・<kbd>F</kbd>・<kbd>O</kbd>）で即座に切り替わります。URL の末尾（<code>#map</code>・<code>#focus</code>・<code>#outline</code>）でも指定できるので、リンクで特定の表示を共有できます。</p>
+
+<h3 id="view-map">マップ：議論の全体像（PC の既定）<a class="anchor" href="#view-map" aria-label="この見出しへのリンク">#</a></h3>
+<p>FigJam や Miro のような、どこまでも広がるホワイトボードです。ただし白紙ではありません。議題が左から右へ時間順に並び、論点ごとに枠ができ、選択肢が横に、根拠が下に並ぶ、という<strong>決まった構造</strong>を AI が自動で組み立てます。</p>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/ux-map-detail.png" alt="マップ表示で議題 4 を拡大した画面。右に要確認パネルがある" loading="lazy"></div><figcaption>図：いま話している議題に自動で寄った状態（ライブ追従）。右は「要確認」パネル。選択肢 C は AI の確信度が低いため破線です。</figcaption></figure>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/ux-overview.png" alt="マップ表示を縮小して会議全体を見た画面。各論点の問いと結論だけが大きく表示される" loading="lazy"></div><figcaption>図：縮小すると、カードの文字の代わりに各論点の「問いと結論」だけが読める大きさで出ます。上の弧は議題をまたぐ影響（議題 3 で分かった事実が議題 1 の仮決定を覆した）です。</figcaption></figure>
+<ul>
+<li><strong>移動と拡大</strong>：ドラッグで移動、ホイールやピンチで拡大・縮小、全体表示、100% 表示、ミニマップ。</li>
+<li><strong>ライブ追従</strong>：AI がいま書き足している議題へ自動で移動します。自分で動かすと止まり、ボタンで再開します。</li>
+<li><strong>編集</strong>：ダブルクリックで文言を編集、<kbd>N</kbd> で付箋を追加、カード右端の丸をドラッグして別のカードとつなぐ（関係の種類を選ぶ）、同意・質問・懸念のスタンプ、複数選択、元に戻す・やり直す。</li>
+<li><strong>人の編集の印</strong>：文言を直したカードには錠の印が付き、AI は上書きしません。「AI に戻す」で解除できます。動かしたカードにはピンの印が付き、「自動配置に戻す」で解除できます。</li>
+<li><strong>他の参加者</strong>：名前つきのカーソルが見えます。</li>
+</ul>
+
+<h3 id="view-focus">フォーカス：いま決めること（共有画面・進行役向け）<a class="anchor" href="#view-focus" aria-label="この見出しへのリンク">#</a></h3>
+<p>会議室の画面や画面共有に映す表示です。いま話している論点 1 つだけを大きな文字で出し、選択肢を横に並べて比べます。右には、その議題の残り時間、次に決めるとよいこと、この論点を止めているもの、確認待ちだけを出します。</p>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/ux-focus.png" alt="フォーカス表示。大きな見出しで論点が示され、3 つの選択肢が横に並び、それぞれに賛成の根拠と懸念がある" loading="lazy"></div><figcaption>図：フォーカス表示。離れた席からでも読める大きさで、論点と選択肢の比較だけを出します。</figcaption></figure>
+
+<h3 id="view-outline">アウトライン：決定と宿題の一覧（スマホの既定・書き出し用）<a class="anchor" href="#view-outline" aria-label="この見出しへのリンク">#</a></h3>
+<p>議題ごとに、論点と決定（理由と不採用案つき）、アクション、未決、前提、リスクを上から順に読める形で並べます。Markdown としてコピーできます。マップの内容はすべてここでも読めるので、画面読み上げやキーボードだけの利用でも情報が欠けません。</p>
+<div class="shots">
+<figure class="shot"><div class="frame"><img src="assets/screenshots/ux-outline.png" alt="アウトライン表示。議題ごとに論点、決定、アクション、未決が並ぶ" loading="lazy"></div><figcaption>図：アウトライン表示（PC）。</figcaption></figure>
+<figure class="shot narrow"><div class="frame"><img src="assets/screenshots/ux-mobile.png" alt="スマートフォンでのアウトライン表示" loading="lazy"></div><figcaption>図：スマートフォンではアウトラインが既定です。マップもタッチで操作できます。</figcaption></figure>
+</div>
+
+<h3 id="view-chrome">どの表示にも共通するもの<a class="anchor" href="#view-chrome" aria-label="この見出しへのリンク">#</a></h3>
+<ul>
+<li><strong>上部バー</strong>：会議名、LIVE、経過時間、参加者、共有リンク（編集用・閲覧用）、表示の切り替え。</li>
+<li><strong>右パネル</strong>：「要確認」（件数つき）、「ここまでの要点」、「文字起こし」の 3 つのタブ。</li>
+<li><strong>下部タイムライン</strong>：議題の区間と、仮決定・確定・撤回の印。つまみを動かすと、その時点のボードが再生されます。</li>
+</ul>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/ux-replay.png" alt="タイムラインを 27 分 10 秒に戻した画面。議題 1 の仮決定が撤回され、再検討中になっている" loading="lazy"></div><figcaption>図：タイムラインを 27:10 に戻したところ。議題 1 の仮決定（11/24 に一斉リリース）が撤回され、「再検討中」になった瞬間です。再生中は編集できず、「ライブに戻る」で最新に戻ります。</figcaption></figure>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/ux-dark.png" alt="ダーク配色のマップ表示" loading="lazy"></div><figcaption>図：ダーク配色。色の意味はライトと同じです。</figcaption></figure>
+</section>
+
+<section class="card">
+<h2 id="interaction">操作の設計<a class="anchor" href="#interaction" aria-label="この見出しへのリンク">#</a></h2>
+<h3 id="ix-confirm">確認チップ：いちばん大事な操作<a class="anchor" href="#ix-confirm" aria-label="この見出しへのリンク">#</a></h3>
+<p>AI が決定らしい発話を見つけると、その論点の下に「これは決定で合っていますか？ ［確定］［まだ］」が出ます。同じものが右の「要確認」パネルとフォーカス表示にも出ます。どこで押しても結果は同じです。</p>
+<ul>
+<li><strong>確定</strong>：論点が「決定」になり、誰が確定したかが残ります。</li>
+<li><strong>まだ</strong>：仮決定が外れ、「収束中」に戻ります。AI は同じ発話を根拠に同じ仮決定を出し直しません。</li>
+<li>聞き取りに自信がないカードには「この内容で合っていますか？ ［合っている］［違う］」が出ます。「違う」を押すとカードは取り下げられます。</li>
+<li>担当や期限が抜けている項目には「担当を決める」「期限を決める」が出て、参加者の一覧などから選べます。</li>
+<li>不採用や撤回になった選択肢にぶら下がる項目は、確かめても意味がないので要確認に出しません。</li>
+</ul>
+<h3 id="ix-evidence">根拠をたどる<a class="anchor" href="#ix-evidence" aria-label="この見出しへのリンク">#</a></h3>
+<p>カードを選んで「根拠」を押すと、元になった発話が時刻つきで出ます。「文字起こしの中で見る」で右パネルの該当行が光ります。逆に、文字起こしの行を押すと、そこから作られたカードが光り、マップがそこへ移動します。</p>
+<h3 id="ix-replay">議論の流れを再生する<a class="anchor" href="#ix-replay" aria-label="この見出しへのリンク">#</a></h3>
+<p>タイムラインのつまみを動かすか、印（仮決定・確定・撤回）を押すと、その時点のボードになります。論点の見出しにある経緯（「7:40 仮決定 → 26:40 撤回 → …」）を押しても同じです。再生ボタンで、そこから早送りできます。</p>
+<h3 id="ix-keyboard">キーボードとアクセシビリティ<a class="anchor" href="#ix-keyboard" aria-label="この見出しへのリンク">#</a></h3>
+<ul>
+<li>すべての操作にキーがあります（<kbd>?</kbd> で一覧）。マップのカードは Tab と矢印キーで移動でき、Enter で編集できます。</li>
+<li>フォーカスの枠は常に見えます。文字と背景のコントラストは、本文で WCAG AA（4.5:1）以上になるように色を選びました（自動検査は未実施です）。</li>
+<li>OS の「視差効果を減らす」設定に従い、動きを止めます。</li>
+<li>色だけに頼らず、種類は必ずアイコンと言葉でも示します。線は色に加えて線種（実線・破線・点線・ギザギザ）を変えています。</li>
+</ul>
+</section>
+
+<section class="card">
+<h2 id="deviations">当初の方針から変えた点<a class="anchor" href="#deviations" aria-label="この見出しへのリンク">#</a></h2>
+<p>設計の出発点にした方針から、作りながら次の点を変えました。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>変えた点</th><th>理由</th></tr></thead>
+<tbody>
+<tr><th>「デモ再生」と「リプレイ」を 1 つのタイムラインに統合した</th><td>どちらも「時間を動かしてボードを見る」操作です。別々の操作にすると、覚えることが増えるだけでした</td></tr>
+<tr><th>決定を独立したカードにせず、論点の状態として表した</th><td>決定は必ず「どの問いへの、どの選択肢か」と一緒に読まれるべきです。カードにすると、また問いから切り離されてしまいます</td></tr>
+<tr><th>対立の内容を線のラベルではなく、論点の見出しの「対立軸」に出した</th><td>隣り合うカードの間は狭く、ラベルを置くとカードに重なって読めませんでした。線には稲妻の印だけを置いています</td></tr>
+<tr><th>議題をまたぐ関係は、枠の上を弧で渡すようにした</th><td>カードからカードへ直接引くと、間のカードを横切って読めなくなります。枠の上に出すと「議題 3 が議題 1 に影響した」という流れとして読めます</td></tr>
+<tr><th>縮小時に、論点ごとの「問いと結論」の札を出すようにした（追加）</th><td>会議全体を画面に収めると文字は読めない大きさになります。全体表示でも議論の流れが読めるようにしました</td></tr>
+<tr><th>スタンプと種類の印を、絵文字ではなく自前のアイコンにした</th><td>絵文字は OS によって見た目が違い、色の意味づけとも衝突するためです</td></tr>
+<tr><th>文字起こしを独立した引き出しにせず、右パネルのタブにした</th><td>要確認・要点・文字起こしは同時に見る必要がなく、画面の領域をマップに残せます</td></tr>
+<tr><th>フォーカス表示では右パネルを自動で閉じる</th><td>フォーカス表示の右側に同じ確認待ちが出るため、二重になります</td></tr>
+<tr><th>何もない所のドラッグを「移動」にした（範囲選択は Shift を押しながら）</th><td>このボードは編集より閲覧の時間が長いためです。FigJam とは逆なので、<a href="#questions">確認事項</a>に挙げます</td></tr>
+<tr><th>リプレイ中や閲覧専用のときは、編集の道具そのものを隠す</th><td>押せないボタンを並べるより、できることだけを見せるほうが迷いません</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="card">
+<h2 id="simulated">プロトタイプで模擬しているもの<a class="anchor" href="#simulated" aria-label="この見出しへのリンク">#</a></h2>
+<p>プロトタイプはサーバーにつながっていません。会議の内容は架空で、次のものはすべて見せかけです。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>見えるもの</th><th>実際には</th></tr></thead>
+<tbody>
+<tr><th>AI がカードを作る様子</th><td>あらかじめ書いた台本（時刻つきのカードと状態変化）を再生しているだけです。<strong>AI がこの品質で論点や対立を抜き出せるかは未検証</strong>です</td></tr>
+<tr><th>発言者の名前</th><td>台本に書いてあります。Notion の文字起こしには話者の区別がありません</td></tr>
+<tr><th>他の参加者のカーソル</th><td>ランダムに動かしています</td></tr>
+<tr><th>進行のヒント</th><td>台本で決めた時刻に出しています。検出の仕組みはありません</td></tr>
+<tr><th>確信度</th><td>台本の固定値です</td></tr>
+<tr><th>編集・確定・スタンプ・接続</th><td>ブラウザの中だけで動き、再読み込みで消えます。他の人には伝わりません。同時編集の競合も起きません</td></tr>
+<tr><th>共有リンク</th><td>架空の文字列です</td></tr>
+<tr><th>リプレイ</th><td>台本を任意の時刻まで適用し直しています。人の編集はリプレイの対象外です</td></tr>
+</tbody></table></div>
+<p>逆に、本物なのは、画面の構成、自動配置と線の引き回し、移動・拡大・ドラッグなどの操作感、3 つの表示の切り替え、配色と文字の設計です。</p>
+</section>
+
+<section class="card">
+<h2 id="impl">実装するには何を変えるか<a class="anchor" href="#impl" aria-label="この見出しへのリンク">#</a></h2>
+<h3 id="impl-domain">データモデル（<code>src/core/types.ts</code>）<a class="anchor" href="#impl-domain" aria-label="この見出しへのリンク">#</a></h3>
+<p>いまの <code>BoardItem</code> は 4 種類（<code>topic</code>・<code>decision</code>・<code>open_question</code>・<code>action_item</code>）で、親子は <code>topicId</code> だけです。次のように広げます。</p>
+<pre><code>// 種類を広げる。'decision' は廃止し、論点の状態として持つ（移行期間は読み取りのみ残す）
+type ItemKind = 'topic' | 'issue' | 'option' | 'pro' | 'con' | 'fact' | 'risk'
+              | 'open_question' | 'action_item' | 'parking' | 'note';
+
+interface BoardItem {
+  // ...既存の欄（id, kind, text, detail, status, owner, due, topicId, origin,
+  //    lockedFields, deleted, version, updatedAt, updatedBy, order）
+  parentId: string;          // option -> issue、pro/con -> option。なければ ''
+  optionMode: 'xor' | 'any' | '';   // issue のみ：排反か両立可か
+  speaker: string;           // 分かるときだけ
+  evidence: string[];        // 根拠の発話（TranscriptSegment.sourceId）。人が作ったものは []
+  confidence: number;        // 0〜1。人が作った・確認したものは 1
+  confirmedBy: string;       // 人が確認したときの表示名。未確認は ''
+  // issue のみ：決定
+  chosen: string[];          // 採用された option の id（両立可なら複数）
+  rationale: string;
+  // option のみ：不採用・撤回の理由
+  rejectedReason: string;
+  // 位置。人が動かしたときだけ値が入る（= 自動配置の対象外）
+  pos: { x: number; y: number } | null;
+}
+
+// 関係は項目とは別の入れ物にする（項目と同じく版・墓標を持つ）
+interface BoardLink {
+  id: string; type: 'opposes' | 'supports' | 'blocks' | 'leads';
+  from: string; to: string; label: string;
+  origin: 'ai' | 'human'; evidence: string[]; confidence: number;
+  deleted: boolean; version: number;
+}</code></pre>
+<p>既存の規則との関係は次のとおりです。</p>
+<ul>
+<li><strong>ロック</strong>（人が直した欄を AI は上書きしない）：そのまま使えます。<code>EditableField</code> に <code>parentId</code>・<code>chosen</code>・<code>rationale</code>・<code>rejectedReason</code>・<code>optionMode</code> を足します。<code>pos</code> はロックとは別扱いにし、AI はそもそも位置を書きません。</li>
+<li><strong>確定</strong>：「確定」は <code>status</code> を <code>decided</code> にして <code>status</code> と <code>chosen</code> をロックする操作として表せます。つまり<strong>確定した決定を AI が勝手に覆すことは、既存のロックの仕組みで防げます</strong>。前提が崩れたと AI が判断したときは、決定は変えずに「再検討の提案」を要確認に出します（新しい規則）。</li>
+<li><strong>墓標</strong>（消した項目を AI が復活させない）：そのまま使えます。「違う」「まだ」で取り下げたものも墓標にします。「まだ」の場合は、同じ発話を根拠にした仮決定を出し直さないよう、却下した根拠の発話を論点に記録します（新しい規則）。</li>
+<li><strong>親子の整合</strong>：親が削除されたら子も見えなくする、<code>option</code> の親は <code>issue</code> だけ、といった検査が <code>board.ts</code> に増えます。</li>
+</ul>
+
+<h3 id="impl-ops">AI と人の操作（<code>AiOp</code>・<code>HumanOp</code>）<a class="anchor" href="#impl-ops" aria-label="この見出しへのリンク">#</a></h3>
+<ul>
+<li><code>AiOp</code>：<code>add</code>・<code>update</code> に新しい欄を足します。関係用に <code>link</code>・<code>unlink</code> を足します。ヒント用に <code>nudge</code>（種類・対象・文面）を足します。</li>
+<li><code>HumanOp</code>：<code>confirm</code>（項目または決定を確認済みにする）、<code>reject</code>（仮決定・低確信の項目を取り下げる）、<code>move</code>（位置を固定する）、<code>unpin</code>、<code>link</code>・<code>unlink</code>、<code>react</code>（スタンプ）、<code>dismiss_nudge</code> を足します。</li>
+<li>スタンプは項目の版を上げず、別の軽い記録にします。押すたびに編集の競合が起きるのを避けるためです。</li>
+</ul>
+
+<h3 id="impl-prompt">プロンプトとツールスキーマ（<code>src/core/prompt.ts</code>）<a class="anchor" href="#impl-prompt" aria-label="この見出しへのリンク">#</a></h3>
+<ul>
+<li>ツール <code>update_board</code> の入力に、上の種類・親・根拠・確信度・関係を足します。根拠は「今回渡した発話の番号」で答えさせ、サーバー側で <code>sourceId</code> に直します（AI に長い ID を写させると間違えるためです）。</li>
+<li>AI に渡すボードの状態が、平らな一覧から木（議題 → 論点 → 選択肢 → 根拠）になります。</li>
+<li>指示が大きく増えます：何を論点とみなすか、排反と両立可の見分け、「決まったらしい」の判断基準、対立とみなす条件、確信度の付け方、話者が分からないときは空にすること。</li>
+<li>堂々巡りや未回答の検出は、毎回の要約に混ぜると不安定になりそうです。時刻と件数で判定できるもの（時間超過、担当なし、未回答の経過時間）はサーバー側の規則で出し、AI には「この発言はどの懸念への応答か」だけを答えさせる分担を提案します。</li>
+</ul>
+
+<h3 id="impl-cost">LLM の費用<a class="anchor" href="#impl-cost" aria-label="この見出しへのリンク">#</a></h3>
+<p>いまの前提（<a href="cost.html">コスト試算</a>。1 回の要約で入力 2,500・キャッシュ済み 1,200・出力 500 トークン、45 秒ごと）に対して、次のように増えると見ています。<strong>実測ではなく見積もり</strong>です。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>項目</th><th>いま</th><th>提案後（見積もり）</th><th>理由</th></tr></thead>
+<tbody>
+<tr><th>キャッシュされる前置き</th><td>1,200</td><td>約 2,500</td><td>指示とスキーマが増える。キャッシュが効くので費用への影響は小さい</td></tr>
+<tr><th>入力</th><td>2,500</td><td>約 5,500</td><td>ボードの項目数が 2〜3 倍になり、関係と根拠の番号が付く</td></tr>
+<tr><th>出力</th><td>500</td><td>約 900</td><td>1 回の発話から作る項目が増え、根拠・確信度・関係が付く</td></tr>
+</tbody></table></div>
+<p>これを <code>docs/cost-model.json</code> の単価（Haiku 5.5）で計算すると、会議 1 時間あたりの LLM 費用は約 0.04 ドルから約 0.08 ドルへ、<strong>およそ 2 倍</strong>になります。絶対額は小さいままです。ただし、関係の抽出に上位のモデルが必要だと分かった場合は、単価の比だけ増えます。そのときは <code>cost-model.json</code> の単価を差し替えて計算し直してください。会議が長くなるとボードが大きくなり入力が増え続けるので、済んだ議題は要約だけを渡す、といった工夫が要ります。</p>
+
+<h3 id="impl-realtime">リアルタイム通信<a class="anchor" href="#impl-realtime" aria-label="この見出しへのリンク">#</a></h3>
+<ul>
+<li><strong>ボードの変更</strong>：いまの <code>BoardPatch</code>（変わった項目を丸ごと送る）に、関係の配列を足すだけで足ります。</li>
+<li><strong>カーソルと選択の共有</strong>：新しい種類のメッセージが要ります。保存しない一時的なもので、ブラウザから WebSocket で送り、サーバーは同じ会議の他の接続へそのまま配ります。いまの WebSocket はサーバーからブラウザへの配信にしか使っていないので、<strong>ブラウザからのメッセージを受けて他の接続へ配る処理を新しく作る</strong>ことになります。送信は 1 秒に数回に間引きます。API Gateway はメッセージ数で課金されるので、5 人が 1 時間カーソルを動かし続けると数万通になり、<a href="cost.html">コスト試算</a>の見直しが必要です。</li>
+<li><strong>ドラッグ中の位置</strong>：動かしている最中は一時メッセージで送り、手を離したときだけ保存します。</li>
+</ul>
+
+<h3 id="impl-replay">リプレイ<a class="anchor" href="#impl-replay" aria-label="この見出しへのリンク">#</a></h3>
+<p>いまは項目の最新の状態しか保存していません。リプレイには、適用した操作を時刻つきで追記していく記録（操作ログ）が要ります。DynamoDB に操作ごとの行を足し、再生時は先頭から順に適用します。ドメインの関数（<code>board.ts</code>）は入出力を持たない純粋な関数なので、同じ関数をブラウザでも動かして再生できます。保存量が増えるので、保持期間を決める必要があります。</p>
+
+<h3 id="impl-web">画面（<code>web/</code>）<a class="anchor" href="#impl-web" aria-label="この見出しへのリンク">#</a></h3>
+<ul>
+<li>プロトタイプは、カードを普通の HTML 要素、線を SVG で描いています。カードが数百枚までなら、この方式で十分滑らかです（文字の編集・選択・読み上げをブラウザに任せられる利点が大きい）。数千枚を扱うなら canvas 描画に切り替える必要がありますが、1 回の会議でそこまでは増えません。</li>
+<li>自動配置、線の引き回し、ある時点のボードの導出は、表示と切り離した純粋な関数にして、ミューテーションテストの対象にします。</li>
+<li>移動・拡大・ドラッグは Playwright の通しテストで確かめます。</li>
+</ul>
+</section>
+
+<section class="card">
+<h2 id="plan">段階的な実装計画<a class="anchor" href="#plan" aria-label="この見出しへのリンク">#</a></h2>
+<p>マップは目を引きますが、<strong>価値の大半は情報モデルと確認チップにあります</strong>。そこで、先にモデルとアウトライン・フォーカスを作り、マップは後に回します。工数は、本体と同じ水準（振る舞いテストとミューテーションテストつき）で作る場合の見積もりで、幅があります。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>段階</th><th>内容</th><th>工数の目安</th><th>主なリスク</th></tr></thead>
+<tbody>
+<tr><th>0. 抽出の検証</th><td>実際の会議の文字起こし 3〜5 本で、論点・選択肢・根拠・決定・対立を AI が抜き出せるかを試す。Haiku と上位モデルを比べる。画面は作らない</td><td>2〜4 日</td><td><strong>ここで品質が出なければ、以降の計画を縮める</strong>（関係の自動抽出をやめ、人が線を引く、など）</td></tr>
+<tr><th>1. 情報モデル</th><td>種類・親子・根拠・確信度・決定の状態。<code>board.ts</code> の規則、プロンプト、API、保存形式の移行</td><td>1.5〜2 週</td><td>既存データとの互換。規則の組み合わせが増え、テストが膨らむ</td></tr>
+<tr><th>2. アウトラインとフォーカス、確認チップ、要確認、根拠</th><td>マップなしで新しいモデルを使える状態にする。ここまでで問いへの答え（項目セットの見直し）は実現する</td><td>1.5〜2 週</td><td>確認の依頼が多すぎると無視される。出す基準の調整が要る</td></tr>
+<tr><th>3. マップ（閲覧）</th><td>自動配置、線、移動・拡大、ミニマップ、ライブ追従、縮小時の札</td><td>2 週</td><td>項目が増減するたびに配置が大きく動くと読めない。安定した配置の工夫が要る</td></tr>
+<tr><th>4. マップ（編集）</th><td>ドラッグと位置の固定、付箋、接続、スタンプ、元に戻す、複数選択</td><td>2 週</td><td>同時編集の競合（2 人が同じカードを動かす）。元に戻すの範囲（自分の操作だけか）</td></tr>
+<tr><th>5. タイムラインとリプレイ</th><td>操作ログの保存、再生、経緯の表示</td><td>1〜1.5 週</td><td>保存量。長い会議での再生の速さ</td></tr>
+<tr><th>6. カーソル共有、ヒントの検出</th><td>ブラウザからの WebSocket 送信、堂々巡り・未回答の検出</td><td>1.5〜2 週</td><td>通信量と費用。ヒントの誤検出は信頼を大きく損なう</td></tr>
+</tbody></table></div>
+<p>合計で 10〜13 週ほどです。段階 2 まで（約 4 週）で止めても、いまの画面より明らかに良くなります。</p>
+</section>
+
+<section class="card">
+<h2 id="risks">リスクと未検証の前提<a class="anchor" href="#risks" aria-label="この見出しへのリンク">#</a></h2>
+<div class="callout unverified"><span class="label">未検証</span><p>この提案の中心（AI が論点・選択肢・対立を抜き出す）は、本物の AI でも本物の文字起こしでも、まだ一度も試していません。</p></div>
+<ul>
+<li><strong>話者が分からない。</strong>Notion の文字起こしには話者の区別がありません。「誰の意見か」は、発言の中身（「私がやります」「QA の立場だと」）から推測できるときしか分かりません。プロトタイプでは多くのカードに名前が付いていますが、実際には「?」が大半になる可能性が高いです。対立を「人と人」ではなく「根拠と根拠」の間に引いているのは、このためでもあります。</li>
+<li><strong>関係の抽出はモデルの力に強く依存する。</strong>排反か両立可か、何が何に対立しているかの判断は、項目を並べるだけの要約よりずっと難しい作業です。Haiku で足りるかは段階 0 で確かめます。</li>
+<li><strong>日本語の会議は結論が曖昧。</strong>「じゃあその方向で」「いったんそれで」は決定なのか。だからこそ仮決定と確認チップを置きましたが、仮決定が多すぎても少なすぎても使われなくなります。</li>
+<li><strong>文字起こしの遅れ。</strong>Notion から文字起こしを取り、要約するまでに数十秒かかります。「いま話している論点」は実際には少し前の論点です。フォーカス表示や時間超過のヒントは、この遅れを前提に作る必要があります。そもそも録音中に文字起こしを取得できるかが未確認です（<a href="quality.html">品質</a>）。</li>
+<li><strong>配置の安定。</strong>AI が論点をまとめ直したり、選択肢の順を変えたりすると、マップ全体が動きます。位置は ID と作成順だけで決め、AI には並べ替えをさせない方針が要ります。</li>
+<li><strong>確認の疲れ。</strong>40 分で 10 件以上の確認依頼が出ると、誰も押さなくなります。プロトタイプの終盤は 9 件で、すでに多めです。</li>
+<li><strong>画面の複雑さ。</strong>初めて見る人が 10 秒で読み方を理解できるかは、利用者に見せて確かめる必要があります。まだ誰にも見せていません。</li>
+</ul>
+</section>
+
+<section class="card">
+<h2 id="questions">オーナーへの確認事項<a class="anchor" href="#questions" aria-label="この見出しへのリンク">#</a></h2>
+<ol>
+<li><strong>誰が「確定」を押せるか。</strong>編集リンクを持つ全員か、進行役だけか。全員の場合、1 人が押せば確定でよいか。</li>
+<li><strong>既定の表示。</strong>PC でリンクを開いたとき、最初に出すのはマップでよいか。進行役以外の参加者には、フォーカスやアウトラインのほうが役に立つかもしれません。</li>
+<li><strong>進行のヒントは誰に見せるか。</strong>全員か、進行役だけか。「答えられていない懸念」を全員に見せると、発言者への圧力になりえます。</li>
+<li><strong>発言者の名前を出すか。</strong>推測で名前を付けると間違えます。間違った名前は、名前がないより害が大きいです。出さない、本人が自分で名乗れるようにする、という選択肢があります。</li>
+<li><strong>自由度をどこまで許すか。</strong>この案は「構造のあるホワイトボード」で、FigJam ほど自由ではありません（枠は動かせない、自由な図形や手書きはない）。もっと自由にしたい場合、AI の自動配置との両立が難しくなります。</li>
+<li><strong>何もない所のドラッグは「移動」でよいか。</strong>FigJam や Miro に慣れた人は範囲選択を期待するかもしれません。</li>
+<li><strong>事前の議題。</strong>会議の前に議題と予定時間を入れる画面は要るか。ないと、時間超過のヒントは出せません（議題を AI が推測するだけになります）。</li>
+<li><strong>会議後の行き先。</strong>決定とアクションを Notion のページへ書き戻すか。Markdown のコピーで足りるか。</li>
+<li><strong>どこまで作るか。</strong>段階 2 まで（モデルとアウトライン・フォーカス）で一度使ってみるか、マップまで一気に作るか。</li>
+<li><strong>リプレイの保存期間。</strong>操作の記録をいつまで残すか。</li>
+</ol>
+</section>
+<nav class="pager" aria-label="前後のページ"><a class="prev" href="spec.html"><span>← 前のページ</span>仕様（要求と振る舞い）</a><a class="next" href="architecture.html"><span>次のページ →</span>アーキテクチャと設計</a></nav>
+</main>
+</div>
+<footer class="site-footer">meet-up ドキュメント ・ このドキュメント一式が仕様の正本（SSOT）です ・ 数値データ生成: <span data-field="generatedAt" data-format="datetime">未計測</span> ・ コミット <span data-headline="commit">未計測</span></footer>
+<script src="assets/data.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>
