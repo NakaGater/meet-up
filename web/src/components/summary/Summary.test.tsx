@@ -209,5 +209,6 @@ describe('Summary', () => {
     await h.user.click(button('保存'));
     await h.settle();
     expect(document.activeElement).toBe(button('要約を編集'));
+    expect(document.activeElement).toBe(button('要約を編集'));
   });
 });

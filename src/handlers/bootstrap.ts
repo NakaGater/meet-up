@@ -1,6 +1,3 @@
-// Stryker disable all: composition root. It only wires the real AWS/Notion/Claude adapters to the app from
-// environment variables (no branching logic of its own) and cannot run without AWS; every part it uses is
-// tested on its own.
 import { ApiGatewayManagementApiClient } from '@aws-sdk/client-apigatewaymanagementapi';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { SQSClient } from '@aws-sdk/client-sqs';
@@ -17,10 +14,12 @@ import {
 import { HttpNotionGateway } from '../adapters/notion-http.js';
 import { SqsTickScheduler } from '../adapters/sqs.js';
 import { loadSecrets, parseSecretNames } from '../adapters/ssm.js';
-import { jsonLogger, memoizeAsync, randomIds, requireEnv, systemClock } from '../adapters/system.js';
+import type { Secrets } from '../adapters/ssm.js';
+import { jsonLogger, memoizeAsync, randomIds, requireEnv, sleep, systemClock } from '../adapters/system.js';
 import { createApp, type App } from '../app/app.js';
 import { defaultConfig, tuningFromEnv } from '../app/config.js';
-import type { Summarizer } from '../core/ports.js';
+import type { AppConfig } from '../app/config.js';
+import type { Logger, Summarizer } from '../core/ports.js';
 
 export const log = jsonLogger((line) => console.log(line));
 
@@ -34,26 +33,52 @@ export const log = jsonLogger((line) => console.log(line));
  *  RETENTION_DAYS, LLM_PROVIDER, LLM_MODEL, BEDROCK_REGION, POLL_INTERVAL_SECONDS, SUMMARIZE_MIN_CHARS,
  *  SUMMARIZE_MAX_WAIT_SECONDS   as before
  */
-interface Runtime {
+export interface Runtime {
   app: App;
   /** '' in the functions that are not reachable from outside (tick, sweep). */
   originSecret: string;
 }
 
-async function build(env: NodeJS.ProcessEnv): Promise<Runtime> {
+/**
+ * The application's settings from the function's environment: PUBLIC_BASE_URL (required), PRESENCE_ENABLED
+ * (`false` turns the relay of cursors off) and the deploy-time tuning (POLL_INTERVAL_SECONDS,
+ * SUMMARIZE_MIN_CHARS, SUMMARIZE_MAX_WAIT_SECONDS; a bad value is ignored with a warning). `adminKey` is
+ * '' (admin endpoints off) in every function but http.
+ */
+export function appConfigFromEnv(env: NodeJS.ProcessEnv, adminKey: string, logger: Pick<Logger, 'warn'> = log): AppConfig {
+  return defaultConfig({
+    publicBaseUrl: requireEnv(env, 'PUBLIC_BASE_URL'),
+    adminKey,
+    presenceEnabled: env.PRESENCE_ENABLED !== 'false',
+    ...tuningFromEnv(env, logger),
+  });
+}
+
+/** A summarizer whose model client is created by `create` on the first `summarize`, then kept. */
+export function lazySummarizer(create: () => Summarizer): Summarizer {
+  let summarizer: Summarizer | undefined;
+  return {
+    summarize: (input) => {
+      summarizer ??= create();
+      return summarizer.summarize(input);
+    },
+  };
+}
+
+/**
+ * The summarizer of the function. Its model client is built on first use: only the tick function
+ * summarizes (and holds the provider's key). Reads LLM_PROVIDER, LLM_MODEL, LLM_TOOL_CHOICE,
+ * LLM_FINAL_MODEL, BEDROCK_REGION; the Anthropic key is the `anthropic-api-key` secret (absent for Bedrock).
+ */
+export function summarizerFromEnv(env: NodeJS.ProcessEnv, secrets: Secrets): Summarizer {
+  return lazySummarizer(() => createClaudeSummarizer({ ...env, ANTHROPIC_API_KEY: secrets['anthropic-api-key'] }));
+}
+
+export async function build(env: NodeJS.ProcessEnv): Promise<Runtime> {
   const table = requireEnv(env, 'TABLE_NAME');
   // Only what this function needs; an admin key or origin secret shorter than 32 characters is a startup error.
   const secrets = await loadSecrets(new SSMClient({}), env.SSM_PREFIX || '/meet-up/', parseSecretNames(env.SECRET_NAMES));
   const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
-  // The model client is built on first use: only the tick function summarizes (and holds the provider's key).
-  let summarizer: Summarizer | undefined;
-  const getSummarizer = (): Summarizer => {
-    if (!summarizer) {
-      // Reads LLM_PROVIDER, LLM_MODEL, LLM_TOOL_CHOICE, LLM_FINAL_MODEL, BEDROCK_REGION.
-      summarizer = createClaudeSummarizer({ ...env, ANTHROPIC_API_KEY: secrets['anthropic-api-key'] });
-    }
-    return summarizer;
-  };
   const app = createApp(
     {
       meetings: new DynamoMeetingRepository(doc, table, systemClock, retentionSeconds(env.RETENTION_DAYS)),
@@ -67,29 +92,25 @@ async function build(env: NodeJS.ProcessEnv): Promise<Runtime> {
         // '' in the ws function, which never calls Notion.
         token: secrets['notion-token'] ?? '',
         fetch,
-        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        sleep,
       }),
-      summarizer: { summarize: (input) => getSummarizer().summarize(input) },
+      summarizer: summarizerFromEnv(env, secrets),
       clock: systemClock,
       ids: randomIds,
       log,
-      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      sleep,
       random: Math.random,
     },
-    defaultConfig({
-      publicBaseUrl: requireEnv(env, 'PUBLIC_BASE_URL'),
-      // '' (admin endpoints off) in every function but http.
-      adminKey: secrets['admin-key'] ?? '',
-      presenceEnabled: env.PRESENCE_ENABLED !== 'false',
-      // Deploy-time tuning (POLL_INTERVAL_SECONDS, SUMMARIZE_MIN_CHARS, SUMMARIZE_MAX_WAIT_SECONDS).
-      ...tuningFromEnv(env, log),
-    }),
+    appConfigFromEnv(env, secrets['admin-key'] ?? ''),
   );
   return { app, originSecret: secrets['origin-secret'] ?? '' };
 }
 
-/** Everything wired to the real adapters; built once per Lambda container (retried if building fails). */
-const getRuntime: () => Promise<Runtime> = memoizeAsync(() => build(process.env));
+/** Everything wired to the real adapters from `env`; built on first use, once (retried if building fails). */
+export const createRuntimeLoader = (env: NodeJS.ProcessEnv): (() => Promise<Runtime>) => memoizeAsync(() => build(env));
+
+/** The Lambda container's runtime: built once per container from its environment. */
+const getRuntime = createRuntimeLoader(process.env);
 
 export const getApp = async (): Promise<App> => (await getRuntime()).app;
 /** The secret CloudFront presents in `x-origin-verify` ('' where none is loaded: nothing passes the check). */

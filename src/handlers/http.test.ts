@@ -1,235 +1,487 @@
-import type { APIGatewayProxyEventV2 } from 'aws-lambda';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { App } from '../app/app.js';
-import type { HttpRequest, HttpResponse } from '../app/http.js';
-import { ADMIN_REFUSED, ORIGIN_HEADER, cameThroughCloudFront, handler, loggablePath, lowerCaseHeaders, makeHttpHandler } from './http.js';
+import { createHmac } from 'node:crypto';
+import type { APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
+import { describe, expect, it } from 'vitest';
+import { MAX_BODY_BYTES } from '../app/config.js';
+import { ADMIN_REFUSED, ORIGIN_HEADER, cameThroughCloudFront, loggablePath, lowerCaseHeaders, makeHttpHandler } from './http.js';
+import { ADMIN_KEY, ORIGIN_SECRET, PAGE, createWorld, httpEvent, notionMeeting, type World } from '../local/lambda-world.test.helper.js';
 
-// The composition root needs AWS; the entrypoint export is wired to it and only checked for existence here.
-vi.mock('./bootstrap.js', () => ({
-  getApp: async () => ({}),
-  getOriginSecret: async () => '',
-  log: { info: () => {}, warn: () => {}, error: () => {} },
-}));
-
-// The app's router is the handler's collaborator: it is scripted here, so these tests pin what the
-// handler hands to it and what it does with the answer (the routes themselves are tested in src/app).
-const router = vi.hoisted(() => ({
-  route: vi.fn<(app: unknown, request: HttpRequest, onError: (error: unknown) => void) => Promise<HttpResponse>>(),
-}));
-vi.mock('../app/http.js', () => router);
-
-const SECRET = 'origin-secret-0123456789abcdef0123456789';
-const APP = { marker: 'the app' } as unknown as App;
-
-function event(over: Partial<APIGatewayProxyEventV2> & { method?: string } = {}): APIGatewayProxyEventV2 {
-  const { method = 'GET', ...rest } = over;
-  return {
-    version: '2.0',
-    routeKey: '$default',
-    rawPath: '/api/meetings/m1',
-    rawQueryString: '',
-    headers: { [ORIGIN_HEADER]: SECRET },
-    isBase64Encoded: false,
-    requestContext: { http: { method, path: rest.rawPath ?? '/api/meetings/m1' } },
-    ...rest,
-  } as APIGatewayProxyEventV2;
+/** The HTTP Lambda on the real application and in-memory ports; `call` plays one API Gateway request. */
+function setup(overrides: Parameters<typeof createWorld>[0] = {}, originSecret = ORIGIN_SECRET) {
+  const w = createWorld(overrides);
+  const run = makeHttpHandler(w.appOf, w.log, async () => originSecret);
+  const call = async (...args: Parameters<typeof httpEvent>): Promise<APIGatewayProxyStructuredResultV2 & { json: any }> => {
+    const result = (await run(httpEvent(...args))) as APIGatewayProxyStructuredResultV2;
+    return { ...result, json: result.body ? JSON.parse(result.body) : undefined };
+  };
+  return { w, run, call };
 }
 
-function setup(originSecret = SECRET) {
-  const errors: Array<{ message: string; data?: Record<string, unknown> }> = [];
-  const warnings: Array<{ message: string; data?: Record<string, unknown> }> = [];
-  let appBuilt = 0;
-  const run = makeHttpHandler(
-    async () => {
-      appBuilt++;
-      return APP;
-    },
-    { error: (message, data) => errors.push({ message, data }), warn: (message, data) => warnings.push({ message, data }) },
-    async () => originSecret,
-  );
-  return { run, errors, warnings, appBuilt: () => appBuilt };
+const keyOf = (url: string): string => url.slice(url.lastIndexOf('/') + 1);
+const note = (text: string) => ({ op: { op: 'add', kind: 'note', text }, editor: 'Ann' });
+
+/** An admin creates a push meeting through the Lambda. */
+async function createMeeting(call: ReturnType<typeof setup>['call'], title = 'Standup') {
+  const created = await call('POST', '/api/meetings', { key: ADMIN_KEY, body: JSON.stringify({ title }) });
+  expect(created.statusCode).toBe(201);
+  return { id: created.json.meetingId as string, key: keyOf(created.json.url), url: created.json.url as string };
 }
-
-const routed = (): HttpRequest[] => router.route.mock.calls.map((call) => call[1]);
-
-beforeEach(() => {
-  router.route.mockReset();
-  router.route.mockResolvedValue({ status: 200, headers: { 'content-type': 'application/json; charset=utf-8' }, body: '{"ok":true}' });
-});
-
-describe('http handler', () => {
-  it('routes the request to the app and returns its response unchanged', async () => {
-    const { run } = setup();
-    router.route.mockResolvedValue({ status: 201, headers: { 'content-type': 'text/x', 'x-extra': '1' }, body: 'made' });
-    const result = await run(event({ method: 'POST', rawPath: '/api/meetings', body: '{"title":"x"}' }));
-    expect(result).toEqual({ statusCode: 201, headers: { 'content-type': 'text/x', 'x-extra': '1' }, body: 'made' });
-    expect(router.route.mock.calls[0]?.[0]).toBe(APP);
-    expect(routed()).toEqual([{ method: 'POST', path: '/api/meetings', query: {}, headers: {}, body: '{"title":"x"}' }]);
-  });
-
-  it('passes lower-cased headers and the query parameters through', async () => {
-    const { run } = setup();
-    await run(
-      event({
-        rawPath: '/api/meetings/m1/events',
-        queryStringParameters: { after: '12' },
-        headers: { Authorization: 'Bearer k', 'X-Notion-Signature': 'sha256=ab', 'X-Origin-Verify': SECRET },
-      }),
-    );
-    expect(routed()[0]).toMatchObject({
-      path: '/api/meetings/m1/events',
-      query: { after: '12' },
-      headers: { authorization: 'Bearer k', 'x-notion-signature': 'sha256=ab' },
-    });
-  });
-
-  it('never shows the origin secret to the app', async () => {
-    const { run } = setup();
-    await run(event({ headers: { 'X-Origin-Verify': SECRET, accept: '*/*' } }));
-    expect(routed()[0]?.headers).toEqual({ accept: '*/*' });
-    expect(JSON.stringify(routed())).not.toContain(SECRET);
-  });
-
-  it('decodes a base64-encoded body as UTF-8', async () => {
-    const { run } = setup();
-    const body = '{"title":"週次定例"}';
-    await run(event({ method: 'POST', body: Buffer.from(body, 'utf8').toString('base64'), isBase64Encoded: true }));
-    expect(routed()[0]?.body).toBe(body);
-  });
-
-  it('treats a missing body as empty', async () => {
-    const { run } = setup();
-    await run(event({ method: 'POST' }));
-    await run(event({ method: 'POST', isBase64Encoded: true }));
-    expect(routed().map((request) => request.body)).toEqual(['', '']);
-  });
-
-  it('logs the cause when the router reports an unexpected failure', async () => {
-    const { run, errors } = setup();
-    router.route.mockImplementation(async (_app, _request, onError) => {
-      onError(new Error('dynamo down'));
-      return { status: 500, headers: {}, body: '{"error":"internal"}' };
-    });
-    const result = await run(event());
-    expect(result.statusCode).toBe(500);
-    expect(errors).toEqual([{ message: 'http request failed', data: { path: '/api/meetings/m1', error: 'Error: dynamo down' } }]);
-  });
-
-  it('never logs the path of a webhook request, which ends in the secret of the webhook URL (second audit, N4)', async () => {
-    const { run, errors, warnings } = setup();
-    router.route.mockImplementation(async (_app, _request, onError) => {
-      onError(new Error('notion down'));
-      return { status: 500, headers: {}, body: '{"error":"internal"}' };
-    });
-    await run(event({ method: 'POST', rawPath: '/webhooks/notion/s3cret-path-token' }));
-    await run(event({ method: 'POST', rawPath: '/webhooks/s3cret-path-token' }));
-    expect(errors).toEqual([
-      { message: 'http request failed', data: { path: '/webhooks/*', error: 'Error: notion down' } },
-      { message: 'http request failed', data: { path: '/webhooks/*', error: 'Error: notion down' } },
-    ]);
-    expect(JSON.stringify([errors, warnings])).not.toContain('s3cret');
-    // The router still gets the real path.
-    expect(routed()[0]?.path).toBe('/webhooks/notion/s3cret-path-token');
-  });
-
-  it('says which paths may be logged as they are', () => {
-    expect(loggablePath('/api/meetings/m1/ops')).toBe('/api/meetings/m1/ops');
-    expect(loggablePath('/webhooks/notion/abc')).toBe('/webhooks/*');
-    expect(loggablePath('/webhooks/')).toBe('/webhooks/*');
-    // Only a path that starts with the prefix is a webhook path.
-    expect(loggablePath('/api/webhooks/x')).toBe('/api/webhooks/x');
-    expect(loggablePath('/webhooks')).toBe('/webhooks');
-  });
-
-  it('exports the Lambda entrypoint', () => {
-    expect(handler).toBeTypeOf('function');
-  });
-});
 
 describe('http handler: origin check (SEC-6)', () => {
-  const forbidden = {
-    statusCode: 403,
-    headers: { 'content-type': 'application/json; charset=utf-8' },
-    body: '{"error":"forbidden"}',
-  };
+  const forbidden = { statusCode: 403, headers: { 'content-type': 'application/json; charset=utf-8' }, body: '{"error":"forbidden"}' };
 
   it.each([
     ['no header at all', {}],
-    ['a wrong secret', { [ORIGIN_HEADER]: `${SECRET}x` }],
-    ['a prefix of the secret', { [ORIGIN_HEADER]: SECRET.slice(0, -1) }],
+    ['a wrong secret', { [ORIGIN_HEADER]: `${ORIGIN_SECRET}x` }],
+    ['a prefix of the secret', { [ORIGIN_HEADER]: ORIGIN_SECRET.slice(0, -1) }],
     ['an empty header', { [ORIGIN_HEADER]: '' }],
-    ['the secret in another header', { 'x-origin': SECRET, authorization: `Bearer ${SECRET}` }],
-  ])('answers 403 to a request with %s, before the app is even built', async (_case, headers) => {
-    const { run, appBuilt } = setup();
-    expect(await run(event({ headers }))).toEqual(forbidden);
-    expect(router.route).not.toHaveBeenCalled();
-    expect(appBuilt()).toBe(0);
+    ['the secret in other headers', { 'x-origin': ORIGIN_SECRET, authorization: `Bearer ${ORIGIN_SECRET}` }],
+  ])('answers 403 to a request with %s, before the request is looked at: not even a valid admin request does anything', async (_case, headers) => {
+    const { w, call } = setup();
+    const result = await call('POST', '/api/meetings', { key: ADMIN_KEY, headers, direct: true, body: '{"title":"sneaky"}' });
+    expect({ statusCode: result.statusCode, headers: result.headers, body: result.body }).toEqual(forbidden);
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+    expect(w.scheduler.ticks).toEqual([]);
   });
 
-  it('answers 403 to requests without headers', async () => {
-    const { run } = setup();
-    expect(await run(event({ headers: undefined }))).toEqual(forbidden);
+  it('answers 403 to requests without headers, and to anything when no origin secret is configured', async () => {
+    const { call } = setup();
+    expect((await call('GET', '/api/meetings/m1', { headers: null })).statusCode).toBe(403);
+    const unconfigured = setup({}, '');
+    expect((await unconfigured.call('GET', '/api/meetings/m1', { headers: { [ORIGIN_HEADER]: '' } })).statusCode).toBe(403);
+    expect((await unconfigured.call('GET', '/api/meetings/m1', { direct: true })).statusCode).toBe(403);
   });
 
-  it('lets nothing through when no origin secret is configured, not even an empty header', async () => {
-    const { run } = setup('');
-    expect(await run(event({ headers: { [ORIGIN_HEADER]: '' } }))).toEqual(forbidden);
-    expect(await run(event({ headers: {} }))).toEqual(forbidden);
-    expect(router.route).not.toHaveBeenCalled();
+  it('refuses before the route is resolved: an unknown path is 403 without the header, 404 with it', async () => {
+    const { call } = setup();
+    expect((await call('GET', '/nothing/here', { direct: true })).statusCode).toBe(403);
+    expect((await call('GET', '/nothing/here')).statusCode).toBe(404);
   });
 
-  it('adds no CORS headers of its own', async () => {
-    const { run } = setup();
-    const result = await run(event());
-    expect(Object.keys(result.headers ?? {}).filter((name) => name.toLowerCase().startsWith('access-control'))).toEqual([]);
-    const refused = await run(event({ headers: {} }));
-    expect(Object.keys(refused.headers ?? {})).toEqual(['content-type']);
+  it('accepts the origin header in any letter case', async () => {
+    const { call } = setup();
+    const result = await call('GET', '/api/meetings/m1', { direct: true, headers: { 'X-ORIGIN-VERIFY': ORIGIN_SECRET } });
+    expect(result.statusCode).toBe(404);
+  });
+
+  it('adds no CORS headers to any answer', async () => {
+    const { call } = setup();
+    for (const result of [await call('GET', '/api/meetings/m1'), await call('GET', '/api/meetings/m1', { direct: true }), await call('OPTIONS', '/api/meetings')]) {
+      expect(Object.keys(result.headers ?? {}).filter((name) => name.toLowerCase().startsWith('access-control'))).toEqual([]);
+    }
   });
 });
 
-describe('http handler: refused admin requests are counted', () => {
-  const respond = (status: number): void => void router.route.mockResolvedValue({ status, headers: {}, body: '{}' });
+describe('http handler: a meeting from creation to edits', () => {
+  it('creates a meeting, serves its snapshot, applies an op and replays it', async () => {
+    const { w, call } = setup();
+    const created = await call('POST', '/api/meetings', { key: ADMIN_KEY, body: JSON.stringify({ title: '週次定例' }) });
+    expect(created.statusCode).toBe(201);
+    expect(created.headers).toEqual({
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    const key = keyOf(created.json.url);
+    const id = created.json.meetingId as string;
+    expect(created.json.url).toBe(`https://board.example/#/m/${id}/${key}`);
+    // The meeting's tick chain was started.
+    expect(w.scheduler.ticks).toEqual([{ meetingId: id, delaySeconds: 0, seq: 0 }]);
 
-  it.each([401, 403])('logs one countable line when an admin request is answered %d', async (status) => {
-    const { run, warnings, errors } = setup();
-    respond(status);
-    expect((await run(event({ rawPath: '/api/admin/push-tokens' }))).statusCode).toBe(status);
-    expect(warnings).toEqual([{ message: 'admin request refused', data: { status } }]);
-    expect(ADMIN_REFUSED).toBe('admin request refused');
-    expect(errors).toEqual([]);
+    const snapshot = await call('GET', `/api/meetings/${id}`, { key });
+    expect(snapshot.statusCode).toBe(200);
+    expect(snapshot.json).toMatchObject({ meeting: { id, title: '週次定例', status: 'live', revision: 0 }, items: [] });
+
+    const applied = await call('POST', `/api/meetings/${id}/ops`, { key, body: JSON.stringify(note('Ask finance')) });
+    expect(applied.statusCode).toBe(200);
+    expect(applied.json.outcome).toMatchObject({ ok: true, item: { kind: 'note', text: 'Ask finance', version: 1 } });
+
+    const after = await call('GET', `/api/meetings/${id}`, { key });
+    expect(after.json.meeting.revision).toBe(1);
+    expect(after.json.items).toMatchObject([{ kind: 'note', text: 'Ask finance', origin: 'human' }]);
+    const events = await call('GET', `/api/meetings/${id}/events`, { key, query: { after: '0' } });
+    expect(events.json).toMatchObject({ events: [{ revision: 1 }], more: false });
   });
 
-  it.each([200, 201, 204, 400, 402, 404, 409, 500])('logs nothing for an admin request answered %d', async (status) => {
-    const { run, warnings } = setup();
-    respond(status);
-    await run(event({ rawPath: '/api/admin/push-tokens' }));
-    expect(warnings).toEqual([]);
+  it('serves the transcript pages and ingests segments pushed by the client', async () => {
+    const { call } = setup();
+    const { id, key } = await createMeeting(call);
+    const segments = [
+      { sourceId: 's1', speaker: 'Ann', text: 'こんにちは' },
+      { sourceId: 's2', speaker: 'Bob', text: 'hello' },
+    ];
+    expect((await call('POST', `/api/meetings/${id}/segments`, { key, body: JSON.stringify({ segments }) })).json).toEqual({ accepted: 2 });
+    const first = await call('GET', `/api/meetings/${id}/transcript`, { key, query: { limit: '1' } });
+    expect(first.json).toMatchObject({ segments: [{ seq: 1, speaker: 'Ann', text: 'こんにちは' }], more: true });
+    const rest = await call('GET', `/api/meetings/${id}/transcript`, { key, query: { after: '1' } });
+    expect(rest.json).toMatchObject({ segments: [{ seq: 2, text: 'hello' }], more: false });
+  });
+
+  it('ends a meeting, rotates its key and deletes it', async () => {
+    const { w, call } = setup();
+    const { id, key } = await createMeeting(call);
+    expect((await call('POST', `/api/meetings/${id}/end`, { key })).json).toEqual({ ok: true });
+    expect(await w.meetings.getMeeting(id)).toMatchObject({ endRequested: true });
+
+    const rotated = await call('POST', `/api/meetings/${id}/rotate-keys`, { key });
+    expect(rotated.statusCode).toBe(200);
+    const newKey = keyOf(rotated.json.url);
+    expect(newKey).not.toBe(key);
+    expect((await call('GET', `/api/meetings/${id}`, { key })).statusCode).toBe(404);
+    expect((await call('GET', `/api/meetings/${id}`, { key: newKey })).statusCode).toBe(200);
+
+    const deleted = await call('DELETE', `/api/meetings/${id}`, { key: newKey });
+    expect(deleted).toMatchObject({ statusCode: 204, body: '' });
+    expect((await call('GET', `/api/meetings/${id}`, { key: newKey })).statusCode).toBe(404);
+  });
+
+  it('clears the replay history of a meeting', async () => {
+    const { call } = setup();
+    const { id, key } = await createMeeting(call);
+    await call('POST', `/api/meetings/${id}/ops`, { key, body: JSON.stringify(note('one')) });
+    const cleared = await call('DELETE', `/api/meetings/${id}/events`, { key });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json.historyClearedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect((await call('GET', `/api/meetings/${id}/events`, { key })).json.events).toEqual([]);
+  });
+
+  it('answers a preflight request with 204 and allows nothing', async () => {
+    const { call } = setup();
+    expect(await call('OPTIONS', '/api/meetings/m1/ops')).toMatchObject({ statusCode: 204, headers: {}, body: '' });
+  });
+
+  it('passes the query string of the events route to the app and ignores an absent one', async () => {
+    const { call } = setup();
+    const { id, key } = await createMeeting(call);
+    for (const text of ['a', 'b']) await call('POST', `/api/meetings/${id}/ops`, { key, body: JSON.stringify(note(text)) });
+    expect((await call('GET', `/api/meetings/${id}/events`, { key, query: { after: '1' } })).json.events).toMatchObject([{ revision: 2 }]);
+    expect((await call('GET', `/api/meetings/${id}/events`, { key })).json.events).toMatchObject([{ revision: 1 }, { revision: 2 }]);
+  });
+
+  it('reads the bearer key whatever the case of the header name', async () => {
+    const { call } = setup();
+    const { id, key } = await createMeeting(call);
+    expect((await call('GET', `/api/meetings/${id}`, { headers: { AUTHORIZATION: `Bearer ${key}` } })).statusCode).toBe(200);
+    expect((await call('GET', `/api/meetings/${id}`, { headers: { authorization: `bearer ${key}` } })).statusCode).toBe(200);
+  });
+});
+
+describe('http handler: errors reach the client as status codes', () => {
+  it('400: a body that is not JSON, not an object, or an op that does not validate', async () => {
+    const { call } = setup();
+    const { id, key } = await createMeeting(call);
+    for (const body of ['not json', '[1]', 'null', '']) {
+      expect((await call('POST', `/api/meetings/${id}/ops`, { key, body })).statusCode).toBe(400);
+    }
+    const bad = await call('POST', `/api/meetings/${id}/ops`, { key, body: JSON.stringify({ op: { op: 'nuke' } }) });
+    expect(bad).toMatchObject({ statusCode: 400, json: { error: 'invalid', message: 'invalid op' } });
+    expect((await call('GET', `/api/meetings/${id}/events`, { key, query: { after: '-1' } })).statusCode).toBe(400);
+    expect((await call('GET', `/api/meetings/${id}/transcript`, { key, query: { limit: '0' } })).statusCode).toBe(400);
+  });
+
+  it('400: an op the board refuses as invalid', async () => {
+    const { call } = setup();
+    const { id, key } = await createMeeting(call);
+    const refused = await call('POST', `/api/meetings/${id}/ops`, { key, body: JSON.stringify({ op: { op: 'add', kind: 'option', text: 'no parent' } }) });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json.outcome).toMatchObject({ ok: false, reason: 'invalid' });
+  });
+
+  it('401: creating a meeting needs the admin key or a push token', async () => {
+    const { call } = setup();
+    for (const key of [undefined, 'nope']) {
+      const result = await call('POST', '/api/meetings', { key, body: '{"title":"x"}' });
+      expect(result).toMatchObject({ statusCode: 401, json: { error: 'unauthorized', message: 'unauthorized' } });
+    }
+  });
+
+  it('404: a missing key, a wrong key or the key of another meeting is indistinguishable from an unknown meeting', async () => {
+    const { call } = setup();
+    const a = await createMeeting(call, 'A');
+    const b = await createMeeting(call, 'B');
+    const unknown = await call('GET', '/api/meetings/unknown', { key: b.key });
+    expect(unknown.statusCode).toBe(404);
+    for (const key of [undefined, 'nope', b.key]) {
+      const result = await call('GET', `/api/meetings/${a.id}`, { key });
+      expect(result.statusCode).toBe(404);
+      expect(result.body).toBe(unknown.body);
+    }
+  });
+
+  it('403: a push token may not create a meeting for a Notion page', async () => {
+    const { call } = setup();
+    const token = (await call('POST', '/api/admin/push-tokens', { key: ADMIN_KEY, body: '{"label":"extension"}' })).json.token as string;
+    const refused = await call('POST', '/api/meetings', { key: token, body: JSON.stringify({ notionPage: PAGE }) });
+    expect(refused.statusCode).toBe(403);
+    expect((await call('POST', '/api/meetings', { key: token, body: '{"title":"from the extension"}' })).statusCode).toBe(201);
+  });
+
+  it('404: unknown meeting, unknown route, and a known route with the wrong method', async () => {
+    const { call } = setup();
+    expect((await call('GET', '/api/meetings/unknown', { key: ADMIN_KEY })).statusCode).toBe(404);
+    expect((await call('GET', '/nope')).statusCode).toBe(404);
+    expect((await call('PUT', '/api/meetings/m1')).statusCode).toBe(404);
+    expect((await call('GET', '/api/meetings/a/b/c')).statusCode).toBe(404);
+  });
+
+  it('409: an op on a stale version returns the conflict with the current item', async () => {
+    const { call } = setup();
+    const { id, key } = await createMeeting(call);
+    const added = await call('POST', `/api/meetings/${id}/ops`, { key, body: JSON.stringify(note('v1')) });
+    const itemId = added.json.outcome.item.id as string;
+    const update = (text: string, baseVersion: number) =>
+      call('POST', `/api/meetings/${id}/ops`, { key, body: JSON.stringify({ op: { op: 'update', id: itemId, baseVersion, fields: { text } }, editor: 'Bob' }) });
+    expect((await update('v2', 1)).statusCode).toBe(200);
+    const stale = await update('v3', 1);
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json.outcome).toMatchObject({ ok: false, reason: 'conflict', current: { text: 'v2', version: 2 } });
+  });
+
+  it('409: a Notion page that already has a meeting cannot be claimed again', async () => {
+    const { w, call } = setup();
+    await notionMeeting(w);
+    const again = await call('POST', '/api/meetings', { key: ADMIN_KEY, body: JSON.stringify({ notionPage: PAGE }) });
+    expect(again.statusCode).toBe(409);
+  });
+
+  it('413: a body over 256 KiB, counted in bytes after base64 decoding, and 400 right at the limit', async () => {
+    const { call } = setup();
+    const { id, key } = await createMeeting(call);
+    const ops = `/api/meetings/${id}/ops`;
+    expect((await call('POST', ops, { key, body: 'x'.repeat(MAX_BODY_BYTES) })).statusCode).toBe(400);
+    expect((await call('POST', ops, { key, body: 'x'.repeat(MAX_BODY_BYTES + 1) })).statusCode).toBe(413);
+    // 87,382 characters of 3 bytes each: few characters, too many bytes.
+    expect((await call('POST', ops, { key, body: 'あ'.repeat(Math.floor(MAX_BODY_BYTES / 3) + 1) })).statusCode).toBe(413);
+    const big = Buffer.from('x'.repeat(MAX_BODY_BYTES + 1)).toString('base64');
+    expect((await call('POST', ops, { key, body: big, base64: true })).statusCode).toBe(413);
+    const fits = Buffer.from('x'.repeat(MAX_BODY_BYTES)).toString('base64');
+    expect((await call('POST', ops, { key, body: fits, base64: true })).statusCode).toBe(400);
+    expect((await call('POST', ops, { key, body: 'x'.repeat(MAX_BODY_BYTES + 1) })).json).toEqual({ error: 'too_large', message: 'too_large' });
+  });
+
+  it('429 with Retry-After: more ops per second than the meeting allows', async () => {
+    const { call } = setup({ maxOpsPerSecond: 2 });
+    const { id, key } = await createMeeting(call);
+    const send = (text: string) => call('POST', `/api/meetings/${id}/ops`, { key, body: JSON.stringify(note(text)) });
+    expect((await send('a')).statusCode).toBe(200);
+    expect((await send('b')).statusCode).toBe(200);
+    const limited = await send('c');
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers).toMatchObject({ 'retry-after': '1', 'content-type': 'application/json; charset=utf-8' });
+    expect(limited.json.error).toBe('rate_limited');
+    // Answers that are not throttling carry no Retry-After.
+    expect(Object.keys((await call('GET', `/api/meetings/${id}`, { key })).headers ?? {})).not.toContain('retry-after');
+    expect(Object.keys((await call('GET', `/api/meetings/unknown`, { key })).headers ?? {})).not.toContain('retry-after');
+  });
+
+  it('503 with Retry-After: the AI holds the board for longer than a writer waits', async () => {
+    const { w, call } = setup();
+    const { id, key } = await createMeeting(call);
+    const meeting = await w.meetings.getMeeting(id);
+    if (!meeting) throw new Error('missing');
+    await w.meetings.commit({ ...meeting, writeCount: meeting.writeCount + 1, aiLockUntil: new Date(Date.parse(w.clock.now()) + 60_000).toISOString() }, meeting.writeCount, []);
+    const busy = await call('POST', `/api/meetings/${id}/ops`, { key, body: JSON.stringify(note('wait')) });
+    expect(busy.statusCode).toBe(503);
+    expect(busy.headers).toMatchObject({ 'retry-after': '1' });
+    expect(busy.json.error).toBe('busy');
+    expect(await w.meetings.listItems(id)).toEqual([]);
+  });
+
+  it('500: an unexpected failure is logged with its cause, never shown to the client', async () => {
+    const { w, call } = setup();
+    const { id, key } = await createMeeting(call);
+    w.meetings.getMeeting = async () => {
+      throw new Error('dynamo down: secret-detail');
+    };
+    const failed = await call('GET', `/api/meetings/${id}`, { key });
+    expect(failed).toMatchObject({ statusCode: 500, json: { error: 'internal' } });
+    expect(failed.body).not.toContain('dynamo');
+    expect(w.log.entries.filter((entry) => entry.level === 'error')).toEqual([
+      { level: 'error', message: 'http request failed', data: { path: `/api/meetings/${id}`, error: 'Error: dynamo down: secret-detail' } },
+    ]);
+  });
+});
+
+describe('http handler: request decoding', () => {
+  it('decodes a base64-encoded body as UTF-8', async () => {
+    const { call } = setup();
+    const body = JSON.stringify({ title: '週次定例 🎉' });
+    const created = await call('POST', '/api/meetings', { key: ADMIN_KEY, body: Buffer.from(body, 'utf8').toString('base64'), base64: true });
+    expect(created.statusCode).toBe(201);
+    const key = keyOf(created.json.url);
+    expect((await call('GET', `/api/meetings/${created.json.meetingId}`, { key })).json.meeting.title).toBe('週次定例 🎉');
+    // The same bytes sent as they are (not flagged base64) are not JSON.
+    expect((await call('POST', '/api/meetings', { key: ADMIN_KEY, body: Buffer.from(body).toString('base64') })).statusCode).toBe(400);
+  });
+
+  it('treats a missing body as empty', async () => {
+    const { call } = setup();
+    expect((await call('POST', '/api/meetings', { key: ADMIN_KEY })).statusCode).toBe(400);
+    expect((await call('POST', '/api/meetings', { key: ADMIN_KEY, base64: true })).statusCode).toBe(400);
+  });
+});
+
+describe('http handler: the Notion webhook path (second audit, N4)', () => {
+  const eventBody = (w: World): string =>
+    JSON.stringify({ id: 'aaaaaaaa-0000-4000-8000-000000000001', timestamp: w.clock.now(), type: 'page.content_updated', entity: { id: PAGE, type: 'page' }, data: {} });
+  const signed = (body: string, token: string): string => `sha256=${createHmac('sha256', token).update(body).digest('hex')}`;
+
+  /** The admin arms the webhook through the API; returns the secret last path segment of its URL. */
+  async function arm(w: World, call: ReturnType<typeof setup>['call']): Promise<string> {
+    const armed = await call('POST', '/api/admin/webhook-arm', { key: ADMIN_KEY });
+    expect(armed.statusCode).toBe(200);
+    return String(armed.json.webhookUrl).slice(String(armed.json.webhookUrl).lastIndexOf('/') + 1);
+  }
+
+  it('is a plain 404 on any path but the secret one, before any state exists', async () => {
+    const { call } = setup();
+    for (const path of ['/webhooks/notion/guess', '/webhooks/notion/', '/webhooks/other/guess']) {
+      expect((await call('POST', path, { body: '{}' })).statusCode).toBe(404);
+    }
+  });
+
+  it('takes the handshake once, then accepts only signed events and creates the meeting', async () => {
+    const { w, call } = setup();
+    const secretPath = await arm(w, call);
+    const url = `/webhooks/notion/${secretPath}`;
+    expect((await call('POST', '/webhooks/notion/wrong', { body: '{"verification_token":"secret_tok"}' })).statusCode).toBe(404);
+
+    const handshake = await call('POST', url, { body: '{"verification_token":"secret_tok"}' });
+    expect(handshake).toMatchObject({ statusCode: 200, json: { ok: true, result: 'verification' } });
+    expect((await call('GET', '/api/admin/setup', { key: ADMIN_KEY })).json).toMatchObject({ webhookPathConfigured: true, verificationTokenStored: true, verificationToken: 'secret_tok' });
+    // A second handshake is refused.
+    expect((await call('POST', url, { body: '{"verification_token":"other"}' })).statusCode).toBe(401);
+
+    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk', title: 'Hooked' });
+    const body = eventBody(w);
+    expect((await call('POST', url, { body })).statusCode).toBe(401);
+    expect((await call('POST', url, { body, headers: { 'x-notion-signature': signed(body, 'wrong') } })).statusCode).toBe(401);
+    expect(w.notion.boardLinks).toEqual([]);
+
+    const accepted = await call('POST', url, { body, headers: { 'X-Notion-Signature': signed(body, 'secret_tok') } });
+    expect(accepted).toMatchObject({ statusCode: 200, json: { ok: true, result: 'page_changed' } });
+    expect(w.notion.boardLinks).toHaveLength(1);
+    expect(w.scheduler.ticks).toHaveLength(1);
+    // The same event again is acknowledged and ignored.
+    const replay = await call('POST', url, { body, headers: { 'x-notion-signature': signed(body, 'secret_tok') } });
+    expect(replay.json.result).toBe('ignore');
+    expect(w.notion.boardLinks).toHaveLength(1);
+  });
+
+  it('a base64-encoded webhook body is verified against the decoded text', async () => {
+    const { w, call } = setup();
+    const url = `/webhooks/notion/${await arm(w, call)}`;
+    await call('POST', url, { body: '{"verification_token":"secret_tok"}' });
+    const body = eventBody(w);
+    const result = await call('POST', url, { body: Buffer.from(body).toString('base64'), base64: true, headers: { 'x-notion-signature': signed(body, 'secret_tok') } });
+    expect(result.json.result).toBe('page_changed');
+  });
+
+  it('never logs the secret path, whichever way the request fails', async () => {
+    const { w, call } = setup();
+    w.config.get = async () => {
+      throw new Error('notion down');
+    };
+    await call('POST', '/webhooks/notion/s3cret-path-token', { body: '{}' });
+    await call('POST', '/webhooks/s3cret-path-token', { body: '{}' });
+    expect(w.log.entries).toEqual([
+      { level: 'error', message: 'http request failed', data: { path: '/webhooks/*', error: 'Error: notion down' } },
+    ]);
+    expect(JSON.stringify(w.log.entries)).not.toContain('s3cret');
+  });
+
+  it('logs the path of other failing requests as it is', async () => {
+    const { w, call } = setup();
+    w.config.get = async () => {
+      throw new Error('config down');
+    };
+    expect((await call('GET', '/api/admin/setup', { key: ADMIN_KEY })).statusCode).toBe(500);
+    expect(w.log.entries).toMatchObject([{ level: 'error', data: { path: '/api/admin/setup' } }]);
+    expect(loggablePath('/api/webhooks/x')).toBe('/api/webhooks/x');
+    expect(loggablePath('/webhooks')).toBe('/webhooks');
+    expect(loggablePath('/webhooks/')).toBe('/webhooks/*');
+  });
+});
+
+describe('http handler: admin auth and its countable refusals', () => {
+  const warnings = (w: World) => w.log.entries.filter((entry) => entry.level === 'warn');
+
+  it('serves the admin API to the admin key only: push tokens are created, listed and revoked', async () => {
+    const { call } = setup();
+    const created = await call('POST', '/api/admin/push-tokens', { key: ADMIN_KEY, body: '{"label":"laptop"}' });
+    expect(created.statusCode).toBe(201);
+    const listed = await call('GET', '/api/admin/push-tokens', { key: ADMIN_KEY });
+    expect(listed.json.tokens).toMatchObject([{ id: created.json.id, label: 'laptop' }]);
+    expect(JSON.stringify(listed.json)).not.toContain(created.json.token);
+    expect((await call('DELETE', `/api/admin/push-tokens/${created.json.id}`, { key: ADMIN_KEY })).statusCode).toBe(204);
+    expect((await call('GET', '/api/admin/push-tokens', { key: ADMIN_KEY })).json.tokens).toEqual([]);
+    // The push token is no admin key.
+    expect((await call('GET', '/api/admin/push-tokens', { key: created.json.token })).statusCode).toBe(401);
+  });
+
+  it('400 for a push token label that is missing or too long', async () => {
+    const { call } = setup();
+    expect((await call('POST', '/api/admin/push-tokens', { key: ADMIN_KEY, body: '{}' })).statusCode).toBe(400);
+    expect((await call('POST', '/api/admin/push-tokens', { key: ADMIN_KEY, body: JSON.stringify({ label: 'x'.repeat(500) }) })).statusCode).toBe(400);
+  });
+
+  it.each([
+    ['no key', undefined],
+    ['a wrong key', 'wrong'],
+    ['the origin secret', ORIGIN_SECRET],
+  ])('answers 401 to an admin request with %s and logs one countable warning', async (_case, key) => {
+    const { w, call } = setup();
+    expect((await call('GET', '/api/admin/setup', { key })).statusCode).toBe(401);
+    expect(warnings(w)).toEqual([{ level: 'warn', message: ADMIN_REFUSED, data: { status: 401 } }]);
+    expect(ADMIN_REFUSED).toBe('admin request refused');
+    expect(w.log.entries.filter((entry) => entry.level === 'error')).toEqual([]);
+  });
+
+  it('answers 401 to every admin request when no admin key is configured, however the request is signed, and logs it', async () => {
+    const { w, call } = setup({ adminKey: '' });
+    for (const key of ['anything', '', undefined]) {
+      expect((await call('GET', '/api/admin/setup', { key })).statusCode).toBe(401);
+    }
+    expect(warnings(w)).toEqual(Array.from({ length: 3 }, () => ({ level: 'warn', message: ADMIN_REFUSED, data: { status: 401 } })));
+  });
+
+  it('logs nothing for admin requests that succeed or fail otherwise', async () => {
+    const { w, call } = setup();
+    expect((await call('GET', '/api/admin/setup', { key: ADMIN_KEY })).statusCode).toBe(200);
+    expect((await call('POST', '/api/admin/push-tokens', { key: ADMIN_KEY, body: '{}' })).statusCode).toBe(400);
+    expect((await call('GET', '/api/admin/unknown', { key: ADMIN_KEY })).statusCode).toBe(404);
+    expect(warnings(w)).toEqual([]);
   });
 
   it.each(['/api/meetings/m1', '/api/administrators', '/x/api/admin/setup', '/api/admin'])(
     'logs nothing for a refused request to %s, which is not an admin route',
-    async (rawPath) => {
-      const { run, warnings } = setup();
-      respond(403);
-      await run(event({ rawPath }));
-      respond(401);
-      await run(event({ rawPath }));
-      expect(warnings).toEqual([]);
+    async (path) => {
+      const { w, call } = setup();
+      expect((await call('GET', path)).statusCode).toBeGreaterThanOrEqual(401);
+      expect((await call('POST', path, { key: 'wrong', body: '{}' })).statusCode).toBeGreaterThanOrEqual(401);
+      expect(warnings(w)).toEqual([]);
     },
   );
 
-  it('does not count requests that never reached the app (no origin secret)', async () => {
-    const { run, warnings } = setup();
-    await run(event({ rawPath: '/api/admin/setup', headers: {} }));
-    expect(warnings).toEqual([]);
+  it('does not count the 401 and 403 answers of the routes that are not admin routes', async () => {
+    const { w, call } = setup();
+    expect((await call('POST', '/api/meetings', { key: 'wrong', body: '{}' })).statusCode).toBe(401);
+    const token = (await call('POST', '/api/admin/push-tokens', { key: ADMIN_KEY, body: '{"label":"x"}' })).json.token as string;
+    expect((await call('POST', '/api/meetings', { key: token, body: JSON.stringify({ notionPage: PAGE }) })).statusCode).toBe(403);
+    expect(warnings(w)).toEqual([]);
+  });
+
+  it('does not count requests that never got past the origin check', async () => {
+    const { w, call } = setup();
+    expect((await call('GET', '/api/admin/setup', { direct: true })).statusCode).toBe(403);
+    expect(warnings(w)).toEqual([]);
   });
 });
 
-describe('cameThroughCloudFront / lowerCaseHeaders', () => {
+describe('cameThroughCloudFront / lowerCaseHeaders / loggablePath', () => {
   it('accepts exactly the configured secret', () => {
-    expect(cameThroughCloudFront({ [ORIGIN_HEADER]: SECRET }, SECRET)).toBe(true);
-    expect(cameThroughCloudFront({ [ORIGIN_HEADER]: SECRET.toUpperCase() }, SECRET)).toBe(false);
-    expect(cameThroughCloudFront({}, SECRET)).toBe(false);
+    expect(cameThroughCloudFront({ [ORIGIN_HEADER]: ORIGIN_SECRET }, ORIGIN_SECRET)).toBe(true);
+    expect(cameThroughCloudFront({ [ORIGIN_HEADER]: ORIGIN_SECRET.toUpperCase() }, ORIGIN_SECRET)).toBe(false);
+    expect(cameThroughCloudFront({}, ORIGIN_SECRET)).toBe(false);
     expect(cameThroughCloudFront({ [ORIGIN_HEADER]: '' }, '')).toBe(false);
     expect(ORIGIN_HEADER).toBe('x-origin-verify');
   });
@@ -238,5 +490,10 @@ describe('cameThroughCloudFront / lowerCaseHeaders', () => {
     expect(lowerCaseHeaders({ 'X-A': '1', b: undefined })).toEqual({ 'x-a': '1', b: undefined });
     expect(lowerCaseHeaders(null)).toEqual({});
     expect(lowerCaseHeaders(undefined)).toEqual({});
+  });
+
+  it('shows only the prefix of a webhook path', () => {
+    expect(loggablePath('/api/meetings/m1/ops')).toBe('/api/meetings/m1/ops');
+    expect(loggablePath('/webhooks/notion/abc')).toBe('/webhooks/*');
   });
 });

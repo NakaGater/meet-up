@@ -1,0 +1,330 @@
+import { ApiGatewayManagementApiClient, DeleteConnectionCommand } from '@aws-sdk/client-apigatewaymanagementapi';
+import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
+import { GetParametersCommand, SSMClient } from '@aws-sdk/client-ssm';
+import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { mockClient } from 'aws-sdk-client-mock';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SummarizerInput } from '../core/ports.js';
+import { appConfigFromEnv, createRuntimeLoader, lazySummarizer, log, summarizerFromEnv } from './bootstrap.js';
+import { ADMIN_KEY, ORIGIN_SECRET, httpEvent, sqsEvent, wsEvent } from '../local/lambda-world.test.helper.js';
+
+// aws-sdk-client-mock's typings lag behind the installed AWS SDK (its runtime API is compatible),
+// so the mock is used through this minimal structural view. The SDK clients are the true boundary:
+// everything above them (adapters, application, handlers) is real.
+interface Stub {
+  resolves(output: unknown): Stub;
+  rejects(error: unknown): Stub;
+}
+interface AwsMock {
+  reset(): void;
+  on(command: unknown): Stub;
+  commandCalls(command: unknown): Array<{ args: [{ input: any }]; thisValue: any }>;
+}
+const mockAws = mockClient as unknown as (client: unknown) => AwsMock;
+
+const ssm = mockAws(SSMClient);
+const dynamo = mockAws(DynamoDBDocumentClient);
+const sqs = mockAws(SQSClient);
+const gateway = mockAws(ApiGatewayManagementApiClient);
+
+const NOTION_TOKEN = 'ntn_secret_token';
+const SECRETS: Record<string, string> = {
+  '/meet-up/admin-key': ADMIN_KEY,
+  '/meet-up/origin-secret': ORIGIN_SECRET,
+  '/meet-up/notion-token': NOTION_TOKEN,
+};
+
+const WIRING = {
+  TABLE_NAME: 'meet-up-table',
+  TICK_QUEUE_URL: 'https://sqs.example/tick-queue',
+  WS_ENDPOINT: 'wss://ws.example/prod',
+  PUBLIC_BASE_URL: 'https://board.example',
+};
+
+/** SSM answers with the secrets whose full parameter names were asked for. */
+function ssmHoldsSecrets(stored: Record<string, string> = SECRETS): void {
+  ssm.on(GetParametersCommand).resolves({ Parameters: Object.entries(stored).map(([Name, Value]) => ({ Name, Value })) });
+}
+
+/** An empty table: nothing is stored, every write is accepted. */
+function dynamoIsEmpty(): void {
+  dynamo.on(GetCommand).resolves({});
+  dynamo.on(QueryCommand).resolves({ Items: [] });
+  for (const command of [PutCommand, UpdateCommand, DeleteCommand, TransactWriteCommand]) dynamo.on(command).resolves({});
+}
+
+beforeEach(() => {
+  for (const mock of [ssm, dynamo, sqs, gateway]) mock.reset();
+  ssmHoldsSecrets();
+  dynamoIsEmpty();
+  sqs.on(SendMessageCommand).resolves({});
+  gateway.on(DeleteConnectionCommand).resolves({});
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.resetModules();
+});
+
+describe('createRuntimeLoader', () => {
+  it('reads nothing until the first call', () => {
+    expect(() => createRuntimeLoader({})).not.toThrow();
+  });
+
+  it.each(['TABLE_NAME', 'TICK_QUEUE_URL', 'WS_ENDPOINT', 'PUBLIC_BASE_URL'])('refuses to start without %s, naming it', async (name) => {
+    const env = { ...WIRING, [name]: undefined };
+    await expect(createRuntimeLoader(env)()).rejects.toThrow(`Missing required environment variable ${name}`);
+    await expect(createRuntimeLoader({ ...WIRING, [name]: '' })()).rejects.toThrow(`Missing required environment variable ${name}`);
+  });
+
+  it('builds once and shares the runtime, and tries again after a failed start', async () => {
+    const env: NodeJS.ProcessEnv = { ...WIRING, TABLE_NAME: '', SECRET_NAMES: 'origin-secret' };
+    const load = createRuntimeLoader(env);
+    await expect(load()).rejects.toThrow('TABLE_NAME');
+    env.TABLE_NAME = 'meet-up-table';
+    const runtime = await load();
+    // SSM is not asked again, and the first runtime is the one everybody gets.
+    ssm.on(GetParametersCommand).rejects(new Error('ssm down'));
+    expect(await load()).toBe(runtime);
+  });
+
+  it('exposes the origin secret of the function: loaded from SSM, or empty where the function has none', async () => {
+    expect((await createRuntimeLoader({ ...WIRING, SECRET_NAMES: 'origin-secret' })()).originSecret).toBe(ORIGIN_SECRET);
+    expect((await createRuntimeLoader({ ...WIRING, SECRET_NAMES: 'notion-token' })()).originSecret).toBe('');
+    expect((await createRuntimeLoader(WIRING)()).originSecret).toBe('');
+  });
+
+  it('reads the secrets under SSM_PREFIX (default /meet-up/) and loads only the ones named', async () => {
+    const other = { '/other/origin-secret': `${ORIGIN_SECRET}-other` };
+    ssmHoldsSecrets({ ...SECRETS, ...other });
+    expect((await createRuntimeLoader({ ...WIRING, SECRET_NAMES: 'origin-secret', SSM_PREFIX: '/other/' })()).originSecret).toBe(`${ORIGIN_SECRET}-other`);
+    expect((await createRuntimeLoader({ ...WIRING, SECRET_NAMES: 'origin-secret', SSM_PREFIX: '' })()).originSecret).toBe(ORIGIN_SECRET);
+    ssmHoldsSecrets({});
+    await expect(createRuntimeLoader({ ...WIRING, SECRET_NAMES: 'origin-secret' })()).rejects.toThrow('Missing required SSM parameter /meet-up/origin-secret');
+  });
+
+  it.each([
+    ['an unknown secret name', { SECRET_NAMES: 'origin-secret,typo' }, 'Unknown secret "typo"'],
+    ['a short origin secret', { SECRET_NAMES: 'origin-secret' }, 'must be at least 32 characters'],
+  ])('refuses to start with %s', async (_case, extra, message) => {
+    ssmHoldsSecrets({ '/meet-up/origin-secret': 'short' });
+    await expect(createRuntimeLoader({ ...WIRING, ...extra })()).rejects.toThrow(message);
+  });
+});
+
+describe('appConfigFromEnv', () => {
+  it('takes the public URL from the environment and the admin key it is given', () => {
+    expect(appConfigFromEnv({ PUBLIC_BASE_URL: 'https://b.example' }, 'k'.repeat(32))).toMatchObject({
+      publicBaseUrl: 'https://b.example',
+      adminKey: 'k'.repeat(32),
+      presenceEnabled: true,
+      pollIntervalSeconds: 15,
+      summarize: { minChars: 400, maxWaitSeconds: 45 },
+    });
+    expect(() => appConfigFromEnv({}, '')).toThrow('Missing required environment variable PUBLIC_BASE_URL');
+  });
+
+  it('switches presence off only by the word false', () => {
+    const presence = (value: string | undefined) => appConfigFromEnv({ PUBLIC_BASE_URL: 'https://b', PRESENCE_ENABLED: value }, '').presenceEnabled;
+    expect([presence('false'), presence('true'), presence(''), presence(undefined), presence('FALSE'), presence('0')]).toEqual([false, true, true, true, true, true]);
+  });
+
+  it('applies the deploy-time tuning and warns about values it ignores', () => {
+    const warnings: unknown[] = [];
+    const config = appConfigFromEnv(
+      { PUBLIC_BASE_URL: 'https://b', POLL_INTERVAL_SECONDS: '30', SUMMARIZE_MIN_CHARS: '100', SUMMARIZE_MAX_WAIT_SECONDS: 'soon' },
+      '',
+      { warn: (_message, data) => warnings.push(data) },
+    );
+    expect(config).toMatchObject({ pollIntervalSeconds: 30, summarize: { minChars: 100, maxWaitSeconds: 45 } });
+    expect(warnings).toMatchObject([{ name: 'SUMMARIZE_MAX_WAIT_SECONDS', value: 'soon' }]);
+  });
+
+  it('logs its warnings through the function logger by default', () => {
+    const lines: string[] = [];
+    const original = console.log;
+    console.log = (line: string) => void lines.push(line);
+    try {
+      appConfigFromEnv({ PUBLIC_BASE_URL: 'https://b', POLL_INTERVAL_SECONDS: '1' }, '');
+    } finally {
+      console.log = original;
+    }
+    expect(lines.map((line) => JSON.parse(line))).toMatchObject([{ level: 'warn', name: 'POLL_INTERVAL_SECONDS', value: '1' }]);
+  });
+});
+
+describe('log', () => {
+  it('writes one JSON line per entry to the console, where CloudWatch collects it', () => {
+    const lines: string[] = [];
+    const original = console.log;
+    console.log = (line: string) => void lines.push(line);
+    try {
+      log.error('tick failed', { messageId: 'm1' });
+    } finally {
+      console.log = original;
+    }
+    expect(lines.map((line) => JSON.parse(line))).toEqual([{ level: 'error', message: 'tick failed', messageId: 'm1' }]);
+  });
+});
+
+describe('lazySummarizer', () => {
+  const input = { newSegments: [] } as unknown as SummarizerInput;
+
+  it('builds the model client on the first summary, not before, and keeps it', async () => {
+    let built = 0;
+    const summarizer = lazySummarizer(() => {
+      built += 1;
+      const client = built;
+      return { summarize: async () => ({ ops: [{ op: 'add', kind: 'fact', text: `from client ${client}` }] }) };
+    });
+    expect(built).toBe(0);
+    expect(await summarizer.summarize(input)).toEqual({ ops: [{ op: 'add', kind: 'fact', text: 'from client 1' }] });
+    await summarizer.summarize(input);
+    expect(built).toBe(1);
+  });
+
+  it('reports a client that cannot be built to the caller of the summary, and tries again at the next one', async () => {
+    let attempts = 0;
+    const summarizer = lazySummarizer(() => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('no API key');
+      return { summarize: async () => ({ ops: [] }) };
+    });
+    expect(() => summarizer.summarize(input)).toThrow('no API key');
+    expect(await summarizer.summarize(input)).toEqual({ ops: [] });
+  });
+});
+
+describe('summarizerFromEnv', () => {
+  const input = {
+    meetingTitle: '週次定例',
+    summary: '',
+    nextUp: '',
+    items: [],
+    contextSegments: [],
+    newSegments: [{ seq: 1, sourceId: 's1', speaker: '田中', text: '金曜にリリースします' }],
+    final: false,
+  } as SummarizerInput;
+
+  /** The Anthropic API as the SDK sees it: one forced tool call that adds a fact. */
+  function anthropicAnswers() {
+    const requests: Array<{ apiKey: string | null; model: unknown }> = [];
+    vi.stubGlobal('fetch', async (_url: unknown, init: { headers: Headers | Record<string, string>; body: string }) => {
+      const headers = new Headers(init.headers);
+      requests.push({ apiKey: headers.get('authorization'), model: JSON.parse(init.body).model });
+      const board = { summary: '', nextUp: '', ops: [{ op: 'add', id: '', ref: '', kind: 'fact', text: 'ship on Friday', detail: null, status: '', owner: null, due: null, parentId: null, optionMode: 'xor', axis: null, chosen: null, rationale: null, rejectedReason: null, speaker: null, plannedMinutes: null, from: '', to: '', linkType: '', evidence: [1], confidence: 'high', revisited: false, reconsider: null }] };
+      return new Response(
+        JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'm', stop_reason: 'tool_use', usage: { input_tokens: 1, output_tokens: 1 }, content: [{ type: 'tool_use', id: 'tu', name: 'update_board', input: board }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    return requests;
+  }
+
+  it('summarizes with the Anthropic key from SSM and the model of the environment, only when a summary is asked for', async () => {
+    const requests = anthropicAnswers();
+    const summarizer = summarizerFromEnv({ LLM_PROVIDER: 'anthropic', LLM_MODEL: 'claude-test-model' }, { 'anthropic-api-key': 'sk-ant-from-ssm' });
+    expect(requests).toEqual([]);
+    expect(await summarizer.summarize(input)).toMatchObject({ ops: [{ op: 'add', kind: 'fact', text: 'ship on Friday' }] });
+    expect(requests).toEqual([{ apiKey: 'Bearer sk-ant-from-ssm', model: 'claude-test-model' }]);
+  });
+
+  it('fails at the first summary, not at start, when the function has no key for the provider', () => {
+    const summarizer = summarizerFromEnv({ LLM_PROVIDER: 'anthropic' }, { 'notion-token': 'ntn' });
+    expect(() => summarizer.summarize(input)).toThrow('requires an Anthropic API key');
+  });
+});
+
+/** Notion answers every request with an empty list; returns the Authorization headers it was asked with. */
+function notionAnswersEmpty(): unknown[] {
+  const authorizations: unknown[] = [];
+  vi.stubGlobal('fetch', async (_url: unknown, init: { headers: Record<string, string> }) => {
+    authorizations.push(init.headers.authorization ?? init.headers.Authorization);
+    return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  });
+  return authorizations;
+}
+
+describe('the Lambda entry points, from environment variables to the AWS SDK', () => {
+  const stub = (env: Record<string, string>): void => {
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+  };
+
+  it('http: refuses requests without the origin secret that SSM holds, and serves the admin API to the admin key from SSM', async () => {
+    stub({ ...WIRING, SECRET_NAMES: 'admin-key,notion-token,origin-secret' });
+    const { handler } = await import('./http.js');
+    const call = async (...args: Parameters<typeof httpEvent>) => (await handler(httpEvent(...args))) as { statusCode: number; body: string };
+
+    expect((await call('GET', '/api/meetings/m1', { direct: true })).statusCode).toBe(403);
+    expect((await call('GET', '/api/meetings/m1')).statusCode).toBe(404);
+    expect((await call('GET', '/api/admin/setup', { key: 'wrong' })).statusCode).toBe(401);
+    expect(JSON.parse((await call('GET', '/api/admin/setup', { key: ADMIN_KEY })).body)).toMatchObject({ webhookPathConfigured: false });
+  });
+
+  it('http: a meeting created through the entry point is stored in the table and its first tick queued, and its link uses PUBLIC_BASE_URL', async () => {
+    stub({ ...WIRING, SECRET_NAMES: 'admin-key,notion-token,origin-secret' });
+    const { handler } = await import('./http.js');
+    const created = (await handler(httpEvent('POST', '/api/meetings', { key: ADMIN_KEY, body: '{"title":"Standup"}' }))) as { statusCode: number; body: string };
+    expect(created.statusCode).toBe(201);
+    const { meetingId, url } = JSON.parse(created.body);
+    expect(url).toMatch(new RegExp(`^https://board\\.example/#/m/${meetingId}/`));
+    expect(dynamo.commandCalls(TransactWriteCommand).flatMap((call) => call.args[0].input.TransactItems.map((item: any) => item.Put?.TableName))).toContain('meet-up-table');
+    const queued = sqs.commandCalls(SendMessageCommand).map((call) => call.args[0].input);
+    expect(queued).toMatchObject([{ QueueUrl: WIRING.TICK_QUEUE_URL, MessageBody: JSON.stringify({ meetingId, seq: 0 }) }]);
+  });
+
+  it('http: a failing start is reported to the caller and retried by the next invocation', async () => {
+    stub({ ...WIRING, SECRET_NAMES: 'origin-secret' });
+    ssm.on(GetParametersCommand).rejects(new Error('ssm down'));
+    const { handler } = await import('./http.js');
+    await expect(handler(httpEvent('GET', '/api/meetings/m1'))).rejects.toThrow('ssm down');
+    ssmHoldsSecrets();
+    expect(((await handler(httpEvent('GET', '/api/meetings/m1'))) as { statusCode: number }).statusCode).toBe(404);
+  });
+
+  it('ws: checks the handshake against the origin secret, and closes a bad frame through the management endpoint', async () => {
+    stub({ ...WIRING, SECRET_NAMES: 'origin-secret' });
+    const { handler } = await import('./ws.js');
+    const run = (event: ReturnType<typeof wsEvent>) => handler(event);
+    expect(await run(wsEvent('$connect', 'c1', { headers: { 'x-origin-verify': ORIGIN_SECRET } }))).toEqual({ statusCode: 200 });
+    expect(await run(wsEvent('$connect', 'c1', { headers: {} }))).toEqual({ statusCode: 403 });
+
+    expect(await run(wsEvent('$default', 'c1', { body: 'x'.repeat(2000) }))).toEqual({ statusCode: 200 });
+    const closes = gateway.commandCalls(DeleteConnectionCommand);
+    expect(closes.map((call) => call.args[0].input)).toEqual([{ ConnectionId: 'c1' }]);
+    expect((await closes[0]?.thisValue.config.endpoint()).hostname).toBe('ws.example');
+    expect((await closes[0]?.thisValue.config.endpoint()).protocol).toBe('https:');
+  });
+
+  it('tick: a queued tick for a meeting that no longer exists is acknowledged, a malformed one is reported', async () => {
+    stub({ ...WIRING, SECRET_NAMES: 'notion-token' });
+    const { handler } = await import('./tick.js');
+    const result = await handler(sqsEvent('{"meetingId":"gone","seq":0}', 'garbage'));
+    expect(result).toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-2' }] });
+  });
+
+  it('sweep: asks Notion with the token from SSM and reports what it created', async () => {
+    stub({ ...WIRING, SECRET_NAMES: 'notion-token' });
+    const authorizations = notionAnswersEmpty();
+    const { handler } = await import('./sweep.js');
+    expect(await handler()).toEqual({ created: 0 });
+    expect(authorizations).toEqual([`Bearer ${NOTION_TOKEN}`]);
+  });
+
+  it('a function without a Notion token presents none (the ws function never calls Notion)', async () => {
+    stub(WIRING);
+    const authorizations = notionAnswersEmpty();
+    const { handler } = await import('./sweep.js');
+    await handler();
+    expect(authorizations).toEqual(['Bearer ']);
+  });
+
+  it('stores documents without their undefined attributes (the DynamoDB document client is configured so)', async () => {
+    stub({ ...WIRING, SECRET_NAMES: 'origin-secret' });
+    const { handler } = await import('./http.js');
+    await handler(httpEvent('GET', '/api/meetings/m1'));
+    const client = dynamo.commandCalls(GetCommand)[0]?.thisValue;
+    expect(client.config.translateConfig.marshallOptions).toEqual({ removeUndefinedValues: true });
+  });
+});

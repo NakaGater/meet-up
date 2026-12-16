@@ -72,6 +72,11 @@ function Shell({ env, MapView, route, prefs, store, ctx }: SessionProps & { stor
     const card = [...document.querySelectorAll<HTMLElement>('[data-id]')].find((element) => element.getAttribute('data-id') === editedId.current && element.tabIndex >= 0);
     return card ?? main.current;
   });
+  // An editor whose card was deleted by someone else closes with it.
+  const vanished = model.editing !== '' && !model.node(model.editing);
+  useEffect(() => {
+    if (vanished) store.stopEdit();
+  }, [vanished]);
   useEffect(() => {
     document.documentElement.dataset.theme = resolveTheme(theme, env.prefersDark());
   });

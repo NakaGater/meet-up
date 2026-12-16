@@ -29,6 +29,8 @@ export const MAX_WS_MESSAGE_BYTES = 1024;
 function frameText(event: WsEvent): string | null {
   const { body } = event;
   if (event.isBase64Encoded || typeof body !== 'string') return null;
+  // This check is the handler's own line of defence: an oversized frame is never even parsed.
+  // Stryker disable next-line ConditionalExpression: equivalent, the app closes an oversized frame too (too_large), as wsViolation does
   return Buffer.byteLength(body) > MAX_WS_MESSAGE_BYTES ? null : body;
 }
 
@@ -55,6 +57,7 @@ export function makeWsHandler(app: () => Promise<WsApp>, logger: Pick<Logger, 'e
         await (await app()).disconnect(connectionId);
       } else {
         const raw = frameText(event);
+        // Stryker disable next-line ConditionalExpression: equivalent, the app closes a non-string frame too (too_large), as wsViolation does
         if (raw === null) await (await app()).wsViolation(connectionId);
         else await (await app()).wsMessage(connectionId, raw);
       }

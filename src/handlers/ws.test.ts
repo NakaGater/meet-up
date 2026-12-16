@@ -1,49 +1,36 @@
-import { describe, expect, it, vi } from 'vitest';
-import { MAX_WS_MESSAGE_BYTES, handler, makeWsHandler, type WsEvent } from './ws.js';
+import { describe, expect, it } from 'vitest';
+import { WS_FRAME_BUDGET } from '../app/config.js';
+import { MAX_WS_MESSAGE_BYTES, makeWsHandler } from './ws.js';
+import { ADMIN_KEY, ORIGIN_SECRET, createWorld, handleOf, wsEvent, type Handle } from '../local/lambda-world.test.helper.js';
 
-// The composition root needs AWS; the entrypoint export is wired to it and only checked for existence here.
-vi.mock('./bootstrap.js', () => ({
-  getApp: async () => ({}),
-  getOriginSecret: async () => '',
-  log: { info: () => {}, warn: () => {}, error: () => {} },
-}));
-
-const SECRET = 'origin-secret-0123456789abcdef0123456789';
-
-function event(routeKey: string, over: Partial<WsEvent> = {}): WsEvent {
-  return { requestContext: { routeKey, connectionId: 'conn-1' }, isBase64Encoded: false, ...over } as WsEvent;
-}
-
-function setup(options: { fail?: Error; originSecret?: string } = {}) {
-  const calls: unknown[][] = [];
-  const errors: Array<{ message: string; data?: Record<string, unknown> }> = [];
-  let appBuilt = 0;
-  const record = async (...call: unknown[]): Promise<void> => {
-    calls.push(call);
-    if (options.fail) throw options.fail;
+/** The WebSocket Lambda on the real application and in-memory ports. */
+async function setup(overrides: Parameters<typeof createWorld>[0] = {}, originSecret = ORIGIN_SECRET) {
+  const w = createWorld(overrides);
+  const run = makeWsHandler(w.appOf, w.log, async () => originSecret);
+  const meeting: Handle = handleOf(await w.app.createMeetingManually(ADMIN_KEY, { title: 'Standup' }));
+  w.scheduler.drain();
+  /** One client frame on the default route. */
+  const send = (connectionId: string, body: string | null | undefined) => run(wsEvent('$default', connectionId, { body }));
+  const auth = (connectionId: string, name = connectionId, key = meeting.key) =>
+    send(connectionId, JSON.stringify({ type: 'auth', meetingId: meeting.id, key, name }));
+  const connect = async (connectionId: string, name = connectionId): Promise<void> => {
+    await auth(connectionId, name);
+    expect(w.broadcaster.messagesFor(connectionId)[0]).toMatchObject({ type: 'auth_ok' });
   };
-  const run = makeWsHandler(
-    async () => {
-      appBuilt++;
-      return {
-        wsMessage: (connectionId, message) => record('message', connectionId, message),
-        wsViolation: (connectionId) => record('violation', connectionId),
-        disconnect: (connectionId) => record('disconnect', connectionId),
-      };
-    },
-    { error: (message, data) => errors.push({ message, data }) },
-    async () => options.originSecret ?? SECRET,
-  );
-  return { run, calls, errors, appBuilt: () => appBuilt };
+  const note = (text: string) => w.app.applyOp(meeting.id, meeting.key, 'Ann', { op: 'add', kind: 'note', text });
+  const kinds = (connectionId: string): string[] => w.broadcaster.messagesFor(connectionId).map((message) => message.type);
+  return { w, run, meeting, send, auth, connect, note, kinds };
 }
+
+const PING = JSON.stringify({ type: 'ping' });
 
 describe('ws handler: $connect', () => {
-  it('accepts a handshake that came through CloudFront, without credentials and without registering anything', async () => {
-    const { run, calls, appBuilt } = setup();
-    expect(await run(event('$connect', { headers: { 'X-Origin-Verify': SECRET } }))).toEqual({ statusCode: 200 });
-    expect(await run(event('$connect', { headers: { 'x-origin-verify': SECRET } }))).toEqual({ statusCode: 200 });
-    expect(calls).toEqual([]);
-    expect(appBuilt()).toBe(0);
+  it('accepts a handshake that came through CloudFront without registering anything', async () => {
+    const { w, run } = await setup();
+    expect(await run(wsEvent('$connect', 'c1', { headers: { 'X-Origin-Verify': ORIGIN_SECRET } }))).toEqual({ statusCode: 200 });
+    expect(await run(wsEvent('$connect', 'c2', { headers: { 'x-origin-verify': ORIGIN_SECRET } }))).toEqual({ statusCode: 200 });
+    expect(await w.connections.getConnection('c1')).toBeUndefined();
+    expect(w.broadcaster.sent).toEqual([]);
   });
 
   it.each([
@@ -51,97 +38,192 @@ describe('ws handler: $connect', () => {
     ['null headers', null],
     ['no origin header', { host: 'x' }],
     ['a wrong origin secret', { 'x-origin-verify': 'nope' }],
+    ['a prefix of the origin secret', { 'x-origin-verify': ORIGIN_SECRET.slice(0, -1) }],
     ['an empty origin secret', { 'x-origin-verify': '' }],
   ])('refuses a handshake with %s (403): the raw endpoint is useless', async (_case, headers) => {
-    const { run, calls } = setup();
-    expect(await run(event('$connect', { headers }))).toEqual({ statusCode: 403 });
-    expect(calls).toEqual([]);
+    const { w, run } = await setup();
+    expect(await run(wsEvent('$connect', 'c1', { headers }))).toEqual({ statusCode: 403 });
+    expect(w.broadcaster.sent).toEqual([]);
   });
 
   it('refuses every handshake when no origin secret is configured', async () => {
-    const { run } = setup({ originSecret: '' });
-    expect(await run(event('$connect', { headers: { 'x-origin-verify': '' } }))).toEqual({ statusCode: 403 });
+    const { run } = await setup({}, '');
+    expect(await run(wsEvent('$connect', 'c1', { headers: { 'x-origin-verify': '' } }))).toEqual({ statusCode: 403 });
   });
 });
 
-describe('ws handler: messages', () => {
-  it('hands a text frame to the app exactly as received', async () => {
-    const { run, calls } = setup();
-    const body = JSON.stringify({ type: 'auth', meetingId: 'm1', key: 'k', name: '田中' });
-    expect(await run(event('$default', { body }))).toEqual({ statusCode: 200 });
-    expect(calls).toEqual([['message', 'conn-1', body]]);
+describe('ws handler: authentication by the first message', () => {
+  it('registers the connection and answers auth_ok; then every change of the board arrives as a patch', async () => {
+    const { w, auth, note, meeting } = await setup();
+    expect(await auth('c1', '田中')).toEqual({ statusCode: 200 });
+    const [reply] = w.broadcaster.messagesFor('c1');
+    expect(reply).toMatchObject({ type: 'auth_ok' });
+    expect(await w.connections.getConnection('c1')).toMatchObject({ meetingId: meeting.id, name: '田中' });
+
+    await note('first');
+    await note('second');
+    const patches = w.broadcaster.messagesFor('c1').filter((message) => message.type === 'patch');
+    expect(patches).toMatchObject([
+      { meetingId: meeting.id, revision: 1, items: [{ kind: 'note', text: 'first' }] },
+      { meetingId: meeting.id, revision: 2, items: [{ kind: 'note', text: 'second' }] },
+    ]);
   });
 
-  it('accepts a frame of exactly 1 KB and reports one byte more as a violation, counted in bytes not characters', async () => {
-    const { run, calls } = setup();
-    const kinds = (): unknown[] => calls.map((call) => call[0]);
-    await run(event('$default', { body: 'x'.repeat(1024) }));
-    expect(kinds()).toEqual(['message']);
-    await run(event('$default', { body: 'x'.repeat(1025) }));
-    expect(kinds()).toEqual(['message', 'violation']);
-    // 400 characters, 1200 bytes
-    const wide = 'あ'.repeat(400);
-    await run(event('$default', { body: wide }));
-    expect(kinds()).toEqual(['message', 'violation', 'violation']);
-    // 341 characters, 1023 bytes
-    await run(event('$default', { body: 'あ'.repeat(341) }));
-    expect(kinds()).toEqual(['message', 'violation', 'violation', 'message']);
-    expect(MAX_WS_MESSAGE_BYTES).toBe(1024);
+  it('sends nothing to a connection that did not authenticate', async () => {
+    const { w, send, note } = await setup();
+    await send('stranger', PING);
+    await note('secret board content');
+    expect(w.broadcaster.messagesFor('stranger')).toEqual([]);
   });
 
-  it.each([
-    ['not JSON', 'hello'],
-    ['truncated JSON', '{"type":"auth"'],
-    ['an empty frame', ''],
-  ])('leaves a malformed frame (%s) to the app, which counts it against an unauthenticated connection', async (_case, body) => {
-    const { run, calls } = setup();
-    expect(await run(event('$default', { body }))).toEqual({ statusCode: 200 });
-    expect(calls).toEqual([['message', 'conn-1', body]]);
+  it('answers a wrong key with auth_failed and gives it no patches', async () => {
+    const { w, auth, note } = await setup();
+    await auth('c1', 'Mallory', 'wrong-key');
+    expect(w.broadcaster.messagesFor('c1')).toEqual([{ type: 'auth_failed', reason: 'invalid' }]);
+    expect(w.broadcaster.closed).toEqual(['c1']);
+    expect(await w.connections.getConnection('c1')).toBeUndefined();
+    await note('x');
+    expect(w.broadcaster.messagesFor('c1')).toHaveLength(1);
   });
 
-  it('never hands on a frame without a body or a binary frame: the app is told to close the connection (second audit, N9)', async () => {
-    const { run, calls, errors } = setup();
-    expect(await run(event('$default'))).toEqual({ statusCode: 200 });
-    await run(event('$default', { body: Buffer.from('{"type":"auth"}').toString('base64'), isBase64Encoded: true }));
-    await run(event('$default', { body: '{"type":"auth"}', isBase64Encoded: true }));
-    await run(event('$default', { body: null as unknown as string }));
-    expect(calls).toEqual(Array.from({ length: 4 }, () => ['violation', 'conn-1']));
-    expect(errors).toEqual([]);
+  it('closes a connection whose first frame is anything but an auth message', async () => {
+    const { w, send } = await setup();
+    expect(await send('c1', PING)).toEqual({ statusCode: 200 });
+    expect(w.broadcaster.closed).toEqual(['c1']);
+    await send('c2', '{"type":"presence","cursor":null,"selection":""}');
+    expect(w.broadcaster.closed).toEqual(['c1', 'c2']);
   });
 
-  it('logs a violation it could not report, and still answers 200', async () => {
-    const { run, errors } = setup({ fail: new Error('dynamo down') });
-    expect(await run(event('$default', { body: 'x'.repeat(1025) }))).toEqual({ statusCode: 200 });
-    expect(errors).toEqual([{ message: 'websocket route failed', data: { routeKey: '$default', error: 'Error: dynamo down' } }]);
+  it('answers auth_failed and closes the connection when the meeting has no room left', async () => {
+    const { w, auth, connect } = await setup({ maxConnectionsPerMeeting: 1 });
+    await connect('c1');
+    await auth('c2');
+    expect(w.broadcaster.messagesFor('c2')).toEqual([{ type: 'auth_failed', reason: 'full' }]);
+    expect(w.broadcaster.closed).toEqual(['c2']);
+  });
+
+  it('treats a malformed or empty frame like any other unauthenticated frame: the app decides, nothing breaks', async () => {
+    const { w, send } = await setup();
+    for (const body of ['not json', '{"type":"auth"', '']) expect(await send('c1', body)).toEqual({ statusCode: 200 });
+    expect(w.broadcaster.closed).toEqual(['c1']);
   });
 
   it('treats any other route like a message', async () => {
-    const { run, calls } = setup();
-    await run(event('custom', { body: '{"type":"presence"}' }));
-    expect(calls).toEqual([['message', 'conn-1', '{"type":"presence"}']]);
+    const { w, run, meeting } = await setup();
+    await run(wsEvent('custom', 'c1', { body: JSON.stringify({ type: 'auth', meetingId: meeting.id, key: meeting.key, name: 'Ann' }) }));
+    expect(w.broadcaster.messagesFor('c1')).toMatchObject([{ type: 'auth_ok' }]);
+  });
+});
+
+describe('ws handler: presence between participants', () => {
+  it('relays a cursor to the others, not back to the sender', async () => {
+    const { w, send, connect } = await setup();
+    await connect('c1', 'Ann');
+    await connect('c2', 'Bob');
+    w.broadcaster.sent.length = 0;
+    await send('c1', JSON.stringify({ type: 'presence', cursor: { x: 5, y: 7 }, selection: '' }));
+    expect(w.broadcaster.messagesFor('c2')).toMatchObject([{ type: 'presence', name: 'Ann', cursor: { x: 5, y: 7 } }]);
+    expect(w.broadcaster.messagesFor('c1')).toEqual([]);
+  });
+});
+
+describe('ws handler: frames the transport must not hand on (second audit, N9)', () => {
+  it('accepts a frame of exactly 1 KB and closes the connection of one byte more, counted in bytes', async () => {
+    const { w, send, connect } = await setup();
+    expect(MAX_WS_MESSAGE_BYTES).toBe(1024);
+    await connect('c1');
+    // Garbage, but within the size: the app drops it and keeps the connection.
+    expect(await send('c1', 'x'.repeat(1024))).toEqual({ statusCode: 200 });
+    expect(w.broadcaster.closed).toEqual([]);
+    // 341 characters, 1023 bytes.
+    await send('c1', 'あ'.repeat(341));
+    expect(w.broadcaster.closed).toEqual([]);
+    expect(await send('c1', 'x'.repeat(1025))).toEqual({ statusCode: 200 });
+    expect(w.broadcaster.closed).toEqual(['c1']);
   });
 
-  it('logs a failure of the app and still answers 200, so that API Gateway sends no error frame', async () => {
-    const { run, errors } = setup({ fail: new Error('dynamo down') });
-    expect(await run(event('$default', { body: '{"type":"presence"}' }))).toEqual({ statusCode: 200 });
-    expect(errors).toEqual([{ message: 'websocket route failed', data: { routeKey: '$default', error: 'Error: dynamo down' } }]);
+  it('closes on a frame of few characters but over 1 KB', async () => {
+    const { w, send, connect } = await setup();
+    await connect('c1');
+    await send('c1', 'あ'.repeat(400));
+    expect(w.broadcaster.closed).toEqual(['c1']);
+  });
+
+  it.each([
+    ['a binary frame', (_: string) => ({ body: Buffer.from('{"type":"ping"}').toString('base64'), base64: true })],
+    ['a base64 flagged frame with text', (_: string) => ({ body: '{"type":"ping"}', base64: true })],
+    ['a frame without a body', (_: string) => ({})],
+    ['a frame with a null body', (_: string) => ({ body: null })],
+  ])('closes the connection on %s, authenticated or not, and answers 200', async (_case, options) => {
+    const { w, run, connect } = await setup();
+    await connect('c1');
+    expect(await run(wsEvent('$default', 'c1', options(''))))
+      .toEqual({ statusCode: 200 });
+    expect(w.broadcaster.closed).toEqual(['c1']);
+    expect(await run(wsEvent('$default', 'c2', options('')))).toEqual({ statusCode: 200 });
+    expect(w.broadcaster.closed).toEqual(['c1', 'c2']);
+  });
+
+  it('closes an authenticated connection that sends more than the frame budget in one window', async () => {
+    const { w, send, connect } = await setup();
+    await connect('c1');
+    await connect('c2');
+    w.clock.advance(10);
+    for (let n = 0; n < WS_FRAME_BUDGET; n += 1) await send('c1', PING);
+    expect(w.broadcaster.closed).toEqual([]);
+    await send('c1', PING);
+    expect(w.broadcaster.closed).toEqual(['c1']);
+    // Others are not affected, and a new window starts with the full budget.
+    expect(await send('c2', PING)).toEqual({ statusCode: 200 });
+    expect(w.broadcaster.closed).toEqual(['c1']);
   });
 });
 
 describe('ws handler: $disconnect', () => {
-  it('tells the app, whatever the frame carries', async () => {
-    const { run, calls } = setup();
-    expect(await run(event('$disconnect', { body: 'not json' }))).toEqual({ statusCode: 200 });
-    expect(calls).toEqual([['disconnect', 'conn-1']]);
+  it('forgets the connection and tells the others it is gone', async () => {
+    const { w, run, connect, note } = await setup();
+    await connect('c1', 'Ann');
+    await connect('c2', 'Bob');
+    expect(await run(wsEvent('$disconnect', 'c1', { body: 'not json' }))).toEqual({ statusCode: 200 });
+    expect(await w.connections.getConnection('c1')).toBeUndefined();
+    expect(await w.connections.getConnection('c2')).toBeDefined();
+    expect(w.broadcaster.messagesFor('c2')).toMatchObject([{ type: 'auth_ok' }, { type: 'presence', name: 'Ann', gone: true }]);
+    await note('after');
+    expect(w.broadcaster.messagesFor('c1').filter((message) => message.type === 'patch')).toEqual([]);
   });
 
-  it('logs a failure of the app and still answers 200', async () => {
-    const { run, errors } = setup({ fail: new Error('dynamo down') });
-    expect(await run(event('$disconnect'))).toEqual({ statusCode: 200 });
-    expect(errors).toEqual([{ message: 'websocket route failed', data: { routeKey: '$disconnect', error: 'Error: dynamo down' } }]);
+  it('is harmless for a connection that never authenticated or is unknown', async () => {
+    const { w, run, send } = await setup();
+    await send('c1', PING);
+    expect(await run(wsEvent('$disconnect', 'c1'))).toEqual({ statusCode: 200 });
+    expect(await run(wsEvent('$disconnect', 'never-seen'))).toEqual({ statusCode: 200 });
+    expect(w.log.entries).toEqual([]);
   });
 });
 
-it('exports the Lambda entrypoint', () => {
-  expect(handler).toBeTypeOf('function');
+describe('ws handler: failures of the application', () => {
+  it('logs the failure of a message and still answers 200, so that API Gateway sends no error frame', async () => {
+    const { w, send } = await setup();
+    w.connections.countFrame = async () => {
+      throw new Error('dynamo down');
+    };
+    w.connections.getConnection = async () => {
+      throw new Error('dynamo down');
+    };
+    expect(await send('c1', PING)).toEqual({ statusCode: 200 });
+    expect(w.log.entries).toEqual([{ level: 'error', message: 'websocket route failed', data: { routeKey: '$default', error: 'Error: dynamo down' } }]);
+  });
+
+  it('answers 200 when the connection to close is already gone, and logs a failing $disconnect', async () => {
+    const { w, run, send } = await setup();
+    w.broadcaster.failWith = new Error('gone');
+    expect(await send('c1', 'x'.repeat(1025))).toEqual({ statusCode: 200 });
+    w.connections.removeConnection = async () => {
+      throw new Error('dynamo down');
+    };
+    expect(await run(wsEvent('$disconnect', 'c1'))).toEqual({ statusCode: 200 });
+    expect(w.log.entries.filter((entry) => entry.message === 'websocket route failed')).toEqual([
+      { level: 'error', message: 'websocket route failed', data: { routeKey: '$disconnect', error: 'Error: dynamo down' } },
+    ]);
+  });
 });

@@ -84,7 +84,8 @@ export function useRestoreFocus(open: boolean, target: () => HTMLElement | null 
   const was = useRef(open);
   const latest = useRef(target);
   latest.current = target;
-  useEffect(() => {
+  // Layout effect: focus moves in the same frame the editor disappears, with no moment on <body> in between.
+  useLayoutEffect(() => {
     const closed = was.current && !open;
     was.current = open;
     const active = document.activeElement;

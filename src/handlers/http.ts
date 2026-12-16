@@ -53,6 +53,7 @@ export function makeHttpHandler(app: () => Promise<App>, logger: Pick<Logger, 'e
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> => {
     const { [ORIGIN_HEADER]: presented, ...headers } = lowerCaseHeaders(event.headers);
     if (!cameThroughCloudFront({ [ORIGIN_HEADER]: presented }, await originSecret())) return FORBIDDEN;
+    // Stryker disable next-line StringLiteral: equivalent, routes that read the body answer 400 to '' and to any other non-JSON text, the rest ignore it
     const rawBody = event.body ?? '';
     const response = await route(
       await app(),
@@ -66,6 +67,7 @@ export function makeHttpHandler(app: () => Promise<App>, logger: Pick<Logger, 'e
       },
       (error) => logger.error('http request failed', { path: loggablePath(event.rawPath), error: String(error) }),
     );
+    // Stryker disable next-line ConditionalExpression: no admin route answers 403 today (the app says unauthorized), kept as the metric filter counts 401 and 403
     if (event.rawPath.startsWith(ADMIN_PREFIX) && (response.status === 401 || response.status === 403)) {
       logger.warn(ADMIN_REFUSED, { status: response.status });
     }
