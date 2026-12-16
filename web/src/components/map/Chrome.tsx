@@ -186,7 +186,7 @@ export function SelectionBar({ ctx, items, at, onConnect, onUnpin, onDelete }: S
 /** Focuses the first button of a dialog when it opens, so the keyboard continues where the pointer left off. */
 function useFirstButton(): { current: HTMLDivElement | null } {
   const box = useRef<HTMLDivElement>(null);
-  useMount(() => box.current?.querySelector('button')?.focus());
+  useMount(() => (box.current as HTMLDivElement).querySelector('button')?.focus());
   return box;
 }
 

@@ -43,7 +43,7 @@ export function withoutCards(layout: Layout, ids: Iterable<string>): Layout {
  * else '' (the open canvas).
  */
 export function containerAt(view: BoardView, layout: Layout, p: Point): string {
-  const card = view.byId.get(cardAt(layout, p) ?? '');
+  const card = view.byId.get(cardAt(layout, p) as string);
   if (card?.kind === 'option') return card.id;
   const issue = layout.issues.find((rect) => holds(rect, p));
   if (issue) return issue.id;
@@ -52,10 +52,10 @@ export function containerAt(view: BoardView, layout: Layout, p: Point): string {
 }
 
 function isInside(view: BoardView, item: BoardItem, containerId: string): boolean {
-  const seen = new Set<string>();
-  for (let id = item.parentId; id !== '' && !seen.has(id); id = view.byId.get(id)?.parentId ?? '') {
-    if (id === containerId) return true;
-    seen.add(id);
+  const seen = new Set<BoardItem>();
+  for (let above = view.byId.get(item.parentId); above && !seen.has(above); above = view.byId.get(above.parentId)) {
+    if (above.id === containerId) return true;
+    seen.add(above);
   }
   return containerId === '' && item.parentId === '';
 }

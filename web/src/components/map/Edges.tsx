@@ -44,6 +44,11 @@ export function BracketLabels({ brackets }: { brackets: BracketPath[] }): JSX.El
 }
 
 export function Edges({ view, routes, brackets, selection, picked, rubber, marquee, onPick }: EdgesProps): JSX.Element {
+  /** The details take the focus: the key that opened them must not go on to press the button it lands on. */
+  const open = (event: KeyboardEvent, id: string): void => {
+    event.preventDefault();
+    onPick(id);
+  };
   return (
     <svg class={C.edges} width="1" height="1">
       <defs>
@@ -69,14 +74,14 @@ export function Edges({ view, routes, brackets, selection, picked, rubber, marqu
             key={edge.id}
             class={C.edge}
             role="button"
-            tabIndex={0}
+            tabindex={0}
             aria-label={`${name}：${linkSentence(view, edge)}`}
             aria-pressed={picked === edge.id}
             data-type={edge.linkType}
             data-arc={edge.crossTopic}
             data-emphasis={emphasised}
             onClick={() => onPick(edge.id)}
-            onKeyDown={(event) => (event.key === 'Enter' || event.key === ' ') && onPick(edge.id)}
+            onKeyDown={(event) => (event.key === 'Enter' || event.key === ' ') && open(event, edge.id)}
           >
             <path class={C.hit} d={edge.d} />
             <path class={C.line} d={edge.d} marker-end={arrow(edge.linkType)} marker-start={edge.linkType === 'opposes' ? arrow(edge.linkType) : undefined} />

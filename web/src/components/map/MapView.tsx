@@ -85,7 +85,8 @@ interface Live {
   /** Relation whose details are open. */
   edge: string;
   band: Rect | undefined;
-  drop: string;
+  /** Container the dragged card would move into if dropped now. */
+  drop: string | undefined;
   /** Cards shown away from their layout position: being dragged, or dropped and not yet confirmed. */
   positions: ReadonlyMap<string, Point>;
   held: Map<string, Point>;
@@ -94,7 +95,7 @@ interface Live {
   awaiting: Set<string>;
   known: Map<string, BoardItem> | undefined;
   /** Primary selection last seen, and the one the map itself made (no camera move for that). */
-  primary: string;
+  primary: string | undefined;
   own: string | undefined;
   /** The card being edited and its height when the camera last made sure it is in view. */
   edited: string;
@@ -156,13 +157,13 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     picker: undefined,
     edge: '',
     band: undefined,
-    drop: '',
+    drop: undefined,
     positions: new Map(),
     held: new Map(),
     pulses: new Map(),
     awaiting: new Set(),
     known: undefined,
-    primary: '',
+    primary: undefined,
     own: undefined,
     edited: '',
     heights: new Map(),
@@ -175,7 +176,6 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     const into =
       (heights: Map<string, number>): Report =>
       (id, height) => {
-        if (heights.get(id) === height) return;
         heights.set(id, height);
         live.sizes = {};
         redraw();
@@ -191,6 +191,9 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
   };
 
   const tool: Tool = editable || live.tool === 'hand' ? live.tool : 'select';
+  /** Connector tool: the card the line starts from ('' while none is chosen, or with another tool). */
+  const source = tool === 'connect' ? live.source : '';
+  const picker = source === '' ? undefined : live.picker;
   const { vp, size } = live;
   const lod = levelOfDetail(vp.k);
   const layout = useMemo(() => layoutBoard(view, (id) => live.heights.get(id) ?? 0, { footer: (id) => live.footers.get(id) ?? 0 }), [view, live.sizes]);
@@ -241,6 +244,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
   useLayoutEffect(() => {
     if (live.placed || !ready) return;
     live.placed = true;
+    live.awaiting.clear();
     live.vp = live.follow ? liveCamera(view, layout, size) : fit(layout.bounds, size);
     redraw();
     env.frame(() => {
@@ -251,7 +255,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
 
   // Live follow: once the cards that just changed have been measured, bring them into view.
   useLayoutEffect(() => {
-    if (!live.placed || live.awaiting.size === 0 || !caughtUp) return;
+    if (!live.placed || !caughtUp) return;
     const ids = [...live.awaiting];
     live.awaiting.clear();
     if (!live.follow) return;
@@ -295,12 +299,12 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
   /* ---------- actions ---------- */
 
   const select = (ids: string[]): void => {
-    live.own = ids[0] ?? '';
+    live.own = ids[0];
     store.select(ids);
   };
   const setTool = (next: Tool): void => {
     live.tool = next;
-    live.source = next === 'connect' ? primary : '';
+    live.source = primary;
     live.rubber = undefined;
     live.picker = undefined;
     redraw();
@@ -312,14 +316,14 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     redraw();
   };
   const addNote = (at: Point): void => {
-    live.tool = 'select';
-    redraw();
+    setTool('select');
     const parentId = containerAt(view, withoutCards(layout, layout.cards.keys()), at);
     const pos = { x: Math.round(at.x - CARD_W / 2), y: Math.round(at.y - NOTE_GRIP) };
     void store.execute({ op: 'add', kind: 'note', text: NOTE_TEXT, parentId, pos }).then((result) => {
-      if (result.status !== 'ok' || !result.item) return;
-      select([result.item.id]);
-      store.startEdit(result.item.id);
+      const { item } = result as { item?: BoardItem };
+      if (!item) return;
+      select([item.id]);
+      store.startEdit(item.id);
     });
   };
   /** Keyboard focus returns to the canvas when a popover that held it goes away. */
@@ -336,11 +340,16 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
       if (item) void store.execute({ op: 'delete', id, baseVersion: item.version });
     }
   };
-  const removeEdge = (): void => {
-    remove([live.edge]);
+  /** Closes the relation picker and the relation details. */
+  const dismiss = (): void => {
+    live.picker = undefined;
     live.edge = '';
     refocus();
     redraw();
+  };
+  const removeEdge = (): void => {
+    remove([live.edge]);
+    dismiss();
   };
   const removeSelected = (): void => {
     remove(selection);
@@ -426,7 +435,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
       const [a, b] = [...live.pointers.values()] as [Point, Point];
       return steer(pinchMove(live.pinch, a, b), false);
     }
-    if (live.source !== '') {
+    if (source !== '') {
       live.rubber = at;
       soon();
     }
@@ -444,7 +453,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     else {
       const { k } = live.vp;
       live.positions = new Map([...live.held, ...[...gesture.from].map(([id, from]): [string, Point] => [id, { x: from.x + dx / k, y: from.y + dy / k }])]);
-      live.drop = dropParent(view, withoutCards(layout, gesture.from.keys()), view.byId.get(gesture.id) as BoardItem, at)?.parentId ?? '';
+      live.drop = dropParent(view, withoutCards(layout, gesture.from.keys()), view.byId.get(gesture.id) as BoardItem, at)?.parentId;
     }
     soon();
   };
@@ -455,7 +464,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     const gesture = live.gesture;
     live.gesture = undefined;
     live.band = undefined;
-    live.drop = '';
+    live.drop = undefined;
     if (!gesture) return;
     const at = toWorld(local(event));
     if (gesture.type === 'card') {
@@ -501,12 +510,8 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     focusCard(next);
   };
   const onEscape = (): void => {
-    if (live.picker || live.edge !== '') {
-      live.picker = undefined;
-      live.edge = '';
-      refocus();
-      redraw();
-    } else if (tool !== 'select') setTool('select');
+    if (live.picker || live.edge !== '') dismiss();
+    else if (tool !== 'select') setTool('select');
     else select([]);
   };
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -570,9 +575,9 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
   const low = new Set(model.nudges.filter((nudge) => nudge.kind === 'low_confidence').map((nudge) => nudge.targetId));
   const cards = [...shown.cards].map(([id, rect]) => {
     const item = view.byId.get(id) as BoardItem;
-    const offered = live.source === '' ? undefined : live.source === id || availableLinkTypes(view, live.source, id).length > 0;
+    const offered = source === '' ? undefined : source === id || availableLinkTypes(view, source, id).length > 0;
     const state = [dragged?.has(id) === true, live.pulses.get(id), live.drop === id, offered] as const;
-    const inputs = [item, view.byId.get(item.parentId), rect.x, rect.y, selection.has(id), model.editing === id, editable, model.letterOf(id), model.me, model.meeting.createdAt, low.has(id), model.unanswered.has(id), ...state];
+    const inputs = [item, view.byId.get(item.parentId), rect.x, rect.y, selection.has(id), Object.is(model.editing, id), editable, model.letterOf(id), model.me, model.meeting.createdAt, low.has(id), model.unanswered.has(id), ...state];
     return cached(live.cards, id, inputs, () => (
       <Measured key={id} env={env} id={id} report={reports.header} class={C.card} style={{ transform: translate(rect), width: `${CARD_W}px` }} data-dragging={state[0]} data-pulse={state[1]} data-drop={state[2]} data-offered={state[3]}>
         <Card item={item} ctx={ctx} onSelect={NOOP} />
@@ -583,12 +588,11 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     () => <Frames ctx={ctx} layout={layout} env={env} lod={lod} dropId={live.drop} reportHeader={reports.header} reportFooter={reports.footer} onSelect={(id, event) => select([...press(selection, id, event.shiftKey)])} />,
     [model, layout, lod, live.drop],
   );
-  const sourceRect = rectOf(shown, live.source);
-  const rubber = sourceRect && live.rubber && !live.picker ? ([centerOf(sourceRect), live.rubber] as const) : undefined;
+  const sourceRect = rectOf(shown, source);
+  const rubber = sourceRect && live.rubber && !picker ? ([centerOf(sourceRect), live.rubber] as const) : undefined;
   const pickEdge = (id: string): void => {
     live.edge = id;
     select([]);
-    redraw();
   };
   const edges = useMemo(
     () => <Edges view={view} routes={routes} brackets={brackets} selection={selection} picked={live.edge} rubber={rubber} marquee={live.band} onPick={pickEdge} />,
@@ -596,10 +600,9 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
   );
   const labels = useMemo(() => <BracketLabels brackets={brackets} />, [brackets]);
   const chosen = [...selection].map((id) => view.byId.get(id)).filter((item) => item !== undefined && rectOf(shown, item.id) !== undefined) as BoardItem[];
-  const bar = dragged || model.editing !== '' || live.picker ? undefined : barAnchor(vp, shown, selection, size);
+  const bar = dragged || model.editing !== '' || picker ? undefined : barAnchor(vp, shown, selection, size);
   const route = routes.find((candidate) => candidate.id === live.edge);
-  const link = view.byId.get(live.edge);
-  const hint = tool === 'connect' && live.source !== '' ? CONNECT_TARGET_HINT : TOOL_HINT[tool];
+  const hint = source === '' ? TOOL_HINT[tool] : CONNECT_TARGET_HINT;
   const state = store.getState();
 
   return (
@@ -644,9 +647,9 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
       <p class={C.hint} role="status">
         {hint}
       </p>
-      {bar && chosen.length > 0 && <SelectionBar ctx={ctx} items={chosen} at={bar} onConnect={() => setTool('connect')} onUnpin={unpinSelected} onDelete={removeSelected} />}
-      {live.picker && <RelationPicker types={availableLinkTypes(view, live.picker.from, live.picker.to)} {...popAnchor(live.picker.at, size)} onChoose={addLink} />}
-      {route && link && <EdgeInfo ctx={ctx} link={link} {...popAnchor(worldToScreen(vp, route.labelPoint), size)} onRemove={removeEdge} />}
+      {bar && <SelectionBar ctx={ctx} items={chosen} at={bar} onConnect={() => setTool('connect')} onUnpin={unpinSelected} onDelete={removeSelected} />}
+      {picker && <RelationPicker types={availableLinkTypes(view, picker.from, picker.to)} {...popAnchor(picker.at, size)} onChoose={addLink} />}
+      {route && <EdgeInfo ctx={ctx} link={view.byId.get(route.id) as BoardItem} {...popAnchor(worldToScreen(vp, route.labelPoint), size)} onRemove={removeEdge} />}
     </div>
   );
 }

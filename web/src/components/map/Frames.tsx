@@ -4,6 +4,7 @@
  */
 import type { JSX } from 'preact';
 import type { BoardItem } from '../../../../src/core/types.js';
+import type { TreeNode } from '../../../../src/core/view.js';
 import { statusLabel } from '../../labels.js';
 import type { Layout, Rect } from '../../map/layout.js';
 import type { LevelOfDetail } from '../../map/viewport.js';
@@ -28,7 +29,7 @@ const OUTCOME_ICON: Partial<Record<BoardItem['status'], JSX.Element>> = { decide
 /** What an issue comes down to, readable from far away: state, question, and the decision or how many options are open. */
 export function Plate({ item, ctx }: { item: BoardItem; ctx: Ctx }): JSX.Element {
   const icon = OUTCOME_ICON[item.status];
-  const options = (ctx.model.node(item.id)?.children ?? []).filter((child) => child.item.kind === 'option').length;
+  const options = (ctx.model.node(item.id) as TreeNode).children.filter((child) => child.item.kind === 'option').length;
   return (
     <div class={C.plate}>
       <div>
@@ -55,7 +56,7 @@ export interface FramesProps {
   env: MapEnv;
   lod: LevelOfDetail;
   /** Frame a dragged card would be re-parented to ('' none). */
-  dropId: string;
+  dropId: string | undefined;
   reportHeader: Report;
   reportFooter: Report;
   onSelect: (id: string, event: MouseEvent) => void;

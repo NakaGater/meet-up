@@ -625,7 +625,7 @@ describe('MapView: relations', () => {
 
   it.each(['Enter', ' '])('opens the details with the keyboard (%s) and says who made the relation', async (key) => {
     const h = await full();
-    fireEvent.keyDown(screen.getByRole('button', { name: /^応答/ }), { key });
+    expect(fireEvent.keyDown(screen.getByRole('button', { name: /^応答/ }), { key })).toBe(false);
     expect(within(screen.getByRole('dialog', { name: '関係' })).getByText('人が追加した関係')).toBeTruthy();
     expect(screen.queryByRole('form')).toBeNull();
     expect(h.region.getAttribute('data-grab')).toBe('false');
@@ -633,7 +633,7 @@ describe('MapView: relations', () => {
 
   it('ignores other keys on a relation', async () => {
     const h = await full();
-    fireEvent.keyDown(screen.getByRole('button', { name: /^応答/ }), { key: 'x' });
+    expect(fireEvent.keyDown(screen.getByRole('button', { name: /^応答/ }), { key: 'x' })).toBe(true);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

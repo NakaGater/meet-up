@@ -1,6 +1,7 @@
 /** The whole board in a small box with the visible part marked; click or drag to move the view there. */
 import type { JSX } from 'preact';
 import { useRef } from 'preact/hooks';
+import type { BoardItem } from '../../../../src/core/types.js';
 import type { BoardView } from '../../../../src/core/view.js';
 import type { Layout, Point, Size } from '../../map/layout.js';
 import { minimapModel, minimapPointToWorld } from '../../map/minimap.js';
@@ -49,7 +50,7 @@ export function Minimap({ view, layout, vp, size, env, onNavigate }: MinimapProp
           <rect data-part="topic" data-status={view.byId.get(frame.id)?.status} x={frame.x} y={frame.y} width={frame.w} height={frame.h} rx="18" />
         ))}
         {[...layout.cards].map(([id, rect]) => (
-          <rect data-part="card" data-kind={view.byId.get(id)?.kind} x={rect.x} y={rect.y} width={rect.w} height={rect.h} rx="10" />
+          <rect data-part="card" data-kind={(view.byId.get(id) as BoardItem).kind} x={rect.x} y={rect.y} width={rect.w} height={rect.h} rx="10" />
         ))}
         <rect data-part="view" x={seen.x} y={seen.y} width={seen.w} height={seen.h} rx="14" />
       </svg>
