@@ -46,6 +46,7 @@ function childMap<K, V>(parent: Map<string, Map<K, V>>, id: string): Map<K, V> {
 export class MemoryConnectionRepository implements ConnectionRepository {
   private readonly connections = new Map<string, Connection>();
   private readonly unauthenticated = new Map<string, number>();
+  private readonly frames = new Map<string, { windowStartMs: number; frames: number }>();
 
   async addConnection(connection: Connection): Promise<void> {
     this.connections.set(connection.connectionId, structuredClone(connection));
@@ -58,6 +59,7 @@ export class MemoryConnectionRepository implements ConnectionRepository {
   async removeConnection(connectionId: string): Promise<Connection | undefined> {
     const stored = this.connections.get(connectionId);
     this.connections.delete(connectionId);
+    this.frames.delete(connectionId);
     return stored;
   }
 
@@ -69,6 +71,15 @@ export class MemoryConnectionRepository implements ConnectionRepository {
     const count = (this.unauthenticated.get(connectionId) ?? 0) + 1;
     this.unauthenticated.set(connectionId, count);
     return count;
+  }
+
+  async countFrame(connectionId: string, windowStartMs: number, weight: number): Promise<{ connection: Connection; frames: number } | undefined> {
+    const connection = this.connections.get(connectionId);
+    if (!connection) return undefined;
+    const counted = this.frames.get(connectionId);
+    const frames = (counted?.windowStartMs === windowStartMs ? counted.frames : 0) + weight;
+    this.frames.set(connectionId, { windowStartMs, frames });
+    return { connection: structuredClone(connection), frames };
   }
 
   /** Forgets every connection of the meeting (part of `MeetingRepository.deleteMeeting`). */
@@ -89,6 +100,7 @@ export class MemoryMeetingRepository implements MeetingRepository {
   private readonly items = new Map<string, Map<string, BoardItem>>();
   private readonly segments = new Map<string, Map<number, TranscriptSegment>>();
   private readonly events = new Map<string, Map<number, BoardEvent>>();
+  private readonly pending = new Set<string>();
 
   constructor(private readonly connections?: MemoryConnectionRepository) {}
 
@@ -133,15 +145,33 @@ export class MemoryMeetingRepository implements MeetingRepository {
       .slice(0, limit);
   }
 
-  async deleteMeeting(meetingId: string): Promise<void> {
+  /**
+   * Like the real table: the meeting record goes first and the deletion is noted as pending; then the
+   * source binding, the connections and at most `maxRows` of the meeting's other rows (items, then
+   * events, then segments) are deleted; the note goes when nothing is left.
+   */
+  async deleteMeeting(meetingId: string, maxRows = Infinity): Promise<boolean> {
     this.meetings.delete(meetingId);
-    this.items.delete(meetingId);
-    this.segments.delete(meetingId);
-    this.events.delete(meetingId);
+    this.pending.add(meetingId);
     for (const [sourceKey, id] of [...this.sources]) {
       if (id === meetingId) this.sources.delete(sourceKey);
     }
     this.connections?.removeMeeting(meetingId);
+    let room = maxRows;
+    for (const rows of [this.items, this.events, this.segments]) {
+      const stored: Map<unknown, unknown> = rows.get(meetingId) ?? new Map();
+      const doomed = [...stored.keys()].slice(0, room);
+      for (const key of doomed) stored.delete(key);
+      room -= doomed.length;
+      if (stored.size > 0) return false;
+      rows.delete(meetingId);
+    }
+    this.pending.delete(meetingId);
+    return true;
+  }
+
+  async listPendingDeletions(): Promise<string[]> {
+    return [...this.pending];
   }
 
   async listLiveMeetingIds(): Promise<string[]> {

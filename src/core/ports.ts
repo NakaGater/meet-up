@@ -48,8 +48,16 @@ export interface MeetingRepository {
   /**
    * Hard-deletes everything stored for the meeting (meta, items, segments, events,
    * connections, source binding, live-index row). Idempotent.
+   *
+   * Third audit: safe to interrupt. The meeting record goes FIRST (from then on `getMeeting` is
+   * undefined and every commit fails) and, in the same step, the meeting is noted as pending deletion
+   * (`listPendingDeletions`); then the remaining rows are deleted, at most about `maxRows` of them per
+   * call (absent = all), and the note is removed once nothing is left. Resolves true when the meeting
+   * is gone completely, false when rows are left for a later call.
    */
-  deleteMeeting(meetingId: string): Promise<void>;
+  deleteMeeting(meetingId: string, maxRows?: number): Promise<boolean>;
+  /** Ids of the meetings whose deletion began but has not finished (third audit); the sweep finishes them. */
+  listPendingDeletions(): Promise<string[]>;
 
   /**
    * Ids of the meetings whose stored status is 'live' (in no particular order): a meeting
@@ -85,6 +93,13 @@ export interface ConnectionRepository {
    * (used to drop connections that never authenticate; entries expire on their own).
    */
   countUnauthenticated(connectionId: string): Promise<number>;
+  /**
+   * Third audit, R1: counts `weight` frames against a REGISTERED connection, atomically and in one round
+   * trip, and returns the connection with the frames counted so far in the window that started at
+   * `windowStartMs` (epoch ms; a connection whose stored window is another one starts again at `weight`).
+   * Undefined, and nothing stored, for a connection that is not registered.
+   */
+  countFrame(connectionId: string, windowStartMs: number, weight: number): Promise<{ connection: Connection; frames: number } | undefined>;
 }
 
 /** Pushes messages to connected browsers. */

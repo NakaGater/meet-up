@@ -1,6 +1,7 @@
 import type { FetchLike } from './api.js';
 import type { Config } from './config.js';
 import type { StorageLike } from './prefs.js';
+import type { Frame } from './frame.js';
 import type { SocketCtor } from './realtime.js';
 import type { Timers } from './store.js';
 
@@ -16,6 +17,10 @@ export interface Env {
   location: { hash: string; href: string };
   /** Local clock in ms. */
   now(): number;
+  /** Once at the next animation frame (or soon after in a hidden tab): incoming messages are committed together. Absent = at once. */
+  frame?: Frame;
+  /** Random number in [0, 1) for backoff jitter (default Math.random). */
+  random?: () => number;
   onHashChange(listener: () => void): () => void;
   /** The operating system asks for a dark colour scheme. */
   prefersDark(): boolean;

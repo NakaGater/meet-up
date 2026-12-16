@@ -7,10 +7,11 @@
  *  M#<id>         / EVT#<revision, 8 digits> { data: BoardEvent, ttl? }   replay log, written by the commit
  *  M#<id>         / CONN#<connId>        { connectionId, peer, name, ttl }
  *  M#<id>         / SRC#<sourceKey>      { ttl? }   back-pointer to the source binding (for deletion)
- *  CONN#<connId>  / META                 { meetingId, peer, name, ttl }
+ *  CONN#<connId>  / META                 { meetingId, peer, name, ttl, frameWindow?, frames? }  the last two: frame budget (third audit, R1)
  *  UNAUTH#<connId>/ META                 { n, ttl }  messages received before authentication
  *  SRC#<sourceKey>/ META                 { meetingId, ttl? }
  *  LIVE           / <meetingId>          { ttl? }   index of the live meetings (present while status is 'live')
+ *  PURGE          / <meetingId>          {}         a deletion that began and has not finished (third audit)
  *  CFG            / <key>                { value, ttl? }   or, for an atomic counter, { n, ttl }
  *
  * `ttl` (epoch seconds) is the table's time-to-live attribute: DynamoDB deletes the row
@@ -24,6 +25,12 @@
  * `CONN#` and `SRC#` pointer rows) has a back-pointer row inside the partition whose sort
  * key equals the pointer's partition key. Deleting a meeting therefore needs nothing but
  * the rows of its partition.
+ *
+ * Third audit: a deletion may be cut short (a full meeting has some 25,000 rows, the HTTP function
+ * 15 seconds). So the meeting record is deleted FIRST, in one transaction with its live-index entry and
+ * with the creation of a `PURGE` row; from then on the meeting cannot be read and no commit succeeds.
+ * The rows that are left are found through the `PURGE` partition (`listPendingDeletions`): the sweep
+ * repeats `deleteMeeting` for each id until the partition is empty, which removes the `PURGE` row.
  */
 import {
   BatchWriteCommand,
@@ -44,12 +51,15 @@ const CONNECTION_TTL_SECONDS = 24 * 60 * 60;
 /** Longer than the longest WebSocket connection (API Gateway closes one after 2 h). */
 const UNAUTHENTICATED_TTL_SECONDS = 3 * 60 * 60;
 const LIVE = 'LIVE';
+const PURGE = 'PURGE';
 const CONFIG = 'CFG';
 const NOT_EXISTS = 'attribute_not_exists(pk)';
 const SECONDS_PER_DAY = 24 * 60 * 60;
 /** Sequence numbers and revisions are stored as 8 digits so that they sort as numbers. */
 const SEQ_DIGITS = 8;
 const MAX_SEQ = 99_999_999;
+/** Largest `Limit` of a query. */
+const MAX_QUERY_LIMIT = 2_147_483_647;
 export const DEFAULT_RETENTION_DAYS = 90;
 
 /**
@@ -126,15 +136,16 @@ async function getRow(doc: DynamoDBDocumentClient, table: string, pk: string, sk
   return out.Item;
 }
 
+/** Key condition of the rows of partition `pk` (whose sort key starts with `prefix`, when given). */
+function partitionCondition(pk: string, prefix?: string): { KeyConditionExpression: string; ExpressionAttributeValues: Row } {
+  return prefix === undefined
+    ? { KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': pk } }
+    : { KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)', ExpressionAttributeValues: { ':pk': pk, ':prefix': prefix } };
+}
+
 /** All rows of partition `pk` (whose sort key starts with `prefix`, when given), in sort-key order. */
 async function queryAll(doc: DynamoDBDocumentClient, table: string, pk: string, prefix?: string): Promise<Row[]> {
-  const condition =
-    prefix === undefined
-      ? { KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': pk } }
-      : {
-          KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
-          ExpressionAttributeValues: { ':pk': pk, ':prefix': prefix },
-        };
+  const condition = partitionCondition(pk, prefix);
   const rows: Row[] = [];
   let startKey: Row | undefined;
   do {
@@ -305,43 +316,63 @@ export class DynamoMeetingRepository implements MeetingRepository {
   }
 
   /**
-   * Three steps, so that the deletion can be repeated after an interruption and leaves nothing behind:
-   *  1. every row of the partition except the meeting record, and the pointer rows they stand for
-   *     (while the record exists the meeting can still be found, and deleted again);
-   *  2. the meeting record and its live-index entry (from here on every commit fails);
-   *  3. step 1 again, for rows a writer stored in the meantime.
+   * Interruptible and repeatable (see the file header). The source binding goes right after the
+   * record, so that a new board can be bound to the same source without waiting for the rest.
    */
-  async deleteMeeting(meetingId: string): Promise<void> {
+  async deleteMeeting(meetingId: string, maxRows = Infinity): Promise<boolean> {
     const pk = meetingPk(meetingId);
-    await this.purge(pk);
-    await batchDelete(this.doc, this.table, [
-      { pk, sk: META },
-      { pk: LIVE, sk: meetingId },
-    ]);
-    await this.purge(pk);
+    const pending = { pk: PURGE, sk: meetingId };
+    await this.doc.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          { Put: { TableName: this.table, Item: pending } },
+          { Delete: { TableName: this.table, Key: { pk, sk: META } } },
+          { Delete: { TableName: this.table, Key: { pk: LIVE, sk: meetingId } } },
+        ],
+      }),
+    );
+    const sources = await this.purge(pk, maxRows, 'SRC#');
+    if (sources === undefined || (await this.purge(pk, maxRows - sources)) === undefined) return false;
+    await batchDelete(this.doc, this.table, [pending]);
+    return true;
   }
 
-  /** Deletes, page by page, every row of the partition except the meeting record; pointer rows go first. */
-  private async purge(pk: string): Promise<void> {
+  async listPendingDeletions(): Promise<string[]> {
+    const rows = await queryAll(this.doc, this.table, PURGE);
+    return rows.map((row) => row.sk as string);
+  }
+
+  /**
+   * Deletes, page by page, the rows of the partition (those whose sort key starts with `prefix`, when
+   * given), and the pointer rows they stand for first. Stops once `maxRows` rows are deleted. Returns how
+   * many it deleted, or undefined when it stopped with rows possibly left.
+   */
+  private async purge(pk: string, maxRows: number, prefix?: string): Promise<number | undefined> {
+    const condition = partitionCondition(pk, prefix);
+    let deleted = 0;
     let startKey: Row | undefined;
     do {
+      if (deleted >= maxRows) return undefined;
       const out = await this.doc.send(
         new QueryCommand({
           TableName: this.table,
-          KeyConditionExpression: 'pk = :pk',
-          ExpressionAttributeValues: { ':pk': pk },
+          ...condition,
           ProjectionExpression: 'pk, sk',
           ConsistentRead: true,
+          // (DynamoDB accepts at most 2^31 - 1 here.)
+          Limit: Math.min(maxRows - deleted, MAX_QUERY_LIMIT),
           ExclusiveStartKey: startKey,
         }),
       );
-      const sortKeys = (out.Items ?? []).map((row) => row.sk as string).filter((sk) => sk !== META);
+      const sortKeys = (out.Items ?? []).map((row) => row.sk as string);
       await batchDelete(this.doc, this.table, [
         ...sortKeys.filter((sk) => BACK_POINTER.test(sk)).map((sk) => ({ pk: sk, sk: META })),
         ...sortKeys.map((sk) => ({ pk, sk })),
       ]);
+      deleted += sortKeys.length;
       startKey = out.LastEvaluatedKey;
     } while (startKey);
+    return deleted;
   }
 
   async listLiveMeetingIds(): Promise<string[]> {
@@ -442,6 +473,45 @@ export class DynamoConnectionRepository implements ConnectionRepository {
       }),
     );
     return out.Attributes?.n as number;
+  }
+
+  /**
+   * Third audit, R1: one conditional `ADD` on the connection's own row, which returns the row. The
+   * condition (same window) fails for a row of another window and for a missing row; DynamoDB then hands
+   * back the old row, if there is one, and only then a second write starts the new window (once per
+   * window; it requires the row to exist, so a connection removed in between is not written back).
+   * Two frames that open a window at the same moment both read as its first: one frame per window can
+   * go uncounted.
+   */
+  async countFrame(connectionId: string, windowStartMs: number, weight: number): Promise<{ connection: Connection; frames: number } | undefined> {
+    const send = (UpdateExpression: string, ConditionExpression: string): Promise<{ Attributes?: Row }> =>
+      this.doc.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: { pk: connectionPk(connectionId), sk: META },
+          UpdateExpression,
+          ConditionExpression,
+          ExpressionAttributeNames: { '#w': 'frameWindow', '#n': 'frames' },
+          ExpressionAttributeValues: { ':w': windowStartMs, ':k': weight },
+          ReturnValues: 'ALL_NEW',
+          ReturnValuesOnConditionCheckFailure: 'ALL_OLD',
+        }),
+      );
+    let row: Row | undefined;
+    try {
+      row = (await send('ADD #n :k', '#w = :w')).Attributes;
+    } catch (error) {
+      if (!isConditionFailure(error)) throw error;
+      if ((error as { Item?: unknown }).Item === undefined) return undefined;
+      try {
+        row = (await send('SET #w = :w, #n = :k', 'attribute_exists(pk)')).Attributes;
+      } catch (again) {
+        if (!isConditionFailure(again)) throw again;
+        return undefined;
+      }
+    }
+    const { meetingId, peer, name, frames } = row as Row;
+    return { connection: { connectionId, meetingId: meetingId as string, peer: peer as string, name: name as string }, frames: frames as number };
   }
 }
 

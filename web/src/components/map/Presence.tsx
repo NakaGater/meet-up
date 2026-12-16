@@ -2,7 +2,8 @@
 import { Fragment, type JSX } from 'preact';
 import type { Layout } from '../../map/layout.js';
 import { hueOf } from '../../model.js';
-import type { Peer } from '../../state.js';
+import { useStoreState } from '../../hooks.js';
+import type { Peer, PresenceStore } from '../../presence.js';
 import { rectOf } from './camera.js';
 import { C } from './cls.js';
 import { boxStyle } from './Frames.js';
@@ -40,4 +41,9 @@ export function Presence({ peers, layout, k }: PresenceProps): JSX.Element {
       })}
     </div>
   );
+}
+
+/** `Presence`, subscribed to the presence store: only this layer re-renders when someone moves. */
+export function LivePresence({ store, layout, k }: { store: PresenceStore; layout: Layout; k: number }): JSX.Element {
+  return <Presence peers={useStoreState(store)} layout={layout} k={k} />;
 }

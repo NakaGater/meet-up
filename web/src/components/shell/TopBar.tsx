@@ -2,6 +2,8 @@ import type { JSX } from 'preact';
 import { PANEL_LABEL, THEME_LABEL, VIEW_HINT, VIEW_LABEL } from '../../labels.js';
 import { VIEWS } from '../../route.js';
 import { clockAt } from '../../time.js';
+import { useStoreState } from '../../hooks.js';
+import type { PresenceStore } from '../../presence.js';
 import { Avatar } from '../cards/parts.js';
 import type { ViewProps } from '../ctx.js';
 import { BrandIcon, ClockIcon, FocusIcon, HelpIcon, InboxIcon, ListIcon, MapIcon, MoonIcon, ShareIcon, SparkIcon, SunIcon, SystemIcon, TextIcon } from '../icons.js';
@@ -17,6 +19,23 @@ const STATUS = { live: 'LIVE', ended: '終了' } as const;
 /** Shown next to the title while the live connection is down (the board keeps refreshing by polling). */
 function connection(connected: boolean, realtime: 'on' | 'full'): string {
   return connected || realtime === 'full' ? '' : '再接続中…';
+}
+
+/** The participants: this user, then everybody else (subscribed to the presence store, so only this list re-renders when people come and go). */
+function Avatars({ me, presence }: { me: string; presence: PresenceStore }): JSX.Element {
+  const peers = useStoreState(presence);
+  return (
+    <ul class="avatars" aria-label="参加者">
+      <li>
+        <Avatar name={me} />
+      </li>
+      {peers.map((peer) => (
+        <li key={peer.peer}>
+          <Avatar name={peer.name} />
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export function TopBar({ ctx, ui }: ViewProps): JSX.Element {
@@ -49,21 +68,12 @@ export function TopBar({ ctx, ui }: ViewProps): JSX.Element {
         ))}
       </nav>
       <div class="tl-right">
-        <ul class="avatars" aria-label="参加者">
-          <li>
-            <Avatar name={model.me} />
-          </li>
-          {model.peers.map((peer) => (
-            <li key={peer.peer}>
-              <Avatar name={peer.name} />
-            </li>
-          ))}
-        </ul>
+        <Avatars me={model.me} presence={store.presence} />
         <button type="button" class="tbtn" title="共有リンク" aria-label="共有" onClick={() => ui.openDialog('share')}>
           {ShareIcon}
           <span>共有</span>
         </button>
-        <button type="button" class="tbtn" title="ここまでの要点（C）" aria-label={PANEL_LABEL.catchup} aria-pressed={state.panel === 'catchup'} onClick={() => store.togglePanel('catchup')}>
+        <button type="button" class="tbtn" title="ここまでの要点（G）" aria-label={PANEL_LABEL.catchup} aria-pressed={state.panel === 'catchup'} onClick={() => store.togglePanel('catchup')}>
           {SparkIcon}
           <span>要点</span>
         </button>

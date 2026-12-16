@@ -44,6 +44,12 @@ const PROBLEM: Record<Phase, { title: string; text: string } | undefined> = {
   deleted: { title: '会議データを削除しました', text: 'ボード・文字起こし・履歴はすべて消去されました。このページは閉じてかまいません。' },
 };
 
+/** Shown instead of the board while the key is refused: first a quiet retry, then an error with a way to try again (never the "not found" screen: the refusal may be temporary). */
+const ACCESS: Record<'retrying' | 'denied', { title: string; text: string }> = {
+  retrying: { title: '再接続しています…', text: '' },
+  denied: { title: 'アクセスできませんでした', text: '通信状況とリンクを確認して、もう一度お試しください。何度か試しても開けない場合は、新しいリンクを主催者から受け取ってください。' },
+};
+
 const DIALOG = { share: ShareDialog, help: HelpDialog, name: NameDialog } as const;
 
 interface SessionProps extends AppProps {
@@ -116,7 +122,7 @@ function Shell({ env, MapView, route, prefs, store, ctx }: SessionProps & { stor
     ['f', () => ui.setView('focus')],
     ['o', () => ui.setView('outline')],
     ['i', () => store.togglePanel('inbox')],
-    ['c', () => store.togglePanel('catchup')],
+    ['g', () => store.togglePanel('catchup')],
     ['t', () => store.togglePanel('transcript')],
     ['d', ui.cycleTheme],
     ['?', () => setDialog('help')],
@@ -157,7 +163,7 @@ function Session(props: SessionProps & { name: string }): JSX.Element {
   const { env, route, prefs } = props;
   const [store] = useState(() =>
     createStore({
-      api: createApi(env.fetch, env.config.apiBaseUrl, route.meetingId, route.key, sleepOn(env.timers)),
+      api: createApi(env.fetch, env.config.apiBaseUrl, route.meetingId, route.key, sleepOn(env.timers), env.random),
       connect: (handlers, name) =>
         connectRealtime({
           url: env.config.wsUrl,
@@ -168,6 +174,8 @@ function Session(props: SessionProps & { name: string }): JSX.Element {
         }),
       timers: env.timers,
       now: env.now,
+      ...(env.frame && { frame: env.frame }),
+      ...(env.random && { random: env.random }),
       name: props.name,
       dismissed: prefs.dismissed(),
       onDismiss: prefs.dismiss,
@@ -179,13 +187,14 @@ function Session(props: SessionProps & { name: string }): JSX.Element {
   });
   const state = useStoreState(store);
   const ctx = useCtx(store, { now: env.now, timers: env.timers });
-  const problem = PROBLEM[state.phase];
+  const refused = state.access === 'ok' || state.board ? undefined : ACCESS[state.access];
+  const problem = (state.phase === 'loading' || state.phase === 'error') && refused ? refused : PROBLEM[state.phase];
   if (problem) {
     return (
       <main class="state">
         <h1>{problem.title}</h1>
         <p>{problem.text}</p>
-        {state.phase === 'error' && (
+        {(state.phase === 'error' || state.access === 'denied') && (
           <button type="button" class="btn" data-tone="primary" onClick={() => void store.refresh()}>
             もう一度試す
           </button>

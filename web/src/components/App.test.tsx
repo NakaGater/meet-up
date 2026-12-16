@@ -173,18 +173,18 @@ describe('App: keyboard shortcuts', () => {
     await h.settle();
     expect(screen.queryByRole('complementary', { name: 'サイドパネル' })).toBeNull();
   });
-  it('C toggles the catch-up panel, also from the header button, and the digest is there for a late joiner', async () => {
+  it('G toggles the catch-up panel, also from the header button, and the digest is there for a late joiner', async () => {
     const h = await app();
-    key('c');
+    key('g');
     await h.settle();
     const panel = screen.getByRole('tabpanel', { name: 'ここまでの要点' });
     expect(within(panel).getByRole('region', { name: 'いまの議題' }).textContent).toContain('料金');
-    key('c');
+    key('g');
     await h.settle();
     expect(screen.queryByRole('complementary', { name: 'サイドパネル' })).toBeNull();
     await h.user.click(button('ここまでの要点'));
     expect(screen.getByRole('tabpanel', { name: 'ここまでの要点' })).toBeTruthy();
-    key('c', { ctrlKey: true });
+    key('g', { ctrlKey: true });
     await h.settle();
     expect(screen.getByRole('tabpanel', { name: 'ここまでの要点' })).toBeTruthy();
   });

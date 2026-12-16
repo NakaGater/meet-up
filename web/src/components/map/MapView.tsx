@@ -31,7 +31,7 @@ import { availableLinkTypes } from './links.js';
 import { Measured, type Report } from './Measured.js';
 import { Minimap } from './Minimap.js';
 import { containerAt, dropParent, withoutCards } from './parents.js';
-import { Presence } from './Presence.js';
+import { LivePresence } from './Presence.js';
 
 /** A press becomes a drag after this many px. */
 export const DRAG_THRESHOLD = 4;
@@ -638,7 +638,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
         {edges}
         {labels}
         <div class={C.cards}>{cards}</div>
-        <Presence peers={model.peers} layout={shown} k={vp.k} />
+        <LivePresence store={store.presence} layout={shown} k={vp.k} />
       </div>
       <Tools tool={tool} editable={editable} canUndo={state.canUndo} canRedo={state.canRedo} onTool={toggleTool} onUndo={() => void store.undo()} onRedo={() => void store.redo()} />
       {editable && <FollowToggle on={live.follow} onToggle={toggleFollow} />}

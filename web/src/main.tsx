@@ -3,6 +3,7 @@ import { render } from 'preact';
 import { App } from './components/App.js';
 import { MapView } from './components/map/MapView.js';
 import { loadConfig } from './config.js';
+import { frameScheduler } from './frame.js';
 
 const root = document.getElementById('app') as HTMLElement;
 
@@ -19,6 +20,7 @@ void loadConfig((url) => fetch(url), location).then((config) => {
         clipboard: { writeText: async (text) => navigator.clipboard.writeText(text) },
         location,
         now: () => Date.now(),
+        frame: frameScheduler(window, window),
         onHashChange: (listener) => {
           window.addEventListener('hashchange', listener);
           return () => window.removeEventListener('hashchange', listener);

@@ -401,6 +401,12 @@ export interface BoardEvent {
   at: string;
   /** Who caused it: 'AI' or a human display name. */
   by: string;
+  /**
+   * Third audit, R3: whether the system ('ai') or a key holder ('human') made the commit. Set by the server
+   * from who committed, never from a name: this, not `by`, is what tells the AI from a person. (Always
+   * sent for events stored since the third audit; optional so that older events and fixtures stay valid.)
+   */
+  actor?: 'ai' | 'human';
   /** Changed items (full objects, including tombstones). */
   items: BoardItem[];
   /** Meeting-level fields that changed in this commit. */

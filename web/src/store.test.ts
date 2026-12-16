@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { BoardItem, BoardSnapshot } from '../../src/core/types.js';
 import { createApi } from './api.js';
 import { createFakeBackend, FakeTimers, makeEvent, makeItem, makePatch, makeSnapshot, T0_MS } from './fakeBackend.kit.js';
+import { REFRESH_MIN_MS } from './backoff.js';
 import { connectRealtime } from './realtime.js';
+import { REORDER_MS } from './reorder.js';
 import {
   ALERT_MS,
   createStore,
@@ -39,6 +41,7 @@ function setup(snapshot: BoardSnapshot = makeSnapshot([action('i1')]), dismissed
     },
     connect: (handlers, name) =>
       connectRealtime({ url: 'wss://board.example/ws', WebSocket: backend.WebSocket, timers, credentials: () => ({ meetingId: 'm1', key: 'k1', name: name() }), ...handlers }),
+    random: () => 0,
   });
   let notifications = 0;
   store.subscribe(() => notifications++);
@@ -69,7 +72,7 @@ describe('loading', () => {
     expect(store.getState().connected).toBe(true);
   });
 
-  it.each([404, 401, 403])('reports "not found" on %s and never connects or polls', async (status) => {
+  it.each([404, 410])('reports "not found" on %s and never connects or polls', async (status) => {
     const { store, backend, start, advance, timers } = setup();
     backend.fail.snapshot = status;
     await start();
@@ -160,22 +163,47 @@ describe('loading', () => {
 
 describe('realtime', () => {
   it('applies pushed patches', async () => {
-    const { backend, start, item } = setup();
+    const { backend, start, item, advance } = setup();
     await start();
     backend.change([action('i1', { text: '更新', version: 2 })]);
     expect(item('i1').text).toBe('更新');
+    // Only the reconnect refresh (spaced one second after the first request) — the patch itself asks for nothing.
+    expect(backend.count('GET ')).toBe(1);
+    await advance(REFRESH_MIN_MS);
+    expect(backend.count('GET ')).toBe(2);
+    await advance(POLL_MS - REFRESH_MIN_MS - 1);
     expect(backend.count('GET ')).toBe(2);
   });
 
-  it('re-fetches the snapshot when a revision was skipped', async () => {
-    const { backend, start, board } = setup();
+  it('waits for a missing revision, and re-reads the board only when it does not come', async () => {
+    const { backend, start, board, advance } = setup();
     await start();
+    await advance(REFRESH_MIN_MS);
+    const before = backend.count('GET ');
     backend.changeSilently([action('i2')]);
     backend.change([action('i3')]);
-    expect(board().items.map((entry) => entry.id)).toEqual(['i1', 'i3']);
-    await settle();
+    expect(board().items.map((entry) => entry.id)).toEqual(['i1']);
+    await advance(REORDER_MS - 1);
+    expect(backend.count('GET ')).toBe(before);
+    await advance(1 + REFRESH_MIN_MS);
     expect(board().items.map((entry) => entry.id).sort()).toEqual(['i1', 'i2', 'i3']);
-    expect(backend.count('GET ')).toBe(3);
+    expect(backend.count('GET ')).toBe(before + 1);
+  });
+
+  it('applies patches that arrive out of order, in order, without asking the server', async () => {
+    const { backend, start, board, advance } = setup();
+    await start();
+    await advance(REFRESH_MIN_MS);
+    const before = backend.count('GET ');
+    const second = backend.changeSilently([action('i2')]);
+    const third = backend.changeSilently([action('i3')]);
+    backend.push(third);
+    expect(board().meeting.revision).toBe(1);
+    backend.push(second);
+    expect(board().items.map((entry) => entry.id)).toEqual(['i1', 'i2', 'i3']);
+    expect(board().meeting.revision).toBe(3);
+    await advance(POLL_MS - REFRESH_MIN_MS - 1);
+    expect(backend.count('GET ')).toBe(before);
   });
 
   it('ignores patches until the first snapshot has arrived', async () => {
@@ -189,24 +217,24 @@ describe('realtime', () => {
   it('re-fetches the snapshot on every (re)connect', async () => {
     const { store, backend, start, advance } = setup();
     await start();
-    expect(backend.count('GET ')).toBe(2);
     backend.changeSilently([action('i2')]);
     backend.socket().emit('close');
     await settle();
     expect(store.getState().connected).toBe(false);
-    expect(backend.count('GET ')).toBe(2);
     expect(backend.socket().presence()).toHaveLength(1);
     await advance(1000);
     expect(backend.sockets).toHaveLength(2);
     expect(store.getState().connected).toBe(true);
+    await advance(REFRESH_MIN_MS);
     expect(store.getState().board?.items).toHaveLength(2);
   });
 
   it('polls every 60 s while connected', async () => {
     const { backend, start, advance } = setup();
     await start();
+    await advance(REFRESH_MIN_MS);
     const before = backend.count('GET ');
-    await advance(POLL_MS - 1);
+    await advance(POLL_MS - REFRESH_MIN_MS - 1);
     expect(backend.count('GET ')).toBe(before);
     backend.changeSilently([action('i2')]);
     await advance(1);
@@ -223,20 +251,10 @@ describe('realtime', () => {
     const before = backend.count('GET ');
     await advance(DISCONNECTED_POLL_MS);
     expect(backend.count('GET ')).toBe(before + 1);
-    await advance(DISCONNECTED_POLL_MS * 3);
+    for (let poll = 0; poll < 3; poll++) await advance(DISCONNECTED_POLL_MS);
     expect(backend.count('GET ')).toBe(before + 4);
     expect(DISCONNECTED_POLL_MS).toBe(15000);
     expect(POLL_MS).toBe(60000);
-  });
-
-  it('shows "not found" and stops when the server refuses the key', async () => {
-    const { store, backend, start, advance, timers } = setup();
-    backend.auth = 'invalid';
-    await start();
-    expect(store.getState().phase).toBe('notfound');
-    await advance(POLL_MS * 2);
-    expect(backend.sockets).toHaveLength(1);
-    expect(timers.pending).toBe(0);
   });
 
   it('keeps working by polling when the meeting is full', async () => {
@@ -322,14 +340,14 @@ describe('presence', () => {
     await start();
     await advance(PRESENCE_MIN_INTERVAL_MS);
     backend.push({ type: 'presence', peer: 'p2', name: '佐藤', cursor: { x: 5, y: 6 }, selection: 'i1' });
-    expect(store.getState().peers).toEqual([{ peer: 'p2', name: '佐藤', cursor: { x: 5, y: 6 }, selection: 'i1', seenAt: backend.snapshot && store.getState().peers[0]?.seenAt }]);
+    expect(store.presence.getState()).toEqual([{ peer: 'p2', name: '佐藤', cursor: { x: 5, y: 6 }, selection: 'i1', seenAt: store.presence.getState()[0]?.seenAt }]);
     expect(backend.socket().presence()).toHaveLength(2);
     await advance(PRESENCE_MIN_INTERVAL_MS);
     backend.push({ type: 'presence', peer: 'p2', name: '佐藤', cursor: null, selection: '' });
     await advance(PRESENCE_MIN_INTERVAL_MS);
     expect(backend.socket().presence()).toHaveLength(2);
     backend.push({ type: 'presence', peer: 'p2', name: '佐藤', cursor: null, selection: '', gone: true });
-    expect(store.getState().peers).toEqual([]);
+    expect(store.presence.getState()).toEqual([]);
     await advance(PRESENCE_MIN_INTERVAL_MS);
     expect(backend.socket().presence()).toHaveLength(2);
     backend.push({ type: 'presence', peer: 'p3', name: '鈴木', cursor: null, selection: '', gone: true });
@@ -366,12 +384,12 @@ describe('presence', () => {
     await start();
     await advance(5000);
     backend.push({ type: 'presence', peer: 'p2', name: '佐藤', cursor: null, selection: '' });
-    expect(store.getState().peers[0]?.seenAt).toBe(timers.now());
+    expect(store.presence.getState()[0]?.seenAt).toBe(timers.now());
     await advance(PEER_TTL_MS - 5000);
     backend.push({ type: 'presence', peer: 'p3', name: '鈴木', cursor: null, selection: '' });
-    expect(store.getState().peers.map((peer) => peer.peer)).toEqual(['p2', 'p3']);
+    expect(store.presence.getState().map((peer) => peer.peer)).toEqual(['p2', 'p3']);
     await advance(HOUSEKEEPING_MS);
-    expect(store.getState().peers.map((peer) => peer.peer)).toEqual(['p3']);
+    expect(store.presence.getState().map((peer) => peer.peer)).toEqual(['p3']);
     expect(PEER_TTL_MS).toBe(150000);
   });
 
@@ -381,9 +399,9 @@ describe('presence', () => {
     await advance(HOUSEKEEPING_MS);
     backend.push({ type: 'presence', peer: 'p2', name: '佐藤', cursor: null, selection: '' });
     await advance(PEER_TTL_MS);
-    expect(store.getState().peers).toHaveLength(1);
+    expect(store.presence.getState()).toHaveLength(1);
     await advance(HOUSEKEEPING_MS);
-    expect(store.getState().peers).toHaveLength(0);
+    expect(store.presence.getState()).toHaveLength(0);
   });
 
   it('sends a heartbeat when nothing was sent for a minute', async () => {
@@ -675,7 +693,7 @@ describe('hostile presence from another client', () => {
     backend.push({ type: 'presence', peer: 'b', name: '佐藤', cursor: { x: 1, y: 2 }, selection: 'i7' });
     backend.push({ type: 'presence', peer: '__proto__', name: 'c', cursor: null, selection: '__proto__' });
     await settle();
-    expect(store.getState().peers.map((peer) => [peer.peer, [...peer.name].length, peer.selection])).toEqual([
+    expect(store.presence.getState().map((peer) => [peer.peer, [...peer.name].length, peer.selection])).toEqual([
       ['a', 100, ''],
       ['b', 2, 'i7'],
       ['__proto__', 1, ''],

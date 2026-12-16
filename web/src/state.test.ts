@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { BoardSnapshot, PresenceMessage } from '../../src/core/types.js';
+import type { BoardSnapshot } from '../../src/core/types.js';
 import { makeEvent, makeItem, makePatch, makeSnapshot } from './fakeBackend.kit.js';
-import { initialState, isReplay, MAX_PEER_NAME, lastEventRevision, lastSeq, MAX_NOTICES, MAX_PEERS, mergeItem, patchEffect, reduce, replayEvent, shownBoard, type Action, type AppState } from './state.js';
+import { initialState, isReplay, lastEventRevision, lastSeq, MAX_NOTICES, mergeItem, patchEffect, reduce, replayEvent, shownBoard, type Action, type AppState } from './state.js';
 
 const run = (actions: Action[], from: AppState = initialState('田中', [])): AppState => actions.reduce(reduce, from);
 const board = (state: AppState): BoardSnapshot => state.board as BoardSnapshot;
 const issue = (id: string, over = {}) => makeItem({ id, kind: 'issue', ...over });
 const ready = (items = [issue('i1')], meeting = {}): AppState => run([{ type: 'snapshot', snapshot: makeSnapshot(items, meeting) }]);
-const presence = (peer: string, over: Partial<PresenceMessage> = {}): PresenceMessage => ({ type: 'presence', peer, name: `name-${peer}`, cursor: null, selection: '', ...over });
 
 describe('initial state', () => {
   it('is loading, live, with nothing selected', () => {
     expect(initialState('田中', ['n1'])).toEqual({
       phase: 'loading',
+      access: 'ok',
       board: undefined,
       connected: false,
       realtime: 'on',
@@ -26,7 +26,6 @@ describe('initial state', () => {
       editing: '',
       panel: '',
       focusPin: '',
-      peers: [],
       dismissed: ['n1'],
       notices: [],
       canUndo: false,
@@ -210,13 +209,15 @@ describe('connection and phases', () => {
   it('tracks the phase', () => {
     expect(run([{ type: 'phase', phase: 'notfound' }]).phase).toBe('notfound');
   });
-  it('tracks the connection and forgets the peers on every change', () => {
-    const withPeer = run([{ type: 'connected', connected: true }, { type: 'presence', message: presence('p1'), at: 1 }]);
-    expect(withPeer.connected).toBe(true);
-    expect(withPeer.peers).toHaveLength(1);
-    const dropped = run([{ type: 'connected', connected: false }], withPeer);
-    expect(dropped.connected).toBe(false);
-    expect(dropped.peers).toEqual([]);
+  it('tracks the connection', () => {
+    expect(run([{ type: 'connected', connected: true }]).connected).toBe(true);
+    expect(run([{ type: 'connected', connected: false }], run([{ type: 'connected', connected: true }])).connected).toBe(false);
+  });
+  it('tracks whether the key is accepted, and a snapshot proves it is', () => {
+    const refused = run([{ type: 'access', access: 'retrying' }]);
+    expect(refused.access).toBe('retrying');
+    expect(run([{ type: 'access', access: 'denied' }], refused).access).toBe('denied');
+    expect(run([{ type: 'snapshot', snapshot: makeSnapshot() }], refused).access).toBe('ok');
   });
   it('marks realtime as full and disconnected', () => {
     const state = run([{ type: 'connected', connected: true }, { type: 'realtime_full' }]);
@@ -336,72 +337,6 @@ describe('ui state', () => {
     expect([state.canUndo, state.canRedo]).toEqual([true, false]);
     expect(run([{ type: 'history', canUndo: false, canRedo: true }], state).canRedo).toBe(true);
     expect(state.name).toBe('山田');
-  });
-});
-
-describe('presence from other clients is hostile input', () => {
-  const peerOf = (message: PresenceMessage) => run([{ type: 'presence', message, at: 1 }]).peers[0];
-  it.each(['i1', 'i42', 'i999999999'])('keeps a selection that is a card id (%s)', (selection) => {
-    expect(peerOf(presence('p1', { selection }))?.selection).toBe(selection);
-  });
-  it.each(['', 'o7', 'i0', 'i01', 'i1000000000', '__proto__', 'constructor', 'i1 ', ' i1', 'i1\n', '<img src=x onerror=alert(1)>', 'javascript:alert(1)', 'i1;i2', 'I1'])(
-    'drops a selection that is not a card id (%j)',
-    (selection) => {
-      expect(peerOf(presence('p1', { selection }))?.selection).toBe('');
-    },
-  );
-  it('keeps the rest of the message when the selection is dropped', () => {
-    expect(peerOf(presence('p1', { selection: 'zzz', cursor: { x: 3, y: 4 }, name: '佐藤' }))).toEqual({ peer: 'p1', name: '佐藤', cursor: { x: 3, y: 4 }, selection: '', seenAt: 1 });
-  });
-  it('keeps a name as it is when it is short enough, and cuts a longer one by code points', () => {
-    const fits = 'あ'.repeat(MAX_PEER_NAME);
-    expect(peerOf(presence('p1', { name: fits }))?.name).toBe(fits);
-    expect(peerOf(presence('p1', { name: `${fits}あ` }))?.name).toBe(fits);
-    const emoji = '😀'.repeat(MAX_PEER_NAME + 5);
-    expect([...(peerOf(presence('p1', { name: emoji }))?.name as string)]).toHaveLength(MAX_PEER_NAME);
-  });
-  it('keeps markup in a name as plain text (it is only ever rendered as text)', () => {
-    expect(peerOf(presence('p1', { name: '<script>alert(1)</script>' }))?.name).toBe('<script>alert(1)</script>');
-  });
-  it('treats a peer called __proto__ as any other', () => {
-    const state = run([{ type: 'presence', message: presence('__proto__'), at: 1 }, { type: 'presence', message: presence('constructor'), at: 2 }]);
-    expect(state.peers.map((peer) => peer.peer)).toEqual(['__proto__', 'constructor']);
-  });
-});
-
-describe('presence', () => {
-  it('adds and updates peers', () => {
-    const state = run([
-      { type: 'presence', message: presence('p1'), at: 10 },
-      { type: 'presence', message: presence('p2', { cursor: { x: 1, y: 2 }, selection: 'i1' }), at: 20 },
-      { type: 'presence', message: presence('p1', { name: '改名', selection: 'i9' }), at: 30 },
-    ]);
-    expect(state.peers).toEqual([
-      { peer: 'p2', name: 'name-p2', cursor: { x: 1, y: 2 }, selection: 'i1', seenAt: 20 },
-      { peer: 'p1', name: '改名', cursor: null, selection: 'i9', seenAt: 30 },
-    ]);
-  });
-  it('removes a peer that is gone', () => {
-    const state = run([
-      { type: 'presence', message: presence('p1'), at: 10 },
-      { type: 'presence', message: presence('p2'), at: 10 },
-      { type: 'presence', message: presence('p1', { gone: true }), at: 20 },
-    ]);
-    expect(state.peers.map((peer) => peer.peer)).toEqual(['p2']);
-  });
-  it('expires peers not heard from since the cut-off', () => {
-    const state = run([
-      { type: 'presence', message: presence('p1'), at: 10 },
-      { type: 'presence', message: presence('p2'), at: 20 },
-      { type: 'expire_peers', before: 20 },
-    ]);
-    expect(state.peers.map((peer) => peer.peer)).toEqual(['p2']);
-  });
-  it('bounds the number of peers, dropping the longest silent', () => {
-    const actions: Action[] = Array.from({ length: MAX_PEERS + 1 }, (_, n) => ({ type: 'presence', message: presence(`p${n}`), at: n }));
-    const state = run(actions);
-    expect(state.peers).toHaveLength(MAX_PEERS);
-    expect(state.peers[0]?.peer).toBe('p1');
   });
 });
 

@@ -8,30 +8,43 @@ import { stripInvisible } from '../core/text.js';
 import type { ClientMessage } from '../core/types.js';
 import { ID_FORMAT, MAX_NAME, MAX_PRESENCE_BYTES, MAX_WS_MESSAGE_BYTES, RESERVED_NAME_REPLACEMENT } from './config.js';
 
-/** Everything that is neither a letter, a digit nor the bar (which reads as a capital I). */
-const NOT_GLYPH = /[^\p{L}\p{N}|]/gu;
 /**
- * What reads as "AI" once folded to lower case: a Latin, Cyrillic (U+0430) or Greek (U+03B1) a, followed by
- * anything that looks like a capital I: i, l, 1, the bar, the Cyrillic (U+0456) and Greek (U+03B9) i.
+ * Third audit, R3. Characters that READ as a capital A or a capital I although they are something else,
+ * as they are after NFKD (which already turns fullwidth, styled and enclosed letters and the Roman
+ * numeral into plain ones), without combining marks, in lower case. Latin, Greek, Cyrillic, Coptic,
+ * Cherokee (upper and lower case), Lisu, Canadian syllabics, Carian, small capitals; for I also the digit
+ * one, the lower-case L, bars and strokes of several scripts.
  */
-const READS_AS_AI = /^[a\u0430\u03B1][il1|\u0456\u03B9]$/u;
+const LIKE_A = 'aɑᴀαаⲁᎪꭺꓮᗅ\u{102A0}';
+const LIKE_I =
+  'il1|ıɪɩǀιіӏӀⲓᏆꮖꓲᛁ\u{10309}ꙇⵏוןا∣⏐│丨ㅣ';
+const CONFUSABLE = new Map<string, string>([...[...LIKE_A].map((c): [string, string] => [c, 'a']), ...[...LIKE_I].map((c): [string, string] => [c, 'i'])]);
+const MARKS = /\p{M}/gu;
+/**
+ * The folded name starts with "ai" (anything that is not a letter may stand before, between and after
+ * the two) and the word ends there: no lower-case letter follows. "AI", "A.I.", "AI (bot)", "AI-assistant",
+ * "AI2" and "AIアシスタント" read as the AI; "Aiko" and "Aidan" do not.
+ */
+const READS_AS_AI = /^\P{L}*a\P{L}*i(?!\p{Ll})/u;
 
 /**
  * A participant's display name as stored and shown: control / invisible characters removed (the same
  * set as in card texts, `stripInvisible`), trimmed, at most MAX_NAME characters (code points).
  * Anything that is not a string is ''.
  *
- * Second audit, N7: a name that READS as the reserved author "AI" is replaced, so that a human can
- * never pass for the AI. It is compared after compatibility decomposition (NFKD: fullwidth and
- * styled letters, the Roman numeral), without anything that is not a letter, digit or bar
- * (whitespace, punctuation, combining marks), in lower case, against the confusable set above.
- * Decision: that also costs the names "Al", "\u0430" and "A.I." - a small price next to a forged author.
+ * Second audit N7, third audit R3: a name that READS as the reserved author "AI" is replaced, so that a
+ * human can never pass for the AI. The name is folded (NFKD, combining marks dropped, lower case, the
+ * confusables above mapped to `a` / `i`) and refused when it is, or begins with the word, "ai".
+ * Decision: that also costs "Al", "A1", "A.I." and names like "Al Smith" or "Al-Amin", whose first word
+ * is indistinguishable from "AI" in most typefaces - a small price next to a forged author. The list of
+ * confusables can never be complete; it does not have to be: what the clients show as the AI's work is
+ * decided by fields the server sets (`origin`, `BoardEvent.actor`), not by a name (see CONTRACT-V2).
  */
 export function displayName(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const name = [...stripInvisible(raw).trim()].slice(0, MAX_NAME).join('').trim();
-  const plain = name.normalize('NFKD').replace(NOT_GLYPH, '').toLowerCase();
-  return READS_AS_AI.test(plain) ? RESERVED_NAME_REPLACEMENT : name;
+  const folded = [...name.normalize('NFKD').replace(MARKS, '').toLowerCase()].map((c) => CONFUSABLE.get(c) ?? c).join('');
+  return READS_AS_AI.test(folded) ? RESERVED_NAME_REPLACEMENT : name;
 }
 
 /** A finite number within the canvas (`Number.isFinite` is false for everything that is not a number). */

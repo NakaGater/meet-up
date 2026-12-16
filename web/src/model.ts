@@ -5,7 +5,7 @@
 import { deriveNudges, type Nudge } from '../../src/core/nudges.js';
 import type { BoardItem, BoardSnapshot } from '../../src/core/types.js';
 import { buildView, optionState, type BoardView, type TreeNode } from '../../src/core/view.js';
-import { isReplay, replayEvent, shownBoard, type AppState, type Peer } from './state.js';
+import { isReplay, replayEvent, shownBoard, type AppState } from './state.js';
 
 export interface BoardModel {
   meeting: BoardSnapshot['meeting'];
@@ -21,8 +21,6 @@ export interface BoardModel {
   selection: ReadonlySet<string>;
   /** Card whose inline editor is open ('' none). */
   editing: string;
-  /** The other participants (name, canvas cursor, selected card). */
-  peers: Peer[];
   /** Open facilitation hints, minus the ones this user dismissed. */
   nudges: Nudge[];
   /** Cons nobody has answered yet (ids). */
@@ -90,7 +88,6 @@ export function buildModel(state: AppState, wallClock: string): BoardModel | und
     me: state.name,
     selection: new Set(state.selection),
     editing: state.editing,
-    peers: state.peers,
     nudges: all.filter((nudge) => !state.dismissed.includes(nudge.id)),
     unanswered: new Set(all.filter((nudge) => nudge.kind === 'unanswered_concern').map((nudge) => nudge.targetId)),
     numberOf: (id) => numbers.get(id) ?? 0,

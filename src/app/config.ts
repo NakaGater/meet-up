@@ -49,6 +49,12 @@ export interface AppConfig {
   maxOpsPerSecond: number;
   /** Most replay events stored per meeting (second audit, N6); afterwards the snapshot says `historyTruncated`. */
   maxEventsPerMeeting: number;
+  /**
+   * Third audit: about how many rows of a deleted meeting one call removes (a request has 15 s, a full
+   * meeting some 25,000 rows). The meeting is gone for everyone at once; what is left is removed by the
+   * sweep, this many rows per meeting and run.
+   */
+  deleteRowsPerCall: number;
 }
 
 export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -72,6 +78,7 @@ export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     presenceEnabled: true,
     maxOpsPerSecond: 20,
     maxEventsPerMeeting: 3000,
+    deleteRowsPerCall: 4000,
     ...overrides,
   };
 }
@@ -217,5 +224,17 @@ export const MAX_NAME = 40;
 export const PRESENCE_MIN_INTERVAL_MS = 200;
 /** Connections whose last presence relay is remembered per process (see `RelayLimiter`). */
 export const PRESENCE_TRACKED_CONNECTIONS = 10_000;
+/**
+ * Third audit, R1: frame budget of an authenticated connection. More than WS_FRAME_BUDGET frames within
+ * one window of WS_FRAME_WINDOW_MS (windows start at multiples of it) cost the connection. A frame that
+ * is not a well-formed message counts WS_MALFORMED_WEIGHT.
+ * What a client sends: one `ping` per 4 minutes and at most one `presence` per second
+ * (web/src/store.ts), i.e. at most 11 or 12 frames per window; the budget leaves room for 3 per second.
+ */
+export const WS_FRAME_WINDOW_MS = 10_000;
+export const WS_FRAME_BUDGET = 30;
+export const WS_MALFORMED_WEIGHT = 2;
+/** Meetings whose interrupted deletion one sweep carries on with (third audit). */
+export const SWEEP_PURGES = 3;
 /** Shown instead of a human display name that reads as "AI" (the AI's authorship cannot be spoofed). */
 export const RESERVED_NAME_REPLACEMENT = 'AI（参加者）';

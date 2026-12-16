@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FakeTimers } from './fakeBackend.kit.js';
-import { ApiError, createApi, MAX_ATTEMPTS, MAX_RETRY_SECONDS, sleepOn, type FetchLike, type FetchResponse } from './api.js';
+import { ApiError, createApi, MAX_ATTEMPTS, MAX_RETRY_AFTER_MS, MAX_RETRY_SECONDS, sleepOn, type FetchLike, type FetchResponse } from './api.js';
 
 interface Call {
   url: string;
@@ -157,7 +157,7 @@ describe('api', () => {
 
   describe('a busy server (429 rate_limited, 503 busy)', () => {
     /** Answers with `statuses` in turn (the last one repeats); records the pauses taken. */
-    function script(statuses: number[], retryAfter: string | null = '1') {
+    function script(statuses: number[], retryAfter: string | null = null, random: () => number = () => 0) {
       const pauses: number[] = [];
       let sent = 0;
       const headers = { get: (name: string) => (name.toLowerCase() === 'retry-after' ? retryAfter : null) };
@@ -166,13 +166,13 @@ describe('api', () => {
         sent += 1;
         return { status, headers, json: async () => ({ outcome: { ok: true, item: { id: 'i1' } } }) } satisfies FetchResponse;
       };
-      const api = createApi(fetchFn, '', 'm1', 'k', async (ms) => void pauses.push(ms));
-      return { api, pauses, sent: () => sent };
+      const api = createApi(fetchFn, '', 'm1', 'k', async (ms) => void pauses.push(ms), random);
+      return { api, pauses, sent: () => sent, reset: () => void (sent = 0) };
     }
     const op = { op: 'unlock_summary' } as const;
 
     it.each([429, 503])('tries again after the pause the server asks for (%i) and then succeeds', async (status) => {
-      const t = script([status, 200]);
+      const t = script([status, 200], '1');
       await expect(t.api.sendOp('田中', op)).resolves.toEqual({ ok: true, item: { id: 'i1' } });
       expect(t.pauses).toEqual([1000]);
       expect(t.sent()).toBe(2);
@@ -184,7 +184,46 @@ describe('api', () => {
       expect(error).toBeInstanceOf(ApiError);
       expect(error.status).toBe(429);
       expect(t.sent()).toBe(3);
-      expect(t.pauses).toEqual([1000, 1000]);
+      expect(t.pauses).toEqual([1000, 2000]);
+    });
+    it('backs off exponentially without a Retry-After, and spreads the pauses by up to a quarter', async () => {
+      const exact = script([503, 503, 200]);
+      await exact.api.sendOp('田中', op);
+      expect(exact.pauses).toEqual([1000, 2000]);
+      const spread = script([503, 503, 200], null, () => 1);
+      await spread.api.sendOp('田中', op);
+      expect(spread.pauses).toEqual([1250, 2500]);
+      const early = script([503, 200], null, () => 0.5);
+      await early.api.sendOp('田中', op);
+      expect(early.pauses).toEqual([1125]);
+    });
+    it('never waits longer than the cap, jitter included', async () => {
+      const t = script([503, 200], '5', () => 1);
+      await t.api.sendOp('田中', op);
+      expect(t.pauses).toEqual([MAX_RETRY_SECONDS * 1000]);
+    });
+    it('uses Math.random for the spread when none is injected', async () => {
+      const pauses: number[] = [];
+      let sent = 0;
+      const api = createApi(async () => ({ status: ++sent === 1 ? 503 : 200, json: async () => ({ outcome: { ok: true } }) }), '', 'm1', 'k', async (ms) => void pauses.push(ms));
+      await api.sendOp('田中', op);
+      expect(pauses[0]).toBeGreaterThanOrEqual(1000);
+      expect(pauses[0]).toBeLessThan(1250);
+    });
+    it('never retries a read: the caller decides when to ask again, and gets the server\'s Retry-After', async () => {
+      for (const [header, expected] of [['7', 7000], ['999999', MAX_RETRY_AFTER_MS], [null, undefined], ['soon', undefined]] as const) {
+        const t = script([503, 200], header);
+        for (const read of [() => t.api.getSnapshot(), () => t.api.getEvents(0), () => t.api.getTranscript(0)]) {
+          const before = t.sent();
+          const error = (await failure(read())) as ApiError;
+          expect(error.status).toBe(503);
+          expect(error.retryAfterMs).toBe(expected);
+          expect(t.sent()).toBe(before + 1);
+          expect(t.pauses).toEqual([]);
+          // The script answered 503 the first time only; restart it for the next read.
+          t.reset();
+        }
+      }
     });
     it('can mix the two statuses and still succeed on the last attempt', async () => {
       const t = script([429, 503, 200]);
@@ -210,7 +249,7 @@ describe('api', () => {
     it('waits one second when the response has no headers at all', async () => {
       const pauses: number[] = [];
       let sent = 0;
-      const api = createApi(async () => ({ status: ++sent === 1 ? 503 : 200, json: async () => ({ outcome: { ok: true } }) }), '', 'm1', 'k', async (ms) => void pauses.push(ms));
+      const api = createApi(async () => ({ status: ++sent === 1 ? 503 : 200, json: async () => ({ outcome: { ok: true } }) }), '', 'm1', 'k', async (ms) => void pauses.push(ms), () => 0);
       await api.sendOp('田中', op);
       expect(pauses).toEqual([1000]);
     });

@@ -112,7 +112,7 @@ export function HelpDialog({ ui }: ViewProps): JSX.Element {
             </dt>
             <dd>要確認 / 文字起こしパネル</dd>
             <dt>
-              <kbd>C</kbd>
+              <kbd>G</kbd>
             </dt>
             <dd>ここまでの要点パネル</dd>
             <dt>

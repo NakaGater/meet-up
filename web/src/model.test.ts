@@ -30,8 +30,7 @@ describe('buildModel', () => {
   });
 
   it('exposes the meeting, all items, the view, the user and the ui state', () => {
-    const built = model(board(), [{ type: 'select', ids: ['o7', 'o8'] }, { type: 'edit', id: 'o7' }, { type: 'presence', message: { type: 'presence', peer: 'p2', name: '佐藤', cursor: null, selection: 'i7' }, at: 5 }]);
-    expect(built.peers).toEqual([{ peer: 'p2', name: '佐藤', cursor: null, selection: 'i7', seenAt: 5 }]);
+    const built = model(board(), [{ type: 'select', ids: ['o7', 'o8'] }, { type: 'edit', id: 'o7' }]);
     expect(built.meeting.title).toBe('週次定例');
     expect(built.items).toHaveLength(12);
     expect(built.view.topics.map((topic) => topic.item.id)).toEqual(['t1', 't2']);

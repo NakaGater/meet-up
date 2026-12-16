@@ -30,6 +30,7 @@
 import { accessFor, hashKey, safeEqual } from '../core/auth.js';
 import { applyAiResult, applyHumanOp } from '../core/board.js';
 import type { BoardState } from '../core/board.js';
+import { stripInvisible } from '../core/text.js';
 import { parseNotionPageId, parseWebhook, verifySignature } from '../core/notion.js';
 import type {
   Broadcaster,
@@ -110,7 +111,11 @@ import {
   TRANSCRIPT_MAX_PAGE_SIZE,
   TRANSCRIPT_PAGE_CHARS,
   TRANSCRIPT_PAGE_SIZE,
+  SWEEP_PURGES,
   VERIFICATION_TOKEN_KEY,
+  WS_FRAME_BUDGET,
+  WS_FRAME_WINDOW_MS,
+  WS_MALFORMED_WEIGHT,
   WEBHOOK_REPLAY_SECONDS,
   WEBHOOK_SEEN_PREFIX,
 } from './config.js';
@@ -300,6 +305,8 @@ interface Change {
   removed?: string[];
   /** False for a change that is not part of the replay (layout, stamps, clearing the history). Default true. */
   replay?: boolean;
+  /** True for a key holder's change (third audit, R3: the replay event says `actor: 'human'`). Default: the system's. */
+  human?: boolean;
 }
 
 /** Who writes: the tick (`'ai'`) or anything done on behalf of a person. See the file header (N2). */
@@ -423,7 +430,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     };
     if (!visible || change.replay === false || isTruncated(merged)) return { ...build(merged.eventCount), visible };
     const recorded = build(merged.eventCount + 1);
-    const event = toEvent(recorded.patch, change.by, now);
+    const event: BoardEvent = { ...toEvent(recorded.patch, change.by, now), actor: change.human ? 'human' : 'ai' };
     if (Buffer.byteLength(JSON.stringify(event)) <= MAX_EVENT_BYTES) return { ...recorded, event, visible };
     // Stryker disable next-line StringLiteral: log text
     log.warn('replay event too large, history truncated', { meetingId: current.id, revision: recorded.next.revision });
@@ -680,6 +687,15 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * meeting have been deleted in between, they would outlive it (until their TTL): so the meeting is
    * read again afterwards, and when it is gone the deletion is repeated (it is idempotent) and the
    * caller gets `not_found`.
+   *
+   * Third audit, R2: reading the whole transcript takes long for a long meeting, and a commit attempt that
+   * spends that time between reading the meeting and writing it loses against every op that lands in
+   * between: a paced stream of ops could make the tick lose all its attempts. So the transcript is read
+   * once and read again only when `lastSeq` moved, i.e. when someone else stored transcript meanwhile
+   * (every stored segment raises it); an attempt repeated because of an op costs one read of the meeting
+   * record and the write, nothing more.
+   * R4: speaker and text are stored without invisible / control characters (`stripInvisible`), whatever
+   * the path they came in by (Notion, the extension's push, the dev endpoints all end here).
    */
   async function recordTranscript(
     meetingId: string,
@@ -688,10 +704,15 @@ export function createApp(deps: Deps, config: AppConfig): App {
     writer: Writer,
     sourceState?: SourceTranscript['state'],
   ): Promise<{ meeting: Meeting; stored: number; refused: number }> {
+    // R4: what nobody can see never reaches the store, the page or the prompt (a line feed is kept in the text).
+    const cleaned = source.map(({ sourceId, speaker, text }) => ({ sourceId, speaker: stripInvisible(speaker), text: stripInvisible(text, true) }));
+    // R2: the stored transcript as of `lastSeq` (see the doc comment).
+    let read: { lastSeq: number; segments: TranscriptSegment[] } | undefined;
     const { value, meeting } = await transact(meetingId, async (current) => {
       const now = clock.now();
-      const existing = await meetings.listSegments(meetingId);
-      const fresh = diffTranscript(existing, source, current.lastSeq);
+      if (read?.lastSeq !== current.lastSeq) read = { lastSeq: current.lastSeq, segments: await meetings.listSegments(meetingId) };
+      const existing = read.segments;
+      const fresh = diffTranscript(existing, cleaned, current.lastSeq);
       let chars = existing.reduce((sum, segment) => sum + segment.text.length, 0);
       const isFull = (stored: number): boolean => stored >= config.maxSegmentsPerMeeting || chars >= config.maxTranscriptChars;
       const wasFull = isFull(existing.length);
@@ -719,7 +740,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     // The seq range is reserved by the commit above, so concurrent writers never collide.
     await meetings.putSegments(meetingId, value.segments);
     if (!(await meetings.getMeeting(meetingId))) {
-      await meetings.deleteMeeting(meetingId);
+      await meetings.deleteMeeting(meetingId, config.deleteRowsPerCall);
       throw new AppError('not_found');
     }
     // Stryker disable next-line StringLiteral: log text
@@ -1000,6 +1021,18 @@ export function createApp(deps: Deps, config: AppConfig): App {
     }
   }
 
+  /**
+   * Third audit: carries on with deletions that were cut short (the meeting itself is long gone, see
+   * `MeetingRepository.deleteMeeting`), a bounded piece of at most SWEEP_PURGES meetings per run.
+   */
+  async function resumeDeletions(): Promise<void> {
+    for (const meetingId of (await meetings.listPendingDeletions()).slice(0, SWEEP_PURGES)) {
+      const done = await meetings.deleteMeeting(meetingId, config.deleteRowsPerCall);
+      // Stryker disable next-line StringLiteral: log text
+      log.info('interrupted deletion continued', { meetingId, done });
+    }
+  }
+
   /** WebSocket: a frame from a connection that is not registered. */
   async function authenticate(connectionId: string, message: ParsedFrame): Promise<void> {
     // Counted first, so that a connection that never authenticates is cut off whatever it sends.
@@ -1086,6 +1119,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     async sweep() {
       // Repairs first: they must not depend on Notion being reachable.
       await recoverChains();
+      await resumeDeletions();
       return ensureAll(await notion.listRecentMeetingBlocks(SWEEP_LIMIT));
     },
 
@@ -1197,6 +1231,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
             replay: !LAYOUT_OPS.includes(op.op) || applied.purged.length > 0,
             // The board stores a nameless editor as 'anonymous'; the replay event says the same.
             by: by || 'anonymous',
+            human: true,
           },
         };
       });
@@ -1280,7 +1315,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
         const ttlSeconds = config.recentlyEndedWindowSeconds + config.lifecycle.maxDurationSeconds;
         await deps.config.set(DELETED_SOURCE_PREFIX + notionSourceKey(meeting.source.blockId), clock.now(), ttlSeconds);
       }
-      await meetings.deleteMeeting(meetingId);
+      // Third audit: the record goes first (nobody gets at the meeting any more); what one call cannot
+      // remove in time is left to the sweep.
+      await meetings.deleteMeeting(meetingId, config.deleteRowsPerCall);
       await drop(connected);
       if (meeting.calloutBlockIds.length > 0) {
         try {
@@ -1298,14 +1335,23 @@ export function createApp(deps: Deps, config: AppConfig): App {
       const message = parseClientMessage(raw);
       // SEC-6 / N9: an oversized frame costs nothing beyond this check, and the connection.
       if (message.type === 'too_large') return close(connectionId);
-      // Rate limit before any I/O: a flood of presence costs neither a read nor a fan-out.
-      if (message.type === 'presence' && !presenceLimiter.allow(connectionId, nowMs())) return;
-      const connection = await connections.getConnection(connectionId);
-      if (!connection) return authenticate(connectionId, message);
+      // Third audit, R1: every frame is counted against its connection, in the one write that also
+      // fetches the connection (no further read). Over budget, the connection is closed: `$disconnect`
+      // then forgets it. A connection that is not registered has its own, smaller allowance (`authenticate`).
+      const now = nowMs();
+      const weight = message.type === 'malformed' ? WS_MALFORMED_WEIGHT : 1;
+      const counted = await connections.countFrame(connectionId, now - (now % WS_FRAME_WINDOW_MS), weight);
+      if (!counted) return authenticate(connectionId, message);
+      if (counted.frames > WS_FRAME_BUDGET) {
+        // Stryker disable next-line StringLiteral: log text
+        log.warn('frame budget exceeded, closing the connection', { connectionId });
+        return close(connectionId);
+      }
       // From an authenticated connection only presence means anything; the rest is dropped. That
       // includes the keepalive `ping`: receiving it is all it is for, it is neither answered nor relayed.
-      if (message.type === 'presence' && config.presenceEnabled) {
-        await relay(connection, { cursor: message.cursor, selection: message.selection });
+      // Presence is relayed at most once per PRESENCE_MIN_INTERVAL_MS (no fan-out for what comes faster).
+      if (message.type === 'presence' && config.presenceEnabled && presenceLimiter.allow(connectionId, now)) {
+        await relay(counted.connection, { cursor: message.cursor, selection: message.selection });
       }
     },
 

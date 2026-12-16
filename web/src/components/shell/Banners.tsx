@@ -13,8 +13,22 @@ const ENDED = { live: '', ended: 'この会議は終了しました。AI によ�
 export function Banners({ ctx }: { ctx: Ctx }): JSX.Element {
   const { model, store } = ctx;
   const live = (store.getState().board as BoardSnapshot).meeting;
+  const access = store.getState().access;
   return (
     <>
+      {access === 'retrying' && (
+        <div class="banner" data-tone="quiet" role="status">
+          再接続しています…
+        </div>
+      )}
+      {access === 'denied' && (
+        <div class="banner" role="alert">
+          アクセスできませんでした。通信状況とリンクを確認してください。
+          <button type="button" class="btn" onClick={() => void store.refresh()}>
+            もう一度試す
+          </button>
+        </div>
+      )}
       {model.replaying && (
         <div class="banner" data-tone="replay" role="status">
           過去の時点を表示中

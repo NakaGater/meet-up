@@ -2,7 +2,7 @@
 import { render } from '@testing-library/preact';
 import { describe, expect, it } from 'vitest';
 import type { Layout } from '../../map/layout.js';
-import type { Peer } from '../../state.js';
+import type { Peer } from '../../presence.js';
 import { Presence } from './Presence.js';
 
 const rect = { x: 10, y: 20, w: 224, h: 80 };
