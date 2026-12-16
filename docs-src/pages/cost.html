@@ -9,10 +9,20 @@
 </div>
 <p>要点は 3 つです。</p>
 <ol>
-<li><strong>固定費はほぼゼロです。</strong>常時動くサーバーがなく、会議がなければ定期巡回（1 分ごとの軽い処理）とキューの監視だけが動きます。</li>
-<li><strong>費用のほとんどは LLM（Claude）です。</strong>会議がある月は、費用の半分以上が要約のための LLM 呼び出しです。AWS のインフラ費用は相対的に小さく、少量の利用なら大部分が無料枠に収まります。</li>
-<li><strong>LLM の単価は「未検証」です。</strong>Bedrock 上の価格を確認できなかったため、Anthropic 直販の価格で代用しています。実際の請求は初月に必ず確認してください。</li>
+<li><strong>固定費の主役は WAF です。</strong>常時動くサーバーはなく、会議がなければ定期巡回（1 分ごとの軽い処理）とキューの監視だけが動きますが、WAF（既定で有効）が月 11 米ドル（Web ACL 5 米ドル＋ルール 6 × 1 米ドル）かかります。アイドル費用の 9 割近くが WAF です。<code>-c wafEnabled=false</code> で外せます（<a href="security.html#edge">リスクは入口の防御</a>）。</li>
+<li><strong>会議が増えると LLM が主役になります。</strong>会議 1 回（60 分）の LLM 費用は約 0.08 米ドルで、会議の多い月は費用の大部分が要約のための LLM 呼び出しです。</li>
+<li><strong>LLM の単価は「未検証」です。</strong>（Haiku 5.5 の代用単価：入力 0.10、出力 0.50、キャッシュ読み取り 0.01、キャッシュ書き込み 0.125 米ドル / 100 万トークン。）Bedrock 上の価格を確認できなかったため、Anthropic 直販の価格で代用しています。実際の請求は初月に必ず確認してください。</li>
 </ol>
+<h3 id="waf-split">WAF あり・なし（定価、月額）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>シナリオ</th><th>WAF あり（既定）</th><th>WAF なし</th><th>差</th></tr></thead>
+<tbody>
+<tr><th>アイドル（会議なし）</th><td>12.51 米ドル</td><td>1.51 米ドル</td><td>11.00 米ドル</td></tr>
+<tr><th>小（月 20 回・閲覧者 6 人）</th><td>14.73 米ドル</td><td>3.73 米ドル</td><td>11.00 米ドル</td></tr>
+<tr><th>中（月 100 回・閲覧者 8 人）</th><td>25.03 米ドル</td><td>14.01 米ドル</td><td>11.02 米ドル</td></tr>
+<tr><th>大（月 500 回・閲覧者 10 人）</th><td>84.05 米ドル</td><td>72.99 米ドル</td><td>11.06 米ドル</td></tr>
+</tbody></table></div>
+<p class="small">上の表は <code>cd infra &amp;&amp; npm run cost</code>（<code>infra/lib/cost.ts</code>、基準日 2026-12-16、ap-northeast-1）の出力です。差が 11 米ドルを少し超えるのは、WAF が 100 万リクエストあたり 0.60 米ドルを加えるためです。会議 1 回あたりの追加費用は小 0.110、中 0.124、大 0.142 米ドル（常時無料枠は含まず）。下のシナリオ表は <code>docs/assets/data.js</code> から描画され、最終的な値は生成時に更新されます。</p>
 <p>金額はすべて米ドル、税別（AWS の請求には日本の消費税 10% が加算されます）、対象リージョンは <span data-field="cost.model.region">未計測</span>、単価の基準日は <span data-field="cost.model.asOf">未計測</span> です。</p>
 </section>
 
@@ -55,7 +65,7 @@
 <tr><th>tick（文字起こしのポーリング）</th><td>15 秒ごと＝ 240 回</td><td>SQS 3 リクエスト、tick Lambda 1 回（512 MB・約 1.5 秒）、DynamoDB 読み書き、ログ</td></tr>
 <tr><th>要約（LLM 呼び出し）</th><td>45 秒ごと＝ 80 回</td><td>LLM のトークン（下記）、tick Lambda の追加実行時間 約 4 秒、DynamoDB のトランザクション書き込み、全閲覧者への配信</td></tr>
 <tr><th>人の編集</th><td>約 30 回</td><td>HTTP リクエスト 1 件、DynamoDB のトランザクション書き込み、全閲覧者への配信</td></tr>
-<tr><th>閲覧者 1 人</th><td>閲覧者数ぶん</td><td>画面の読み込み（CloudFront）、API 呼び出し 3 回、WebSocket 接続 2 回と接続時間</td></tr>
+<tr><th>参加者 1 人（閲覧者）</th><td>人数ぶん</td><td>画面の読み込み（CloudFront）、API 呼び出し 3 回、WebSocket 接続 2 回と接続時間、プレゼンスの中継</td></tr>
 <tr><th>Notion の Webhook</th><td>約 60 回（1 分に 1 回）</td><td>HTTP リクエスト 1 件（http Lambda 約 0.5 秒）</td></tr>
 </tbody></table></div>
 <p>会議の有無にかかわらず毎月発生するもの（アイドル費用）は、定期巡回（1 分ごと＝月 43,200 回の sweep Lambda）、Lambda が空のキューを監視するための SQS リクエスト、わずかなストレージです。</p>
@@ -101,13 +111,24 @@
 </section>
 
 <section class="card">
+<h2 id="worst-case">最悪の場合の LLM 費用（1 会議）</h2>
+<p>典型的な 60 分の会議は、LLM を約 80 回呼び、約 0.08 米ドル（キャッシュされた入力 2,500＋されない入力 5,500＋出力 900 トークン / 回の見積もり）です。これに対し、悪用や誤設定で呼び出しが増えても、<strong>1 会議の呼び出しは 600 回で止まります</strong>（呼び出し前に回数を予約する。<a href="architecture.html#adr-budget">ADR-10</a>）。</p>
+<ul>
+<li>1 回の入力の最大：ボード 60,000 文字＋新しい文字起こし 12,000 文字＋文脈 12,000 文字＋要約と次の一手 約 2,500＋システムとツール 約 2,500 ＝ 約 90,000 トークン（1 文字 1 トークンの保守的な見積もり）。出力は最大 8,000 トークン。</li>
+<li>最悪の合計：600 回 × 90,000 ＝ 約 5,400 万入力トークン（約 5.4 米ドル）＋ 600 × 8,000 出力（約 2.4 米ドル）＝ <strong>約 7.8 米ドル</strong>。1 文字 1.5 トークンなら約 10.5 米ドル。</li>
+</ul>
+<p>プレゼンス（カーソルの共有）の洪水は、書き込みではなく WebSocket の配信量として費用になります。最悪の場合（全接続が上限の速度で送り続ける）は、8 接続で 1 時間あたり約 0.78 米ドル、20 接続で約 1.86 米ドル、50 接続で約 4.59 米ドルです（100 万メッセージあたり約 1.26 米ドルと接続時間）。<code>-c presenceEnabled=false</code> で止められます。</p>
+</section>
+
+<section class="card">
 <h2 id="guardrail">予算の歯止め</h2>
-<p>想定外の請求を防ぐ仕組みは次の 4 つです。</p>
+<p>想定外の請求を防ぐ仕組みは次のとおりです。</p>
 <div class="table-wrap"><table>
 <thead><tr><th>仕組み</th><th>内容</th><th>有効にする方法</th></tr></thead>
 <tbody>
-<tr><th>AWS Budgets のアラート</th><td>月額が予算の 80% に達したとき（実績）と、月末の予測が 100% を超えたときにメールが届く。<strong>通知だけで、自動停止はしません。</strong></td><td>デプロイ時に <code>-c budgetEmail=you@example.com</code>（予算額は <code>-c budgetUsd=10</code>、既定 10 米ドル）。メールアドレスを指定しないと作られません。</td></tr>
-<tr><th>API の流量制限</th><td>HTTP・WebSocket とも毎秒 20 リクエスト（瞬間 50）まで。第三者が大量アクセスしても Lambda の実行回数に上限がかかる。</td><td>既定で有効（<code>-c httpRateLimit=</code> などで変更可）</td></tr>
+<tr><th>AWS Budgets のアラート</th><td>月額が予算の 80% に達したとき（実績）と、月末の予測が 100% を超えたときにメールが届く。<strong>通知だけで、自動停止はしません。</strong></td><td>デプロイ時に <code>-c budgetEmail=you@example.com</code>（予算額は <code>-c budgetUsd=25</code>、既定 25 米ドル）。メールアドレスを指定しないと作られません。</td></tr>
+<tr><th>流量制限と WAF</th><td>API Gateway の経路別の流量制限（API 20/50、Webhook 5/20、管理 1/5、WebSocket 20/50 / 毎秒）、Lambda の同時実行の予約、WAF の経路別レート制限。第三者が大量アクセスしても Lambda の実行回数に上限がかかる。</td><td>既定で有効（<code>-c httpRateLimit=</code>、<code>-c wafEnabled=false</code> など）</td></tr>
+<tr><th>1 会議あたりの上限</th><td>LLM 呼び出し 600 回、人の書き込み 1 秒 20 件、接続 50、文字起こし 2,000,000 文字、再生イベント 3,000 件（<a href="spec.html#limits">制限値</a>）。</td><td>常に有効（定数）</td></tr>
 <tr><th>会議の自動終了</th><td>会議は最長 4 時間で必ず終了し、tick と LLM 呼び出しが止まる。Notion が「録音中」と報告しているあいだは無発話でも会議は続くが、新しい発話がなければ LLM は呼ばれないので、録音の止め忘れで増えるのは tick の費用（1 時間あたり 1 セント未満の規模）だけである。Notion が読めない場合と push ソースの会議は、30 分無発話で終了する。LLM の失敗が続いた場合は待ち時間を延ばし、3 回で打ち切る。</td><td>既定で有効</td></tr>
 <tr><th>LLM の出力上限</th><td>1 回の呼び出しの出力は 8,000 トークンまで。</td><td>既定で有効</td></tr>
 </tbody></table></div>
