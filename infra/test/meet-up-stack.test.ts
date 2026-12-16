@@ -364,7 +364,7 @@ describe('MeetUpStack (default configuration)', () => {
       }
     });
 
-    it('throttles per class of route: board API 20/50, webhook 5/20, admin 1/5 (SEC-6)', () => {
+    it('throttles per class of route: board API throttle, webhook 5/20, admin 1/5 (SEC-6)', () => {
       template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
         StageName: '$default',
         AutoDeploy: true,

@@ -147,7 +147,8 @@
 </ul>
 
 <h3 id="presence">プレゼンス（同じ会議の人のカーソルと選択）</h3>
-<p>認証できた接続は、自分のポインタ位置（マップの座標）と選択中のカード ID を、同じ会議の<strong>ほかの</strong>接続に中継できます。保存はしません。1 接続あたり 200 ミリ秒に 1 回（毎秒 5 回）までが中継され、1 回が 512 バイトまで。座標は有限で ±100,000 以内。切断時は <code>gone: true</code> が中継されます。デプロイ設定 <code>-c presenceEnabled=false</code> で全体を止められます。表示名は 40 文字までで、AI を名乗れる名前（「AI」「Al」「A.I.」など、似た文字を含む）は「AI（参加者）」に置き換わります。</p>
+<p>認証できた接続は、自分のポインタ位置（マップの座標）と選択中のカード ID を、同じ会議の<strong>ほかの</strong>接続に中継できます。保存はしません。1 接続あたり 200 ミリ秒に 1 回（毎秒 5 回）までが中継され、1 回が 512 バイトまで。座標は有限で ±100,000 以内。切断時は <code>gone: true</code> が中継されます。デプロイ設定 <code>-c presenceEnabled=false</code> で全体を止められます。表示名は 40 文字までで、AI と読める名前は「AI（参加者）」に置き換わります（規則は<a href="#access">共有とアクセスのモデル</a>）。</p>
+<p><strong>接続ごとのフレームの予算</strong>：認証できた接続は、10 秒の窓あたり 30 フレームまで送れます（<code>ping</code>・presence・認証のやり直しすべてを数え、形が正しくないフレームは 2 フレーム分）。超えると切断されます。通常のクライアントは 1 窓に 12 フレーム以下です（<code>ping</code> は 4 分ごと、presence は 1 秒に 1 回まで）。クライアントは presence を 1 秒に 2 回を超えて送りません。</p>
 
 <h3 id="item-lifecycle">カードのライフサイクル</h3>
 {{fig:itemState|カードの 3 つの状態：AI 管理、人がロック、墓標。}}
@@ -210,7 +211,7 @@
 <tr><th><span class="id">BR-36</span></th><td><code>dismiss_reconsider</code></td><td>再検討の提案を閉じる。</td></tr>
 <tr><th><span class="id">BR-37</span></th><td><code>move</code> / <code>unpin</code> / <code>react</code></td><td>位置の固定・解除、スタンプの切り替え。<strong>版は進まず</strong>、基準版の検査もなく、後勝ち。変化がなければ <code>noop</code>。スタンプの名簿が 20 名で満杯のときは、新しい名前で最も古い名前を押し出す（偽名で埋めてスタンプを塞げない）。</td></tr>
 <tr><th><span class="id">BR-38</span></th><td><code>set_summary</code> / <code>unlock_summary</code></td><td>要約を書き換えてロックする（空・2,000 文字超は拒否）。ロック中は AI が要約を書き換えない。解除すると AI に返る。</td></tr>
-<tr><th><span class="id">BR-39</span></th><td>編集者名</td><td>空なら <code>anonymous</code>。見えない文字を除き 40 文字まで。AI と読める名前は「AI（参加者）」に置換される。</td></tr>
+<tr><th><span class="id">BR-39</span></th><td>編集者名</td><td>空なら <code>anonymous</code>。見えない文字を除き 40 文字まで。AI と読める名前（<code>AI2</code>、<code>AI bot</code>、<code>Al Smith</code> など。規則は<a href="#access">共有とアクセスのモデル</a>）は「AI（参加者）」に置換される。</td></tr>
 </tbody></table></div>
 
 <h3 id="rules-concurrency">同時書き込みのルール</h3>
@@ -230,6 +231,7 @@
 <li>画面は、patch の <code>revision</code> が手元の次の番号でなければ「飛び」と判断し、スナップショットを取り直します。接続のたびにも取り直します。接続中は 60 秒、切断中は 15 秒ごとにも取り直します。</li>
 <li>AI の反映は、文字起こしが 400 文字たまるか、前回から 45 秒たつと行います（デプロイ設定で変更可）。tick は 15 秒ごとです。</li>
 <li>WebSocket は、認証なしで接続でき、<strong>最初のメッセージ</strong>で鍵を送ります（鍵は URL に載りません）。認証前のメッセージは 3 通まで。10 分間何も無いと切られるので、画面は 4 分ごとに <code>ping</code> を送ります。1 KB を超える、またはバイナリのフレームは接続ごと切られます。</li>
+<li>認証済みの接続は、10 秒に 30 フレームを超えると切られます（形が正しくないフレームは 2 フレーム分）。切られたクライアントは通常の間隔を空けて再接続します。</li>
 <li>1 会議あたり認証済み接続は 50 まで。超えた接続は <code>auth_failed</code>（<code>full</code>）で切られ、そのブラウザは再試行せず、定期的な取り直しだけで追従します。</li>
 </ul>
 </section>
@@ -241,6 +243,7 @@
 <li><strong>信頼の境界</strong>：Notion のページを読める人、またはリンクを渡された人は、ボードを読み書きできます。ボードのリンクは、AI ミーティングノートと同じページに書き込まれます。</li>
 <li><strong>鍵</strong>：<code>Meeting.editKeyHash</code>（SHA-256）だけを保存します。閲覧用の鍵のハッシュも、権限を表す <code>access</code> の項目もありません。リンク（<code>BoardLinks</code>）は 1 つの URL です。</li>
 <li><strong>漏れたとき</strong>：参加者は共有ダイアログの「リンクを再発行」で新しい鍵を作れます（古い鍵は即座に無効、全接続が切断、Notion の囲みは書き換え）。「会議データを完全に削除」（会議名の入力が必要）で、ボード・文字起こし・履歴・接続・Notion の囲みをすべて消せます。</li>
+<li><strong>表示名と「AI」</strong>：表示名は自己申告です。ただし、人が AI を名乗れないように、名前は次の手順で確かめます。見えない文字を取り除き、NFKD で正規化して結合記号を落とし、小文字にし、A と I に見間違えやすい文字（ラテン文字の小型大文字、ギリシャ・キリル・コプト・チェロキー・リス・カナダ音節・カリア・古イタリア・ルーン・ヘブライ・アラビア・ティフィナグ・ハングル・CJK の字画、縦線、数字の 1、小文字の l など）を <code>a</code> と <code>i</code> に写し、結果が「ai」そのもの、または「ai」の語で始まるもの（記号を挟んでもよく、直後に小文字の英字が続かないもの）なら <strong>「AI（参加者）」に置き換えます</strong>。置き換わる例：<code>AI</code>、<code>AI2</code>、<code>2AI</code>、<code>AI bot</code>、<code>AI (bot)</code>、<code>AI-assistant</code>、<code>AIアシスタント</code>、<code>A.I. Smith</code>、<code>ꓮꓲ</code>、<code>AӀ</code>、<code>ᎪᏆ</code>、そして <strong><code>Al Smith</code>（小文字の L）や <code>Al</code>、<code>A1</code></strong>。置き換わらない例：<code>Aiko</code>、<code>Aidan</code>、<code>AIDAN</code>、<code>Ali</code>、<code>A. Ivanov</code>、<code>xAI</code>。<strong>副作用</strong>として、実在の「Al」さんなども置き換わります（多くの書体で「AI」と区別できないため、偽造の防止を優先しました）。反対に <code>AIBot</code> のように大文字が続く名前は通ります（<code>AIDAN</code> と区別できないため）。混同しやすい文字の一覧は完全にはなり得ないので、<strong>画面に出る「AI の仕事」の印は、名前ではなくサーバーが付ける <code>origin</code>（カードを作ったのは AI か人か）と、変更履歴の <code>actor</code>（コミットしたのは AI か人か）で決まります</strong>。<code>confirmedBy</code>、スタンプの名前、プレゼンスの名前は常に人で、AI として描かれることはありません。<code>updatedBy</code> と履歴の <code>by</code> は表示用の文字列で、「AI」という文字列そのものはサーバーが予約しており、人の名前がそれと等しくなることはありません。スタンプの名簿は 20 名で、満杯でも最古を押し出して追加できます。</li>
 <li><strong>ログインなし</strong>：アカウント・パスワードはありません。管理者だけが、運用者専用の管理者キーで管理用のエンドポイントを使います。</li>
 <li><strong>どの Notion ページが処理されるか</strong>：Notion の連携（インテグレーション）に共有したページだけです。その共有が、本システムへの参加の意思表示（オプトイン）です。</li>
 </ul>
@@ -267,8 +270,10 @@
 <tr><th>LLM 呼び出し（1 会議）</th><td>600 回。1 回の出力は最大 8,000 トークン。最終整理は最大 5 回</td><td>AI が止まり、画面に「AI の自動更新は止まっています」。ほかは動き続ける</td></tr>
 <tr><th>プロンプトに載せるボード</th><td>60,000 文字（完了した議題を畳み、古いカードを省く）。1 カードあたり text 200・detail 300・理由 200。墓標は 50 行</td><td>決定的に縮める（<code>(… N items omitted)</code>）</td></tr>
 <tr><th>書き込み速度</th><td>1 会議・1 秒に 20 件</td><td>429 <code>rate_limited</code>（<code>Retry-After: 1</code>）</td></tr>
-<tr><th>WebSocket</th><td>1 会議 50 接続、フレーム 1 KB（プレゼンス 512 バイト）、認証前 3 通、プレゼンス中継 1 接続 200 ミリ秒に 1 回、無通信 10 分で切断</td><td><code>auth_failed</code>（<code>full</code>）／切断／黙って捨てる</td></tr>
+<tr><th>アドレスごとの流量（WAF）</th><td>5 分あたり、一般（画面と会議の API）3,000、Webhook 600、WebSocket のハンドシェイク 100、管理 API 50。全員で共有する備え：HTTP API 200/秒（瞬間 400）、WebSocket 50/秒（瞬間 100）</td><td>WAF は 429 <code>{"error":"rate_limited"}</code>（<code>Retry-After: 30</code>）。共有の備えは 429 <code>{"message":"Too Many Requests"}</code>。クライアントは 429・503 をすべて一時的として扱う</td></tr>
+<tr><th>WebSocket</th><td>1 会議 50 接続、フレーム 1 KB（プレゼンス 512 バイト）、認証前 3 通、認証後は 10 秒に 30 フレーム（形が正しくないものは 2 フレーム分）、プレゼンス中継 1 接続 200 ミリ秒に 1 回、無通信 10 分で切断</td><td><code>auth_failed</code>（<code>full</code>）／切断／黙って捨てる</td></tr>
 <tr><th>再生イベント</th><td>1 会議 3,000 件、1 件 300 kB。1 ページ 200 件かつ約 1 MB</td><td>保存を止め「履歴が不完全」</td></tr>
+<tr><th>文字起こしの文字</th><td>発話者名と本文から、制御文字・書式文字（ゼロ幅、双方向制御、BOM、ソフトハイフンなど）を保存の前に取り除く。本文の改行は残る</td><td>—</td></tr>
 <tr><th>文字起こしのページ</th><td>既定 500 件、最大 1,000 件、かつ 500,000 文字で切る</td><td><code>more: true</code></td></tr>
 <tr><th>最悪時の盤面のサイズ</th><td>（600 + 300 + 25）枚 × 最大のカード &lt; 3 MB（Lambda の応答上限 6 MB より十分小さい。テストで検証）</td><td>—</td></tr>
 <tr><th>管理</th><td>push トークン 50 個まで、1 トークン 1 日 20 会議、ラベル 100 文字。管理者キーは 32 文字以上</td><td>409 <code>full</code> ／ 429 ／ 起動エラー</td></tr>
@@ -281,13 +286,15 @@
 <tr><td>リンクの形が正しくない</td><td>「会議のリンクが正しくありません」</td></tr>
 <tr><td>会議が無い／鍵が違う／再発行・削除済み</td><td>会議が見つからない旨の案内（会議の有無と鍵の誤りは区別できません）</td></tr>
 <tr><td>初めて開く</td><td>「ライブ議事ボードに参加」：表示名を入力（端末に保存）</td></tr>
-<tr><td>読み込み失敗</td><td>「もう一度試す」</td></tr>
-<tr><td>他の人が先に更新した（409）</td><td>現在の内容を示して再保存を促す（下書きは残る）</td></tr>
+<tr><td>読み込み失敗</td><td>「読み込めませんでした」と「もう一度試す」</td></tr>
+<tr><td>リンクが一時的に拒否された（401・403）</td><td>帯「再接続しています…」で間隔を空けて 5 回まで再試行し、それでも駄目なら警告「アクセスできませんでした。通信状況とリンクを確認してください」と「もう一度試す」。「会議が見つかりません」にはしない（拒否は一時的かもしれないため）。リンクが無効と判断するのは 404・410 だけ</td></tr>
+<tr><td>リアルタイム接続ができない（上限超過・繰り返し拒否）</td><td>「リアルタイム接続できないため、自動更新なしで表示しています（1 分ごとに更新されます）」</td></tr>
+<tr><td>他の人が先に更新した（409）</td><td>「他の参加者が先に更新しました。最新の内容を確認して、もう一度操作してください」と知らせ、編集欄に相手の内容を示す。入力は残り、「最新の内容を取り込む」で相手の内容を取り込める</td></tr>
 <tr><td>混み合っている（429 / 503）</td><td>自動で少し待ってやり直す</td></tr>
 <tr><td>盤面がいっぱい（409 full）</td><td>通知。削除を続けると古い墓標が消えて空く</td></tr>
 <tr><td>AI の呼び出しが上限（<code>aiPaused: budget</code>）</td><td>「AI による自動更新は、利用上限に達したため止まっています。手作業での編集は続けられます。」</td></tr>
 <tr><td>会議が終了</td><td>「この会議は終了しました。AI による更新は止まっています。」編集は引き続き可能</td></tr>
-<tr><td>接続が切れた</td><td>「再接続中…」（取り直しのポーリングで追従）</td></tr>
+<tr><td>接続が切れた</td><td>上部バーに「再接続中…」（15 秒ごとの取り直しで追従）</td></tr>
 <tr><td>過去の時点を表示中</td><td>「過去の時点を表示中」＋「ライブに戻る」。編集は不可</td></tr>
 </tbody></table></div>
 </section>
@@ -302,7 +309,7 @@
 <tbody>
 <tr><th class="min"><span class="id">SPEC-DET-01</span></th><td>管理者が <code>webhook-arm</code> で作った秘密のパスの URL に、正しく署名された <code>page.created</code> / <code>page.content_updated</code> が届き、そのページに録音中のミーティングノートがあれば、会議が作成される。ノートはページ直下、ページ自身（全画面のノート）、入れ子で Webhook が名指しした場合（1 イベント 20 件まで）に見つかる。</td><td>
 {{T:src/app/app.test.ts|finds a meeting block nested deep in the page through the blocks the event names||creates a meeting for a signed page change}}
-{{T:src/adapters/notion-http.test.ts|finds a full-page meeting note: the page itself is the meeting block||retrieves hinted blocks directly, so that nested meeting blocks are found}}
+{{T:src/adapters/notion-http.test.ts|finds a full-page meeting note: the page itself is the meeting block||finds meeting blocks nested anywhere in the page when they are hinted}}
 {{T:src/core/notion.test.ts|passes on at most 20 block ids}}</td></tr>
 <tr><th><span class="id">SPEC-DET-02</span></th><td>作成される会議は <code>live</code> で、会議 ID と鍵が新しい乱数で発行され、保存されるのは鍵のハッシュだけである。</td><td>
 {{T:src/app/app.test.ts|creates a live meeting with fresh keys for a recording block}}</td></tr>
@@ -368,9 +375,10 @@
 <tr><th><span class="id">SPEC-SHR-03</span></th><td>鍵の再発行：新しいリンクを 1 度だけ返し、古い鍵は即座に無効、会議のすべての接続を切る。鍵を持つ人か管理者だけが行える。</td><td>
 {{T:src/app/http.test.ts|returns the new link once and kills the old key}}
 {{T:src/app/app.test.ts|drops every connection of the meeting, and only of that meeting||turns away a client that was authenticating with the old key while the key was rotated}}</td></tr>
-<tr><th><span class="id">SPEC-SHR-04</span></th><td>会議の完全な削除：ボード・文字起こし・履歴・接続・Notion の囲みを消す（冪等、204）。Notion の会議は、同じブロックを再検知しない墓標だけを残す（内容は持たない）。</td><td>
+<tr><th><span class="id">SPEC-SHR-04</span></th><td>会議の完全な削除：ボード・文字起こし・履歴・接続・Notion の囲みを消す（冪等、204）。Notion の会議は、同じブロックを再検知しない墓標だけを残す（内容は持たない）。削除は中断しても続きから進む：最初の 1 回のトランザクションで会議が読めず書き込めなくなり、残りの行は要求と定期巡回が約 4,000 行ずつ消す。</td><td>
 {{T:src/app/http.test.ts|erases the meeting and answers 204 with an empty body||is idempotent for the admin}}
-{{T:src/app/app.test.ts|leaves a tombstone for the block that detection respects, by webhook, sweep and direct call||stops the tick chain of the deleted meeting}}</td></tr>
+{{T:src/app/app.test.ts|leaves a tombstone for the block that detection respects, by webhook, sweep and direct call||stops the tick chain of the deleted meeting}}
+{{T:src/app/app.audit3.test.ts|makes the meeting inaccessible at once, although one request only removes part of its rows||lets the sweep finish what the request left, a bounded piece per run, and says so}}</td></tr>
 <tr><th><span class="id">SPEC-SHR-05</span></th><td>Markdown の書き出しは、節ごとにまとめ、利用者のテキストをエスケープする。</td><td>
 {{T:src/core/view.test.ts|writes the minutes grouped by section and topic}}</td></tr>
 <tr><th><span class="id">SPEC-SHR-06</span></th><td>閲覧専用リンクは存在しない：スナップショットにも認証の応答にも <code>access</code> を含めず、Notion の囲みに載るリンクは 1 つ。</td><td>
@@ -439,7 +447,7 @@
 <tr><th class="min"><span class="id">SPEC-OPS-01</span></th><td>CORS ヘッダーは一切返さず、応答は保存されず（<code>no-store</code>）、型の推測もされない。</td><td>
 {{T:src/app/http.test.ts|sends JSON that may not be cached or sniffed, and no CORS header||answers a preflight with nothing: no CORS header, for any path}}</td></tr>
 <tr><th><span class="id">SPEC-OPS-02</span></th><td>CloudFront を通らない要求（秘密ヘッダーが無い）は API も WebSocket も 403 で拒否する。秘密が未設定ならすべて拒否する。</td><td>
-{{T:src/handlers/http.test.ts|answers 403 to requests without headers||lets nothing through when no origin secret is configured, not even an empty header}}
+{{T:src/handlers/http.test.ts|answers 403 to requests without headers, and to anything when no origin secret is configured}}
 {{T:src/handlers/ws.test.ts|refuses every handshake when no origin secret is configured}}</td></tr>
 <tr><th><span class="id">SPEC-OPS-03</span></th><td>管理者のエンドポイントは管理者キーだけ。キーは 32 文字以上でなければ起動しない。管理者キーが未設定なら管理機能は無効。</td><td>
 {{T:src/app/app.test.ts|refuses to start with an admin key that is too short to be a secret||is disabled when no admin key is configured||requires the admin key to arm}}</td></tr>
@@ -451,7 +459,7 @@
 {{T:src/adapters/dynamo.test.ts|keeps the same expiry on every later commit, for the meeting, its items and its replay events alike}}</td></tr>
 <tr><th><span class="id">SPEC-OPS-07</span></th><td>鍵・トークン・会議の内容はログに出さない。</td><td>
 {{T:src/app/app.test.ts|never logs a key, whatever happens during authentication}}
-{{T:src/handlers/http.test.ts|never logs the path of a webhook request, which ends in the secret of the webhook URL (second audit, N4)}}</td></tr>
+{{T:src/handlers/http.test.ts|never logs the secret path, whichever way the request fails}}</td></tr>
 </tbody></table></div>
 </section>
 

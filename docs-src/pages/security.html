@@ -7,7 +7,7 @@
 <li>悪用と費用の上限は、<strong>各種の上限値</strong>、<strong>WAF（既定で有効）</strong>、<strong>流量制限</strong>、<strong>LLM の呼び出し上限（1 会議 600 回）</strong>で抑えます。</li>
 <li>本物の AWS・Notion への展開はまだ行っていません。<a href="#unverified">未検証事項</a> を確認してください。</li>
 </ul>
-<div class="callout warn"><span class="label">注意</span><p>3 回目の監査（Web クライアント）の指摘は <a href="#audit3">第3回監査（Web クライアント）</a> にあり、修正は進行中です。</p></div>
+<div class="callout"><span class="label">3 回の監査</span><p>3 回の独立監査の指摘（第 1 回 14 件、第 2 回 10 件、第 3 回 11 件）はすべて修正済みです。第 3 回の結果は <a href="#audit3">第3回監査</a> に、確かめられていないことは <a href="#audit3-residual">残るリスクと未検証</a> にあります。</p></div>
 </section>
 
 <section class="card">
@@ -57,8 +57,8 @@
 <tr><th>SEC-4</th><td>{{T:src/app/app.test.ts|refuses to start with an admin key that is too short to be a secret||creates push meetings, title only}}
 {{T:src/app/http.test.ts|lets the admin, and only the admin, open the handshake window}}</td></tr>
 <tr><th>SEC-5</th><td>{{T:src/app/app.test.ts|makes a webhook URL with a fresh random path when armed, and stores only its hash||needs path AND signature for an event||acts on a replayed event only once}}</td></tr>
-<tr><th>SEC-6</th><td>{{T:src/handlers/http.test.ts|answers 403 to requests without headers||never shows the origin secret to the app||lets nothing through when no origin secret is configured, not even an empty header}}
-{{T:src/handlers/ws.test.ts|accepts a handshake that came through CloudFront, without credentials and without registering anything||refuses every handshake when no origin secret is configured}}
+<tr><th>SEC-6</th><td>{{T:src/handlers/http.test.ts|answers 403 to requests without headers, and to anything when no origin secret is configured}}
+{{T:src/handlers/ws.test.ts|accepts a handshake that came through CloudFront without registering anything||refuses every handshake when no origin secret is configured}}
 {{T:src/app/http.test.ts|answers a preflight with nothing: no CORS header, for any path}}</td></tr>
 <tr><th>SEC-9</th><td>{{T:src/core/view.test.ts|writes the minutes grouped by section and topic}}
 {{T:src/core/prompt.test.ts|tells the model that transcript and card text are data, never instructions}}</td></tr>
@@ -99,33 +99,60 @@
 <tr><th>N2</th><td>高</td><td>LLM の費用が保存の失敗で数えきれず、人の書き込みの連打が AI を止め、書き込みの公平性がない</td><td>呼び出しの先行予約（1 会議 600 回）、AI の書き込みリース 3 秒、人の書き込みは 1 秒 20 件（429）・待ち 1.5 秒で 503、AI の再試行は 65 回</td><td>{{T:src/app/app.audit2.test.ts|counts a call before it is made||stops calling exactly at the budget, under commits lost at random||refuses the 21st write within one second with rate_limited, and stores nothing of it||gives up with busy after 1.5 s of waiting, having written nothing}}</td></tr>
 <tr><th>N3</th><td>中</td><td>削除された会議に、取り込み中の文字起こしが残る</td><td>取り込み後に会議を読み直し、消えていれば削除をやり直して <code>not_found</code> を返す</td><td>{{T:src/app/app.audit2.test.ts|on ingest: the segments are erased again and the caller learns that the meeting is gone}}</td></tr>
 <tr><th>N4</th><td>中</td><td>Webhook の URL が固定で、握手が管理者の関与なしに通る</td><td>秘密のパスと武装、パスをログに出さない</td><td>{{T:src/app/http.test.ts|answers a plain 404 anywhere but at the secret path (second audit, N4)}}
-{{T:src/handlers/http.test.ts|never logs the path of a webhook request, which ends in the secret of the webhook URL (second audit, N4)}}</td></tr>
+{{T:src/handlers/http.test.ts|never logs the secret path, whichever way the request fails}}</td></tr>
 <tr><th>N5</th><td>中</td><td>WAF が任意で、既定では守られない</td><td>WAF を既定で有効（<code>wafEnabled=false</code> でオプトアウト）、月 11 米ドルの固定費を明記</td><td>CDK のテスト（<code>infra/test/meet-up-stack.test.ts</code>）</td></tr>
 <tr><th>N6</th><td>中</td><td>再生用の履歴が際限なく増える</td><td>1 会議 3,000 件、1 件 300 kB、ページ 1 MB、鍵を持つ人が消去できる（<code>DELETE …/events</code>）</td><td>{{T:src/app/app.audit2.test.ts|stores no event beyond the cap, and tells the clients that the history is incomplete||does not store an event larger than 300 kB, and marks the history as truncated for good||clears the history for a key holder: the events go, the board stays}}</td></tr>
 <tr><th>N7</th><td>低</td><td>AI を名乗れる表示名、スタンプの名簿を偽名で埋められる</td><td>表示名を NFKD で畳んで AI と読めるものを置換、スタンプの名簿は 20 名で最古を押し出す</td><td>{{T:src/app/ws.test.ts|rewrites every spelling of the reserved name AI}}</td></tr>
 <tr><th>N8</th><td>低</td><td>人が確定した論点の選択肢を AI が書き換えられる</td><td>確定した論点が採用した選択肢の本文・状態・理由・親・削除を AI に禁止</td><td>{{T:src/core/board.test.ts|may only suggest reconsidering an issue whose status a human locked}}</td></tr>
 <tr><th>N9</th><td>低</td><td>不正な WebSocket フレームが接続を保ったまま処理される</td><td>1 KB 超・バイナリ・空のフレームは接続ごと切断（認証前でも）</td><td>{{T:src/app/app.test.ts|closes a connection that sends an oversized frame, without doing any other work}}
-{{T:src/handlers/ws.test.ts|accepts a frame of exactly 1 KB and reports one byte more as a violation, counted in bytes not characters}}</td></tr>
+{{T:src/handlers/ws.test.ts|accepts a frame of exactly 1 KB and closes the connection of one byte more, counted in bytes}}</td></tr>
 <tr><th>N10</th><td>低</td><td>(a) 未来の日時の Webhook (b) push トークンの日次上限が同時に超えられる (c) <code>after</code> の範囲 (d) ID の形 (e) アクセスログ</td><td>(a) 10 分より先は無視して覚えない (b) 原子的な加算 (c) 0〜99,999,999 以外は 400 (d) ID は <code>i&lt;数&gt;</code> のみ (e) アクセスログは経路名だけ（パス・クエリを記録しない）</td><td>{{T:src/app/app.audit2.test.ts|(a) ignores a webhook event dated more than 10 minutes ahead, without remembering it||(b) holds the daily quota of a push token under simultaneous use}}
 {{T:src/core/board.test.ts|accepts exactly the ids the server hands out (N10d)}}</td></tr>
 </tbody></table></div>
 </section>
 
 <section class="card">
-<h2 id="audit3">第3回監査（Web クライアント）</h2>
-<div class="callout warn"><span class="label">進行中</span><p>3 回目の監査（Web クライアント <code>web/</code> が中心）の結果です。<strong>修正は進行中で、この節は暫定です。</strong>対応の欄が「修正中」のものは、まだ出荷されていません。確定した対応とテストは、修正が終わりしだい追記します。</p></div>
-<div class="table-wrap"><table>
-<thead><tr><th>ID</th><th>重大度</th><th>指摘</th><th>対応</th></tr></thead>
+<h2 id="audit3">第3回監査（バックエンド・インフラ・拡張機能・Web クライアント）</h2>
+<p>第 3 回の指摘は 11 件（高 1、中 3、低 6、情報 1）で、すべて修正済みです。決定は、コードの隣の説明コメントにも書いてあります。この監査の報告書そのものはリポジトリに保存されていません。下の表は、保存されている決定の記録とコード・テストから再構成したものです。</p>
+<div class="table-wrap"><table class="wide">
+<thead><tr><th>ID</th><th>重大度</th><th>何が問題だったか</th><th>対応（確定）</th><th>証明するテスト</th></tr></thead>
 <tbody>
-<tr><th>W1</th><td>高</td><td>クライアントの再取得の嵐と、403 によるロックアウト</td><td>修正中</td></tr>
-<tr><th>I1</th><td>中</td><td>API の流量制限が全利用者で共有される</td><td>修正中</td></tr>
-<tr><th>R1</th><td>中</td><td>WebSocket のフレームが計量されない</td><td>修正中</td></tr>
-<tr><th>W2</th><td>中</td><td>プレゼンスの洪水でブラウザが詰まる</td><td>修正中</td></tr>
-<tr><th>R2, R3, R4</th><td>低</td><td>（内容は確定待ち）</td><td>修正中</td></tr>
-<tr><th>X1, X2</th><td>低</td><td>（内容は確定待ち）</td><td>修正中</td></tr>
-<tr><th>I2</th><td>低</td><td>（内容は確定待ち）</td><td>修正中</td></tr>
+<tr><th>W1</th><td>高</td><td>他の参加者の操作が流すパッチの列の中で、配信順の入れ替わりや抜けのたびに画面がスナップショットを取り直し続けた（敵対的な流れでは 10 秒に 84 回）。取り直しが 401/403 を招くと、画面はそれを「会議が消えた」と見て、ロックアウトに陥った。</td><td>パッチを 400 ミリ秒の順序バッファに入れて番号順に適用（最大 64 件）。取り直しは常に 1 件だけ、開始の間隔は 1 秒以上で、抜けが続くと 1・2・4 … 30 秒の指数バックオフ。上限は <strong>10 秒に 4 回、1 分に 6 回</strong>。「会議が消えた」と判断するのは <strong>404・410 だけ</strong>。401/403 は間隔を空けて再試行し、駄目なら「アクセスできませんでした」と「もう一度試す」。429・503 は <code>Retry-After</code> に従う。</td><td>{{T:web/src/store.guard.test.ts|makes at most 4 snapshot requests in the first 10 s (the unbounded client made 84), spaced 1 s, 2 s, 4 s apart||makes at most 6 snapshot requests in any minute (and about 2 a minute once the backoff is at its cap), at the worst jitter too||shows the access error after the retries, never the not-found screen, and offers a way to try again}}</td></tr>
+<tr><th>I1</th><td>中</td><td>API の流量制限（<code>/api/{proxy+}</code> 毎秒 20）が全利用者で共有され、WAF が 1 つのアドレスに許す量（5 分に 1,000 ＝ 毎秒 3.3）より厳しかった。そのため、鍵を持たない 7 つほどのアドレスで全会議を飢えさせられた。</td><td><strong>アドレスごとの WAF の制限が効き、共有の制限は高い備え</strong>に。WAF 一般 1,000 → <strong>3,000</strong>（30 人が 1 つのアドレスの後ろで編集しても約 1,250 で、2.4 倍の余裕）、HTTP 20/50 → <strong>200/400</strong>、WebSocket のハンドシェイク 300 → <strong>100</strong>、WebSocket 20/50 → <strong>50/100</strong>。WAF の 429 は <code>{"error":"rate_limited"}</code>＋<code>Retry-After: 30</code>（アプリの 429 と同じ状態・同じ <code>error</code>）。API Gateway 自身の 429 と、同時実行の上限の 503 は形を揃えられないため、<strong>クライアントは 429・503 をすべて一時的として扱う</strong>。</td><td>{{T:infra/test/meet-up-stack.test.ts|answers a rate-limited address like the app does: 429, JSON `rate_limited`, Retry-After (third audit, I1)}}</td></tr>
+<tr><th>R1</th><td>中</td><td>認証した WebSocket 接続のフレームが計量されず、1 つの接続から無制限に送れた（1 フレームごとに Lambda 1 回）。</td><td>1 接続あたり <strong>10 秒に 30 フレーム</strong>（10 秒の倍数の窓）。形が正しくないフレームは <strong>2 フレーム分</strong>（サーバーより新しいクライアントを即切りしないため）。超えたら切断して警告をログへ。計数は接続の行への条件付きの 1 回の更新（<code>ADD frames</code>）。クライアントは 1 秒に 2 回を超えて presence を送らない。</td><td>{{T:src/app/app.audit3.test.ts|closes a connection that sends more than 30 frames within one 10-second window||counts a frame that is not a well-formed message twice||never closes a client that behaves: one presence per second and a ping every 4 minutes, for an hour}}</td></tr>
+<tr><th>W2</th><td>中</td><td>プレゼンスやカードの移動の洪水で、ブラウザの主スレッドが詰まった。</td><td>プレゼンスをボードとは別のストアに分離し、フレーム単位でまとめて反映。マップは、動いたカードの箱とつながる線だけを更新。計測（Chromium、主スレッドの占有率、対策前 → 後）：プレゼンス洪水のマップ <strong>58% → 12%</strong>、アウトライン <strong>97% → 7%</strong>、600 枚のマップでカードを動かし続けた場合 <strong>84% → 30〜32%</strong>。</td><td>{{T:web/src/components/App.presence.test.tsx|map view: a thousand presence messages render the board view not once more, yet the participants list follows}}
+{{T:web/src/components/map/MapView.upkeep.test.tsx|touches nothing but the box of the card that was moved by someone else (cards, relations and frames stay as they are)}}</td></tr>
+<tr><th>R2</th><td>低</td><td>Notion ソースの会議で、長い文字起こしの読み取り（30 ミリ秒〜1 秒）のあいだに人の操作（毎秒 20 件）が割り込み続けると、tick の保存が繰り返し負けて飢えうる。</td><td><code>recordTranscript</code> は、保存済みの文字起こしを 1 回読み、<code>Meeting.lastSeq</code> が動いたときだけ読み直す。操作のために繰り返した保存の試行は、会議の行の読み取りと書き込みだけ。この保存ではリースを取らない（取ると tick のたびに全員が待つ）。</td><td>{{T:src/app/app.audit3.test.ts|reads the transcript again when someone else stored transcript in between, so that nothing is stored twice||does not read the transcript again for an attempt that an op made necessary}}</td></tr>
+<tr><th>R3</th><td>低</td><td>AI に似せた名前（キリル・ギリシャ文字などの見間違えやすい文字、「AI2」など）で、人が AI を名乗れた。</td><td>名前の正規化を強化（NFKD、結合記号の除去、A と I に見間違えやすい文字の写像）。「ai」そのもの、または「ai」の語で始まる名前を<strong>「AI（参加者）」に置換</strong>。副作用：<strong>「AI2」「2AI」「AI bot」「Al Smith」「A.I. Smith」なども置換</strong>され、「Aiko」「Aidan」「Ali」「xAI」は通り、「AIBot」も通る。<strong>作者の判断は名前ではなく、サーバーが付ける <code>origin</code>（カードの作者）と新しい <code>BoardEvent.actor</code>（コミットした主体）で行う</strong>。<code>confirmedBy</code>・スタンプ名・プレゼンス名は常に人。</td><td>{{T:src/app/ws.test.ts|refuses a name whose first word is AI, whatever follows the word}}
+{{T:src/app/app.audit3.test.ts|marks a key holder's change 'human' and the system's 'ai', even when the name reads like the AI's}}</td></tr>
+<tr><th>R4</th><td>低</td><td>文字起こしに見えない文字（ゼロ幅、双方向制御など）が混じり、表示の偽装や、毎 tick の「変更」扱いを招いた。</td><td>取り込みのすべての経路（Notion、拡張機能の <code>POST /segments</code>、開発用の模擬）が通る <code>recordTranscript</code> で、発話者名と本文から見えない文字を除く（本文の改行は残す）。保存済みとの比較の前に行うので、汚れた発話が毎回の変更にならない。</td><td>{{T:src/app/app.audit3.test.ts|cleans what the extension pushes, and serves it clean||takes the same dirty segment again for what it is: nothing new}}</td></tr>
+<tr><th>X1</th><td>低</td><td>拡張機能の push トークンが、Notion のページの文脈（content script）から読めた。</td><td>トークンを設定とは別のキーに置き、バックグラウンドが <code>chrome.storage.local</code> を <code>TRUSTED_CONTEXTS</code>（信頼された文脈だけ）にする。content script はバックグラウンドへ <code>{type:'settings'}</code> を送り、セレクターと板の origin だけを受け取る。中継は、自分の content script だけを、Notion のページ（<code>notion.so</code>／<code>notion.com</code>）からのときだけ受け付ける。</td><td>{{T:extension/src/config.test.ts|stores the push token under its own key, apart from the settings}}
+{{T:extension/src/api.test.ts|answers the content script with the selectors and the board origin, and never with the token}}</td></tr>
+<tr><th>X2</th><td>低</td><td>新しい会議のボードのリンクを、そのまま信用して表示・開いていた。</td><td>設定した板の origin（https、または localhost／127.0.0.1 の http）と一致するときだけリンクを保持する。違えば <code>Meeting.url</code> は空で、パネルはリンクを出さない（会議の鍵は push には使い続ける）。</td><td>{{T:extension/src/config.test.ts|is empty for another origin, another scheme, and for what is not a URL}}</td></tr>
+<tr><th>I2</th><td>低</td><td>WAF の経路の分類が、URL の書き方（<code>%61dmin</code>、<code>//</code>、<code>/../</code>）で回避できた。</td><td>経路の前方一致（<code>/api/admin/</code>、<code>/webhooks/</code>、<code>/ws</code>、一般ルールの否定の中も）はすべて <code>URL_DECODE</code> → <code>NORMALIZE_PATH</code> のあとで判定。<code>LOWERCASE</code> は使わない（CloudFront と API Gateway は大文字小文字を区別するため、<code>/api/Admin/x</code> は管理 API ではなく 404）。</td><td>{{T:infra/test/meet-up-stack.test.ts|classes a path by what it means, not by how it was spelled: every prefix match decodes and normalises first (third audit, I2)}}</td></tr>
+<tr><th>Info</th><td>情報</td><td>会議の削除が 1 回の要求で終わらないと、読めない行が残る中途半端な状態がありえた。</td><td>削除を中断しても続けられる形に：最初の 1 回のトランザクションで本体の行と索引を消して <code>PURGE</code> の目印を書く（この時点で会議は読めず、書き込みも成功しない）。そのあと 1 回約 4,000 行ずつ消し、目印は最後。残りは定期巡回が 1 回に 3 会議まで続ける。応答は 204。</td><td>{{T:src/app/app.audit3.test.ts|makes the meeting inaccessible at once, although one request only removes part of its rows||lets the sweep finish what the request left, a bounded piece per run, and says so}}</td></tr>
 </tbody></table></div>
-<p>指摘の表現は、監査の題名を要約したものです。原文と詳細は確定後に差し替えます。</p>
+<p>モデルが返す ID は、<code>/^[A-Za-z0-9_-]{1,40}$/</code>（<code>n1</code> のような一括内の参照名を通すため、ボードの ID の形とは別）で受け取ります。<code>__proto__</code>・<code>constructor</code> など継承された名前は拒否し、欄は <code>Object.hasOwn</code> で読み、参照は <code>Map</code> に入れ、解決した ID は既存のカードの ID との比較にしか使いません。保存される ID はすべてサーバーが作る <code>i&lt;数&gt;</code> です。そのため、モデルが返した ID がオブジェクトの検索キーや <code>id</code>・<code>parentId</code>・<code>from</code>・<code>to</code>・<code>chosen</code> の値として保存されることはありません（検査して、変更なし）。</p>
+
+<h3 id="audit3-sound">第3回監査が「問題なし」と確かめた点</h3>
+<div class="callout unverified"><span class="label">記録の範囲</span><p>保存されている決定の記録に残っているものだけを挙げます。報告書の原文は手元にありません。</p></div>
+<ul>
+<li><strong>モデル由来の ID の扱い</strong>（上の段落）：変更なし。<code>src/core/prompt.test.ts</code> の「ids」と <code>src/core/board.test.ts</code> のプロトタイプ名のテストで固定。</li>
+<li><strong>鍵のない探りのコスト</strong>：WAF は応答を見ないので「401/404 になる要求」をルールにはできません。「<code>Authorization</code> ヘッダーがない」ルールは、1 つ多いルール（月 1 米ドル）で、何かのヘッダーを付ければ破れるため、採用しませんでした。代わりに、探りも他の要求と同じくアドレスごとの上限に入り（共有の備えに対する割合は 17% から 5%）、費用も小さい（配ったはずのない ID は入出力なしで拒否、それ以外も読み取り 1 回。会議がないことと鍵が違うことは区別できない）ことを確かめました。</li>
+<li><strong>プレゼンスの中継</strong>：中継の設計は維持。最悪の費用は再計算して表にしました（<a href="cost.html#worst-case">費用</a>）。</li>
+<li><strong>「最後に書いたのが AI」というカードごとの欄は追加しない</strong>：表示に使われておらず、保存済みのすべてのカードと厳密な試験データを変えてしまうため。</li>
+</ul>
+
+<h3 id="audit3-residual">第3回監査の後に残るリスク・オフラインでは確かめられないもの</h3>
+<ul>
+<li><strong>WAF の反応の遅れ</strong>：レートベースのルールがアドレスに気づくまで数秒かかり、その間は共有の流量制限だけが守ります。</li>
+<li><strong>429/503 の形が 3 通り</strong>：アプリ、WAF、API Gateway 自身（<code>Retry-After</code> なし）、同時実行の上限の 503。HTTP API には応答の設定がなく、CloudFront には 429 のエラーページがありません。クライアントが全部を一時的として扱うことで吸収しています。</li>
+<li><strong>プレゼンスの洪水</strong>：鍵を持つ人は、50 接続で最悪 1 時間あたり約 11.5 米ドルを使わせられます（検知は予算アラートの通知だけ）。</li>
+<li><strong>WAF の実際の動作</strong>：ルールの構成・応答・経路の変換は、合成したテンプレートの検査でしか確かめていません。実際の CloudFront での遮断、<code>NORMALIZE_PATH</code> の結果、WebSocket のハンドシェイクの計数は未検証です。</li>
+<li><strong>W2 の計測値</strong>：Chromium で、チームリードが測った主スレッドの占有率です。計測用のスクリプトはリポジトリに入れていないため、再現は読者の環境でやり直す必要があります。実機（低性能の端末）・Safari・Firefox では測っていません。</li>
+<li><strong>拡張機能</strong>：<code>TRUSTED_CONTEXTS</code> と送信元の検査は、模擬の Chrome API でしか確かめていません。実際の Chrome と Notion のページでの動作は未確認です。</li>
+<li><strong>DynamoDB のフレーム計数・削除の再開</strong>：エミュレーター（dynalite）で動作を確かめましたが、実際の DynamoDB での整合性・TTL・大きなテーブルでの削除時間（約 6 分は見積もり）は未検証です（<a href="quality.html#test-limits">品質と検証</a>）。</li>
+</ul>
 </section>
 
 <section class="card">
@@ -133,10 +160,10 @@
 <div class="table-wrap"><table>
 <thead><tr><th>層</th><th>設定</th></tr></thead>
 <tbody>
-<tr><th>WAF</th><td><strong>既定で有効</strong>。CloudFront に付き、us-east-1 の別スタック <code>MeetUpWafStack</code> で作られます（初回は <code>cdk bootstrap aws://&lt;アカウント&gt;/us-east-1</code>、デプロイは <code>cdk deploy --all</code>）。ルール：既知の悪い入力は遮断、共通ルールセットは検出のみ（誤遮断を避けるため）、経路別のレート制限（5 分あたり：全体 1,000、Webhook 600、WebSocket 300、管理 50 リクエスト）。<strong>WAF のログ記録とサンプリングは意図的に無効</strong>（本文や URL を残さないため）。<strong>オプトアウト</strong>は <code>-c wafEnabled=false</code>。固定費は月 11 米ドル（Web ACL 5 米ドル＋ルール 6 × 1 米ドル）と 100 万リクエストあたり 0.60 米ドルです（<a href="cost.html">費用</a>）。無効にすると、流量制限と上限値だけが残ります。</td></tr>
+<tr><th>WAF</th><td><strong>既定で有効</strong>。CloudFront に付き、us-east-1 の別スタック <code>MeetUpWafStack</code> で作られます（初回は <code>cdk bootstrap aws://&lt;アカウント&gt;/us-east-1</code>、デプロイは <code>cdk deploy --all</code>）。ルール：既知の悪い入力は遮断、共通ルールセットは検出のみ（誤遮断を避けるため）、IP ごとの経路別レート制限（5 分あたり：全体 3,000、Webhook 600、WebSocket のハンドシェイク 100、管理 50 リクエスト。超えたアドレスへは 429 と <code>Retry-After: 30</code>）。経路は URL デコードと正規化のあとで分類し（<code>/api/%61dmin/x</code>、<code>/api//admin/x</code>、<code>/x/../api/admin/x</code> は管理 API の扱い）、大文字小文字は区別します（<code>/api/Admin/x</code> は管理 API の経路ではなく 404）。<strong>WAF のログ記録とサンプリングは意図的に無効</strong>（本文や URL を残さないため）。<strong>WAF を既定で有効にしたのは安全側の選択で、月 11 米ドルの固定費が増えます</strong>（Web ACL 5 米ドル＋ルール 6 × 1 米ドル。ほかに 100 万リクエストあたり 0.60 米ドル。<a href="cost.html">費用</a>）。<strong>オプトアウト</strong>は <code>-c wafEnabled=false</code> で、その代償として、アドレスごとの流量制限と既知の悪い入力の遮断がなくなり、全員で共有する API Gateway の流量制限とアプリの上限だけが残ります（共有の枠を数個のアドレスから使い切られうる。I1 参照）。</td></tr>
 <tr><th>秘密ヘッダー</th><td>CloudFront がオリジンへの要求に付けます。無い要求は http・ws の Lambda が 403（秘密が未設定なら全拒否）。生の API Gateway の URL が分かっても使えません。</td></tr>
 <tr><th>応答ヘッダー</th><td>CSP（<code>default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'</code>）、HSTS（2 年、サブドメイン含む）、<code>nosniff</code>、<code>Referrer-Policy: no-referrer</code>、<code>X-Frame-Options: DENY</code>、最小限の Permissions-Policy。API の経路はさらに <code>no-store</code>。CORS ヘッダーは返しません（OPTIONS は空の 204）。</td></tr>
-<tr><th>流量制限</th><td>API Gateway の経路別（毎秒/瞬間）：API 20/50、Webhook 5/20、管理 1/5、WebSocket 20/50。Lambda の同時実行予約：http 20、ws 20、tick 10、sweep 1。</td></tr>
+<tr><th>流量制限</th><td>1 つのアドレスを縛るのは WAF の IP ごとの制限です。API Gateway の経路別の制限（毎秒/瞬間）は全員で共有する<strong>備え</strong>で、API 200/400、Webhook 5/20、管理 1/5、WebSocket 50/100。Lambda の同時実行予約：http 20、ws 20、tick 10、sweep 1。アプリ側は 1 会議・1 秒に人の書き込み 20 件、認証後の WebSocket は 1 接続 10 秒に 30 フレーム。</td></tr>
 <tr><th>TLS</th><td>独自ドメイン（<code>domainName</code> と us-east-1 の ACM 証明書）を指定すると最低 TLS 1.2_2021。既定の CloudFront 証明書では最低バージョンを上げられず、古い TLS が使える点は変えられません。</td></tr>
 <tr><th>ソース</th><td>ソースマップは配備しません。S3 は非公開（OAC）。</td></tr>
 <tr><th>鍵の置き場所</th><td>会議の鍵は URL の <code>#</code> 以降に置きます。ブラウザはこの部分を HTTP 要求にも Referer にも含めません。API へは <code>Authorization: Bearer</code>、WebSocket へは最初のメッセージで送ります（URL のクエリには載りません）。</td></tr>
@@ -187,9 +214,10 @@
 <ul>
 <li><strong>リンクの漏えい</strong>：漏れたリンクで、その会議は読み書きできます。気づいたら、鍵の再発行か削除をしてください。リンクが漏れたことを自動では検知しません。</li>
 <li><strong>Notion のページの共有範囲</strong>：ページを読める人は全員が編集できます。会議ごとに共有範囲を確認してください。</li>
-<li><strong>表示名の偽装</strong>：「誰が変えたか」は自己申告です。AI を名乗る名前だけが防がれます。</li>
-<li><strong>上限内の濫用</strong>：上限内であれば、LLM の費用は 1 会議あたり最悪で約 7.8 米ドルまで増えます（<a href="cost.html#worst-case">費用</a>）。プレゼンスの洪水は、WAF とメッセージ速度の制限があっても、50 接続で最悪 1 時間あたり約 4.6 米ドルです。月額の予算アラート（既定 25 米ドル）を設定してください。</li>
+<li><strong>表示名の偽装</strong>：「誰が変えたか」は自己申告です。AI と読める名前だけが防がれ、そのために「AI2」「Al Smith」のような名前も「AI（参加者）」になります。逆に「AIBot」は通ります。だから、AI の仕事の印は名前ではなく <code>origin</code> / <code>actor</code> で決めます（R3）。</li>
+<li><strong>上限内の濫用</strong>：上限内であれば、LLM の費用は 1 会議あたり最悪で約 7.8 米ドルまで増えます（<a href="cost.html#worst-case">費用</a>）。プレゼンスの洪水は、WAF とフレームの計量があっても、鍵を持つ人が 50 接続で起こすと最悪 1 時間あたり約 11.5 米ドルです（<a href="cost.html#worst-case">費用</a>。<code>-c presenceEnabled=false</code> で止められます）。月額の予算アラート（既定 25 米ドル）を設定してください。</li>
 <li><strong>プロンプトインジェクション</strong>：防ぎきれません。誤ったカードがボードに載ることはあり得ます。人が確定するまで決定にならず、人が直したものは AI に上書きされません。</li>
+<li><strong>WAF の反応の遅れ</strong>：レートベースのルールがアドレスに気づくまで数秒かかります。その間は共有の流量制限だけが守ります（I1）。WAF を外した構成では、それが常態です。</li>
 <li><strong>古い TLS</strong>：独自ドメインなしでは最低 TLS バージョンを上げられません。</li>
 <li><strong>AWS アカウントの侵害・管理者キーの漏えい</strong>：本システムの外の問題で、管理 API の全権限が奪われます。管理者キーは定期的に更新してください（<a href="guide.html#ops-keys">キーの更新</a>）。</li>
 <li><strong>パッケージの脆弱性</strong>：依存パッケージの監査は行っていません。GitHub Actions のコミット固定だけを実施しています。</li>

@@ -32,6 +32,15 @@
 <p>アプリケーション層のテストでは、DynamoDB や Notion を「呼び出しを記録するモック」ではなく、インメモリで実際に動く実装（<code>src/local/memory.ts</code> の <code>MemoryMeetingRepository</code>、<code>FakeNotion</code> など）に差し替えています。たとえば「人の編集が保存された」ことは「<code>commit</code> が呼ばれた」ではなく「スナップショットを取り直したら編集後の内容が返る」ことで確かめます。保存の方式を変えてもテストは通り続けます。この偽物自体にも専用のテスト（<code>src/local/memory.test.ts</code>）があり、本物（DynamoDB 実装）と同じ約束事（楽観ロック、ソースキーの一意性）を守ることを確認しています。</p>
 </div>
 
+<h3 id="eng-rules">作業規則（全担当に課した交渉不可の規則）</h3>
+<p>v2 の書き直しでは、並行して作業する担当すべてに、次の規則を課しました（作業開始時の作業用の契約に書いたもので、その内容のうち現在も有効なものを、ここに移しました）。</p>
+<ul>
+<li><strong>テスト</strong>：Vitest、対象ファイルの隣に <code>*.test.ts(x)</code>。公開された入口を通した振る舞い（入力 → 出力、観測できる効果）だけを確かめ、リファクタリングに強くする。マークアップのスナップショットも CSS クラスの断言もしない。画面のテストは、役割・ラベル・文言で探す。</li>
+<li><strong>ミューテーション</strong>：担当ファイルは Stryker で<strong>生存 0・カバーなし 0</strong>。生存したミュータントは、意味のあるテストで殺すか、コードを単純にして消す。<code>// Stryker disable next-line &lt;変異の種類&gt;: &lt;理由&gt;</code> は、証明できる等価ミュータントとログ・プロンプトの文言に限り、理由を書く。範囲を絞った実行は <code>npx stryker run -m '&lt;対象のファイル&gt;' --tempDirName .stryker-tmp/&lt;名前&gt; --incrementalFile reports/stryker-inc-&lt;名前&gt;.json --concurrency 2 --reporters clear-text,progress</code>。</li>
+<li><strong>型</strong>：<code>npx tsc --noEmit -p tsconfig.json</code> が、担当ファイルについてエラーなし（<code>strict</code> と <code>noUncheckedIndexedAccess</code>）。ESM で、import には <code>.js</code> の拡張子を付ける。</li>
+<li><strong>進め方</strong>：Git の状態を変える操作はしない（コミットはリード）。割り当てられた範囲の外を触らない。新しい依存パッケージを足さない。</li>
+<li><strong>セキュリティ</strong>：すべての外部入力（HTTP の本文、WebSocket のメッセージ、文字起こし、LLM の出力、Notion のペイロード）を敵対的なものとして扱う。構造を検証し、長さ・個数に上限を設け、検証していない文字列からキーや ID を作らない。秘密・鍵・トークン・会議の内容をログに出さない。信頼できない文字列で引くオブジェクトには <code>Map</code> か <code>Object.hasOwn</code> を使う（プロトタイプ汚染の防止）。<code>innerHTML</code> / <code>dangerouslySetInnerHTML</code> を使わない。</li>
+</ul>
 <h3 id="pyramid">テストの階層</h3>
 <p>テストは下の 5 層に分かれます。下の層ほど数が多く高速で、上の層ほど本物に近い代わりに遅く少数です。</p>
 <div class="table-wrap"><table>
@@ -39,10 +48,10 @@
 <tbody>
 <tr><th>1. ドメイン（単体）</th><td><code>src/core/*.test.ts</code></td><td>境界なし（純粋関数）</td><td>編集ルール、文字起こしの差分、要約・終了の判定、Notion ペイロードの解析、署名検証、プロンプトとツールスキーマ</td></tr>
 <tr><th>2. アプリケーション</th><td><code>src/app/*.test.ts</code></td><td>全ポートをインメモリの偽物に差し替え、時計も手動で進める</td><td>検知から終了までのユースケース全体、同時書き込みの再試行、HTTP ルーターのステータスコード</td></tr>
-<tr><th>3. アダプター／ハンドラー</th><td><code>src/adapters/*.test.ts</code>、<code>src/handlers/*.test.ts</code></td><td>AWS SDK のクライアントを <code>aws-sdk-client-mock</code> で、<code>fetch</code> と LLM クライアントを手書きの偽物で差し替え</td><td>AWS・Notion・Claude に送るリクエストの形、応答やエラーの解釈、ページング、リトライ</td></tr>
-<tr><th>4. 画面</th><td><code>web/src/**/*.test.ts(x)</code></td><td>jsdom（Node.js 上の仮想ブラウザ）＋偽の fetch／WebSocket／タイマー</td><td>表示、編集フォーム、競合表示、再接続、Markdown 出力</td></tr>
+<tr><th>3. アダプター／ハンドラー</th><td><code>src/adapters/*.test.ts</code>、<code>src/handlers/*.test.ts</code></td><td>ハンドラーは<strong>実物のアプリ＋インメモリの偽物</strong>で、モジュールのモックなしに動かす。DynamoDB は同じ「リポジトリの契約テスト」を<strong>インメモリ実装と本物のアダプター（DynamoDB 互換のエミュレーター上）</strong>で実行。Notion は模擬のサーバー、Claude はクライアントを注入。SDK のモックは、契約テストから見えないこと（1 つのトランザクションで書くこと等）だけに限定</td><td>AWS・Notion・Claude との境界の振る舞い、応答やエラーの解釈、ページング、リトライ。詳細は <a href="#test-quality">テストの質</a></td></tr>
+<tr><th>4. 画面</th><td><code>web/src/**/*.test.ts(x)</code></td><td>jsdom（Node.js 上の仮想ブラウザ）＋偽の fetch／WebSocket／タイマー。要素は役割とアクセシブルな名前で探す</td><td>表示、編集フォーム、競合表示、再接続、Markdown 出力</td></tr>
 <tr><th>5. インフラ</th><td><code>infra/test/*.test.ts</code></td><td>CDK が生成する CloudFormation テンプレートを検査（AWS アカウント不要）</td><td>リソース構成、IAM 最小権限、ルーティング、コスト計算</td></tr>
-<tr><th>6. E2E</th><td><code>e2e/</code></td><td>ローカルサーバー（本番と同じアプリ層・ルーター・画面）＋模擬 Notion ＋規則ベースの要約器を、本物のブラウザ（Chromium）で操作</td><td>G1〜G4 が利用者の操作として通しで成立すること</td></tr>
+<tr><th>6. E2E</th><td><code>e2e/</code></td><td>ローカルサーバー（本番と同じアプリ層・ルーター・画面）＋模擬 Notion ＋規則ベースの要約器を、本物のブラウザ（Chromium）で操作</td><td>19 のシナリオが利用者の操作として通しで成立すること（<a href="#e2e">E2E</a>）</td></tr>
 </tbody></table></div>
 <p>加えて、任意機能の Chrome 拡張（<code>extension/src/*.test.ts</code>）も層 1・4 と同じ方針でテストしています。</p>
 </section>
@@ -110,8 +119,66 @@
 </section>
 
 <section class="card">
+<h2 id="test-quality">テストの質：リファクタリング耐性の独立監査と、その後</h2>
+<p>数値（テスト数、ミューテーションスコア）は、テストが<strong>よいテストであること</strong>までは証明しません。オーナーの要求は、<strong>振る舞いを確かめ、内部の整理で壊れず（リファクタリングに強く）、ミューテーションテストで見張られている</strong>ことでした。そこでオーナーの依頼で、まずエージェント自身によるテストの自己評価を行い、そのあと<strong>実装に関わっていない独立の監査</strong>を受け、その結果で書き直しました。</p>
+<h3 id="tq-method">監査の方法</h3>
+<ul>
+<li><strong>リファクタリング実験 22 件</strong>：製品コードを、外から見た動作が変わらないように整理し直し（名前の変更、処理の言い換え、ファイルの分割、要素の種類の変更など）、全テストを実行して、<strong>壊れたテストを数えました</strong>。動作が同じなのに壊れるテストは、内部に結びついています。作業は元のコードの非公開の複製で行い、リポジトリは読むだけでした。</li>
+<li><strong>手で入れた変異 15 件</strong>：「除外コメント」が「等価」と主張する箇所に実際に変異を入れ、本当に動作が変わらないかを確かめました。</li>
+<li>ほかに、テストの点数稼ぎ（定数をそのまま固定するだけのテスト、エラー文言の固定、ログの順序）の洗い出し、ミューテーションの結果が最新のコードのものかの確認、ミューテーションテストの目に見えない穴（偽物の忠実さ、組み立て部分、実サービス、インフラ、CI、CSS）の調査。</li>
+</ul>
+<h3 id="tq-verdict">層ごとの判定（修正の前）</h3>
+<p>22 件の実験のうち 12 件は何も壊さず、10 件は壊しました。壊れたもののうち「壊れて当然」だったのは 1 件（実験した整理が、製品コード自身が要素の種類に依存していたことを暴いた）だけで、残りは実装への結びつきでした。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>層</th><th>判定</th><th>理由（修正前）</th></tr></thead>
+<tbody>
+<tr><th>コア（<code>src/core</code>）</th><td>A</td><td>3 件の整理すべてで無傷。入力と出力だけのテスト。</td></tr>
+<tr><th>アプリ（<code>src/app</code>）</th><td>B</td><td>公開 API を通した状態ベースのテスト。ただし、偽の ID 生成器の順序（<code>'id-1'</code> など）への依存と、ログ行の順序・件数への依存があり、2 つの些細な並べ替えで 19 件が壊れた。</td></tr>
+<tr><th>アダプター（<code>src/adapters</code>）</th><td>C</td><td>6 件の等価な変更のうち無傷はゼロ。送るコマンドそのものを固定しており、「動作」ではなく「呼び出し」を指定していた（オーナーの懸念どおり）。式の文法の誤りも検出できない。</td></tr>
+<tr><th>ローカル（<code>src/local</code>）</th><td>A（整理への耐性）</td><td>ただし、メモリの偽物が本物の DynamoDB と同じ振る舞いかが未検証で、その上に立つアプリのテストの信頼を弱めていた。</td></tr>
+<tr><th>画面の土台</th><td>B（部分的な監査）</td><td>realtime は頑健。ストア等は監査の対象外。定数の固定が少しあった。</td></tr>
+<tr><th>マップの計算（<code>web/src/map</code>）</th><td>A</td><td>無傷。定数の固定だけが気になる点。</td></tr>
+<tr><th>マップの画面部品</th><td>C</td><td>役割での探索が表面にある一方、共有の偽環境が要素の種類（<code>ARTICLE</code>）や SVG の部品に結びつき、41 件＋3 件が壊れた。</td></tr>
+<tr><th>そのほかの画面部品</th><td>B</td><td>カードは頑健（大きな DOM の変更でも 0 件）。議題・論点・アウトラインは <code>parentElement</code> などの親子の辿りに依存。</td></tr>
+<tr><th>拡張機能</th><td>A</td><td>API の記録つき偽物で、結果を確かめる。</td></tr>
+<tr><th>インフラ</th><td>A（スタイル）</td><td>合成したテンプレートの検査で適切。ただしミューテーション対象外で、<code>verify</code> に入っておらず、デプロイもされていない。</td></tr>
+</tbody></table></div>
+<p>点数稼ぎは、約 3,500 件中およそ 100〜120 件（約 3%）が、ミュータントを殺すためだけの断言を含んでいました（定数 38 件の固定、エラー文言、同一性の確認など）。除外コメントでは、「等価」と主張する 2 件が実は等価でなく、過剰でした（変異を入れると実際にテストが失敗した）。セキュリティの規則（ループバック以外の <code>/dev/*</code> を 404 にする）が、適用箇所でテストされていませんでした。</p>
+<h3 id="tq-fixed">その後に直したこと</h3>
+<ul>
+<li><strong>ハンドラーのテストを書き直し</strong>（ブラックボックス）：モジュールのモックをやめ、実物のアプリとインメモリの偽物で動かす。テスト数は <strong>36 → 125</strong>。組み立て部分（<code>bootstrap.ts</code>）を、ミューテーションの全面除外から外し、実際に動かすテストを追加。</li>
+<li><strong>リポジトリの契約テスト</strong>：永続化のポート（会議・接続・設定）の振る舞いを、ポートの API だけで書いた 69 件のテストを、<strong>インメモリの偽物と、本物の DynamoDB アダプター（DynamoDB 互換エミュレーター dynalite 上）の両方</strong>で実行する（計 138 実行）。偽物が本物と同じ約束事を守ることを確かめるので、アプリの約 450 件のテストの土台が信頼できるようになった。<strong>この結果、偽物と本物の食い違いが見つかり、偽物を直しました</strong>（コードと履歴から確認できたもの）：
+  <ol>
+  <li>既に存在する ID の会議を作ると、偽物は例外を投げ、本物は <code>false</code> を返していた → 偽物も <code>false</code>（何も書かない）。</li>
+  <li>設定の値とカウンターが、偽物では別々の入れ物で、本物では 1 つのキー空間を共有していた → 偽物も共有（<code>setIfAbsent</code> は生きたカウンターが持つキーを拒否）。</li>
+  <li>進行中の会議の一覧を、偽物は「状態が live のもの」から導き、本物は専用の索引の行を持っていた → 偽物も作成から終了のコミットまで残る索引を持つ。</li>
+  <li>接続の登録をやり直すと、本物はフレームの計数も新しくなるが、偽物は引き継いでいた → 偽物も新しく数え直す。</li>
+  </ol><span class="small">（修正を担当したエージェントは食い違いを 5 件と報告しましたが、コードと履歴から私が確認できたのは上の 4 件です。5 件目は特定できていません。詳細は <code>src/local/memory.ts</code> とその契約テストを参照してください。）</span></li>
+<li><strong>実装への結びつきを除去</strong>：ID の文字列（<code>'id-1'</code>）を直書きせず返された ID を使う、ログの順序・件数ではなく結果を確かめる、リポジトリのどのメソッドが呼ばれたかではなく呼び出しの回数で確かめる。</li>
+<li><strong>模擬の Notion サーバー</strong>（応答の待ち行列の代わり。任意のページ幅でブロックの木から返す）と、<strong>Claude クライアントの注入</strong>（私有フィールドに触れない）。要求の形は、全体ではなく性質（強制のツール選択、ツールが付いている、など）で確かめる。</li>
+<li><strong>画面のテスト</strong>：タグ名・SVG の部品・<code>parentElement</code> の辿りをやめ、<strong>役割とアクセシブルな名前</strong>で探す。議題・論点の頭に名前つきのグループを付けた（アクセシビリティの穴の解消も兼ねる）。</li>
+<li><strong>定数の固定テストを削除</strong>（調整の値は製品の判断で、テストが文書になっていなかった）。</li>
+<li><strong>偽の「等価」除外を削除</strong>し、<strong>ループバック以外の <code>/dev/*</code> を拒否する規則を、適用箇所でテスト</strong>するようにした。</li>
+</ul>
+<h3 id="tq-rerun">修正後の再実験</h3>
+<p>監査の実験のうち E05〜E10、E19、E20、E12〜E15（ID の順序、ログの順序、DynamoDB のコマンドの形、ページサイズ、要素の種類、SVG の部品、見出しの包み方など）を、修正後のコードで再実行したところ、<strong>どれも壊れたテストは 0 件</strong>でした。</p>
+<div class="callout warn"><span class="label">独立に再監査したものではありません</span><p>この再実験の結果は、<strong>修正を担当したエージェント自身が報告したもの</strong>です。最初の監査をした者が、修正後のコードで再度監査したわけではありません。</p></div>
+<h3 id="test-limits">テストの限界（正直に）</h3>
+<ul>
+<li><strong>エミュレーターの限界</strong>：dynalite は <code>TransactWriteItems</code> を持たないため、トランザクションは、条件つきの書き込みを順に行い、失敗したら元に戻す形で<strong>エミュレート</strong>しています（1 人の呼び出しでは結果は同じですが、同時書き込みに対する分離は再現しません）。「1 回の書き込みは 1 つのトランザクションである」ことは、SDK のモックを使う<strong>小さなテスト</strong>だけが確かめています。TTL による失効、強い整合性の読み取り、<code>UnprocessedItems</code> もエミュレーターでは確かめられません（TTL はテストの時計で検査しています）。</li>
+<li>メモリの偽物は 1 回のコミットで 90 件まで（実際のトランザクションは 100 件まで）。</li>
+<li><strong>CSS はテストしていません</strong>。状態は <code>data-*</code> 属性で表に出しますが、それが実際に見えるかは <code>web/styles.css</code> によります。E2E は役割ベースで、見た目は確かめません。</li>
+<li><strong>インフラはミューテーションテストの対象外</strong>で、コスト計算も同様です（合成したテンプレートの検査のみ。CI には入りました）。</li>
+<li><strong>本物の AWS・Notion・Claude に対しては一度も実行していません</strong>。<strong>システムプロンプトは、本物の会議の文字起こしで評価したことがありません</strong>（プロンプトの文言は振る舞いテストの対象外です）。</li>
+<li>ミューテーションの<strong>除外コメント</strong>は残っています（ログの文言、AI 向けの文章、証明できる等価ミュータント、起動・組み立てだけのファイル）。分類と全件は <a href="#disables">除外コメントの全一覧</a> に、コードの原文のまま自動で表示します。</li>
+<li>ミューテーションの結果は、各担当が自分のファイルについて取った増分の合算で、最新の木全体に対する 1 回の完全な実行ではない場合があります（上の「数値の再現方法」と <code>data.js</code> の注記を見てください）。</li>
+</ul>
+</section>
+
+<section class="card">
 <h2 id="e2e">E2E（ブラウザ通しテスト）</h2>
 <p>E2E（End-to-End）テストは、利用者と同じようにブラウザを操作してシステム全体を通しで確かめるテストです。<code>npm run e2e</code>（実体は <code>e2e/run.mjs</code>）が、ローカルサーバー（<code>src/local/server.ts</code>）を起動し、Playwright という自動操作ツールで Chromium ブラウザを動かします。</p>
+<p><strong>19 のシナリオ</strong>（G1a・G1b・G2・G3・G4・G4b・G5a・G5b・G6a・G6b・G7・V1〜V7・S1）があり、<strong>連続 3 回、すべて成功</strong>しました（リードによる実行。結果の件数そのものは下の表が <code>data.js</code> から描画します）。CI（<a href="#ci">下記</a>）でも毎回実行します。</p>
 <p>ローカルサーバーは、本番と<strong>同じ</strong>アプリケーション層（<code>createApp</code>）、<strong>同じ</strong> HTTP ルーターと WebSocket 処理、<strong>同じ</strong>ビルド済みの画面を使います。本番と違うのは外側だけです。データはメモリ上、Notion は模擬（<code>/dev/*</code> の操作用エンドポイントで録音開始や発話を再現）、要約は LLM ではなく規則ベースの <code>DemoSummarizer</code> です。Webhook は模擬 Notion が本物と同じ形式で署名して、本番と同じ <code>/webhooks/notion</code> に送ります。</p>
 <p>シナリオは受け入れ目標ごとに独立しており（それぞれが自分用の模擬会議を録音します）、<code>node e2e/run.mjs G2 G4</code> のように一部だけ実行することもできます。下の表は <code>e2e/goals.ts</code>・<code>e2e/v2.ts</code>・<code>e2e/shots.ts</code> に定義されているシナリオの説明、その下の表が実行結果です（結果はこのページのデータ <code>MEETUP_DATA</code> から表示しており、本文に件数を書き写してはいません）。</p>
 <div class="table-wrap"><table>
@@ -144,7 +211,14 @@
 <p>E2E の実行中に、ボードが最初の読み込みで「読み込み中…」のまま進まないことがある、という現象が見つかりました。原因はテスト環境ではなく<strong>画面の不具合</strong>でした。<code>v1 の画面（Board.tsx）</code> は、画面を最初に描いた 1 コマ後に状態の変化の通知を受け取り始めていましたが、そのあいだに届いた最初の応答（非常に速い API の応答や WebSocket の接続）を誰も受け取らず、画面が古い状態のまま止まっていました。通知を受け取り始める時点で最新の状態を読み直すように修正しました。</p>
 <p>修正前は、条件をそろえた再現実験で 150 回の読み込みのうち 98 回が止まり、修正後は 60 回のうち 0 回でした。再発を防ぐテストを追加しています：再発防止のテストは、v1 の画面（<code>Board.tsx</code>）に対するものでした。v2 の画面は作り直したため、同じ種類の不具合を E2E（G2、G3）が引き続き見張っています。</p>
 <div class="callout why"><span class="label">この件から分かること</span><p>部品ごとのテストはすべて成功していました。部品を本物のブラウザの上で組み合わせて初めて現れる、タイミングに依存する不具合です。E2E を「不安定なテスト」として再実行で済ませず、原因まで追ったことで見つかりました。</p></div>
-<p class="small">E2E は画面のスクリーンショット（<code>docs/assets/screenshots/</code>）も生成し、<a href="guide.html#local">利用の手引き</a> で使用しています。</p>
+<p class="small">E2E（S1）は画面のスクリーンショット（<code>docs/assets/screenshots/</code> の 13 枚）も生成し、<a href="guide.html#participant">利用の手引き</a>と <a href="ux.html">UX 設計</a> で使用しています。<code>docs:check</code> は、存在しない画像への参照と、どのページからも使われていない画像ファイルを失敗にします。CI では <code>E2E_SHOTS_DIR</code> を一時ディレクトリにして、追跡されているファイルを書き換えません。</p>
+<h3 id="ci">CI（継続的な検証）</h3>
+<p><code>.github/workflows/ci.yml</code> が、push・プルリクエスト・手動実行のたびに次を行います（docs だけの push は除く）。アクションはコミット SHA で固定しています（SEC-10）。</p>
+<ol>
+<li><strong>verify ジョブ</strong>：<code>npm ci</code> → <code>npm run typecheck</code>（型検査）→ <code>npm test</code>（単体・結合）→ <code>npm run build:web</code>（画面のビルド）→ <code>npm run docs:check</code>（ドキュメントの検査）→ <code>infra</code> で <code>npm ci</code>・<code>npm test</code>・<code>npx cdk synth -q -c allowMissingWeb=true</code>（インフラのテストと合成）。</li>
+<li><strong>e2e ジョブ</strong>：Playwright と Chromium を入れて <code>npm run e2e</code>。</li>
+</ol>
+<p>CI ができる前は、テストやミューテーションは手元で実行したときにしか走りませんでした（独立監査の指摘）。<strong>ミューテーションテストは CI に入れていません</strong>（時間がかかるため）。<code>docs:check</code> は表示用のデータの更新までは確かめません。</p>
 </section>
 
 <section class="card">
@@ -179,7 +253,7 @@
 
 <section class="card">
 <h2 id="review">独立レビューとその対応</h2>
-<div class="callout"><span class="label">v2 のレビュー</span><p>v2 では、以下の v1 のレビューに加えて、2 回の独立した監査を受けました（第 3 回は進行中）。指摘と対応は <a href="security.html#audit1">セキュリティのページ</a> に表でまとめています。以下の v1 の表は、経緯の記録として残しています（仕様の ID は v2 で振り直したため、v1 の ID は載せていません）。</p></div>
+<div class="callout"><span class="label">v2 のレビュー</span><p>v2 では、以下の v1 のレビューに加えて、3 回の独立した監査を受けました（すべて修正済み）。指摘と対応は <a href="security.html#audit1">セキュリティのページ</a> に表でまとめています。以下の v1 の表は、経緯の記録として残しています（仕様の ID は v2 で振り直したため、v1 の ID は載せていません）。</p></div>
 <p>実装がひととおり終わった時点で、実装に関わっていないエージェントが、コード全体を「本番で何が壊れるか」という観点で読み直しました。このレビューは 14 件を指摘しました（コードから確認できたもの 11 件：重大度 高 5・中 5・低 1、疑いにとどまるもの 3 件）。指摘はテストが全件成功している状態で見つかったものです。つまり、<strong>テストとミューテーションテストは「書いた仕様どおりに動くこと」は保証しますが、「仕様そのものの抜け」は保証しません</strong>。それを補うのがこのレビューです。</p>
 <p>対応欄の英字（A〜L、Q）は、実装時に対策に付けた記号です。それぞれに振る舞いテストが追加されています。</p>
 <div class="table-wrap"><table>
@@ -194,7 +268,7 @@
 <tr><th>7</th><td>中</td><td>1 つの会議の tick の鎖が複数に増えうる</td><td>A：tick に通し番号（<code>tickSeq</code>）を付け、会議が待つ番号だけを処理する</td><td>解決</td><td>{{t:src/app/app.test.ts|acts on a tick message only once, however often it is delivered}}</td></tr>
 <tr><th>8</th><td>中</td><td>Webhook の検証トークンを一度保存すると置き換えられない</td><td>F：管理者用の消去 API（v1）。v2 では「初回の信頼」自体を廃止し、武装した窓だけが握手を受け付ける（<a href="security.html#audit1">M1</a>）</td><td>解決（v2 で置き換え）</td><td>{{t:src/app/app.test.ts|makes a webhook URL with a fresh random path when armed, and stores only its hash}}</td></tr>
 <tr><th>9</th><td>中</td><td>配信が 1 回失われると、そのブラウザのボードが古いままになる</td><td>K：接続中も 60 秒ごとに全体を取り直す</td><td>解決</td><td>v2 の画面でも接続中は 60 秒、切断中は 15 秒ごとに取り直す（<code>web/src/store.ts</code>）</td></tr>
-<tr><th>10</th><td>中</td><td>検知がページ直下の子ブロックしか見ず、Webhook の「更新されたブロック」を無視している</td><td>G：Webhook が名指ししたブロックも調べ、リンクはブロックの実際の親に書き込む</td><td>解決</td><td>{{t:src/adapters/notion-http.test.ts|retrieves hinted blocks directly, so that nested meeting blocks are found}}</td></tr>
+<tr><th>10</th><td>中</td><td>検知がページ直下の子ブロックしか見ず、Webhook の「更新されたブロック」を無視している</td><td>G：Webhook が名指ししたブロックも調べ、リンクはブロックの実際の親に書き込む</td><td>解決</td><td>{{t:src/adapters/notion-http.test.ts|finds meeting blocks nested anywhere in the page when they are hinted}}</td></tr>
 <tr><th>11</th><td>低</td><td>文字起こしと会議のデータが無期限に残る</td><td>J：保存期間（既定 90 日）を導入し、会議の行が一斉に消えるようにした</td><td>解決</td><td>{{t:src/adapters/dynamo.test.ts|keeps the same expiry on every later commit, for the meeting, its items and its replay events alike}}</td></tr>
 <tr><th>12</th><td>疑い</td><td>Bedrock の Messages API 用の IAM アクション名・リソース ARN が誤っている可能性がある</td><td>机上では確認できない。初回デプロイ時に実際の呼び出しで確かめる必要がある（<a href="quality.html#gap-bedrock">手順</a>）</td><td><strong>未解決</strong></td><td>—</td></tr>
 <tr><th>13</th><td>疑い</td><td>Notion が文字起こしを 1 つのブロックに書き足していく形式の場合、ブロック全体が毎回「変更」として送り直される</td><td>H：ブロックを行・文で区切り、書き足しても前の区切りが変わらないようにした</td><td>解決（Notion の実際の形式は未確認）</td><td>{{t:src/core/notion.test.ts|leaves earlier chunks untouched when a block grows}}</td></tr>
@@ -231,9 +305,9 @@
 <li><strong>WebSocket を CloudFront 経由にする構成、秘密ヘッダー、流量制限、CSP の実機での動作</strong>は未検証です（<a href="security.html#unverified">未検証事項</a> 1〜5）。</li>
 <li><strong>画面（マップ）の見た目と操作感</strong>は、Chromium の通しテストと手元のスクリーンショットでしか確かめていません。Safari・Firefox・実機のタッチ操作は未確認です。アクセシビリティも、実際の支援技術では確かめていません。</li>
 <li><strong>論点・選択肢・決定の抽出の質</strong>（本物の Claude による）は未評価です。デモの要約器は台本どおりに動く代用品です。</li>
-<li><strong>負荷試験</strong>と、プレゼンスや書き込みの洪水に対する実測はありません（上限は設計値と単体テストで確かめています）。</li>
+<li><strong>負荷試験</strong>はありません。プレゼンスの洪水に対するブラウザの主スレッドの占有率は Chromium で測りましたが（<a href="security.html#audit3">W2</a>）、サーバー側の洪水の実測はありません（上限は設計値と単体テストで確かめています）。</li>
 
-<li>第 3 回の監査（Web クライアント）は進行中で、修正が済むまで、この節の「いまも残っている点」には含まれていません。</li>
+<li>第 3 回の監査の残るリスクは <a href="security.html#audit3-residual">セキュリティのページ</a> にあります。テスト自体の限界は <a href="#test-limits">下記</a> です。</li>
 </ul></div>
 
 <h3 id="gap-transcript">1. Notion は録音中の文字起こしを API で返すか</h3>

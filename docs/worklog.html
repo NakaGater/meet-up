@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>作業記録 | meet-up ドキュメント</title>
-<meta name="description" content="v1 の一晩の作業と、v2 への作り直し、2 回のセキュリティ監査、モデル利用方針の変更を、どう進めたか・何を判断したか・何が残ったかとして記録します。">
+<meta name="description" content="v1 の一晩の作業と、v2 への作り直し、3 回のセキュリティ監査、モデル利用方針の変更、テスト品質の見直し、E2E と CIを、どう進めたか・何を判断したか・何が残ったかとして記録します。">
 <link rel="stylesheet" href="assets/docs.css">
 </head>
 <body>
@@ -19,12 +19,12 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#about">この記録について</a></li><li><a href="#v2">v2 の書き直し（議論の地図）</a><ol><li><a href="#v2-audits">独立監査</a></li><li><a href="#v2-decisions">v2 での主な判断</a></li></ol></li><li><a href="#organisation">作業の進め方</a><ol><li><a href="#team">体制</a></li><li><a href="#rules">全担当に課された規則</a></li><li><a href="#timeline">コミット履歴で見る流れ</a></li></ol></li><li><a href="#research">調査で分かったこと・分からなかったこと</a><ol><li><a href="#research-notion">Notion</a></li><li><a href="#research-claude">Claude</a></li><li><a href="#research-aws">AWS の料金</a></li></ol></li><li><a href="#decisions">自律的に下した判断</a><ol><li><a href="#decisions-product">製品の振る舞いに関する判断</a></li><li><a href="#decisions-fallback">未検証の前提に備えて追加したもの</a></li></ol></li><li><a href="#review">独立レビューと堅牢化</a><ol><li><a href="#gaps-closed">最後に埋めた機能の穴</a></li></ol></li><li><a href="#deviations">当初の計画（設計ブリーフ）からの変更点</a></li><li><a href="#open">オーナーへの確認事項</a></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#about">この記録について</a></li><li><a href="#v2">v2 の書き直し（議論の地図）</a><ol><li><a href="#v2-audits">独立監査</a></li><li><a href="#v2-late">v2 の後半の記録</a></li><li><a href="#v2-decisions">v2 での主な判断</a></li></ol></li><li><a href="#organisation">作業の進め方</a><ol><li><a href="#team">体制</a></li><li><a href="#rules">全担当に課された規則</a></li><li><a href="#timeline">コミット履歴で見る流れ</a></li></ol></li><li><a href="#research">調査で分かったこと・分からなかったこと</a><ol><li><a href="#research-notion">Notion</a></li><li><a href="#research-claude">Claude</a></li><li><a href="#research-aws">AWS の料金</a></li></ol></li><li><a href="#decisions">自律的に下した判断</a><ol><li><a href="#decisions-product">製品の振る舞いに関する判断</a></li><li><a href="#decisions-fallback">未検証の前提に備えて追加したもの</a></li></ol></li><li><a href="#review">独立レビューと堅牢化</a><ol><li><a href="#gaps-closed">最後に埋めた機能の穴</a></li></ol></li><li><a href="#deviations">当初の計画（設計ブリーフ）からの変更点</a></li><li><a href="#open">オーナーへの確認事項</a></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">作業記録</li></ol></nav>
 <h1 class="page-title">作業記録</h1>
-<p class="lead">v1 の一晩の作業と、v2 への作り直し、2 回のセキュリティ監査、モデル利用方針の変更を、どう進めたか・何を判断したか・何が残ったかとして記録します。</p>
+<p class="lead">v1 の一晩の作業と、v2 への作り直し、3 回のセキュリティ監査、モデル利用方針の変更、テスト品質の見直し、E2E と CIを、どう進めたか・何を判断したか・何が残ったかとして記録します。</p>
 <section class="card">
 <h2 id="about">この記録について<a class="anchor" href="#about" aria-label="この見出しへのリンク">#</a></h2>
 <p>このページは、オーナーが不在の一晩のあいだに、AI エージェントのチームがこのシステムをどう作ったかの記録です。目的は 2 つあります。(1) 成果物がどういう経緯と判断でこの形になったかを後から追えるようにすること。(2) エージェントが<strong>自分の判断で決めたこと</strong>を一覧にして、オーナーが必要なら覆せるようにすること。</p>
@@ -50,16 +50,34 @@
 <tr><th>8</th><td><code>fix(security): second-audit hardening N1-N10 …</code></td><td>2 回目の監査への対応（バイト数の上限、LLM の先行予約と AI リース、書き込み速度の制限、秘密の Webhook パス、WAF の既定有効、履歴の上限、アクセスログ）</td></tr>
 <tr><th>9</th><td><code>feat(web): adopt second-audit API changes; summary editing, catch-up panel, history clearing …</code></td><td>画面を 2 回目の監査後の API に合わせ、要約の編集、「ここまでの要点」、履歴の消去などを追加</td></tr>
 <tr><th>10</th><td><code>wip: third-audit fixes, e2e v2 rewrite and docs sync</code>、<code>test(e2e): v2 suite</code></td><td>3 回目の監査（Web クライアント）の修正の途中、E2E の書き直し、ドキュメントの更新</td></tr>
+<tr><th>11</th><td><code>fix(security): third-audit backend fixes …</code></td><td>第 3 回監査のバックエンドの修正（WAF の IP ごとの制限と 429、経路の正規化、フレーム予算、名前の正規化、文字起こしの清掃、拡張機能のトークンの隔離、削除の再開）</td></tr>
+<tr><th>12</th><td><code>test(handlers): black-box handler tests …</code></td><td>ハンドラーのテストの書き直し（実物のアプリ＋インメモリの偽物）</td></tr>
+<tr><th>13</th><td><code>fix(web): third-audit client fixes …</code></td><td>第 3 回監査の Web クライアントの修正</td></tr>
+<tr><th>14</th><td><code>test: repository contract suite on memory fakes and the real DynamoDB adapter …</code></td><td>リポジトリの契約テストと、偽の「等価」除外の削除</td></tr>
+<tr><th>15</th><td><code>test(web): role-based map and card tests; perf …</code></td><td>画面のテストの役割ベース化、動いたカードだけの更新</td></tr>
+<tr><th>16</th><td><code>ci: add verify and e2e workflow …</code>、<code>test(e2e): finalise v2 suite …</code></td><td>CI の追加、E2E v2（19 シナリオ）の確定</td></tr>
 </tbody></table></div>
 <h3 id="v2-audits">独立監査<a class="anchor" href="#v2-audits" aria-label="この見出しへのリンク">#</a></h3>
-<p>v2 は、実装の途中と後に独立した監査を受けました。1 回目は H1〜H3・M1〜M5・L1〜L6、2 回目は N1〜N10、3 回目（Web クライアント）は W1・I1・R1・W2・R2〜R4・X1〜X2・I2 です。指摘、重大度、対応は <a href="security.html#audit1">セキュリティのページ</a> に表にまとめました。<strong>3 回目は修正中です。</strong></p>
+<p>v2 は、実装の途中と後に独立した監査を受けました。1 回目は H1〜H3・M1〜M5・L1〜L6、2 回目は N1〜N10、3 回目（バックエンド・インフラ・拡張機能・Web クライアント）は W1・I1・R1・W2・R2〜R4・X1〜X2・I2・Info です。指摘、重大度、対応は <a href="security.html#audit1">セキュリティのページ</a> に表にまとめました。<strong>3 回とも修正済みです。</strong></p>
+<h3 id="v2-late">v2 の後半の記録<a class="anchor" href="#v2-late" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>出来事</th><th>内容</th></tr></thead>
+<tbody>
+<tr><th>モデル利用の方針</th><td>利用上限に何度も達したため、テストの書き直し・ドキュメント・E2E は小さく安価なモデルへ、セキュリティ監査とセキュリティに関わる修正は最大のモデルのままにしました。小さなモデルへの指示は範囲を絞って書き、ミューテーションの実行は担当ファイルに絞り、最後に全体で 1 回だけ実行します。理由：費用の高いモデルの時間は、見落としが高くつく仕事（脆弱性の発見と修正）に使うため。リスク：小さなモデルの成果は、監査と再実験で確かめる必要があります（次の「テストの品質」を参照）。</td></tr>
+<tr><th>第 3 回セキュリティ監査と修正</th><td>バックエンド・インフラ・拡張機能・Web クライアントの独立監査（W1・I1・R1・W2・R2〜R4・X1・X2・I2・Info の 11 件）。バックエンドの修正（WAF を IP ごとの制限として効かせて 429 を返す、経路の正規化、WebSocket のフレーム予算、tick の飢え、名前の正規化、文字起こしの清掃、拡張機能のトークンの隔離、削除の再開）と、Web クライアントの修正（順序バッファ、取り直しの上限とバックオフ、401/403/429 の一時扱い、プレゼンスの分離とフレーム単位の反映、競合しても入力が消えないエディター、フォーカスの返却、ショートカット G）。確定した内容は <a href="security.html#audit3">セキュリティのページ</a>。</td></tr>
+<tr><th>テスト品質の自己評価と独立監査と書き直し</th><td>オーナーの依頼で、まずテストの自己評価を行い、そのあと実装に関わっていない独立の監査（22 件の整理の実験、15 件の変異）を受けました。結果は、コアと拡張機能は良好、アダプターと画面の部品はリファクタリングに弱い、というものでした。これを受けて、ハンドラーのテストのブラックボックス化（36 → 125 件）、リポジトリの契約テスト（インメモリと DynamoDB 互換エミュレーターの両方で実行し、偽物の食い違いを修正）、画面のテストの役割ベース化、定数の固定の削除、偽の等価除外の削除を行いました。修正後の再実験は修正者自身の報告で、独立の再監査ではありません。詳細は <a href="quality.html#test-quality">品質と検証</a>。</td></tr>
+<tr><th>E2E v2</th><td>E2E を v2 の画面に合わせて書き直し、19 のシナリオ（G1a/b・G2・G3・G4・G4b・G5a/b・G6a/b・G7・V1〜V7・S1）にしました。編集の競合とフォーカスの確認を追加し、v2 のスクリーンショット 13 枚を撮影します。連続 3 回成功を確認しました（<a href="quality.html#e2e">品質と検証</a>）。</td></tr>
+<tr><th>CI</th><td>型検査、単体テスト、画面のビルド、ドキュメントの検査、インフラのテストと合成、E2E を、push とプルリクエストのたびに実行する GitHub Actions を追加しました（<a href="quality.html#ci">CI</a>）。それまでは、検証は手元で実行したときにしか走りませんでした。ミューテーションテストは CI に入れていません。</td></tr>
+<tr><th>ドキュメントの確定</th><td>作業中に使っていた 2 つの作業用メモの内容を、仕様・API・セキュリティ・品質・UX・設計の各ページに取り込みました。</td></tr>
+</tbody></table></div>
 <h3 id="v2-decisions">v2 での主な判断<a class="anchor" href="#v2-decisions" aria-label="この見出しへのリンク">#</a></h3>
 <ul>
 <li><strong>決定は種類ではなく論点の状態にした。</strong>AI は仮決定まで、確定は人。</li>
 <li><strong>閲覧専用リンクを廃止した（オーナーの決定）。</strong>リンクを開ける人は編集できる。理由は <a href="spec.html#access">共有モデル</a>。</li>
-<li><strong>モデル利用の方針を変えた。</strong>この記録には、方針の具体的な内容は残っていません（コミットとソースの説明からは読み取れませんでした）。必要ならリードに確認して追記してください。</li>
+<li><strong>モデル利用の方針を変えた。</strong>利用上限に何度も達したため、チームリードは、<strong>テストの書き直し・ドキュメント・E2E</strong> を、より小さく安価なモデルに移しました。一方、<strong>セキュリティ監査と、セキュリティに関わる修正</strong>は最大のモデルに残しました。小さなモデルには、範囲を絞った指示を渡し、ミューテーションテストも担当ファイルに絞った実行で回し、最後に 1 回だけ全体を通して実行する方針です（詳細は <a href="#v2-late">v2 の後半</a>）。</li>
 <li><strong>WAF を既定で有効にした。</strong>固定費は月 11 米ドル増える（<a href="cost.html">費用</a>）。</li>
 <li><strong>先に予約してから LLM を呼ぶ。</strong>1 会議 600 回で止める（<a href="architecture.html#adr-budget">ADR-10</a>）。</li>
+<li><strong>リポジトリのどこにもモデルの名前は書きません</strong>（方針は「どの仕事にどの規模のモデルを使うか」であり、特定の製品名ではないため）。</li>
 <li>以下の節は v1 の作業の記録です。v2 の仕様と矛盾する記述（閲覧専用リンク、v1 のデータ型など）は、当時の判断として残しています。</li>
 </ul>
 </section>
@@ -236,7 +254,7 @@
 <tr><th>文字起こしの ID</th><td><code>sourceId</code> ＝ Notion のブロック ID</td><td><code>&lt;ブロックID&gt;:&lt;連番&gt;</code>（行・文で分割）</td><td>レビュー対策 H</td></tr>
 <tr><th>ミーティングノートの探索</th><td>ページ直下の子ブロックのみ</td><td>ページ自身と、Webhook が名指ししたブロックも</td><td>レビュー対策 G</td></tr>
 <tr><th>データの保存期間</th><td>記述なし（無期限）</td><td>既定 90 日</td><td>レビュー対策 J</td></tr>
-<tr><th>Notion に書き込むリンク</th><td>編集リンク 1 つ</td><td>編集リンクと閲覧専用リンク</td><td>閲覧専用リンクを渡す手段がなかったため</td></tr>
+<tr><th>Notion に書き込むリンク</th><td>編集リンク 1 つ</td><td>（v1 の途中で編集リンクと閲覧専用リンクの 2 つにしたが、v2 で再び 1 つに）</td><td>閲覧専用リンクを渡す手段がなかったため追加し、v2 で権限の分離に意味がないと分かり廃止（M3）</td></tr>
 <tr><th>会議終了時の要約</th><td>未要約分があるときだけ最終要約</td><td>未要約分がなくても「締めの呼び出し」を 1 回</td><td>議論中のままのトピックと途中のサマリーが残るのを防ぐため</td></tr>
 <tr><th>定期巡回の役割</th><td>Webhook の取りこぼしの検知</td><td>加えて、止まった tick の鎖の復旧</td><td>レビュー指摘 2</td></tr>
 <tr><th>tick の間隔・要約の条件</th><td>コード内の定数</td><td>デプロイ時の設定で変更可能</td><td>費用と速さの調整をコード変更なしで行うため</td></tr>
@@ -254,7 +272,7 @@
 <p>判断が必要な事項と最初にやるべきことは、入口ページの <a href="index.html#next">「オーナーが次にやること」</a> に優先順位つきでまとめています。ここには、その背景となる問いを残します。</p>
 <ol>
 <li><strong>録音中の文字起こしが API で取れなかった場合、どうしますか。</strong>(a) Chrome 拡張を前提にした運用にする、(b) 「会議直後に構造化された議事録ができる」ツールとして使う、(c) 別の文字起こし手段を push API につなぐ。</li>
-<li><strong>Notion のページに編集リンクと閲覧専用リンクの両方を書いてよいですか。</strong>ページを見られる人は全員が編集できることになります。</li>
+<li><strong>Notion のページに編集用のリンクを 1 つ書いてよいですか。</strong>（v2 では閲覧専用リンクを廃止しました。）ページを見られる人は全員が編集できることになります。</li>
 <li><strong>会議データの保存期間は 90 日でよいですか。</strong>文字起こしには発言内容がそのまま含まれます。</li>
 <li><strong>LLM は Bedrock 経由でよいですか。</strong>データの経路（AWS 内で完結）と請求の一本化を理由に Bedrock を既定にしましたが、価格と利用可否が未検証です。</li>
 <li><strong>要約の間隔（最長 45 秒）と費用のバランスはこれでよいですか。</strong>デプロイ時の設定で変えられます（<a href="cost.html#levers">費用の下げ方</a>）。</li>

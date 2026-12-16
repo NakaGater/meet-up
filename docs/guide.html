@@ -100,7 +100,7 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <div class="table-wrap"><table>
 <thead><tr><th>部品</th><th>意味</th></tr></thead>
 <tbody>
-<tr><th>会議名、LIVE／終了、経過時間</th><td>進行中は「LIVE」と経過時間、終了後は「終了」。通信が切れているあいだは「再接続中…」</td></tr>
+<tr><th>会議名、LIVE／終了、経過時間</th><td>進行中は「LIVE」と経過時間、終了後は「終了」。通信が切れているあいだは「再接続中…」（リアルタイム接続ができない場合は、1 分ごとの自動更新に切り替わります）</td></tr>
 <tr><th>丸いアイコン</th><td>同じボードを開いている人（プレゼンス）</td></tr>
 <tr><th>共有</th><td>リンクのコピー、リンクの再発行、履歴の消去、会議データの削除（<a href="#share">共有と持ち出し</a>）</td></tr>
 <tr><th>要点</th><td>「ここまでの要点」パネル（<a href="#catchup">途中から参加したとき</a>）</td></tr>
@@ -108,7 +108,8 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <tr><th>文字起こし</th><td>文字起こしのパネル。カードの根拠になった発話に移れます</td></tr>
 <tr><th>配色、ヘルプ（?）、その他（⋯）</th><td>システム／ライト／ダークの切り替え。ショートカット一覧。元に戻す／やり直す、Markdown をコピー、表示名の変更、会議を終了</td></tr>
 </tbody></table></div>
-<p>ボードの上に帯が出ることがあります：<strong>「過去の時点を表示中」</strong>（タイムラインをさかのぼっているあいだ。「ライブに戻る」で戻る）、<strong>「AI による自動更新は、利用上限に達したため止まっています」</strong>（1 会議の AI 呼び出しの上限。手作業の編集は続けられます）、<strong>「この会議は終了しました」</strong>。</p>
+<p>ボードの上に帯が出ることがあります：<strong>「過去の時点を表示中」</strong>（タイムラインをさかのぼっているあいだ。「ライブに戻る」で戻る）、<strong>「AI による自動更新は、利用上限に達したため止まっています」</strong>（1 会議の AI 呼び出しの上限。手作業の編集は続けられます）、<strong>「この会議は終了しました」</strong>。通信やリンクの確認で一時的に開けないときは、ボードの上に帯<strong>「再接続しています…」</strong>が出て、自動で数回やり直します。それでも開けないと<strong>「アクセスできませんでした。通信状況とリンクを確認してください。」</strong>という警告になり、<strong>「もう一度試す」</strong>で最初からやり直せます（「会議が見つかりません」と表示されるのは、リンクが本当に使えなくなったときだけです）。</p>
+<div class="callout"><span class="label">自動更新だけになる場合</span><p>参加者が 1 会議の上限（50 人）に達しているとき、または会社のネットワークなどでリアルタイム接続が何度も断られるときは、「リアルタイム接続できないため、自動更新なしで表示しています（1 分ごとに更新されます）」と知らせます。ボードは 1 分ごとの取り直しで追従し、編集はできます（反映が遅れます）。</p></div>
 
 <h3 id="editing">カードを直す・足す・消す<a class="anchor" href="#editing" aria-label="この見出しへのリンク">#</a></h3>
 <p>AI は間違えます。直してください。<strong>あなたが直した欄は、以後 AI が書き換えません。</strong></p>
@@ -123,8 +124,8 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <li><strong>動かす</strong>：マップでカードをドラッグすると、その位置に固定されます。</li>
 </ul>
 <figure class="shot"><div class="frame"><img src="assets/screenshots/board-editing.png" alt="カードを編集中のボード" loading="lazy"></div><figcaption>図：カードの編集。保存すると、直した欄が保護されます。</figcaption></figure>
-<figure class="shot"><div class="frame"><img src="assets/screenshots/board-conflict.png" alt="編集の競合を知らせる表示" loading="lazy"></div><figcaption>図：他の人と同時に同じカードを直したとき。相手の変更内容が示され、あなたの入力は残ります。</figcaption></figure>
-<p>同時に編集して相手が先に保存した場合（409）は、相手の内容を確認してから、自分の変更をもう一度保存します。混み合っているとき（429、503）は、画面が自動で待ってやり直します。ボードがいっぱいのとき（生きたカード 600 枚、または容量の上限）は通知が出ます。削除すると空きます。</p>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/board-conflict.png" alt="編集の競合を知らせる表示" loading="lazy"></div><figcaption>図：他の人と同時に同じカードを直したとき。「他の参加者が先に保存した内容です」と相手の内容が示され、「最新の内容を取り込む」で取り込めます。あなたの入力は残ります。</figcaption></figure>
+<p>同時に編集して相手が先に保存した場合（409）は、「他の参加者が先に更新しました。最新の内容を確認して、もう一度操作してください」と知らせ、編集欄に<strong>相手が先に保存した内容</strong>が示されます。あなたの入力は消えません。相手の内容に合わせ直すなら<strong>「最新の内容を取り込む」</strong>を押し、そのまま上書きしたいなら「保存」を押します（要約の編集でも同じです）。混み合っているとき（429、503）は、画面が自動で待ってやり直します。ボードがいっぱいのとき（生きたカード 600 枚、または容量の上限）は通知が出ます。削除すると空きます。</p>
 
 <h3 id="decisions-ui">決定を確認する・差し戻す<a class="anchor" href="#decisions-ui" aria-label="この見出しへのリンク">#</a></h3>
 <p>AI は、参加者が合意したと読めた論点を<strong>「仮決定」</strong>（破線の枠）にします。決定を確定できるのは人だけです。</p>
@@ -139,7 +140,8 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <p>ボードの上部の要約は、AI が更新し続けます。<strong>要約を直すと、保護（鍵）がかかり、AI は上書きしません。</strong>「AI に任せる」で保護を外せます。「次に決めるべきこと」は AI の提案で、常に AI が更新します。</p>
 
 <h3 id="catchup">途中から参加したとき：「ここまでの要点」<a class="anchor" href="#catchup" aria-label="この見出しへのリンク">#</a></h3>
-<p>画面上部の「要点」を押すと、パネルが開きます（<kbd>C</kbd>）。<strong>いまの議題、全体の要約、決まったこと、仮決定、未決の問い、アクション、次に決めるべきこと</strong>が 1 画面に集まっています。会議に遅れて入ったときは、まずこれを読んでください。</p>
+<p>画面上部の「要点」を押すか、<kbd>G</kbd> キーを押すと、パネルが開きます。<strong>いまの議題、全体の要約、決まったこと、仮決定、未決の問い、アクション、次に決めるべきこと</strong>が 1 画面に集まっています。会議に遅れて入ったときは、まずこれを読んでください。</p>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/ux-catchup.png" alt="マップの右に「ここまでの要点」パネルが開いた画面" loading="lazy"></div><figcaption>図：「ここまでの要点」パネル（右）。いまの議題、全体の要約、仮決定、未決の問い、アクションが並びます。</figcaption></figure>
 
 <h3 id="replay">議論の流れをさかのぼる（タイムライン）<a class="anchor" href="#replay" aria-label="この見出しへのリンク">#</a></h3>
 <p>画面下のタイムラインで、会議の変更を過去にさかのぼって見られます。仮決定・決定・撤回・議題の切り替わりに印が付きます。<kbd>←</kbd> <kbd>→</kbd> で前後の変更へ、<kbd>Home</kbd> / <kbd>End</kbd> で最初／ライブへ。さかのぼっているあいだは編集できません（帯に「過去の時点を表示中」と出ます）。</p>
@@ -164,7 +166,7 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <thead><tr><th>キー</th><th>動作</th></tr></thead>
 <tbody>
 <tr><th><kbd>M</kbd> <kbd>F</kbd> <kbd>O</kbd></th><td>マップ／フォーカス／アウトライン</td></tr>
-<tr><th><kbd>I</kbd> <kbd>T</kbd> <kbd>C</kbd></th><td>要確認／文字起こし／ここまでの要点（<kbd>C</kbd> は、マップの上にフォーカスがあるときは線ツールにもなります。下の注意）</td></tr>
+<tr><th><kbd>I</kbd> <kbd>T</kbd> <kbd>G</kbd></th><td>要確認／文字起こし／ここまでの要点</td></tr>
 <tr><th><kbd>D</kbd></th><td>配色の切り替え</td></tr>
 <tr><th><kbd>?</kbd>、<kbd>Esc</kbd></th><td>ショートカット一覧、ダイアログ・メニュー・編集を閉じる</td></tr>
 <tr><th><kbd>Ctrl/⌘</kbd>+<kbd>Z</kbd>、<kbd>Ctrl/⌘</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></th><td>元に戻す／やり直す</td></tr>
@@ -173,7 +175,7 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <tr><th>マップ：<kbd>Enter</kbd> <kbd>F2</kbd> <kbd>Delete</kbd> <kbd>Ctrl/⌘</kbd>+<kbd>A</kbd></th><td>文言を編集／削除／すべて選択</td></tr>
 <tr><th><kbd>←</kbd> <kbd>→</kbd> <kbd>Home</kbd> <kbd>End</kbd></th><td>タイムライン：前／次の変更、最初／ライブ</td></tr>
 </tbody></table></div>
-<div class="callout"><span class="label">既知の食い違い</span><p>ヘルプのダイアログは <kbd>C</kbd> を「ここまでの要点パネル」と案内していますが、マップのキャンバスにフォーカスがあるときは、<kbd>C</kbd> が線ツールにも割り当てられています（コードで確認）。どちらの動作も起こるため、マップで要点を開くときは画面上部の「要点」ボタンを使ってください。</p></div>
+<p class="small">マップでは <kbd>C</kbd> は線（つなぐ）ツールです。「ここまでの要点」は <kbd>G</kbd> です。入力欄にフォーカスがあるあいだ、文字キーのショートカットは働きません。</p>
 </section>
 <section class="card">
 <h2 id="operator">運用者向け：デプロイから運用まで<a class="anchor" href="#operator" aria-label="この見出しへのリンク">#</a></h2>

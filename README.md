@@ -31,7 +31,7 @@ npm run dev -- --demo
 | `cd infra && npx cdk deploy --all -c budgetEmail=you@example.com --parameters MeetUpStack:OriginSecret=…` | AWS へのデプロイ（手順は `docs/guide.html`、`infra/README.md`） |
 | `node scripts/docs-data.mjs --collect --e2e` | ドキュメントに表示する数値（`docs/assets/data.js`）の再生成 |
 | `node docs-src/build.mjs` | ドキュメントの生成（`docs-src/` → `docs/*.html`。引用したテスト名の実在も検査） |
-| `node docs-src/check.mjs` | ドキュメントのリンク・アンカー・廃止用語の検査 |
+| `node docs-src/check.mjs` | ドキュメントのリンク・アンカー・廃止用語・スクリーンショットの参照と未使用ファイルの検査 |
 
 ## 構成
 
@@ -59,6 +59,6 @@ npm run dev -- --demo
 | [`docs/security.html`](docs/security.html) | 脅威モデル、監査の結果、秘密の扱い、未検証事項 |
 | [`docs/api.html`](docs/api.html) | API・データ形式・設定のリファレンス |
 | [`docs/guide.html`](docs/guide.html) | 試す・使う（参加者向け）・デプロイして運用する（運用者向け） |
-| [`docs/quality.html`](docs/quality.html) | テスト結果、ミューテーションテスト、未検証事項 |
-| [`docs/cost.html`](docs/cost.html) | コスト試算 |
+| [`docs/quality.html`](docs/quality.html) | テスト結果、ミューテーションテスト、テストの質の独立監査、E2E と CI、未検証事項 |
+| [`docs/cost.html`](docs/cost.html) | コスト試算（WAF は既定で有効で月 11 米ドルの固定費。外し方と代償も記載） |
 | [`docs/worklog.html`](docs/worklog.html) | 作業の経緯と、自律的に下した判断 |

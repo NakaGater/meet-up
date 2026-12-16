@@ -48,11 +48,11 @@
 <tr><th>404</th><td><code>not_found</code></td><td>会議がない、<strong>または</strong>鍵が違う（区別できません）。該当する経路がない。Webhook のパスが違う。指定した Notion ページにミーティングノートがない</td></tr>
 <tr><th>409</th><td><code>conflict</code> / <code>full</code></td><td>編集の競合（<a href="#ep-ops">ops</a> は別形式）。盤面がいっぱい（<code>full</code>）、文字起こしの上限、終了した会議への送信、すでにボードがあるブロック、押し寄せた push トークンの数の上限</td></tr>
 <tr><th>413</th><td><code>too_large</code></td><td>本文が 256 KB 超、またはセグメントが 200 件超</td></tr>
-<tr><th>429</th><td><code>rate_limited</code></td><td>1 会議・1 秒に 20 件を超える書き込み、push トークンが 1 日 20 会議を超えた。<code>Retry-After: 1</code>（API Gateway の流量制限による 429 は別形式）</td></tr>
+<tr><th>429</th><td><code>rate_limited</code></td><td>1 会議・1 秒に 20 件を超える書き込み、push トークンが 1 日 20 会議を超えた。アプリの 429 は <code>Retry-After: 1</code>。<strong>WAF の IP ごとの制限</strong>も 429 で、本文は <code>{"error":"rate_limited"}</code>（<code>message</code> なし）、<code>Content-Type: application/json</code>、<code>Retry-After: 30</code>。API Gateway の流量制限（共有の備え）による 429 は <code>{"message":"Too Many Requests"}</code> で <code>Retry-After</code> がなく、同時実行の上限に当たった関数は 503 を返します（HTTP API は応答を設定できないため、この 2 つは形を揃えられません）</td></tr>
 <tr><th>503</th><td><code>busy</code></td><td>書き込みの衝突が続く、または AI が保存中で 1.5 秒待っても空かない。<code>Retry-After: 1</code>。何も保存されていません</td></tr>
 <tr><th>500</th><td><code>internal</code></td><td>予期しない失敗（ログに記録されます）</td></tr>
 </tbody></table></div>
-<p>429 と 503 のときは、少し待って同じ要求を再送してください（画面は自動で行います）。</p>
+<p><strong>429 と 503 はすべて一時的なものとして扱ってください</strong>。<code>Retry-After</code> があればその秒数、なければ短い待ちのあとで同じ要求を再送します（画面は自動で行います）。401・403 も、間にある装置が一時的に返すことがあるため、画面はすぐに「会議が消えた」とは見なさず、間隔を空けて再試行します。リンクが使えなくなったと判断するのは 404・410 だけです。</p>
 </section>
 
 <section class="card">
@@ -96,14 +96,14 @@
 <p>文字起こしの各発話の最新版を取り込み順（<code>seq</code>）で返します。<code>after</code>（0〜99,999,999、既定 0）より後ろを、<code>limit</code>（1〜1,000、既定 500）件まで。応答は約 500,000 文字でも切れます。</p>
 <pre><code>200 OK
 { "segments": [ { "seq": 1, "sourceId": "9f2c…:0", "speaker": "田中", "text": "では始めます。" } ], "more": false }</code></pre>
-<p><code>more: true</code> なら、最後の <code>seq</code> を <code>after</code> にして続きを取得します。エラー：400（範囲外）、404。</p>
+<p><code>more: true</code> なら、最後の <code>seq</code> を <code>after</code> にして続きを取得します。返す <code>speaker</code> と <code>text</code> には、制御文字・書式文字（ゼロ幅、双方向制御、BOM など）が含まれません（<code>text</code> の改行は残ります。第 3 回監査 R4）。エラー：400（範囲外）、404。</p>
 
 <h3 id="ep-events">GET /api/meetings/{id}/events<a class="anchor" href="#ep-events" aria-label="この見出しへのリンク">#</a></h3>
 <p>議論の流れの再生に使うイベント（<a href="architecture.html#events">変更記録の限界</a>）を、リビジョン順に返します。<code>after</code> はリビジョン（0〜99,999,999）。1 ページは最大 200 件かつ約 1 MB。</p>
 <pre><code>200 OK
-{ "events": [ { "revision": 3, "at": "2026-12-15T01:05:10.000Z", "by": "AI",
+{ "events": [ { "revision": 3, "at": "2026-12-15T01:05:10.000Z", "by": "AI", "actor": "ai",
                 "items": [ … ], "meeting": { … }, "removed": [ "i4" ] } ], "more": false }</code></pre>
-<p>欠番（動かす・スタンプのリビジョン）があり得ます。会議の <code>historyTruncated</code> が真なら、上限を超えた後の変更は含まれません。エラー：400、404。</p>
+<p><code>actor</code>（<code>"ai"</code> | <code>"human"</code>）は、サーバーが書き込んだ主体から付ける欄で、第 3 回監査以降に保存されたイベントに必ず付きます（古いイベントにはありません）。<code>by</code> は表示用の文字列です。AI か人かの判断には <code>actor</code> と、カードの <code>origin</code> を使います。欠番（動かす・スタンプのリビジョン）があり得ます。会議の <code>historyTruncated</code> が真なら、上限を超えた後の変更は含まれません。エラー：400、404。</p>
 
 <h3 id="ep-events-delete">DELETE /api/meetings/{id}/events<a class="anchor" href="#ep-events-delete" aria-label="この見出しへのリンク">#</a></h3>
 <p>再生の履歴を消します。ボードは変わりません。応答は <code>200 {"historyClearedAt": "…"}</code>。以後の <code>GET events</code> には、消去より後の変更だけが含まれます。</p>
@@ -124,10 +124,10 @@
 <tr><td>値が不正</td><td>400</td><td><code>{"outcome": {"ok": false, "reason": "invalid"}}</code></td></tr>
 <tr><td>速度制限、AI が保存中</td><td>429、503</td><td>エラーの形式。<code>Retry-After: 1</code></td></tr>
 </tbody></table></div>
-<p>表示名で AI を名乗ることはできません（<code>AI（参加者）</code> に置き換わります）。</p>
+<p>表示名で AI を名乗ることはできません。「AI」と読める名前、および先頭の語が「AI」と読める名前は <code>AI（参加者）</code> に置き換わります（<code>AI2</code>、<code>2AI</code>、<code>AI bot</code>、<code>A.I. Smith</code>、<code>Al Smith</code> など。<code>Aiko</code>、<code>Aidan</code>、<code>Ali</code>、<code>xAI</code> は置き換わりません。規則は<a href="spec.html#access">共有モデル</a>）。</p>
 
 <h3 id="ep-segments">POST /api/meetings/{id}/segments<a class="anchor" href="#ep-segments" aria-label="この見出しへのリンク">#</a></h3>
-<p>push ソースの会議（拡張機能など）に文字起こしを追加します。本文は <code>{"segments":[{"sourceId":"…","speaker":"…","text":"…"}]}</code>（1 回 200 件まで、text 4,000・speaker 100・sourceId 200 文字まで）。同じ <code>sourceId</code> を、文面を変えて再送すると改訂版になります。応答は <code>{"accepted": &lt;受け付けた件数&gt;}</code>。エラー：400、404、409（<code>full</code>：会議の上限 20,000 件／2,000,000 文字、または終了済み）、413。Notion ソースの会議では 400。</p>
+<p>push ソースの会議（拡張機能など）に文字起こしを追加します。本文は <code>{"segments":[{"sourceId":"…","speaker":"…","text":"…"}]}</code>（1 回 200 件まで、text 4,000・speaker 100・sourceId 200 文字まで）。同じ <code>sourceId</code> を、文面を変えて再送すると改訂版になります。保存の前に、<code>speaker</code> と <code>text</code> から見えない文字を取り除きます（Notion からの取り込み、このエンドポイント、開発用の模擬のどれも同じ <code>recordTranscript</code> を通ります）。取り除いた後の文面で保存済みのものと比べるので、汚れた発話が tick のたびに「変更」とみなされることはありません。応答は <code>{"accepted": &lt;受け付けた件数&gt;}</code>。エラー：400、404、409（<code>full</code>：会議の上限 20,000 件／2,000,000 文字、または終了済み）、413。Notion ソースの会議では 400。</p>
 
 <h3 id="ep-end">POST /api/meetings/{id}/end<a class="anchor" href="#ep-end" aria-label="この見出しへのリンク">#</a></h3>
 <p>会議の終了を依頼します。次の tick が最終整理をして <code>ended</code> にします。応答は <code>{"ok": true}</code>。終了済みの会議には何も起きません。</p>
@@ -137,6 +137,7 @@
 
 <h3 id="ep-delete">DELETE /api/meetings/{id}<a class="anchor" href="#ep-delete" aria-label="この見出しへのリンク">#</a></h3>
 <p>会議を完全に削除します：会議・カード・文字起こし・イベント・接続・Notion との結びつき・進行中の索引、そして Notion に書いた囲み。応答は <code>204</code>（本文なし）。管理者キーでは冪等（すでに無くても 204）、会議の鍵では鍵が合わなければ 404。Notion の会議は、同じブロックが再検知されないための墓標（中身なし）だけが残ります。</p>
+<p><strong>途中で中断しても続きから消えます</strong>（第 3 回監査の情報）。最初の 1 回のトランザクションで、会議の本体の行と進行中の索引を消し、<code>PURGE</code> の目印の行を書きます。この時点で、その会議はだれにも読めず、書き込みも成功しません。そのあと結びつき、残りの行（ポインタ行が先）を 1 回あたり約 4,000 行（<code>deleteRowsPerCall</code>）まで消し、目印は最後に消します。残りがあれば、定期巡回が 1 回に 3 会議まで続きを消します。満杯の会議（約 25,000 行）でも、全員から見えなくなるのは一度で、表から完全に消えるまでは 6 分ほどです。応答はどちらの場合も 204 で、行は保存期間の TTL でも消えます。</p>
 
 <h3 id="ep-create">POST /api/meetings<a class="anchor" href="#ep-create" aria-label="この見出しへのリンク">#</a></h3>
 <p>会議を手動で作ります。</p>
@@ -180,7 +181,7 @@
 <dt>認証</dt><dd>接続時には何も要りません（URL にもキーを載せません）。<strong>最初のメッセージ</strong>で認証します：<code>{"type":"auth","meetingId":"…","key":"…","name":"田中"}</code>。成功すると <code>{"type":"auth_ok","peer":"&lt;不透明な ID&gt;"}</code>、失敗すると <code>{"type":"auth_failed","reason":"invalid"|"full"}</code> を返して切断します（<code>full</code> は 1 会議 50 接続の上限）。認証前に送れるメッセージは 3 通まで。</dd>
 <dt>クライアントから</dt><dd><code>presence</code>：<code>{"type":"presence","cursor":{"x":1,"y":2}|null,"selection":"i3"|""}</code>。<code>ping</code>：<code>{"type":"ping"}</code>（何も起きず、応答もありません。4 分ごとに送り、10 分のアイドル切断を避けます）。</dd>
 <dt>サーバーから</dt><dd><code>BoardPatch</code>、他の接続の <code>PresenceMessage</code>、<code>auth_ok</code>、<code>auth_failed</code>。</dd>
-<dt>制限</dt><dd>フレームは 1 KB まで（バイト数）、presence は 512 バイトまで、座標は有限で ±100,000、1 接続あたり 200 ミリ秒に 1 回（毎秒 5 回）だけ中継。テキスト以外・空・大きすぎるフレームは、接続ごと切断されます。形が不正な presence は黙って捨てられます。</dd>
+<dt>制限</dt><dd>フレームは 1 KB まで（バイト数）、presence は 512 バイトまで、座標は有限で ±100,000、1 接続あたり 200 ミリ秒に 1 回（毎秒 5 回）だけ中継。テキスト以外・空・大きすぎるフレームは、接続ごと切断されます。形が不正な presence は黙って捨てられます。<strong>フレームの計量（第 3 回監査 R1）</strong>：認証できた接続は、10 秒の窓（10 秒の倍数の時刻で始まる）あたり <strong>30 フレーム</strong>まで。形が正しくないフレームは 2 フレーム分に数えます（すぐ切ると、サーバーより新しいクライアントまで切ってしまうため）。超えた接続は切断され、警告がログに残ります。クライアントは、<code>ping</code> を 4 分ごと、presence を 1 秒に 1 回までしか送らないので、通常は 1 窓に 12 フレーム以下です。クライアントは 1 秒に 2 回を超えて presence を送らないでください。切れた接続は通常の間隔を空けて再接続します。</dd>
 </dl>
 
 <h3 id="ws-patch">メッセージ：BoardPatch<a class="anchor" href="#ws-patch" aria-label="この見出しへのリンク">#</a></h3>
@@ -209,7 +210,7 @@
 <tr><th><code>activeSeconds</code> / <code>activeSince</code></th><td>整数 / 時刻</td><td>議題の議論時間</td></tr>
 <tr><th><code>pos</code> / <code>reactions</code></th><td>{x,y} または null / {like,question,warn: 名前の配列}</td><td>固定位置とスタンプ</td></tr>
 <tr><th><code>origin</code> / <code>lockedFields</code> / <code>deleted</code></th><td>"ai"|"human" / 欄名の配列 / 真偽</td><td>作者、人が編集した欄、墓標</td></tr>
-<tr><th><code>createdAt</code> / <code>updatedAt</code> / <code>updatedBy</code></th><td>時刻 / 時刻 / 文字</td><td><code>updatedBy</code> は表示名または <code>AI</code></td></tr>
+<tr><th><code>createdAt</code> / <code>updatedAt</code> / <code>updatedBy</code></th><td>時刻 / 時刻 / 文字</td><td><code>updatedBy</code> は表示名または <code>AI</code>（表示用の文字列。<strong>AI かどうかは名前ではなく <code>origin</code> で判断してください</strong>）</td></tr>
 </tbody></table></div>
 
 <h3 id="humanop">HumanOp（人の編集操作）<a class="anchor" href="#humanop" aria-label="この見出しへのリンク">#</a></h3>
@@ -325,14 +326,14 @@
 <tr><th><code>budgetEmail</code></th><td>（なし）</td><td>指定すると予算アラートを作成</td></tr>
 <tr><th><code>budgetUsd</code></th><td><code>25</code></td><td>予算アラートの月額（米ドル）</td></tr>
 <tr><th><code>alarmEmail</code></th><td>（なし）</td><td>指定すると、アラームの通知を SNS のメールで受け取る</td></tr>
-<tr><th><code>httpRateLimit</code>／<code>httpBurstLimit</code></th><td><code>20</code>／<code>50</code></td><td>HTTP API（<code>/api/*</code>）の流量制限（毎秒／瞬間）</td></tr>
+<tr><th><code>httpRateLimit</code>／<code>httpBurstLimit</code></th><td><code>200</code>／<code>400</code></td><td>HTTP API（<code>/api/*</code>）の流量制限（毎秒／瞬間）。全員で共有する「備え」で、1 つのアドレスを縛るのは WAF の IP ごとの制限です</td></tr>
 <tr><th><code>webhookRateLimit</code>／<code>webhookBurstLimit</code></th><td><code>5</code>／<code>20</code></td><td>Webhook の経路</td></tr>
 <tr><th><code>adminRateLimit</code>／<code>adminBurstLimit</code></th><td><code>1</code>／<code>5</code></td><td>管理 API の経路</td></tr>
-<tr><th><code>wsRateLimit</code>／<code>wsBurstLimit</code></th><td><code>20</code>／<code>50</code></td><td>WebSocket API の流量制限</td></tr>
+<tr><th><code>wsRateLimit</code>／<code>wsBurstLimit</code></th><td><code>50</code>／<code>100</code></td><td>WebSocket API の流量制限（ハンドシェイクとメッセージ。全員で共有）</td></tr>
 <tr><th><code>httpConcurrency</code>／<code>wsConcurrency</code>／<code>tickConcurrency</code>／<code>sweepConcurrency</code></th><td><code>20</code>／<code>20</code>／<code>10</code>／<code>1</code></td><td>Lambda の予約済み同時実行。<code>0</code> で予約なし（新しいアカウントでは <code>0</code> が必要なことがある）</td></tr>
 <tr><th><code>presenceEnabled</code></th><td><code>true</code></td><td><code>false</code> でカーソルと選択の中継を止める</td></tr>
 <tr><th><code>wafEnabled</code></th><td><code>true</code></td><td><code>false</code> で WAF を作らない（<a href="security.html#edge">入口の防御</a>）</td></tr>
-<tr><th><code>wafRateLimit</code>／<code>wafWebhookRateLimit</code>／<code>wafWsRateLimit</code>／<code>wafAdminRateLimit</code></th><td><code>1000</code>／<code>600</code>／<code>300</code>／<code>50</code></td><td>WAF のレート制限（5 分あたりのリクエスト数）</td></tr>
+<tr><th><code>wafRateLimit</code>／<code>wafWebhookRateLimit</code>／<code>wafWsRateLimit</code>／<code>wafAdminRateLimit</code></th><td><code>3000</code>／<code>600</code>／<code>100</code>／<code>50</code></td><td>WAF の IP ごとのレート制限（5 分あたりのリクエスト数）。順に、一般（画面と会議の API）、Webhook、WebSocket のハンドシェイク、管理 API。超えたアドレスには 429（<code>{"error":"rate_limited"}</code>、<code>Retry-After: 30</code>）を返します。経路は URL デコードと正規化のあとで分類します（<code>/api/%61dmin/x</code>、<code>/api//admin/x</code> も管理 API の扱い）。大文字小文字は区別します（<code>/api/Admin/x</code> は管理 API ではなく 404）</td></tr>
 <tr><th><code>accessLogs</code></th><td><code>true</code></td><td>API Gateway のアクセスログ（30 日保持。経路名だけ）</td></tr>
 <tr><th><code>domainName</code>／<code>certificateArn</code></th><td>（なし）</td><td>独自ドメインと、us-east-1 の ACM 証明書（最低 TLS 1.2_2021）。2 つ一緒に指定</td></tr>
 <tr><th><code>allowMissingWeb</code></th><td><code>false</code></td><td>画面をビルドしていなくてもデプロイを許す（テスト用）</td></tr>
@@ -387,6 +388,7 @@
 <tr><th><code>maxLlmCallsPerMeeting</code></th><td>600</td><td>1 会議の LLM 呼び出しの上限</td></tr>
 <tr><th><code>maxOpsPerSecond</code></th><td>20</td><td>1 会議・1 秒あたりの人の書き込み</td></tr>
 <tr><th><code>maxEventsPerMeeting</code></th><td>3,000</td><td>1 会議の再生イベントの上限</td></tr>
+<tr><th><code>deleteRowsPerCall</code></th><td>4,000</td><td>会議の削除 1 回（要求、定期巡回、遅れて書かれた文字起こしの後始末）が消す行の目安</td></tr>
 <tr><th><code>presenceEnabled</code></th><td>true</td><td>プレゼンスの中継</td></tr>
 <tr><th><code>chainStaleSeconds</code></th><td>300</td><td>tick の間隔にこの秒数を足した時間だけ tick が確保されていない会議を、定期巡回が「止まった」とみなす</td></tr>
 </tbody></table></div>

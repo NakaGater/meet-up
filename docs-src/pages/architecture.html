@@ -39,11 +39,11 @@
 <div class="table-wrap"><table>
 <thead><tr><th>構成要素</th><th>AWS サービス</th><th>役割と主な設定</th></tr></thead>
 <tbody>
-<tr><th>防御の入口</th><td>AWS WAF（CloudFront 用、us-east-1 の別スタック <code>MeetUpWafStack</code>）</td><td>既定で有効（<code>-c wafEnabled=false</code> で無効化）。既知の悪い入力を遮断、経路別の流量制限（5 分あたり：全体 1,000、Webhook 600、WebSocket 300、管理 50）。CommonRuleSet は検出のみ（誤遮断を避ける）。WAF のログとサンプリングは意図的に無効。固定費は月 11 米ドル（<a href="cost.html">費用</a>）。</td></tr>
+<tr><th>防御の入口</th><td>AWS WAF（CloudFront 用、us-east-1 の別スタック <code>MeetUpWafStack</code>）</td><td>既定で有効（<code>-c wafEnabled=false</code> で無効化）。既知の悪い入力を遮断、IP ごとの経路別の流量制限（5 分あたり：全体 3,000、Webhook 600、WebSocket のハンドシェイク 100、管理 50。超えたアドレスには 429 とリトライ待ち 30 秒）。経路は URL デコードと正規化のあとで分類（<code>/api/%61dmin/x</code> も管理 API の扱い）。CommonRuleSet は検出のみ（誤遮断を避ける）。WAF のログとサンプリングは意図的に無効。固定費は月 11 米ドル（<a href="cost.html">費用</a>）。</td></tr>
 <tr><th>配信の入口</th><td>CloudFront</td><td>画面のファイルと API・WebSocket を<strong>同じドメインの 1 つのオリジン</strong>で配信します（CORS が要らない）。<code>/api/*</code>・<code>/webhooks/*</code>・<code>/ws</code> は API Gateway へ（キャッシュなし）、それ以外は S3 へ。<code>/ws</code> は CloudFront Function が <code>/</code> に書き換え、クエリを捨てます。オリジンへの要求には秘密ヘッダー（OriginSecret）を付け、これが無い要求は Lambda が 403 にします。セキュリティヘッダー（CSP、HSTS、X-Frame-Options: DENY など）を付与。PriceClass_200。</td></tr>
 <tr><th>画面のファイル</th><td>S3</td><td>非公開のバケット。CloudFront からだけ読めます（OAC）。ソースマップは配備しません。<code>config.json</code>（WebSocket の URL）はデプロイ時に生成されます。</td></tr>
-<tr><th>HTTP API</th><td>API Gateway（HTTP API）</td><td><code>/api/{proxy+}</code> と <code>POST /webhooks/notion/{token}</code> を http Lambda へ。経路別の流量制限（API 20/50、Webhook 5/20、管理 1/5。毎秒/瞬間）。</td></tr>
-<tr><th>WebSocket API</th><td>API Gateway（WebSocket API）</td><td>ブラウザとの常時接続（ステージ <code>prod</code>）。接続・切断・メッセージで ws Lambda が動きます。流量制限 20/50。</td></tr>
+<tr><th>HTTP API</th><td>API Gateway（HTTP API）</td><td><code>/api/{proxy+}</code> と <code>POST /webhooks/notion/{token}</code> を http Lambda へ。経路別の流量制限（API 200/400、Webhook 5/20、管理 1/5。毎秒/瞬間）。全員で共有する備えで、1 アドレスを縛るのは WAF の IP ごとの制限です（<a href="security.html#audit3">第 3 回監査 I1</a>）。</td></tr>
+<tr><th>WebSocket API</th><td>API Gateway（WebSocket API）</td><td>ブラウザとの常時接続（ステージ <code>prod</code>）。接続・切断・メッセージで ws Lambda が動きます。流量制限 50/100（共有の備え）。認証後の接続は 10 秒に 30 フレームまで。</td></tr>
 <tr><th>http</th><td>Lambda（256 MB、15 秒、同時実行 20）</td><td>REST API と Notion Webhook。LLM は呼びません。</td></tr>
 <tr><th>ws</th><td>Lambda（256 MB、10 秒、同時実行 20）</td><td>接続時に秘密ヘッダーを確認、最初のメッセージで鍵を検証して接続を記録、切断時に削除、プレゼンスを中継。</td></tr>
 <tr><th>tick</th><td>Lambda（512 MB、180 秒、同時実行 10）</td><td>会議ごとの定期処理。Notion の読み取りと LLM の呼び出しはここだけで行います。</td></tr>
@@ -255,7 +255,9 @@
 <h3 id="algo-commit">保存と再試行、編集の競合</h3>
 {{fig:seqEdit|人の編集：競合（409）、速度制限（429）、AI リースによる待ち（503）。|wide}}
 <p>すべての書き込みは同じ手順（<code>tryTransact</code>）を通ります：会議を読む → 規則を適用して「何を保存するか」を決める → <code>writeCount</code> が読んだときと同じなら保存 → 違っていたら最初からやり直す（人は最大 5 回）。LLM の呼び出しはこの手順の<strong>外</strong>で行い、結果を適用する段階だけをやり直すので、LLM が考えている数秒のあいだに人が編集しても、その編集の上に AI の結果が正しく重なります（人がロックした欄は AI の更新から除外されます）。</p>
-<p>これとは別に、人の編集には項目ごとの版番号（<code>baseVersion</code>）があります。編集画面を開いた時点の版と保存時の版が違えば 409 を返し、画面は相手の変更内容を見せて再保存を促します。</p>
+<p>これとは別に、人の編集には項目ごとの版番号（<code>baseVersion</code>）があります。編集画面を開いた時点の版と保存時の版が違えば 409 を返し、画面は相手の変更内容を見せて「最新の内容を取り込む」か、そのまま上書き保存かを選ばせます。</p>
+<h3 id="algo-delete">会議の削除（中断しても続きから）</h3>
+<p>削除は 1 回の要求で終わらないことがあります（満杯の会議は約 25,000 行）。そこで、最初の 1 回のトランザクションで、会議の本体の行と進行中の索引を消し、<code>PURGE</code> の目印の行を置きます（<code>MeetingRepository.deleteMeeting(id, maxRows?)</code>、全部消えたら <code>true</code>）。この時点から会議は読めず、書き込みも成功しません。続けて結びつき、その他の行（ポインタ行が先）を 1 回あたり約 4,000 行（<code>deleteRowsPerCall</code>）まで消し、目印は最後に消します。残った会議は <code>listPendingDeletions()</code> で見つかり、定期巡回（1 分ごと）が 1 回に 3 会議まで続きを消します（Notion が読めなくても進む）。文字起こしの保存後に会議が消えていた場合の後始末（N3）も同じ上限です。満杯の会議でも、表から消えるまで約 6 分です。</p>
 
 <h3 id="algo-realtime">リアルタイムの更新とプレゼンス</h3>
 {{fig:seqRealtime|WebSocket の認証、パッチの配信、プレゼンスの中継、ping。|wide}}
@@ -264,12 +266,46 @@
 <li>最初のメッセージ <code>{type:'auth', meetingId, key, name}</code> で鍵を検証し、合えば接続を登録して <code>auth_ok</code>（不透明な <code>peer</code> ID 付き）、だめなら <code>auth_failed</code>（<code>invalid</code> か <code>full</code>。1 会議 50 接続まで）を返して切断します。認証前のメッセージは 3 通まで。</li>
 <li>コミットのたびに、変更したカードだけのパッチを同じ会議の認証済み接続に送ります。切断済みの接続は一覧から消します。</li>
 <li><code>presence</code> は、形と大きさ（512 バイト）を検証し、1 接続 200 ミリ秒に 1 回まで、<strong>ほかの</strong>接続に中継します（保存しない）。<code>ping</code> は何もしません。1 KB を超える、バイナリ、または空のフレームは接続ごと切断します（N9）。</li>
+<li>認証後のフレームは接続ごとに計量します（第 3 回監査 R1）。接続の行への条件付きの 1 回の更新（<code>ADD frames</code>、窓が違えば新しい窓を始める）で数え、10 秒の窓あたり 30 フレーム、形の正しくないフレームは 2 フレーム分。超えた接続は切断し、警告をログに残します。presence の中継の間引き（200 ミリ秒）は、この計量のあとで行います。</li>
 <li>API Gateway のアイドル切断（10 分）に備え、画面は 4 分ごとに <code>ping</code> を送ります。</li>
 </ol>
 
 <h3 id="algo-reconnect">再接続</h3>
 {{fig:seqReconnect|通信が切れてから追いつくまで。|wide}}
 <p>ブラウザは WebSocket が切れると 1、2、4、8、15 秒（上限）の間隔で再接続し、つながるたびにボード全体を取り直します。受け取ったパッチの改訂番号が「手元＋1」でなければ抜けがあったと判断して全体を取り直します。</p>
+</section>
+
+<section class="card">
+<h2 id="web-structure">画面（web/）の構造</h2>
+<p>画面は Preact の単一ページアプリです。純粋なロジック（配置、線の経路、視点の計算、選択、元に戻す／やり直し、再生）は表示と切り離したモジュールにして、単体でテストします。共有の型と計算（<code>buildView</code>、<code>toMarkdown</code>、<code>deriveNudges</code>、<code>foldEvents</code>、<code>applyHumanOp</code> など）は <code>src/core</code> のものを、サーバーと同じコードのままブラウザで使います（Node のモジュールは読み込みません）。</p>
+<h3 id="web-store">ストアとモデル</h3>
+<ul>
+<li><strong>ストア</strong>（<code>web/src/store.ts</code>）：1 つの会議のクライアント状態と、サーバーとのやり取りのすべて。起動時・接続のたび・版の抜け・安全のための定期取得（接続中 60 秒、切断中 15 秒）でスナップショットを読み、パッチと他の人のプレゼンスを受け取ります。どのメソッドもいつ呼んでもよく、失敗しても例外を投げません。<code>execute(op)</code> は人の操作を送り、結果（<code>ok</code>／<code>conflict</code>＋最新のカード／<code>rejected</code>／<code>readonly</code>＝再生中で何も送らない／<code>failed</code>）をボードに取り込み、元に戻す履歴に記録します。競合と失敗は、呼び出し側が何もしなくても通知（<code>role=alert</code>）になります。</li>
+<li><strong>ボードのモデル</strong>（<code>web/src/model.ts</code>）：ストアの状態から作る読み取り専用の見え方。いまのカードの一覧（再生中は過去の版）、<code>buildView</code> の結果、再生中かどうか（再生中は編集の道具をすべて隠す）、いまの時刻、自分の表示名、選択、編集中のカード、他の参加者、要確認のヒント、答えのない懸念、議題・論点の番号、選択肢の記号を持ちます。</li>
+<li><strong>選択の契約</strong>：要確認の一覧、文字起こし（「この発話を根拠にするカード」）、タイムラインは外から選択を変えます。主に選ばれた ID が変わり、そのカードが完全には見えていなければ、マップはそこへ移動します（すでに見えているときは動かしません）。</li>
+<li><strong>キーボード</strong>：全体のキー（<kbd>M</kbd> <kbd>F</kbd> <kbd>O</kbd> 表示、<kbd>I</kbd> <kbd>T</kbd> <kbd>G</kbd> パネル、<kbd>D</kbd> 配色、<kbd>?</kbd> ヘルプ、<kbd>Ctrl/⌘+Z</kbd> 元に戻す、<kbd>Esc</kbd>）は外枠が持ち、マップの固有のキー（<kbd>V</kbd> <kbd>H</kbd> <kbd>N</kbd> <kbd>C</kbd> <kbd>L</kbd>、<kbd>1</kbd> <kbd>0</kbd> <kbd>+</kbd> <kbd>-</kbd>、矢印、<kbd>Enter</kbd>、<kbd>Delete</kbd>）はマップが持ちます。入力欄・テキストエリア・編集可能な要素にフォーカスがあるとき、および修飾キーがあるときは、文字キーのショートカットを無視します。</li>
+</ul>
+<h3 id="web-shared">サーバーと共有する純粋なモジュール（<code>src/core</code>）</h3>
+<ul>
+<li><code>view.ts</code>：<code>buildView(items)</code> は、見える議題（順序つき、子孫を含む）・議題のない根のカード・見える線・全カードの <code>Map</code> を返します。<code>isHidden</code>、<code>decisions</code>（仮決定・決定の論点）、<code>optionState</code>（選択肢の採用／不採用／撤回／未決）、<code>toMarkdown</code>（アウトラインの書き出し）。</li>
+<li><code>nudges.ts</code>：<code>deriveNudges(items, now)</code>（8 種類。条件は<a href="spec.html#derived">仕様</a>）。<code>replay.ts</code>：<code>foldEvents(events, upToRevision?)</code> と <code>timeline(events)</code>。<code>wire.ts</code>：スナップショット・パッチ・イベントへの変換。</li>
+</ul>
+<h3 id="web-resilience">通信の堅牢さ（第 3 回監査 W1・W2）</h3>
+<ul>
+<li><strong>パッチの順序</strong>：ネットワークは配信順を保証しません。手元の次の番号より先のパッチは、並べ替えの窓（<code>REORDER_MS</code> 400 ミリ秒、最大 64 件）で待ち、欠けた版が届けば番号順に適用します。窓のうちに埋まらなければ、そのときだけスナップショットを取り直します。</li>
+<li><strong>取り直しは一度に 1 件</strong>：同じ時刻に飛んでいる取得は 1 つだけで、そのあいだの要求は 1 つの後続になります。開始の間隔は最低 1 秒で、抜けが続く間は 1、2、4 … 30 秒の指数バックオフ（最大 25% のゆらぎ）。敵対的なパッチの流れでも、10 秒に 4 回、1 分に 6 回までです（以前は 10 秒に 84 回）。静かな 1 分のあと、バックオフは最初からになります。</li>
+<li><strong>「消えた」と判断するのは 404 と 410 だけ</strong>：401・403 は、途中の装置が一時的に返すことがあるため、間隔を空けて 5 回まで再試行（帯「再接続しています…」）し、それでも駄目なら警告と「もう一度試す」を出します。429・503 は <code>Retry-After</code>（最長 1 分）に従います。</li>
+<li><strong>プレゼンスは別のストア</strong>（<code>presence.ts</code>）：他の人のカーソルは、ボードの状態とは別の小さなストアに入れ、フレーム単位（アニメーションフレーム、止まっている裏のタブでは 100 ミリ秒の保険）でまとめて反映します。プレゼンスが来ても、ボードの表示は再描画されません。追跡するのは最大 50 人で、名前は 100 文字まで、選択は ID の形のものだけ。自分の送信は 1 秒に 1 回まで（動かない間も 60 秒ごとに存在を知らせる）。</li>
+<li><strong>変わったカードだけ更新</strong>：マップは、入力が同一（<code>Object.is</code>）の間は描画結果を再利用し（<code>cache.ts</code>）、位置が変わったカードの箱と、そのカードにつながる線だけを描き直します。</li>
+</ul>
+<h3 id="web-cards">カードの部品と見た目</h3>
+<ul>
+<li><strong>共有のカード部品</strong>（<code>web/src/components/cards/</code>）：どの表示でも同じように描きます。<code>Card</code>（議題・論点・線以外のすべての種類。種類のアイコンと言葉、選択肢の記号と印「決定／仮決定／不採用／撤回」、要確認・確認済み・未回答・編集済み・位置固定のバッジ、確認チップ、話者、担当・期限と完了のチェック、スタンプ、根拠の発話を見るボタン、選択時の操作バー「編集／AI に戻す／自動配置に戻す／削除」）、<code>IssueHeader</code> と <code>DecisionFooter</code>（論点の頭と、決定・仮決定の足）、<code>TopicHeader</code>（議題の番号・状態・時間）、<code>EditForm</code>（種類ごとの欄を持つ、その場の編集。変えた欄だけの 1 つの <code>update</code>）。操作は <code>ctx.store</code> を通して行います。</li>
+<li><strong>状態は属性で見せる</strong>：カードの状態（選択、確信度が低い、決定／仮決定／不採用／撤回、人が作った付箋、状態）は <code>data-*</code> 属性から CSS で描き、状態のための余計なクラスは増やしません。色の意味（論点・賛成・懸念・決定・未決・アクション・事実・パーキング・付箋）はライトとダークのトークンで定義します。画面の CSS は 1 つのファイル（<code>web/styles.css</code>）で、CSP（<code>style-src 'self'</code>）のため、インラインの <code>style</code> 文字列や <code>&lt;style&gt;</code> は使いません。動きは「視差効果を減らす」の設定で止まります。</li>
+<li><strong>マップの構成</strong>：<code>MapView</code> は、枠（議題と論点）・カード・線（SVG）・ミニマップ・道具（選択／手のひら／付箋／線）・拡大縮小・凡例・他の人のカーソルから成ります。カードは幅を持たず、枠が幅を決め、高さ（操作バーや編集欄で変わる）は <code>ResizeObserver</code> で測って配置に渡します。</li>
+</ul>
+<h3 id="web-testing">画面のテストの道具</h3>
+<p>画面のテストは、実物のストア・実物の <code>applyHumanOp</code> を、メモリ上の偽のバックエンド（<code>fakeBackend.kit.ts</code>。パッチを返し、受けた操作を記録し、AI の変更と他の人のプレゼンスを模擬できる）と手動の時計で動かします。探し方は、役割とアクセシブルな名前、見える文言です（<a href="quality.html#test-quality">品質と検証：テストの質</a>）。スクリーンショット用の固定データの開発用ハーネスが <code>web/dev/</code> にあります。</p>
 </section>
 
 <section class="card">
@@ -347,7 +383,7 @@
 <tr><th>1 会議の参加者（接続数）</th><td>数十</td><td>配信は接続ごとに 1 回の API 呼び出しです。数百を超えると 1 回の配信に時間がかかります</td></tr>
 <tr><th>1 会議のカード数</th><td>100 前後（上限は生きたカード 600 枚）</td><td>毎回すべての項目を読み、LLM にも渡します（60,000 文字まで）。多いと LLM の入力が増えて費用と遅延が増えます</td></tr>
 <tr><th>会議の長さ</th><td>4 時間まで（上限）</td><td>文字起こしは tick のたびに全件を読みます。4 時間でおよそ数千件になり、DynamoDB の読み取り費用が後半ほど増えます</td></tr>
-<tr><th>API の流量</th><td>経路別（API 20/50、Webhook 5/20、管理 1/5、WebSocket 20/50）</td><td>API Gateway の設定値。<code>-c</code> で変更可能。Lambda の同時実行は予約（http 20、ws 20、tick 10、sweep 1）。新しい AWS アカウントでは予約が通らず 0 にする必要があるかもしれません（未検証）</td></tr>
+<tr><th>API の流量</th><td>経路別（API 200/400、Webhook 5/20、管理 1/5、WebSocket 50/100）。アドレスごとは WAF（5 分あたり 3,000 / 600 / 100 / 50）</td><td>API Gateway と WAF の設定値。<code>-c</code> で変更可能。Lambda の同時実行は予約（http 20、ws 20、tick 10、sweep 1）。新しい AWS アカウントでは予約が通らず 0 にする必要があるかもしれません（未検証）</td></tr>
 <tr><th>1 会議の接続数・書き込み</th><td>接続 50、人の書き込み 1 秒 20 件</td><td>設計上の上限。配信 1 回は接続数ぶんの API 呼び出し</td></tr>
 </tbody></table></div>
 </section>
