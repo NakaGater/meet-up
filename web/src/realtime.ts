@@ -96,14 +96,14 @@ export function connectRealtime(options: RealtimeOptions): Realtime {
 
   const keepAlive = (current: SocketLike): void => {
     pinger = options.timers.setTimeout(() => {
-      // A dropped socket is replaced well within the ping interval: only the current one pings.
-      if (current !== socket) return;
       current.send(JSON.stringify({ type: 'ping' } satisfies ClientMessage));
       keepAlive(current);
     }, PING_MS);
   };
 
   const open = (): void => {
+    // One ping schedule, for the current socket only: a replaced socket never pings.
+    options.timers.clearTimeout(pinger);
     const current = new options.WebSocket(options.url);
     const { meetingId, key, name } = options.credentials();
     socket = current;
