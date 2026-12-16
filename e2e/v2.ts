@@ -10,6 +10,12 @@ import {
   settled, snapshot, speak, viewButton, viewLabel, type Scenario,
 } from './world.js';
 
+
+/** The editor takes the focus a moment after it appears; keys pressed before that would go to the card behind it. */
+async function focusInEditor(page: Page): Promise<void> {
+  await eventually('the focus to move into the editor', () => page.evaluate(() => Boolean(document.activeElement?.closest('form'))), (inside) => inside === true);
+}
+
 const TITLE = DEMO_SCRIPT.title;
 const ISSUE1 = cardText(LINE.issue1);
 const ISSUE2 = cardText(LINE.issue2);
@@ -521,6 +527,7 @@ export const v2: Scenario[] = [
       await tabTo(page, '編集');
       await page.keyboard.press('Enter');
       await visible(page.getByRole('form', { name: 'リスクを編集' }), 'the editor opens again');
+      await focusInEditor(page);
       await page.keyboard.press('Control+A');
       await page.keyboard.type('保存しない');
       await page.keyboard.press('Escape');
@@ -534,6 +541,7 @@ export const v2: Scenario[] = [
       await tabTo(page, `選択肢：${cardText(LINE.optionA)}`);
       await page.keyboard.press('Enter');
       await visible(page.getByRole('form', { name: '選択肢を編集' }), 'Enter on a map card opens its editor');
+      await focusInEditor(page);
       await page.keyboard.press('Escape');
       await absent(page.getByRole('form', { name: '選択肢を編集' }), 'the editor after Escape');
       equal(await activeLabel(page), `選択肢：${cardText(LINE.optionA)}`, 'the focus returns to the map card');
