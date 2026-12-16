@@ -3,47 +3,120 @@
  * Pure data types only. No I/O, no AWS, no Notion SDK types here.
  */
 
-/** Kinds of structured items shown on the board. */
-export type ItemKind = 'topic' | 'decision' | 'open_question' | 'action_item';
+/**
+ * Kinds of cards on the board (v2 — discussion map; see docs/ux.html).
+ *  topic          議題 (agenda item; top level)
+ *  issue          論点 (the question on the table; child of a topic or top level)
+ *  option         選択肢 (a position on an issue; child of an issue)
+ *  pro / con      賛成の根拠 / 懸念・反対 (argument; child of an option, or directly of an issue)
+ *  fact           前提・事実
+ *  risk           懸念・リスク
+ *  open_question  未決事項
+ *  action_item    アクション
+ *  parking        パーキングロット (tangent to revisit)
+ *  note           付箋 (free sticky; humans only — the AI never creates notes)
+ *  link           relation between two cards (not a card itself; uses from/to/linkType)
+ * Decisions are NOT a kind: a decision is the state of an issue (status + chosen + rationale).
+ */
+export type ItemKind =
+  | 'topic' | 'issue' | 'option' | 'pro' | 'con' | 'fact' | 'risk'
+  | 'open_question' | 'action_item' | 'parking' | 'note' | 'link';
 
 /**
  * Status vocabulary per kind:
- *  - topic:         'pending' (not yet discussed) | 'active' (being discussed) | 'done'
- *  - decision:      'decided'
- *  - open_question: 'open' | 'resolved'
- *  - action_item:   'todo' | 'done'
+ *  - topic:         'pending' | 'active' | 'done'                     (default 'pending'; AI default 'active')
+ *  - issue:         'diverging' (発散中) | 'converging' (収束中) | 'tentative' (仮決定: AI or human proposed,
+ *                   awaiting confirmation) | 'decided' (確定: confirmed by a human) | 'deferred' (持ち越し)
+ *                                                                     (default 'diverging')
+ *  - option:        'open' | 'rejected' (不採用) | 'withdrawn' (撤回)  (default 'open'; "chosen" is derived
+ *                   from the parent issue's `chosen`)
+ *  - open_question: 'open' | 'resolved'                               (default 'open')
+ *  - action_item:   'todo' | 'done'                                   (default 'todo')
+ *  - every other kind: '' (no status)
  */
-export type ItemStatus = 'pending' | 'active' | 'done' | 'decided' | 'open' | 'resolved' | 'todo';
+export type ItemStatus =
+  | '' | 'pending' | 'active' | 'done'
+  | 'diverging' | 'converging' | 'tentative' | 'decided' | 'deferred'
+  | 'open' | 'rejected' | 'withdrawn' | 'resolved' | 'todo';
 
-/** Fields a human or the AI may change on an item. */
-export type EditableField = 'text' | 'detail' | 'status' | 'owner' | 'due' | 'topicId';
+/** Relation types for kind 'link'. Mutual exclusion is NOT a link: it is `optionMode: 'xor'` on the issue. */
+export type LinkType = 'opposes' | 'supports' | 'blocks' | 'leads' | 'answers';
+
+/** Fields a human or the AI may change on an item through `update` (string-valued on the wire). */
+export type EditableField =
+  | 'text' | 'detail' | 'status' | 'owner' | 'due' | 'parentId'
+  | 'optionMode' | 'axis' | 'chosen' | 'rationale' | 'rejectedReason' | 'speaker' | 'plannedMinutes';
+
+export type Stamp = 'like' | 'question' | 'warn';
 
 export interface BoardItem {
   id: string;
   kind: ItemKind;
-  /** One-line headline. */
+  /** One-line headline (for an issue: the question). Empty for links. */
   text: string;
-  /** Optional supporting detail / nuance. Empty string when absent. */
+  /** Optional supporting detail / nuance. '' when absent. */
   detail: string;
   status: ItemStatus;
-  /** Action item owner (free text). Empty string when absent. */
+  /** Owner / resolver (action_item, open_question). '' when absent. */
   owner: string;
-  /** Action item due (free text, e.g. "来週金曜"). Empty string when absent. */
+  /** Due (free text). '' when absent. */
   due: string;
-  /** Parent topic id, or '' when not attached to a topic. */
-  topicId: string;
-  /** Who created the item. */
-  origin: 'ai' | 'human';
+  /** Parent card id per the kind rules in ItemKind, or ''. */
+  parentId: string;
+
+  /** issue: 'xor' = options are mutually exclusive (排反・どれか1つ), 'any' = can be combined (両立可). '' otherwise. */
+  optionMode: 'xor' | 'any' | '';
+  /** issue: short label of what the disagreement is about (対立軸, e.g. "商機 vs 品質"). '' when none. */
+  axis: string;
+  /** issue: ids of the chosen option(s) when tentative/decided ([] when none or when decided without options). */
+  chosen: string[];
+  /** issue: why it was decided that way ('' when none). For a decision without options, `detail` holds the decision text. */
+  rationale: string;
+  /** option: why it was rejected / withdrawn ('' when none). */
+  rejectedReason: string;
+  /** Who voiced it, only when the transcript says so ('' = unknown). Never guessed. */
+  speaker: string;
+  /** topic: time-box in minutes (0 = none). */
+  plannedMinutes: number;
+
+  /** link: source and target card ids, and relation type ('' for non-links). */
+  from: string;
+  to: string;
+  linkType: LinkType | '';
+
+  /** Transcript segments (TranscriptSegment.sourceId) this was derived from; max 5; [] for human-made. */
+  evidence: string[];
+  /** AI confidence. Human-made or human-confirmed items are 'high'. 'low' items show 要確認. */
+  confidence: 'high' | 'low';
+  /** Display name of the human who confirmed it ('' if unconfirmed). */
+  confirmedBy: string;
   /**
-   * Fields a human has edited. The AI must never overwrite these
-   * (human corrections are authoritative) until a human unlocks them.
+   * issue: evidence ids of tentative decisions a human rejected ("まだ"). The AI may not
+   * re-propose a tentative decision whose evidence is entirely contained in this list. Max 20.
    */
+  rejectedEvidence: string[];
+  /** issue: AI's suggestion to reconsider a human-confirmed decision ('' when none). Never changes the decision itself. */
+  reconsider: string;
+  /** issue: how many times discussion returned to this issue after moving on (堂々巡り signal). */
+  revisits: number;
+
+  /** topic: accumulated seconds in 'active' (server-maintained), and ISO start of the current active stretch ('' if not active). */
+  activeSeconds: number;
+  activeSince: string;
+
+  /** Canvas position pinned by a human (excluded from auto-layout), or null = auto-layout. The AI never writes it. */
+  pos: { x: number; y: number } | null;
+  /** Stamps: display names per stamp (max 20 names each). Does not bump `version`. */
+  reactions: Partial<Record<Stamp, string[]>>;
+
+  origin: 'ai' | 'human';
+  /** Fields a human has edited; the AI must never overwrite these until a human unlocks them. */
   lockedFields: EditableField[];
   /** Tombstone. Deleted items stay stored so the AI does not resurrect them. */
   deleted: boolean;
-  /** Monotonic per-item version, starts at 1, +1 on every stored change. */
+  /** Edit-concurrency token: starts at 1, +1 on every content change. NOT bumped by move/unpin/react. */
   version: number;
-  /** ISO-8601 timestamp of the last change. */
+  createdAt: string;
   updatedAt: string;
   /** Display name of the last human editor, or 'AI'. */
   updatedBy: string;
@@ -67,6 +140,8 @@ export interface Meeting {
   summary: string;
   /** True once a human edited the summary; AI then stops overwriting it. */
   summaryLocked: boolean;
+  /** AI suggestion for what to settle next (次に決めるべきこと). '' when none. */
+  nextUp: string;
   /** Board revision: +1 on every change visible to clients. */
   revision: number;
   /** Storage-level optimistic lock: +1 on EVERY commit (visible or bookkeeping). */
@@ -150,26 +225,54 @@ export interface DetectedMeetingBlock {
 
 /* ---------- Operations ---------- */
 
-/** Operation proposed by the AI summarizer. `ref` lets later ops refer to an item added in the same batch. */
+/** String-valued field changes. `chosen` is a comma-separated id list; `plannedMinutes` a decimal integer. */
+export type FieldChanges = Partial<Record<EditableField, string>>;
+
+/**
+ * Operation proposed by the AI summarizer. `ref` lets later ops in the same batch refer to an
+ * item added earlier (usable wherever an item id is expected: parentId, from, to, chosen, update/remove id).
+ * `evidence` holds TranscriptSegment.sourceId values (the adapter maps the model's short indices to them).
+ */
 export type AiOp =
   | {
       op: 'add';
       ref?: string;
-      kind: ItemKind;
-      text: string;
+      kind: ItemKind; // never 'note'
+      text?: string;
       detail?: string;
       status?: ItemStatus;
       owner?: string;
       due?: string;
-      /** Existing item id or a `ref` of an earlier add in the same batch. */
-      topicId?: string;
+      parentId?: string;
+      optionMode?: 'xor' | 'any';
+      axis?: string;
+      speaker?: string;
+      plannedMinutes?: number;
+      from?: string;
+      to?: string;
+      linkType?: LinkType;
+      evidence?: string[];
+      confidence?: 'high' | 'low';
     }
-  | { op: 'update'; id: string; fields: Partial<Record<EditableField, string>> }
+  | {
+      op: 'update';
+      id: string;
+      fields: FieldChanges;
+      /** Appended to the item's evidence (deduplicated, newest kept, max 5). */
+      evidence?: string[];
+      confidence?: 'high' | 'low';
+      /** issue only: the discussion came back to this issue (increments `revisits`). */
+      revisited?: boolean;
+      /** issue only: suggestion to reconsider a confirmed decision ('' clears it). */
+      reconsider?: string;
+    }
   | { op: 'remove'; id: string };
 
 export interface AiResult {
   /** New overall summary, or undefined to keep the current one. */
   summary?: string;
+  /** New "next to decide" suggestion, or undefined to keep ('' clears). */
+  nextUp?: string;
   ops: AiOp[];
 }
 
@@ -178,24 +281,44 @@ export type HumanOp =
   | {
       op: 'add';
       kind: ItemKind;
-      text: string;
+      text?: string;
       detail?: string;
       status?: ItemStatus;
       owner?: string;
       due?: string;
-      topicId?: string;
+      parentId?: string;
+      optionMode?: 'xor' | 'any';
+      axis?: string;
+      speaker?: string;
+      plannedMinutes?: number;
+      from?: string;
+      to?: string;
+      linkType?: LinkType;
+      pos?: { x: number; y: number };
     }
-  | {
-      op: 'update';
-      id: string;
-      /** Version the editor saw; mismatch => conflict. */
-      baseVersion: number;
-      fields: Partial<Record<EditableField, string>>;
-    }
+  | { op: 'update'; id: string; /** Version the editor saw; mismatch => conflict. */ baseVersion: number; fields: FieldChanges }
   | { op: 'delete'; id: string; baseVersion: number }
   | { op: 'restore'; id: string; baseVersion: number }
   /** Give fields back to the AI. */
   | { op: 'unlock'; id: string; baseVersion: number; fields: EditableField[] }
+  /**
+   * Confirm: a 'tentative' issue becomes 'decided' (status, chosen, rationale locked, confirmedBy set);
+   * any other low-confidence item becomes confidence 'high' with confirmedBy set.
+   */
+  | { op: 'confirm'; id: string; baseVersion: number }
+  /**
+   * Reject: a 'tentative' issue goes back to 'converging' (chosen cleared, its evidence remembered in
+   * rejectedEvidence); any other low-confidence AI item is tombstoned.
+   */
+  | { op: 'reject'; id: string; baseVersion: number }
+  /** Dismiss the AI's reconsider suggestion on an issue. */
+  | { op: 'dismiss_reconsider'; id: string; baseVersion: number }
+  /** Pin a canvas position (last writer wins; no version bump). */
+  | { op: 'move'; id: string; pos: { x: number; y: number } }
+  /** Back to auto-layout (no version bump). */
+  | { op: 'unpin'; id: string }
+  /** Toggle a stamp for the editor (no version bump). */
+  | { op: 'react'; id: string; stamp: Stamp; on: boolean }
   | { op: 'set_summary'; summary: string }
   | { op: 'unlock_summary' };
 
@@ -213,6 +336,7 @@ export interface BoardSnapshot {
     status: MeetingStatus;
     summary: string;
     summaryLocked: boolean;
+    nextUp: string;
     revision: number;
     createdAt: string;
     endedAt: string;
@@ -233,3 +357,39 @@ export interface BoardPatch {
   /** Present when meeting-level fields changed. */
   meeting?: Partial<BoardSnapshot['meeting']>;
 }
+
+/** One stored board change, for replay (議論の流れ). Folding events 1..n over an empty board yields the board at revision n. */
+export interface BoardEvent {
+  revision: number;
+  /** ISO time of the commit. */
+  at: string;
+  /** Who caused it: 'AI' or a human display name. */
+  by: string;
+  /** Changed items (full objects, including tombstones). */
+  items: BoardItem[];
+  /** Meeting-level fields that changed in this commit. */
+  meeting?: Partial<BoardSnapshot['meeting']>;
+}
+
+/** Ephemeral presence relayed between participants (never stored). */
+export interface PresenceMessage {
+  type: 'presence';
+  /** Opaque per-connection id assigned by the server (not the raw connection id). */
+  peer: string;
+  name: string;
+  /** Canvas coordinates of the pointer, or null when not on the canvas / left. */
+  cursor: { x: number; y: number } | null;
+  /** Id of the card the participant has selected or is editing ('' none). */
+  selection: string;
+  /** True when the peer disconnected. */
+  gone?: boolean;
+}
+
+/** Client -> server WebSocket messages. */
+export type ClientMessage =
+  /** Must be the first message on a connection; nothing is delivered before it succeeds. */
+  | { type: 'auth'; meetingId: string; key: string; name: string }
+  | { type: 'presence'; cursor: { x: number; y: number } | null; selection: string };
+
+/** Server -> client WebSocket messages. */
+export type ServerMessage = BoardPatch | PresenceMessage | { type: 'auth_ok'; access: 'edit' | 'view'; peer: string } | { type: 'auth_failed' };
