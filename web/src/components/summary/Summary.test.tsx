@@ -2,6 +2,7 @@
 import { fireEvent, screen, within } from '@testing-library/preact';
 import { describe, expect, it } from 'vitest';
 import { makeSnapshot, renderBoard, type BoardOptions } from '../../harness.test.kit.js';
+import { TEXT } from '../../store.js';
 import { Summary } from './Summary.js';
 
 const show = async (meeting: Record<string, unknown> = {}, options: BoardOptions = {}) => {
@@ -152,5 +153,61 @@ describe('Summary', () => {
       expect(screen.queryByRole('form', { name: '要約の編集' })).toBeNull();
       expect(screen.queryByRole('button', { name: '要約を編集' })).toBeNull();
     });
+  });
+
+  describe('someone else changes the summary while the editor is open', () => {
+    const alerts = (h: { store: { getState(): { notices: Array<{ tone: string; text: string }> } } }): string[] => h.store.getState().notices.filter((notice) => notice.tone === 'alert').map((notice) => notice.text);
+
+    it('does not overwrite it silently: alert, typed words kept, their summary shown', async () => {
+      const h = await show();
+      await h.user.click(button('要約を編集'));
+      await h.user.clear(field());
+      await h.user.type(field(), '私の要約');
+      h.backend.change([], { summary: '佐藤さんの要約', summaryLocked: true });
+      await h.settle();
+      await h.user.click(button('保存'));
+      await h.settle();
+      expect(alerts(h)).toEqual([TEXT.conflict]);
+      expect(h.backend.ops).toEqual([]);
+      expect(field().value).toBe('私の要約');
+      const seen = screen.getByRole('group', { name: '他の参加者の変更' });
+      expect(within(seen).getByText('佐藤さんの要約')).toBeTruthy();
+    });
+    it('then saves on the next try (knowingly), or takes their words when asked', async () => {
+      const h = await show();
+      await h.user.click(button('要約を編集'));
+      await h.user.clear(field());
+      await h.user.type(field(), '私の要約');
+      h.backend.change([], { summary: '佐藤さんの要約', summaryLocked: true });
+      await h.settle();
+      await h.user.click(button('保存'));
+      await h.settle();
+      await h.user.click(button('最新の内容を取り込む'));
+      expect(field().value).toBe('佐藤さんの要約');
+      expect(screen.queryByRole('group', { name: '他の参加者の変更' })).toBeNull();
+      await h.user.clear(field());
+      await h.user.type(field(), '私の要約');
+      await h.user.click(button('保存'));
+      await h.settle();
+      expect(h.backend.snapshot.meeting.summary).toBe('私の要約');
+      expect(screen.queryByRole('form', { name: '要約の編集' })).toBeNull();
+    });
+  });
+
+  it('hands the keyboard back to the edit button when the editor closes (Esc, cancel or save)', async () => {
+    const h = await show();
+    await h.user.click(button('要約を編集'));
+    await h.user.keyboard('{Escape}');
+    await h.settle();
+    expect(document.activeElement).toBe(button('要約を編集'));
+    await h.user.click(button('要約を編集'));
+    await h.user.click(button('キャンセル'));
+    await h.settle();
+    expect(document.activeElement).toBe(button('要約を編集'));
+    await h.user.click(button('要約を編集'));
+    await h.user.type(field(), '！');
+    await h.user.click(button('保存'));
+    await h.settle();
+    expect(document.activeElement).toBe(button('要約を編集'));
   });
 });
