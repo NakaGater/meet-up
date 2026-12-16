@@ -142,6 +142,10 @@ export interface Meeting {
   summaryLocked: boolean;
   /** AI suggestion for what to settle next (次に決めるべきこと). '' when none. */
   nextUp: string;
+  /** Number of summarizer (LLM) calls made for this meeting; capped by config (SEC-1). */
+  llmCalls: number;
+  /** Notion block ids of the board-link callout we posted (for rewrite on key rotation / removal on delete). */
+  calloutBlockIds: string[];
   /** Board revision: +1 on every change visible to clients. */
   revision: number;
   /** Storage-level optimistic lock: +1 on EVERY commit (visible or bookkeeping). */
@@ -337,6 +341,8 @@ export interface BoardSnapshot {
     summary: string;
     summaryLocked: boolean;
     nextUp: string;
+    /** '' normally; 'budget' when the per-meeting LLM call budget is exhausted and the AI stopped updating. */
+    aiPaused: '' | 'budget';
     revision: number;
     createdAt: string;
     endedAt: string;
@@ -392,4 +398,4 @@ export type ClientMessage =
   | { type: 'presence'; cursor: { x: number; y: number } | null; selection: string };
 
 /** Server -> client WebSocket messages. */
-export type ServerMessage = BoardPatch | PresenceMessage | { type: 'auth_ok'; access: 'edit' | 'view'; peer: string } | { type: 'auth_failed' };
+export type ServerMessage = BoardPatch | PresenceMessage | { type: 'auth_ok'; access: 'edit' | 'view'; peer: string } | { type: 'auth_failed'; reason: 'invalid' | 'full' };
