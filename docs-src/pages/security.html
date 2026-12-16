@@ -1,0 +1,201 @@
+<section class="card">
+<h2 id="summary">要点</h2>
+<p>このページは、守るべきもの、信頼する範囲、実際に行った対策、2 回の独立した監査の指摘と対応、そして<strong>まだ確かめていないこと</strong>を 1 か所にまとめたものです。設計の根拠は <a href="architecture.html#adr">設計判断の記録</a>、仕様としての上限は <a href="spec.html#limits">制限値</a>、運用の手順は <a href="guide.html#operator">運用者の手引き</a> にあります。</p>
+<ul>
+<li><strong>認証はリンクの鍵だけ</strong>です。リンクを知っている人は、ボードを読み書きできます（閲覧専用リンクはありません）。</li>
+<li>漏えいの止血は、<strong>鍵の再発行</strong>と<strong>会議の完全削除</strong>です。どちらも鍵を持つ人か管理者ができます。</li>
+<li>悪用と費用の上限は、<strong>各種の上限値</strong>、<strong>WAF（既定で有効）</strong>、<strong>流量制限</strong>、<strong>LLM の呼び出し上限（1 会議 600 回）</strong>で抑えます。</li>
+<li>本物の AWS・Notion への展開はまだ行っていません。<a href="#unverified">未検証事項</a> を確認してください。</li>
+</ul>
+<div class="callout warn"><span class="label">注意</span><p>3 回目の監査（Web クライアント）は進行中です（<a href="#audit3">第3回監査（Web クライアント）</a>）。この表に載っていない指摘がある可能性があります。</p></div>
+</section>
+
+<section class="card">
+<h2 id="threat-model">脅威モデルと信頼の境界</h2>
+{{fig:trust|信頼の境界。太枠の内側が運用者の管理下です。|wide}}
+<div class="table-wrap"><table>
+<thead><tr><th>誰・何</th><th>信頼の度合い</th><th>できること</th></tr></thead>
+<tbody>
+<tr><th>運用者（管理者キーの持ち主）</th><td>完全に信頼</td><td>デプロイ、管理 API（会議の手動作成、Webhook の武装、push トークンの発行、会議の削除）。AWS アカウントと Notion の連携も運用者の管理下です。</td></tr>
+<tr><th>リンクを持つ人</th><td>その会議に限り読み書きを信頼</td><td>会議のボードの読み書き、文字起こしの取得、履歴の消去、鍵の再発行、会議の削除。ほかの会議にはアクセスできません。<strong>表示名は自己申告</strong>で、AI を名乗る名前は置き換えられます。</td></tr>
+<tr><th>Notion のページを読める人</th><td>リンクを持つ人と同じ</td><td>ボードのリンクは同じページに書かれるため、ページを読める人はボードを編集できます。信頼の範囲は Notion のページの共有範囲です。</td></tr>
+<tr><th>push トークンの持ち主（拡張機能）</th><td>最小権限</td><td>題名だけの push 会議を作ることだけ（1 日 20 件）。既存の会議の中身には触れません。</td></tr>
+<tr><th>インターネット上の第三者</th><td>信頼しない</td><td>何もできないことを目標にします。会議 ID と鍵（各 192 ビットの乱数）を推測できず、管理 API は管理者キー、Webhook は秘密のパスと署名が必要です。</td></tr>
+<tr><th>文字起こしと画面の入力</th><td>信頼しない（データとして扱う）</td><td>AI への入力に混じる「指示」には従いません。ボードに書ける操作はサーバーが検証し、人の編集を上書きできません。</td></tr>
+<tr><th>LLM の出力</th><td>信頼しない</td><td>厳密なスキーマで受け取り、サーバーの規則（<a href="spec.html#rules-ai">AI の書き込みルール</a>）を通ったものだけが保存されます。</td></tr>
+</tbody></table></div>
+<div class="callout why"><span class="label">判断理由：閲覧専用リンクの廃止</span><p>v1 は編集リンクと閲覧専用リンクを持っていました。しかし両方とも同じ Notion のページに書かれ、そのページを読める人は両方を見られるため、権限を分ける意味が実質的にありませんでした。1 回目の監査（M3）で指摘され、オーナーの決定で<strong>リンクを 1 つに統一</strong>しました。分けたふりをするより、実際の信頼の境界（Notion のページを読める人 = 編集できる人）を製品にそのまま表しました。</p></div>
+</section>
+
+<section class="card">
+<h2 id="measures">対策の全体（SEC-1〜10）</h2>
+<p>1 回目の監査の指摘を受けて、次の要件（SEC-1〜10）を定め、実装しました。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>要件</th><th>対策</th><th>主な指摘</th></tr></thead>
+<tbody>
+<tr><th><span class="id">SEC-1</span> 上限</th><td>生きたカード 600 枚、AI の削除 1 回 5 件、文字起こし 20,000 セグメント・2,000,000 文字、接続 50、LLM 呼び出し 600 回、プロンプトの墓標は 50 行まで（<a href="spec.html#limits-table">一覧</a>）。</td><td>H1, M4</td></tr>
+<tr><th><span class="id">SEC-2</span> 失効と消去</th><td><code>rotate-keys</code>（新しい鍵を 1 度だけ返し、古い鍵と全接続を即座に無効にし、Notion の囲みを書き換え）と <code>DELETE /api/meetings/{id}</code>（行・文字起こし・履歴・接続・Notion の囲みをすべて消す。冪等）。画面は「リンクを再発行」「会議データを完全に削除」（会議名の入力が必要）。</td><td>H2</td></tr>
+<tr><th><span class="id">SEC-3</span> リンク 1 つ</th><td>閲覧専用リンクを廃止。鍵は会議ごとに 1 つ。</td><td>M3</td></tr>
+<tr><th><span class="id">SEC-4</span> 最小権限の資格情報</th><td>管理者キーは運用者だけが持つ（32 文字以上でなければ起動しない。ハッシュにして <code>timingSafeEqual</code> で比較）。拡張機能には失効できる push トークン（会議の作成だけ、1 日 20 件まで）を渡す。管理者の手動作成は、録音中または直近に終了したブロックだけ。</td><td>H3</td></tr>
+<tr><th><span class="id">SEC-5</span> Webhook</th><td>初回の信頼を廃止。管理者の武装（秘密のパス＋ 10 分の握手窓）、ID は UUID として検証、イベント ID の重複排除、48 時間より古いイベントは無視。</td><td>M1</td></tr>
+<tr><th><span class="id">SEC-6</span> 入口と悪用</th><td>CloudFront の 1 オリジン、秘密ヘッダー、CORS なし、セキュリティヘッダー、経路別の流量制限、Lambda の同時実行予約、ソースマップなし、WAF、独自ドメインと TLS、アラーム、WebSocket のフレーム制限。</td><td>M2, L1</td></tr>
+<tr><th><span class="id">SEC-7</span> 開発サーバー</th><td>127.0.0.1 だけで待ち受け、実行ごとの乱数の管理者キー、Host の許可リスト（それ以外は 421）、CORS なし、<code>/dev/*</code> は本番モードでは無効かつループバックのみ。</td><td>M5</td></tr>
+<tr><th><span class="id">SEC-8</span> IAM とデータ</th><td>SSM の読み取りを関数ごとに名前で限定。Bedrock は tick だけ・この AWS アカウント・設定したリージョンの Anthropic モデルだけ。DynamoDB はポイントインタイムリカバリと削除保護、スタック削除でも残す。予算アラートを推奨。</td><td>L4</td></tr>
+<tr><th><span class="id">SEC-9</span> 出力の安全</th><td>Markdown の書き出しは利用者の文字をエスケープ。画面は文字だけを描画（HTML を解釈しない）。プロンプトに「文字起こしとカードの文字はデータ」の条項と区切り。AI の削除は 1 回 5 件まで、すべて「削除済み」から復元可能。</td><td>L2, L3</td></tr>
+<tr><th><span class="id">SEC-10</span> サプライチェーンと個人情報</th><td>GitHub Actions はコミット SHA で固定。処理するのは連携に共有した Notion ページだけ。AI に送るもの、保存期間、消し方は <a href="#privacy">個人情報とデータの扱い</a>。</td><td>L5, L6 ほか</td></tr>
+</tbody></table></div>
+<p id="sec-trace">証明するテスト（抜粋）：</p>
+<div class="table-wrap"><table class="trace">
+<thead><tr><th>要件</th><th>テスト</th></tr></thead>
+<tbody>
+<tr><th>SEC-1</th><td>{{T:src/core/board.test.ts|exposes the documented limits||removes at most MAX_AI_REMOVES items per batch; skipped removes do not count}}
+{{T:src/app/app.test.ts|stores pushed segments up to the row cap, then answers full||stops storing once the character cap is reached||refuses connections beyond the cap of a meeting with "full"}}</td></tr>
+<tr><th>SEC-2</th><td>{{T:src/app/http.test.ts|returns the new link once and kills the old key||erases the meeting and answers 204 with an empty body}}
+{{T:src/app/app.test.ts|deletes nothing without the meeting key or the admin key||drops every connection of the meeting, and only of that meeting}}</td></tr>
+<tr><th>SEC-3</th><td>{{T:src/core/wire.test.ts|exposes only client-safe meeting fields, and items in board order}}
+{{T:src/core/notion.test.ts|builds a single callout block titled ライブ議事ボード carrying the one board link}}</td></tr>
+<tr><th>SEC-4</th><td>{{T:src/app/app.test.ts|refuses to start with an admin key that is too short to be a secret||creates push meetings, title only}}
+{{T:src/app/http.test.ts|lets the admin, and only the admin, open the handshake window}}</td></tr>
+<tr><th>SEC-5</th><td>{{T:src/app/app.test.ts|makes a webhook URL with a fresh random path when armed, and stores only its hash||needs path AND signature for an event||acts on a replayed event only once}}</td></tr>
+<tr><th>SEC-6</th><td>{{T:src/handlers/http.test.ts|answers 403 to requests without headers||never shows the origin secret to the app||lets nothing through when no origin secret is configured, not even an empty header}}
+{{T:src/handlers/ws.test.ts|accepts a handshake that came through CloudFront, without credentials and without registering anything||refuses every handshake when no origin secret is configured}}
+{{T:src/app/http.test.ts|answers a preflight with nothing: no CORS header, for any path}}</td></tr>
+<tr><th>SEC-9</th><td>{{T:src/core/view.test.ts|writes the minutes grouped by section and topic}}
+{{T:src/core/prompt.test.ts|tells the model that transcript and card text are data, never instructions}}</td></tr>
+</tbody></table></div>
+<p>インフラ（SEC-6・SEC-8）の設定は <code>infra/test/meet-up-stack.test.ts</code> が合成したテンプレートに対して確かめています。</p>
+</section>
+
+<section class="card">
+<h2 id="audit1">第1回監査（独立監査）</h2>
+<p>v2 の実装に入る時点で、独立した監査が指摘した 14 件（高 3、中 5、低 6）です。指摘の識別子と、対応する要件・対応内容を示します。</p>
+<div class="callout unverified"><span class="label">記録の範囲</span><p>この監査の指摘文そのものは、リポジトリには保存されていません。保存されているのは、指摘の識別子と、それぞれをどの要件（SEC-1〜10）で扱うかという決定だけです。次の表の「指摘」欄は、その決定から読み取れる内容を書いたもので、<strong>監査報告書の原文ではありません</strong>。L5・L6 は個別の対応記録が残っておらず、SEC-10 に含めて扱いました。</p></div>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>重大度</th><th>指摘（要約）</th><th>対応</th></tr></thead>
+<tbody>
+<tr><th>H1</th><td>高</td><td>カード・文字起こし・接続・LLM 呼び出しに上限がなく、容量と費用を使い果たせる</td><td>SEC-1：各種上限</td></tr>
+<tr><th>H2</th><td>高</td><td>リンクが漏れても失効や消去の手段がない</td><td>SEC-2：鍵の再発行と会議の完全削除</td></tr>
+<tr><th>H3</th><td>高</td><td>拡張機能に管理者キーなど強い資格情報が必要になる</td><td>SEC-4：push トークン、管理者キーの強度</td></tr>
+<tr><th>M1</th><td>中</td><td>Webhook の検証トークンを最初に届いたものに信頼する（初回の信頼）</td><td>SEC-5：武装・握手窓・重複排除</td></tr>
+<tr><th>M2</th><td>中</td><td>公開エンドポイントへの直接アクセスや濫用に対する防御が薄い</td><td>SEC-6：1 オリジン・秘密ヘッダー・流量制限・同時実行予約・WAF（任意）</td></tr>
+<tr><th>M3</th><td>中</td><td>閲覧専用リンクが編集リンクから導出され、権限の分離が実質的に成り立たない</td><td>SEC-3：リンクを 1 つに統一</td></tr>
+<tr><th>M4</th><td>中</td><td>入力の大きさ・個数の制限が不足</td><td>SEC-1：各種上限</td></tr>
+<tr><th>M5</th><td>中</td><td>開発サーバーが外部から到達でき、固定の管理者キーを使う</td><td>SEC-7：ループバック・乱数キー・Host 検査</td></tr>
+<tr><th>L1</th><td>低</td><td>応答ヘッダーや TLS・CORS の既定が弱い</td><td>SEC-6：セキュリティヘッダー・CORS なし・独自ドメインの TLS</td></tr>
+<tr><th>L2</th><td>低</td><td>書き出しや画面で利用者の文字が解釈される恐れ</td><td>SEC-9：エスケープ・文字だけの描画</td></tr>
+<tr><th>L3</th><td>低</td><td>AI への入力に混じる指示（プロンプトインジェクション）と AI による削除の影響</td><td>SEC-9：データ条項・削除 5 件まで・復元可能</td></tr>
+<tr><th>L4</th><td>低</td><td>IAM の範囲やデータ保護が広い</td><td>SEC-8：関数ごとの最小権限・PITR・削除保護</td></tr>
+<tr><th>L5, L6</th><td>低</td><td>（個別の記録なし）</td><td>SEC-10：Actions の固定、データの扱いの明記</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="card">
+<h2 id="audit2">第2回監査（独立監査）</h2>
+<p>第 2 回の指摘は N1〜N10 で、すべて対応済みです（コミット <code>ca7c79a</code>）。指摘と対応の内容はコードとテストの双方に書き残されています。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>重大度</th><th>指摘</th><th>対応</th><th>証明するテスト</th></tr></thead>
+<tbody>
+<tr><th>N1</th><td>高</td><td>盤面・履歴・プロンプトの大きさが文字数だけで抑えられ、バイト数で膨らむ</td><td>見えない文字の除去、盤面は 600,000 バイト（UTF-8）、生きたカード 600 枚、墓標 300 件（超過分は本当に削除）、最悪のスナップショットは 3 MB 未満、プロンプトのボードは 60,000 文字</td><td>{{T:src/core/board.limits.test.ts|lets a human fill the board exactly to the budget and not one byte further||keeps the worst-case snapshot below 3 MB (derived from the limits)||purges at most MAX_PURGE_PER_OP items per call, however much room is wanted}}</td></tr>
+<tr><th>N2</th><td>高</td><td>LLM の費用が保存の失敗で数えきれず、人の書き込みの連打が AI を止め、書き込みの公平性がない</td><td>呼び出しの先行予約（1 会議 600 回）、AI の書き込みリース 3 秒、人の書き込みは 1 秒 20 件（429）・待ち 1.5 秒で 503、AI の再試行は 65 回</td><td>{{T:src/app/app.audit2.test.ts|counts a call before it is made||stops calling exactly at the budget, under commits lost at random||refuses the 21st write within one second with rate_limited, and stores nothing of it||gives up with busy after 1.5 s of waiting, having written nothing}}</td></tr>
+<tr><th>N3</th><td>中</td><td>削除された会議に、取り込み中の文字起こしが残る</td><td>取り込み後に会議を読み直し、消えていれば削除をやり直して <code>not_found</code> を返す</td><td>{{T:src/app/app.audit2.test.ts|on ingest: the segments are erased again and the caller learns that the meeting is gone}}</td></tr>
+<tr><th>N4</th><td>中</td><td>Webhook の URL が固定で、握手が管理者の関与なしに通る</td><td>秘密のパスと武装、パスをログに出さない</td><td>{{T:src/app/http.test.ts|answers a plain 404 anywhere but at the secret path (second audit, N4)}}
+{{T:src/handlers/http.test.ts|never logs the path of a webhook request, which ends in the secret of the webhook URL (second audit, N4)}}</td></tr>
+<tr><th>N5</th><td>中</td><td>WAF が任意で、既定では守られない</td><td>WAF を既定で有効（<code>wafEnabled=false</code> でオプトアウト）、月 11 米ドルの固定費を明記</td><td>CDK のテスト（<code>infra/test/meet-up-stack.test.ts</code>）</td></tr>
+<tr><th>N6</th><td>中</td><td>再生用の履歴が際限なく増える</td><td>1 会議 3,000 件、1 件 300 kB、ページ 1 MB、鍵を持つ人が消去できる（<code>DELETE …/events</code>）</td><td>{{T:src/app/app.audit2.test.ts|stores no event beyond the cap, and tells the clients that the history is incomplete||does not store an event larger than 300 kB, and marks the history as truncated for good||clears the history for a key holder: the events go, the board stays}}</td></tr>
+<tr><th>N7</th><td>低</td><td>AI を名乗れる表示名、スタンプの名簿を偽名で埋められる</td><td>表示名を NFKD で畳んで AI と読めるものを置換、スタンプの名簿は 20 名で最古を押し出す</td><td>{{T:src/app/ws.test.ts|rewrites every spelling of the reserved name AI}}</td></tr>
+<tr><th>N8</th><td>低</td><td>人が確定した論点の選択肢を AI が書き換えられる</td><td>確定した論点が採用した選択肢の本文・状態・理由・親・削除を AI に禁止</td><td>{{T:src/core/board.test.ts|may only suggest reconsidering an issue whose status a human locked}}</td></tr>
+<tr><th>N9</th><td>低</td><td>不正な WebSocket フレームが接続を保ったまま処理される</td><td>1 KB 超・バイナリ・空のフレームは接続ごと切断（認証前でも）</td><td>{{T:src/app/app.test.ts|closes a connection that sends an oversized frame, without doing any other work}}
+{{T:src/handlers/ws.test.ts|accepts a frame of exactly 1 KB and reports one byte more as a violation, counted in bytes not characters}}</td></tr>
+<tr><th>N10</th><td>低</td><td>(a) 未来の日時の Webhook (b) push トークンの日次上限が同時に超えられる (c) <code>after</code> の範囲 (d) ID の形 (e) アクセスログ</td><td>(a) 10 分より先は無視して覚えない (b) 原子的な加算 (c) 0〜99,999,999 以外は 400 (d) ID は <code>i&lt;数&gt;</code> のみ (e) アクセスログは経路名だけ（パス・クエリを記録しない）</td><td>{{T:src/app/app.audit2.test.ts|(a) ignores a webhook event dated more than 10 minutes ahead, without remembering it||(b) holds the daily quota of a push token under simultaneous use}}
+{{T:src/core/board.test.ts|accepts exactly the ids the server hands out (N10d)}}</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="card">
+<h2 id="audit3">第3回監査（Web クライアント）</h2>
+<div class="callout warn"><span class="label">進行中</span><p>この節は<strong>まだ書かれていません</strong>。Web クライアント（<code>web/</code>）を対象にした 3 回目の監査が進行中で、結果が出た時点で、指摘と対応を前 2 回と同じ形の表で追記します。この節が空であることは、指摘がないことを意味しません。</p></div>
+</section>
+
+<section class="card">
+<h2 id="edge">入口の防御（WAF・ヘッダー・流量制限）</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>層</th><th>設定</th></tr></thead>
+<tbody>
+<tr><th>WAF</th><td><strong>既定で有効</strong>。CloudFront に付き、us-east-1 の別スタック <code>MeetUpWafStack</code> で作られます（初回は <code>cdk bootstrap aws://&lt;アカウント&gt;/us-east-1</code>、デプロイは <code>cdk deploy --all</code>）。ルール：既知の悪い入力は遮断、共通ルールセットは検出のみ（誤遮断を避けるため）、経路別のレート制限（5 分あたり：全体 1,000、Webhook 600、WebSocket 300、管理 50 リクエスト）。<strong>WAF のログ記録とサンプリングは意図的に無効</strong>（本文や URL を残さないため）。<strong>オプトアウト</strong>は <code>-c wafEnabled=false</code>。固定費は月 11 米ドル（Web ACL 5 米ドル＋ルール 6 × 1 米ドル）と 100 万リクエストあたり 0.60 米ドルです（<a href="cost.html">費用</a>）。無効にすると、流量制限と上限値だけが残ります。</td></tr>
+<tr><th>秘密ヘッダー</th><td>CloudFront がオリジンへの要求に付けます。無い要求は http・ws の Lambda が 403（秘密が未設定なら全拒否）。生の API Gateway の URL が分かっても使えません。</td></tr>
+<tr><th>応答ヘッダー</th><td>CSP（<code>default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'</code>）、HSTS（2 年、サブドメイン含む）、<code>nosniff</code>、<code>Referrer-Policy: no-referrer</code>、<code>X-Frame-Options: DENY</code>、最小限の Permissions-Policy。API の経路はさらに <code>no-store</code>。CORS ヘッダーは返しません（OPTIONS は空の 204）。</td></tr>
+<tr><th>流量制限</th><td>API Gateway の経路別（毎秒/瞬間）：API 20/50、Webhook 5/20、管理 1/5、WebSocket 20/50。Lambda の同時実行予約：http 20、ws 20、tick 10、sweep 1。</td></tr>
+<tr><th>TLS</th><td>独自ドメイン（<code>domainName</code> と us-east-1 の ACM 証明書）を指定すると最低 TLS 1.2_2021。既定の CloudFront 証明書では最低バージョンを上げられず、古い TLS が使える点は変えられません。</td></tr>
+<tr><th>ソース</th><td>ソースマップは配備しません。S3 は非公開（OAC）。</td></tr>
+<tr><th>鍵の置き場所</th><td>会議の鍵は URL の <code>#</code> 以降に置きます。ブラウザはこの部分を HTTP 要求にも Referer にも含めません。API へは <code>Authorization: Bearer</code>、WebSocket へは最初のメッセージで送ります（URL のクエリには載りません）。</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="card">
+<h2 id="secrets">秘密の扱い</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>秘密</th><th>置き場所</th><th>読める関数</th><th>注意</th></tr></thead>
+<tbody>
+<tr><th>Notion のトークン</th><td>SSM <code>/meet-up/notion-token</code>（SecureString）</td><td>http、tick、sweep</td><td>連携の権限は「コンテンツを読む」「コンテンツを挿入」「コンテンツを更新」。</td></tr>
+<tr><th>管理者キー</th><td>SSM <code>/meet-up/admin-key</code></td><td>http</td><td>32 文字以上。短いと起動しません。ハッシュで比較。拡張機能には渡さない。</td></tr>
+<tr><th>オリジン秘密（OriginSecret）</th><td>CloudFormation の NoEcho パラメーター（32〜128 文字、<code>[A-Za-z0-9_-]</code>）。SSM <code>/meet-up/origin-secret</code> にも写される</td><td>http、ws</td><td>入れ替えは再デプロイ後に Lambda の再起動が必要。切り替わる数分間は 403 が出ます。</td></tr>
+<tr><th>Anthropic API キー</th><td>SSM <code>/meet-up/anthropic-api-key</code></td><td>tick（<code>llmProvider=anthropic</code> のときだけ）</td><td>Bedrock が既定なので、通常は不要です。</td></tr>
+<tr><th>Webhook の秘密のパス</th><td>DynamoDB に<strong>ハッシュだけ</strong>。URL は武装した応答にだけ現れる</td><td>http</td><td>URL を知る人は偽イベントを試せます（署名が必要なので処理はされません）。ログには書かない。</td></tr>
+<tr><th>Notion の検証トークン</th><td>DynamoDB（設定の行）</td><td>http</td><td>武装のたびに消えて、握手のたびに保存されます。</td></tr>
+<tr><th>会議の鍵、push トークン</th><td>SHA-256 のハッシュだけ</td><td>—</td><td>push トークンは作成時に 1 度だけ表示。会議の鍵は鍵の再発行でしか変えられません。</td></tr>
+</tbody></table></div>
+<p>SSM を読む権限は関数ごとに名前で限定し、<code>kms:Decrypt</code> は SSM 経由で <code>alias/aws/ssm</code> に対してだけ許可します。SSM の値は Lambda の起動時に 1 回だけ読みます。</p>
+</section>
+
+<section class="card">
+<h2 id="logging">ログに残るもの・残さないもの</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>記録する</th><th>記録しない</th></tr></thead>
+<tbody>
+<tr><td>会議 ID、tick の番号、処理の失敗とエラー名、AI の操作が却下された理由、管理 API の拒否（<code>admin request refused</code>）、鎖の復旧</td><td>会議の鍵、push トークン、管理者キー、検証トークン、Webhook のパス（http ハンドラーは <code>/webhooks/*</code> のパスを書きません）、文字起こしの本文、カードの文字、要約</td></tr>
+<tr><td>API Gateway のアクセスログ（30 日）：経路名のテンプレート、状態コード、時刻</td><td>アクセスログに実際のパス・クエリ・リクエストの本文は記録しません</td></tr>
+<tr><td colspan="2">WAF のログ記録とサンプリングは無効です。エラーはエラー名だけを記録し、外部サービスが返した文面の扱いには注意してください（認証の失敗でも鍵は書かれないことをテストしています：{{t:src/app/app.test.ts|never logs a key, whatever happens during authentication}}）。</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="card">
+<h2 id="privacy">個人情報とデータの扱い</h2>
+<ul>
+<li><strong>処理される Notion のページ</strong>は、Notion の連携（インテグレーション）に共有したものだけです。その共有が、本システムへの参加の意思表示（オプトイン）です。連携に共有していないページは読めません。</li>
+<li><strong>LLM に送るもの</strong>：会議名、要約、現在のボード（カードの文字・状態・根拠の行番号）、削除済みカードの種類と文字、直前と新しい文字起こし（発言者名を含みうる）。Bedrock が既定なので、データは AWS の中（設定したリージョン）で処理されます。<code>llmProvider=anthropic</code> にすると Anthropic の API に送られます。</li>
+<li><strong>保存期間</strong>：会議のすべての行は、作成から 90 日（<code>retentionDays</code>。0 で無期限）で DynamoDB の TTL により消えます（TTL の削除は遅れることがあります）。接続の行は 24 時間です。ポイントインタイムリカバリが有効な間は、バックアップに削除前のデータが残ります。</li>
+<li><strong>消し方</strong>：会議ごとの完全削除（共有ダイアログ、または管理 API）。履歴だけを消すこともできます。Notion に書かれた囲みも、できる限り消します（失敗しても続行）。</li>
+<li><strong>リージョン</strong>：既定は東京（ap-northeast-1）想定です。WAF だけは CloudFront の都合で us-east-1 に置かれますが、会議の内容は通りません。</li>
+<li><strong>参加者の識別</strong>：ログインがないので、誰が編集したかは自己申告の表示名です。端末の <code>localStorage</code> に表示名とテーマを保存します。Cookie は使いません。</li>
+</ul>
+</section>
+
+<section class="card">
+<h2 id="residual">残るリスク</h2>
+<ul>
+<li><strong>リンクの漏えい</strong>：漏れたリンクで、その会議は読み書きできます。気づいたら、鍵の再発行か削除をしてください。リンクが漏れたことを自動では検知しません。</li>
+<li><strong>Notion のページの共有範囲</strong>：ページを読める人は全員が編集できます。会議ごとに共有範囲を確認してください。</li>
+<li><strong>表示名の偽装</strong>：「誰が変えたか」は自己申告です。AI を名乗る名前だけが防がれます。</li>
+<li><strong>上限内の濫用</strong>：上限内であれば、LLM の費用は 1 会議あたり最悪で約 7.8 米ドルまで増えます（<a href="cost.html#worst-case">費用</a>）。プレゼンスの洪水は、WAF とメッセージ速度の制限があっても、50 接続で最悪 1 時間あたり約 4.6 米ドルです。月額の予算アラート（既定 25 米ドル）を設定してください。</li>
+<li><strong>プロンプトインジェクション</strong>：防ぎきれません。誤ったカードがボードに載ることはあり得ます。人が確定するまで決定にならず、人が直したものは AI に上書きされません。</li>
+<li><strong>古い TLS</strong>：独自ドメインなしでは最低 TLS バージョンを上げられません。</li>
+<li><strong>AWS アカウントの侵害・管理者キーの漏えい</strong>：本システムの外の問題で、管理 API の全権限が奪われます。管理者キーは定期的に更新してください（<a href="guide.html#ops-keys">キーの更新</a>）。</li>
+<li><strong>パッケージの脆弱性</strong>：依存パッケージの監査は行っていません。GitHub Actions のコミット固定だけを実施しています。</li>
+</ul>
+</section>
+
+<section class="card">
+<h2 id="unverified">未検証事項</h2>
+<div class="callout unverified"><span class="label">未検証</span><p><strong>本物の AWS と Notion では、まだ何も動かしていません。</strong>次の項目は実環境でしか確かめられないため、初回デプロイの直後に確認してください（手順は <code>infra/README.md</code> の「UNVERIFIED」）。</p></div>
+<ol>
+<li><strong>CloudFront 経由の WebSocket</strong>：WebSocket API を CloudFront のオリジンにし、<code>/ws</code> を <code>/</code> に書き換える構成。接続できなければ CloudFront Function を外して再試行します。</li>
+<li><strong>アイドルの WebSocket</strong>：CloudFront のオリジン読み取りタイムアウトは 60 秒。画面は 4 分ごとに <code>ping</code> を送りますが、60 秒の無通信で切られる場合は、送る間隔を短くする必要があります。</li>
+<li><strong>オリジン秘密の往復</strong>：CloudFront 経由は 404、生の API Gateway は 403、になること。</li>
+<li><strong>経路別の流量制限</strong>：3 つの種別が設定に現れ、管理 API を連打すると 429 になること。</li>
+<li><strong>CSP と WebSocket</strong>：<code>connect-src 'self'</code> が同じホストの <code>wss://</code> を許可すること（CSP レベル 3）。</li>
+<li><strong>Bedrock の ARN とリージョン</strong>：<code>bedrock-mantle:CreateInference</code> のリソースの形式は公式資料で確認できていません。クロスリージョンの推論プロファイルでは <code>-c bedrockRegions=…</code> に全リージョンを列挙しないと <code>AccessDenied</code> になります。</li>
+<li><strong>予約済み同時実行</strong>：新しいアカウントでは同時実行の枠が小さく、予約（合計 51）が失敗することがあります。枠の引き上げを申請するか、<code>-c httpConcurrency=0 -c wsConcurrency=0 -c tickConcurrency=0 -c sweepConcurrency=0</code> でデプロイします。</li>
+<li><strong>Notion のブロック操作</strong>：囲みの書き換え（<code>PATCH /v1/blocks/{id}</code>）と削除（<code>DELETE /v1/blocks/{id}</code>）は API リファレンスから実装したもので、実際には試していません。</li>
+</ol>
+<p>これに加えて、Notion の文字起こしを API で録音中に読めるか、Bedrock のモデル ID と価格、本物の Claude での要約の質、拡張機能の画面要素の指定（既定の指定は推測）は未検証です（<a href="quality.html#gaps">品質と検証：既知のギャップ</a>）。</p>
+</section>

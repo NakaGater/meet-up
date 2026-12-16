@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>仕様（要求と振る舞い） | meet-up ドキュメント</title>
-<meta name="description" content="このシステムが「何をするか」を、利用者の視点と正確なルールの両方で定義します。各受け入れ基準には固定の ID を付け、それを証明するテストに対応づけています。">
+<meta name="description" content="このシステムが「何をするか」を、利用者の視点と正確なルールの両方で定義します。議論の地図のモデル、AI と人の書き込みルール、すべての制限値、リンク 1 本のアクセスモデルを扱います。受け入れ基準には固定の ID を付け、それを証明するテストに対応づけています。">
 <link rel="stylesheet" href="assets/docs.css">
 </head>
 <body>
@@ -13,530 +13,489 @@
 <header class="site-header">
 <div class="inner">
 <a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>meet-up</span></a>
-<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html" aria-current="page">仕様</a><a href="ux.html">UX設計</a><a href="architecture.html">設計</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html">コスト</a><a href="worklog.html">作業記録</a></nav>
+<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html" aria-current="page">仕様</a><a href="ux.html">UX設計</a><a href="architecture.html">設計</a><a href="security.html">セキュリティ</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html">コスト</a><a href="worklog.html">作業記録</a></nav>
 </div>
 </header>
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#overview">このページの読み方</a></li><li><a href="#stories">利用者ストーリー</a></li><li><a href="#board-model">ボードのモデル</a><ol><li><a href="#board-layout">画面に表示されるもの</a></li><li><a href="#item-kinds">項目の種類と状態</a></li><li><a href="#item-fields">項目が持つ情報</a></li><li><a href="#item-lifecycle">項目のライフサイクル</a></li><li><a href="#meeting-lifecycle">会議のライフサイクル</a></li></ol></li><li><a href="#ac">受け入れ基準とテストの対応（トレーサビリティ）</a><ol><li><a href="#ac-det">G1：会議開始の自動検知（SPEC-DET）</a></li><li><a href="#ac-rt">G2：議論の進行をリアルタイムに反映（SPEC-RT）</a></li><li><a href="#ac-shr">G3：ページの共有（SPEC-SHR）</a></li><li><a href="#ac-edt">G4：参加者による編集（SPEC-EDT）</a></li><li><a href="#ac-ops">基盤に関する基準（SPEC-OPS）</a></li></ol></li><li><a href="#rules">AI と人の編集ルール（業務ルール）</a><ol><li><a href="#rules-common">共通ルール</a></li><li><a href="#rules-ai">AI の書き込みルール</a></li><li><a href="#rules-human">人の書き込みルール</a></li><li><a href="#rules-concurrency">同時書き込みのルール</a></li></ol></li><li><a href="#realtime">リアルタイムの振る舞い</a></li><li><a href="#access">共有とアクセスのモデル</a></li><li><a href="#limits">制限値とエラー時の振る舞い</a><ol><li><a href="#limits-table">制限値</a></li><li><a href="#errors">エラー時に画面に出るもの</a></li></ol></li><li><a href="#non-goals">対象外（やらないと決めたこと・未実装のこと）</a></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#overview">このページの読み方</a></li><li><a href="#goals">目標と利用者ストーリー</a><ol><li><a href="#goal-list">4 つの目標</a></li><li><a href="#stories">利用者ストーリー</a></li></ol></li><li><a href="#board-model">議論の地図のモデル</a><ol><li><a href="#item-kinds">カードの種類と状態</a></li><li><a href="#item-fields">カードが持つ情報</a></li><li><a href="#decisions">決定のモデル（仮決定 → 確定）</a></li><li><a href="#links">関係（線）</a></li><li><a href="#derived">導かれるもの：非表示・ヒント・書き出し</a></li><li><a href="#replay">議論の流れの再生（リプレイ）</a></li><li><a href="#presence">プレゼンス（同じ会議の人のカーソルと選択）</a></li><li><a href="#item-lifecycle">カードのライフサイクル</a></li><li><a href="#meeting-lifecycle">会議のライフサイクル</a></li></ol></li><li><a href="#rules">AI と人の書き込みルール（業務ルール）</a><ol><li><a href="#rules-common">共通ルール</a></li><li><a href="#rules-ai">AI の書き込みルール</a></li><li><a href="#rules-human">人の書き込みルール</a></li><li><a href="#rules-concurrency">同時書き込みのルール</a></li></ol></li><li><a href="#realtime">リアルタイムの振る舞い</a></li><li><a href="#access">共有とアクセスのモデル</a></li><li><a href="#limits">制限値とエラー時の振る舞い</a><ol><li><a href="#limits-table">制限値</a></li><li><a href="#errors">エラー時に画面に出るもの</a></li></ol></li><li><a href="#ac">受け入れ基準とテストの対応（トレーサビリティ）</a><ol><li><a href="#ac-det">G1：会議開始の自動検知（SPEC-DET）</a></li><li><a href="#ac-rt">G2：議論の構造化とリアルタイム反映（SPEC-RT）</a></li><li><a href="#ac-shr">G3：共有（SPEC-SHR）</a></li><li><a href="#ac-edt">G4：人が最終決定者（SPEC-EDT）</a></li><li><a href="#ac-lim">制限と公平性（SPEC-LIM）</a></li><li><a href="#ac-ops">基盤に関する基準（SPEC-OPS）</a></li></ol></li><li><a href="#non-goals">対象外（やらないと決めたこと・未実装のこと）</a></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">仕様（要求と振る舞い）</li></ol></nav>
 <h1 class="page-title">仕様（要求と振る舞い）</h1>
-<p class="lead">このシステムが「何をするか」を、利用者の視点と正確なルールの両方で定義します。各受け入れ基準には固定の ID を付け、それを証明するテストに対応づけています。</p>
+<p class="lead">このシステムが「何をするか」を、利用者の視点と正確なルールの両方で定義します。議論の地図のモデル、AI と人の書き込みルール、すべての制限値、リンク 1 本のアクセスモデルを扱います。受け入れ基準には固定の ID を付け、それを証明するテストに対応づけています。</p>
 <section class="card">
 <h2 id="overview">このページの読み方<a class="anchor" href="#overview" aria-label="この見出しへのリンク">#</a></h2>
 <p>このページは「何が正しい動作か」の定義です。実装（<code>src/</code>・<code>web/</code>）はこの定義に従い、テストはこの定義を証明します。読み方は次のとおりです。</p>
 <ul>
-<li><strong>利用者ストーリー</strong>で、誰が何をしたいのかを確認します。</li>
-<li><strong>受け入れ基準</strong>は、目標（G1〜G4）ごとに <span class="id">SPEC-DET-01</span> のような固定 ID を持ちます。ID は今後も変えません。各基準の右列に、その基準を証明するテスト（ファイル名とテスト名）を載せています。テスト名はテストファイルに実在する文字列で、ドキュメント生成時に機械的に照合しています。</li>
-<li><strong>業務ルール</strong>（<span class="id">BR-01</span> など）は、AI と人が同じボードを書き換えるときの正確な決まりです。具体例つきで説明します。</li>
+<li><strong>目標と利用者ストーリー</strong>で、誰が何をしたいのかを確認します。</li>
+<li><strong>議論の地図のモデル</strong>で、ボードに載るもの（カードの種類、論点と決定、関係、根拠、確信度、時間、ヒント、再生、プレゼンス）を理解します。</li>
+<li><strong>AI と人の書き込みルール</strong>（<span class="id">BR-01</span> など）で、同じボードを AI と人が同時に書き換えるときの正確な決まりを確認します。</li>
+<li><strong>共有とアクセス</strong>で、リンク 1 本ですべてを決めるモデルとその理由を確認します。</li>
+<li><strong>制限値</strong>で、すべての上限とその数字を確認します。</li>
+<li><strong>受け入れ基準</strong>は、目標ごとに <span class="id">SPEC-DET-01</span> のような固定 ID を持ちます。ID は今後も変えません。右列にその基準を証明するテスト（ファイル名とテスト名）を載せています。テスト名はテストファイルに実在する文字列で、ドキュメント生成時に機械的に照合しています。</li>
 </ul>
-<p>用語が分からないときは <a href="index.html#glossary">用語集</a> を参照してください。ここで最低限必要な言葉だけ先に定義します。</p>
+<p>用語が分からないときは <a href="index.html#glossary">用語集</a> を参照してください。最低限の言葉だけ先に定義します。</p>
 <dl class="defs">
-<dt>ボード</dt><dd>1 つの会議につき 1 つ作られる Web ページ。会議の「全体サマリー」と、4 種類の「項目」の一覧から成ります。</dd>
-<dt>項目（アイテム）</dt><dd>ボードに並ぶ 1 行。進捗（トピック）、決定事項、未決事項、アクションアイテムのいずれかです。</dd>
-<dt>文字起こし（トランスクリプト）</dt><dd>Notion の AI ミーティングノートが録音から生成する発話のテキスト。本システムはこれを入力として使います。</dd>
-<dt>セグメント</dt><dd>文字起こしの 1 単位（Notion では 1 ブロック＝おおよそ 1 発話）。</dd>
-<dt>tick（ティック）</dt><dd>進行中の会議 1 件について、サーバーが 15 秒ごとに行う 1 回分の処理（文字起こしの取得 → 必要なら要約 → 配信）。</dd>
-<dt>編集キー／閲覧キー</dt><dd>ボードの URL に含まれるランダムな文字列。URL を知っていること自体が権限になります（ログインはありません）。</dd>
+<dt>ボード（議論の地図）</dt><dd>1 つの会議につき 1 つ作られる Web ページ。会議の「要約」と「次に決めるべきこと」、およびカード（項目）の木と、カードどうしの関係の線から成ります。</dd>
+<dt>カード（項目）</dt><dd>ボードに載る 1 枚。議題・論点・選択肢・根拠・前提・リスク・未決・アクション・パーキング・付箋のいずれか。関係の線も内部では項目ですが、カードとは数えません。</dd>
+<dt>文字起こし（トランスクリプト）</dt><dd>Notion の AI ミーティングノートが録音から作る発話のテキスト。本システムの入力です。1 単位をセグメントと呼びます。</dd>
+<dt>tick（ティック）</dt><dd>進行中の会議 1 件につき 15 秒ごとにサーバーが行う 1 回分の処理（取得 → 必要なら要約 → 配信）。</dd>
+<dt>会議のリンク</dt><dd><code>https://&lt;サイト&gt;/#/m/&lt;会議ID&gt;/&lt;鍵&gt;</code> の形の URL。鍵はランダムで、サーバーはそのハッシュだけを保存します。リンクを知っていることが権限のすべてです（ログインはありません）。</dd>
 </dl>
 </section>
 
 <section class="card">
-<h2 id="stories">利用者ストーリー<a class="anchor" href="#stories" aria-label="この見出しへのリンク">#</a></h2>
-<p>登場人物は 3 種類です。<strong>参加者</strong>（会議に出ていてボードを見る・直す人）、<strong>閲覧者</strong>（閲覧専用リンクを受け取った人）、<strong>管理者</strong>（システムをデプロイし、管理キーを持つ人。オーナーを想定）。</p>
+<h2 id="goals">目標と利用者ストーリー<a class="anchor" href="#goals" aria-label="この見出しへのリンク">#</a></h2>
+<h3 id="goal-list">4 つの目標<a class="anchor" href="#goal-list" aria-label="この見出しへのリンク">#</a></h3>
 <div class="table-wrap"><table>
-<thead><tr><th>ID</th><th>誰が</th><th>何をしたい</th><th>なぜ</th><th>対応する目標</th></tr></thead>
+<thead><tr><th>目標</th><th>内容</th></tr></thead>
 <tbody>
-<tr><th class="min"><span class="id">US-1</span></th><td>参加者</td><td>Notion で AI ミーティングノートの録音を始めるだけで、ボードが自動的に用意されてほしい</td><td>会議のたびに別ツールを起動する手間をなくすため</td><td>G1</td></tr>
-<tr><th><span class="id">US-2</span></th><td>参加者</td><td>議論が進むにつれて、決定事項・未決事項・アクションアイテム・進捗が数十秒以内にボードへ反映されてほしい</td><td>「いま何が決まり、何が残っているか」を全員が同じ画面で確認するため</td><td>G2</td></tr>
-<tr><th><span class="id">US-3</span></th><td>参加者</td><td>ボードのリンクを他の参加者に渡すだけで、同じ画面を開けるようにしたい</td><td>アカウント作成や招待の手間なしに共有するため</td><td>G3</td></tr>
-<tr><th><span class="id">US-4</span></th><td>参加者</td><td>編集はできず見るだけのリンクも渡したい</td><td>会議に出ていない関係者に結果を見せるため</td><td>G3</td></tr>
-<tr><th><span class="id">US-5</span></th><td>参加者</td><td>AI の要約のニュアンス違いや誤りを、その場で直したい。直した内容は AI に上書きされたくない</td><td>音声認識と要約は間違えるので、人の訂正を最終的な正としたいため</td><td>G4</td></tr>
-<tr><th><span class="id">US-6</span></th><td>参加者</td><td>不要な項目を消したい。消したものを AI が勝手に復活させないでほしい</td><td>同上</td><td>G4</td></tr>
-<tr><th><span class="id">US-7</span></th><td>参加者</td><td>AI が拾わなかった項目を自分で追加したい</td><td>同上</td><td>G4</td></tr>
-<tr><th><span class="id">US-8</span></th><td>参加者</td><td>他の人と同時に同じ項目を編集しても、知らないうちに相手の変更を消してしまわないようにしたい</td><td>複数人が同時に編集するため</td><td>G4</td></tr>
-<tr><th><span class="id">US-9</span></th><td>参加者</td><td>会議後、ボードの内容を Markdown としてコピーしたい</td><td>議事録として他の場所に貼るため</td><td>G3</td></tr>
-<tr><th><span class="id">US-10</span></th><td>管理者</td><td>自動検知が働かない場合に、手動でボードを作りたい</td><td>Webhook の設定前や障害時の代替手段として</td><td>G1</td></tr>
+<tr><th class="min"><span class="id">G1</span></th><td><strong>自動検知</strong>。Notion で AI ミーティングノートの録音を始めるだけで、ボードが自動的に用意され、リンクが同じページに書き込まれる。</td></tr>
+<tr><th><span class="id">G2</span></th><td><strong>議論の構造化とリアルタイム反映</strong>。議論が進むにつれて、論点・選択肢・賛否の根拠・仮決定・宿題が、数十秒以内にボードへ現れ、全員の画面に即座に配信される。</td></tr>
+<tr><th><span class="id">G3</span></th><td><strong>共有</strong>。リンクを渡すだけで、アカウント作成なしに同じボードを開ける。リンクの持ち主は読み書きでき、漏れたときは再発行と削除で止められる。</td></tr>
+<tr><th><span class="id">G4</span></th><td><strong>人が最終決定者</strong>。AI は間違えるので、人はいつでもカードを直し・消し・足せる。人が直した内容は AI に上書きされず、決定を確定できるのは人だけ。</td></tr>
+</tbody></table></div>
+<h3 id="stories">利用者ストーリー<a class="anchor" href="#stories" aria-label="この見出しへのリンク">#</a></h3>
+<p>登場人物は 2 種類です。<strong>参加者</strong>（会議に出ていて、リンクを持つ人）と<strong>管理者</strong>（システムをデプロイし、管理者キーを持つ運用者）。なお「閲覧だけの人」という役割はありません（<a href="#access">共有とアクセス</a>）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>誰が</th><th>何をしたい</th><th>なぜ</th><th>目標</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">US-1</span></th><td>参加者</td><td>録音を始めるだけで、ボードが自動的に用意されてほしい</td><td>会議のたびに別ツールを起動する手間をなくす</td><td>G1</td></tr>
+<tr><th><span class="id">US-2</span></th><td>参加者</td><td>「いま何が論点で、どんな案があり、何が決まりそうか」を、全員が同じ画面で見たい</td><td>議論の迷子と認識のズレを防ぐ</td><td>G2</td></tr>
+<tr><th><span class="id">US-3</span></th><td>参加者</td><td>AI の「仮決定」を、1 クリックで確定、または「まだ」と返したい</td><td>誤った決定が公式に見えるのを防ぎ、確定は人が持つ</td><td>G4</td></tr>
+<tr><th><span class="id">US-4</span></th><td>参加者</td><td>途中から参加しても「ここまでの要点」で追いつきたい</td><td>聞き逃した議論をやり直さずに済む</td><td>G2</td></tr>
+<tr><th><span class="id">US-5</span></th><td>参加者</td><td>議論の流れ（いつ仮決定され、いつ覆ったか）をさかのぼって見たい</td><td>決定の経緯を確認する</td><td>G2</td></tr>
+<tr><th><span class="id">US-6</span></th><td>参加者</td><td>リンクを渡すだけで他の人にも開いてもらいたい</td><td>アカウント作成や招待の手間をなくす</td><td>G3</td></tr>
+<tr><th><span class="id">US-7</span></th><td>参加者</td><td>AI の誤りをその場で直し、直した内容は上書きされたくない。不要なカードは消したい（AI に復活させたくない）。拾われなかったカードや付箋は足したい</td><td>音声認識と要約は間違えるので、人の訂正を最終的な正とする</td><td>G4</td></tr>
+<tr><th><span class="id">US-8</span></th><td>参加者</td><td>他の人と同時に編集しても、知らないうちに相手の変更を消したくない。間違えたら元に戻したい</td><td>複数人が同時に編集する</td><td>G4</td></tr>
+<tr><th><span class="id">US-9</span></th><td>参加者</td><td>会議後、決定事項・未決・アクションを Markdown としてコピーしたい</td><td>議事録として他に貼る</td><td>G3</td></tr>
+<tr><th><span class="id">US-10</span></th><td>参加者</td><td>リンクが漏れたら再発行したい。会議のデータを完全に消したい</td><td>リンクの持ち主は全員が編集できるため、止める手段が必要</td><td>G3</td></tr>
+<tr><th><span class="id">US-11</span></th><td>管理者</td><td>自動検知が働かない場合に手動でボードを作りたい。拡張機能には最小権限の鍵だけを渡したい</td><td>Webhook の設定前や障害時の代替。管理者キーを配らない</td><td>G1</td></tr>
+<tr><th><span class="id">US-12</span></th><td>管理者</td><td>費用と悪用に上限を設けたい（AI の呼び出し回数、書き込み速度、接続数、データ量）</td><td>リンクが漏れても、請求とサービスが壊れないようにする</td><td>G3</td></tr>
 </tbody></table></div>
 </section>
 
 <section class="card">
-<h2 id="board-model">ボードのモデル<a class="anchor" href="#board-model" aria-label="この見出しへのリンク">#</a></h2>
-<h3 id="board-layout">画面に表示されるもの<a class="anchor" href="#board-layout" aria-label="この見出しへのリンク">#</a></h3>
-<p>ボードは上から順に次の部分で構成されます（実装は <code>web/src/components/Board.tsx</code>）。</p>
+<h2 id="board-model">議論の地図のモデル<a class="anchor" href="#board-model" aria-label="この見出しへのリンク">#</a></h2>
+<p>v1 では「進捗・決定・未決・アクション」の 4 種類の一覧でした。v2 では、会議を「議題 → 論点 → 選択肢 → 根拠」の木と、その間の関係の線として表します。<strong>決定はカードの種類ではなく、論点の状態</strong>です。理由と設計の経緯は <a href="ux.html">UX 設計</a> にあります。</p>
+<figure><div class="frame"><svg class="dg" viewBox="0 0 1000 440" role="img" aria-labelledby="km-t km-d" xmlns="http://www.w3.org/2000/svg"><title id="km-t">議論の地図のカード（種類と親子関係）</title><desc id="km-d">議題の下に論点、論点の下に選択肢、選択肢の下に賛成の根拠と懸念が並ぶ。前提・リスク・未決・アクション・パーキング・付箋は議題か論点の下に置ける。関係（link）は 2 枚のカードを結ぶ線で、カードではない。決定は論点の状態である。</desc><defs><marker id="km-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead" d="M0 0L10 5L0 10z"/></marker><marker id="km-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead acc" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box core" x="20" y="20" width="200" height="60" rx="8"/><text x="120" y="40" text-anchor="middle" class="ttl">議題 topic</text><text x="120" y="56" text-anchor="middle" class="sub">状態: pending / active / done</text><text x="120" y="70" text-anchor="middle" class="sub">予定時間・累計時間</text><rect class="box why" x="20" y="120" width="200" height="70" rx="8"/><text x="120" y="145" text-anchor="middle" class="ttl">論点 issue</text><text x="120" y="161" text-anchor="middle" class="sub">問い。状態: diverging → converging</text><text x="120" y="175" text-anchor="middle" class="sub">→ tentative → decided / deferred</text><rect class="box ok" x="20" y="230" width="200" height="60" rx="8"/><text x="120" y="250" text-anchor="middle" class="ttl">選択肢 option</text><text x="120" y="266" text-anchor="middle" class="sub">状態: open / rejected /</text><text x="120" y="280" text-anchor="middle" class="sub">withdrawn（採用は論点側）</text><rect class="box ok" x="20" y="330" width="200" height="50" rx="8"/><text x="120" y="352" text-anchor="middle" class="ttl">賛成の根拠 pro</text><text x="120" y="368" text-anchor="middle" class="sub">選択肢または論点の下</text><rect class="box warn" x="250" y="330" width="200" height="50" rx="8"/><text x="350" y="352" text-anchor="middle" class="ttl">懸念・反対 con</text><text x="350" y="368" text-anchor="middle" class="sub">選択肢または論点の下</text><rect class="box " x="500" y="120" width="220" height="110" rx="8"/><text x="610" y="158" text-anchor="middle" class="ttl">議題か論点の下に置けるカード</text><text x="610" y="174" text-anchor="middle" class="sub">前提・事実 fact ／ リスク risk</text><text x="610" y="188" text-anchor="middle" class="sub">未決 open_question ／ アクション action_item</text><text x="610" y="202" text-anchor="middle" class="sub">パーキング parking ／ 付箋 note（人だけ）</text><rect class="box ext" x="760" y="120" width="220" height="110" rx="8"/><text x="870" y="158" text-anchor="middle" class="ttl">関係 link（線）</text><text x="870" y="174" text-anchor="middle" class="sub">opposes 対立 ／ supports 支持</text><text x="870" y="188" text-anchor="middle" class="sub">blocks 先に必要 ／ leads 発展</text><text x="870" y="202" text-anchor="middle" class="sub">answers 回答</text><rect class="box core" x="500" y="270" width="480" height="110" rx="8"/><text x="740" y="301" text-anchor="middle" class="ttl">論点が持つ「決定」の情報</text><text x="740" y="317" text-anchor="middle" class="sub">optionMode: xor（どれか 1 つ）／ any（両立可）</text><text x="740" y="331" text-anchor="middle" class="sub">chosen（採用した選択肢）・rationale（理由）</text><text x="740" y="345" text-anchor="middle" class="sub">rejectedEvidence（人が「まだ」と答えた根拠）</text><text x="740" y="359" text-anchor="middle" class="sub">reconsider（確定済みの決定への再検討の提案）・revisits（戻った回数）</text><path class="ln" d="M120 80L120 120" marker-end="url(#km-a)"/><path class="ln" d="M120 190L120 230" marker-end="url(#km-a)"/><path class="ln" d="M70 290L70 330" marker-end="url(#km-a)"/><path class="ln" d="M170 290L300 330" marker-end="url(#km-a)"/><path class="ln dash" d="M220 155L500 165" marker-end="url(#km-a)"/><rect class="lbl-bg" x="303.35" y="138" width="113.3" height="17" rx="3"/><text x="360" y="150" text-anchor="middle" class="sub">論点の下にも置ける</text><path class="ln dash" d="M720 175L760 175" marker-end="url(#km-a)" marker-start="url(#km-a)"/><path class="ln dash" d="M220 160L500 300" marker-end="url(#km-a)"/></svg></div><figcaption>図：カードの種類と親子関係。決定は論点の状態として表します。</figcaption></figure>
+
+<h3 id="item-kinds">カードの種類と状態<a class="anchor" href="#item-kinds" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>種類（kind）</th><th>画面の呼び名</th><th>意味</th><th>状態（status）</th><th>親にできるもの</th></tr></thead>
+<tbody>
+<tr><th><code>topic</code></th><td>議題</td><td>アジェンダの 1 項目。最上位</td><td><code>pending</code>（これから）、<code>active</code>（議論中）、<code>done</code>（済）。人の追加の既定は <code>pending</code>、AI の追加の既定は <code>active</code></td><td>なし（最上位）</td></tr>
+<tr><th><code>issue</code></th><td>論点</td><td>いま答えを出そうとしている問い</td><td><code>diverging</code>（発散中・既定）、<code>converging</code>（収束中）、<code>tentative</code>（仮決定）、<code>decided</code>（決定）、<code>deferred</code>（持ち越し）</td><td>議題、または親なし</td></tr>
+<tr><th><code>option</code></th><td>選択肢</td><td>論点への 1 つの案</td><td><code>open</code>（検討中・既定）、<code>rejected</code>（不採用）、<code>withdrawn</code>（撤回）。「採用」は論点の <code>chosen</code> から導きます</td><td>論点（必須）</td></tr>
+<tr><th><code>pro</code> / <code>con</code></th><td>賛成の根拠 / 懸念・反対</td><td>案を支持する、または懸念する論拠 1 つ</td><td>なし</td><td>選択肢、または論点（必須）</td></tr>
+<tr><th><code>fact</code></th><td>前提・事実</td><td>議論の前提になる数字・制約</td><td>なし</td><td>議題、論点、または親なし</td></tr>
+<tr><th><code>risk</code></th><td>リスク</td><td>特定の案に結びつかない懸念</td><td>なし</td><td>議題、論点、または親なし</td></tr>
+<tr><th><code>open_question</code></th><td>未決</td><td>その場で答えが出なかった問い</td><td><code>open</code>、<code>resolved</code>（解決済み）。担当 <code>owner</code>、期限 <code>due</code></td><td>議題、論点、または親なし</td></tr>
+<tr><th><code>action_item</code></th><td>アクション</td><td>会議後にやること</td><td><code>todo</code>（未完了）、<code>done</code>（完了）。担当・期限</td><td>議題、論点、または親なし</td></tr>
+<tr><th><code>parking</code></th><td>パーキングロット</td><td>本筋から外れた話題の置き場</td><td>なし</td><td>議題、論点、または親なし</td></tr>
+<tr><th><code>note</code></th><td>付箋（メモ）</td><td>人が自由に置くメモ。<strong>AI は作りません</strong></td><td>なし</td><td>議題、論点、または親なし</td></tr>
+<tr><th><code>link</code></th><td>関係（線）</td><td>2 枚のカードを結ぶ関係。カードではない</td><td>なし</td><td>なし（<code>from</code>・<code>to</code> で結ぶ）</td></tr>
+</tbody></table></div>
+<p>親は存在し、削除されていないカードでなければなりません。種類は途中で変えられないので、カードが自分の祖先になることはありません。親を解決できない任意の親は、AI の追加では「親なし」にして追加され、必須の親（選択肢の論点など）が無ければその追加は <code>invalid</code> としてスキップされます。</p>
+
+<h3 id="item-fields">カードが持つ情報<a class="anchor" href="#item-fields" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>項目</th><th>意味</th><th>上限</th></tr></thead>
+<tbody>
+<tr><th><code>text</code></th><td>1 行の見出し（論点では「問い」）。関係の線は空</td><td>500 文字</td></tr>
+<tr><th><code>detail</code></th><td>補足・ニュアンス。決定に選択肢がないときは決定の内容</td><td>2,000 文字（改行可）</td></tr>
+<tr><th><code>owner</code> / <code>due</code> / <code>speaker</code> / <code>axis</code></th><td>担当、期限（自由文）、発言者、対立軸の短い名前（例「商機 vs 品質」）</td><td>各 100 文字</td></tr>
+<tr><th><code>optionMode</code></th><td>論点だけ。<code>xor</code>＝排反（どれか 1 つ）、<code>any</code>＝両立可。新しい論点は <code>any</code></td><td>—</td></tr>
+<tr><th><code>chosen</code> / <code>rationale</code></th><td>論点だけ。採用した選択肢の ID（<code>xor</code> は 1 つまで）と、その理由</td><td>10 個 ／ 2,000 文字</td></tr>
+<tr><th><code>rejectedReason</code></th><td>選択肢だけ。不採用・撤回の理由</td><td>2,000 文字</td></tr>
+<tr><th><code>plannedMinutes</code></th><td>議題だけ。予定時間（分）。0 は設定なし</td><td>0〜600 の整数</td></tr>
+<tr><th><code>evidence</code></th><td>そのカードの根拠になった発話（セグメント）の ID。新しい 5 件を保持</td><td>5 件</td></tr>
+<tr><th><code>confidence</code></th><td><code>high</code> / <code>low</code>。人が作った・確認したカードは常に <code>high</code>。<code>low</code> は「要確認」に出る</td><td>—</td></tr>
+<tr><th><code>confirmedBy</code></th><td>確認・確定した人の表示名</td><td>—</td></tr>
+<tr><th><code>rejectedEvidence</code></th><td>論点だけ。人が「まだ」と答えた仮決定の根拠。AI は同じ根拠だけでは再提案できない</td><td>20 件</td></tr>
+<tr><th><code>reconsider</code></th><td>論点だけ。確定済みの決定を見直す提案（AI が書き、人が閉じる）</td><td>300 文字</td></tr>
+<tr><th><code>revisits</code></th><td>論点だけ。議論が戻ってきた回数（堂々巡りの検知に使う）</td><td>—</td></tr>
+<tr><th><code>activeSeconds</code> / <code>activeSince</code></th><td>議題だけ。<code>active</code> の累計秒数と、いまの <code>active</code> の開始時刻（サーバーが管理）</td><td>—</td></tr>
+<tr><th><code>pos</code></th><td>人が固定したマップ上の位置。<code>null</code> は自動配置。AI は書きません</td><td>座標は有限で ±100,000</td></tr>
+<tr><th><code>reactions</code></th><td>スタンプ（同意 <code>like</code>・質問 <code>question</code>・懸念 <code>warn</code>）ごとの表示名の一覧</td><td>各 20 名</td></tr>
+<tr><th><code>origin</code> / <code>lockedFields</code> / <code>deleted</code> / <code>version</code></th><td>作者（<code>ai</code> / <code>human</code>）、人が編集した欄、墓標、競合検出用の版（1 から、内容が変わるたび +1）</td><td>—</td></tr>
+</tbody></table></div>
+<p>文字はすべて、長さを数える<strong>前に</strong>、見えない文字（制御文字、ゼロ幅・向き制御などの書式文字、行・段落区切り、ハングルのフィラー、置換用の記号）を取り除きます。改行を保つのは <code>detail</code>・<code>rationale</code>・要約だけです。</p>
+
+<h3 id="decisions">決定のモデル（仮決定 → 確定）<a class="anchor" href="#decisions" aria-label="この見出しへのリンク">#</a></h3>
+<figure><div class="frame"><svg class="dg" viewBox="0 0 1000 400" role="img" aria-labelledby="sm2-t sm2-d" xmlns="http://www.w3.org/2000/svg"><title id="sm2-t">論点の状態（決定は「状態」である）</title><desc id="sm2-d">論点は発散中から収束中を経て、AI の「仮決定」になる。確定できるのは人だけ。人が「まだ」と答えると収束中に戻り、その根拠は AI に再提案されない。確定済みの決定に対し、AI は変更ではなく再検討の提案だけを書く。</desc><defs><marker id="sm2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead" d="M0 0L10 5L0 10z"/></marker><marker id="sm2-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead acc" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box " x="20" y="130" width="150" height="70" rx="8"/><text x="95" y="162" text-anchor="middle" class="ttl">diverging</text><text x="95" y="178" text-anchor="middle" class="sub">発散中</text><rect class="box " x="230" y="130" width="150" height="70" rx="8"/><text x="305" y="162" text-anchor="middle" class="ttl">converging</text><text x="305" y="178" text-anchor="middle" class="sub">収束中</text><rect class="box why" x="440" y="130" width="170" height="70" rx="8"/><text x="525" y="155" text-anchor="middle" class="ttl">tentative</text><text x="525" y="171" text-anchor="middle" class="sub">仮決定（AI が提案）</text><text x="525" y="185" text-anchor="middle" class="sub">「要確認」に出る</text><rect class="box ok" x="700" y="130" width="180" height="70" rx="8"/><text x="790" y="155" text-anchor="middle" class="ttl">decided</text><text x="790" y="171" text-anchor="middle" class="sub">決定（人が確定）</text><text x="790" y="185" text-anchor="middle" class="sub">状態・採用・理由をロック</text><rect class="box " x="440" y="290" width="170" height="56" rx="8"/><text x="525" y="315" text-anchor="middle" class="ttl">deferred</text><text x="525" y="331" text-anchor="middle" class="sub">持ち越し（最終整理）</text><path class="ln" d="M170 165L230 165" marker-end="url(#sm2-a)"/><path class="ln" d="M380 165L440 165" marker-end="url(#sm2-a)"/><rect class="lbl-bg" x="376.75" y="138" width="66.5" height="31" rx="3"/><text x="410" y="150" text-anchor="middle" class="sub">AI が</text><text x="410" y="164" text-anchor="middle" class="sub">収束を検知</text><path class="ln acc" d="M610 165L700 165" marker-end="url(#sm2-b)"/><rect class="lbl-bg" x="627.6" y="138" width="54.800000000000004" height="31" rx="3"/><text x="655" y="150" text-anchor="middle" class="sub">人が</text><text x="655" y="164" text-anchor="middle" class="sub">「確定」</text><path class="ln" d="M525 130 C 480 60, 330 60, 305 128" marker-end="url(#sm2-a)"/><text class="sub" x="410" y="56" text-anchor="middle">人が「まだ」→ 収束中へ。根拠は rejectedEvidence に記録</text><path class="ln dash" d="M790 200 C 790 250, 560 250, 520 202" marker-end="url(#sm2-a)"/><text class="sub" x="690" y="262" text-anchor="middle">人が状態を変える／AI の「再検討」を受けて戻す</text><path class="ln dash" d="M180 130 C 180 80, 75 80, 75 128" marker-end="url(#sm2-a)"/><text class="sub" x="130" y="74" text-anchor="middle">議論が戻る → revisits +1</text><path class="ln dash" d="M525 200L525 290" marker-end="url(#sm2-a)"/><rect class="lbl-bg" x="540.05" y="238" width="89.9" height="17" rx="3"/><text x="585" y="250" text-anchor="middle" class="sub">決まらずに終了</text><text class="sub" x="500" y="380" text-anchor="middle">AI は decided にできない（要求しても tentative に直る）。確定済みの論点の変更は skip し、reconsider の文だけを書ける。</text></svg></div><figcaption>図：論点の状態。AI は仮決定まで、確定は人だけ。</figcaption></figure>
 <ol>
-<li><strong>ヘッダー</strong>：会議のタイトル、状態バッジ（進行中は「LIVE」、終了後は「終了」）、通信状態（「接続中」または「再接続中」）、閲覧キーで開いている場合は「閲覧のみ」。右側に「表示名」（編集キーの場合のみ）、「リンクをコピー」、「Markdownをコピー」、進行中の会議を編集キーで開いている場合は「会議を終了」のボタン。</li>
-<li><strong>全体サマリー</strong>：会議が今どういう状況かを述べる数文の文章。</li>
-<li><strong>進捗</strong>：トピック（議題）の一覧と、完了数／全数の進捗バー。</li>
-<li><strong>決定事項・未決事項・アクションアイテム</strong>：3 列（狭い画面では縦並び）。</li>
-<li><strong>削除済み</strong>：削除された項目が 1 件以上あるときだけ現れる折りたたみ式の一覧（「削除済み (件数)」）。編集キーがあれば各項目を「復元」できます。</li>
-<li><strong>文字起こし</strong>：折りたたみ式。開くたびにサーバーから最新を取得します。</li>
+<li>AI は議論から、論点の下に選択肢と根拠を作ります。参加者が合意したと判断したとき、論点の状態を <code>tentative</code>（仮決定）にし、<code>chosen</code>（採用した選択肢）、<code>rationale</code>（理由）、根拠の発話を付けます。<strong>AI は <code>decided</code> にできません。</strong>要求しても <code>tentative</code> に直されます。</li>
+<li>仮決定は画面で破線の「要確認」として現れます。人が<strong>確定</strong>すると <code>decided</code> になり、状態・採用・理由がロックされ、確定者が記録されます。</li>
+<li>人が<strong>「まだ」</strong>と答えると <code>converging</code> に戻り、採用・理由は空になり、そのときの根拠が <code>rejectedEvidence</code> に残ります。AI は<strong>新しい根拠</strong>があるときだけ、再び仮決定を提案できます。</li>
+<li>確定済みの決定を、後の議論が覆しそうなとき、AI は決定を変えず、<code>reconsider</code> に短い提案を書くだけです（人が「提案を閉じる」まで表示）。決定が揺れるたび、論点の <code>revisits</code> が増え、3 回以上で「堂々巡り」のヒントが出ます。</li>
+<li>終了時の最終整理で、決まらなかった論点は <code>deferred</code>（持ち越し）になります。仮決定は仮決定のまま残ります（確定は人の仕事です）。</li>
 </ol>
+<p>選択肢の見た目の状態（採用・仮採用・不採用・撤回・検討中）は、論点の <code>chosen</code> と状態から導きます。<code>optionMode</code> が <code>xor</code> の論点では採用は 1 つだけです。</p>
 
-<h3 id="item-kinds">項目の種類と状態<a class="anchor" href="#item-kinds" aria-label="この見出しへのリンク">#</a></h3>
-<p>項目には 4 つの種類（<code>kind</code>）があり、種類ごとに取りうる状態（<code>status</code>）が決まっています。画面上の日本語ラベルは <code>web/src/state.ts</code> で定義されています。</p>
+<h3 id="links">関係（線）<a class="anchor" href="#links" aria-label="この見出しへのリンク">#</a></h3>
 <div class="table-wrap"><table>
-<thead><tr><th>種類（kind）</th><th>画面上の見出し</th><th>意味</th><th>状態（status）と画面ラベル</th><th>新規作成時の既定の状態</th></tr></thead>
+<thead><tr><th>種類（linkType）</th><th>画面の呼び名</th><th>意味（<code>from</code> → <code>to</code>）</th></tr></thead>
 <tbody>
-<tr><th><code>topic</code></th><td>進捗</td><td>議題・話題</td><td><code>pending</code>＝未着手、<code>active</code>＝議論中、<code>done</code>＝完了</td><td><code>active</code></td></tr>
-<tr><th><code>decision</code></th><td>決定事項</td><td>参加者が実際に合意したこと</td><td><code>decided</code>＝決定（1 種類のみ）</td><td><code>decided</code></td></tr>
-<tr><th><code>open_question</code></th><td>未決事項</td><td>まだ答えの出ていない問い・課題</td><td><code>open</code>＝未決、<code>resolved</code>＝解決済み</td><td><code>open</code></td></tr>
-<tr><th><code>action_item</code></th><td>アクションアイテム</td><td>誰かがやるべき作業</td><td><code>todo</code>＝未完了、<code>done</code>＝完了</td><td><code>todo</code></td></tr>
+<tr><th><code>opposes</code></th><td>対立</td><td>2 枚が正面から食い違う。向きなし（A→B と B→A は同じ線として重複扱い）</td></tr>
+<tr><th><code>supports</code></th><td>支持</td><td><code>from</code> が <code>to</code> を裏づける</td></tr>
+<tr><th><code>blocks</code></th><td>先に必要</td><td><code>from</code> が決まらないと <code>to</code> が進まない</td></tr>
+<tr><th><code>leads</code></th><td>発展</td><td><code>to</code> は <code>from</code> から生じた／変わった（議題をまたぐ影響など）</td></tr>
+<tr><th><code>answers</code></th><td>回答</td><td><code>from</code> が <code>to</code> の懸念・問いに答える</td></tr>
 </tbody></table></div>
+<p>両端は存在し、削除されておらず、線ではなく、別のカードでなければなりません。同じ（種類・始点・終点）の生きた線は 2 本作れません（<code>duplicate</code>）。<strong>選択肢どうしの排反は線ではなく、論点の <code>optionMode: xor</code></strong> で表します。片方の端が非表示になると線も非表示になります。</p>
 
-<h3 id="item-fields">項目が持つ情報<a class="anchor" href="#item-fields" aria-label="この見出しへのリンク">#</a></h3>
+<h3 id="derived">導かれるもの：非表示・ヒント・書き出し<a class="anchor" href="#derived" aria-label="この見出しへのリンク">#</a></h3>
+<p><strong>非表示</strong>は保存されず、導かれます。カードは、削除されているか、祖先のどれかが削除されていれば非表示です。親を削除しても子は保存されたままで、復元すると戻ります。</p>
+<p><strong>要確認のヒント（nudge）</strong>は盤面と時計から導かれ、保存されません。表示されるのは見えているカードだけです。</p>
 <div class="table-wrap"><table>
-<thead><tr><th>フィールド</th><th>内容</th><th>編集できるか</th><th>上限</th></tr></thead>
+<thead><tr><th>種類</th><th>画面の呼び名</th><th>出る条件</th></tr></thead>
 <tbody>
-<tr><th><code>text</code></th><td>1 行の見出し。必須（空にはできない）</td><td>AI・人</td><td>500 文字</td></tr>
-<tr><th><code>detail</code></th><td>補足・ニュアンス・理由。空でもよい</td><td>AI・人</td><td>2,000 文字</td></tr>
-<tr><th><code>status</code></th><td>上の表の状態</td><td>AI・人</td><td>種類ごとの語彙のみ</td></tr>
-<tr><th><code>owner</code></th><td>担当者（自由記述）。主にアクションアイテム用</td><td>AI・人</td><td>100 文字</td></tr>
-<tr><th><code>due</code></th><td>期限（自由記述。例：「来週金曜」）</td><td>AI・人</td><td>100 文字</td></tr>
-<tr><th><code>topicId</code></th><td>親トピックの ID。トピック以外の項目を議題にひもづける。空文字＝ひもづけなし</td><td>AI・人（API 経由。画面の編集フォームには欄がない）</td><td>存在する未削除のトピックのみ</td></tr>
-<tr><th><code>id</code>・<code>order</code></th><td>ボード内の通し番号。<code>i1</code>、<code>i2</code>… と作成順に振られ、表示順も作成順</td><td>不可</td><td>—</td></tr>
-<tr><th><code>origin</code></th><td>誰が作ったか。<code>ai</code>＝「AI作成」、<code>human</code>＝「手動追加」と表示</td><td>不可</td><td>—</td></tr>
-<tr><th><code>lockedFields</code></th><td>人が編集したフィールドの一覧（＝ロック）。1 つでもあると画面に「手動編集済み」と表示</td><td>人の操作の結果として変わる</td><td>—</td></tr>
-<tr><th><code>deleted</code></th><td>削除済みの印（墓標）。削除しても行は残り、画面には表示されない</td><td>人の削除・復元、AI の削除</td><td>—</td></tr>
-<tr><th><code>version</code></th><td>項目ごとの版番号。1 から始まり、保存される変更のたびに +1</td><td>不可</td><td>—</td></tr>
-<tr><th><code>updatedAt</code>・<code>updatedBy</code></th><td>最終更新時刻と最終更新者（人の表示名、または <code>AI</code>）</td><td>不可</td><td>—</td></tr>
+<tr><th><code>confirm_decision</code></th><td>決定の確認</td><td>論点が <code>tentative</code></td></tr>
+<tr><th><code>low_confidence</code></th><td>聞き取りに自信がない項目</td><td>AI が作った <code>confidence: low</code> のカード（論点を除く。不採用・撤回の選択肢の下を除く）</td></tr>
+<tr><th><code>over_time</code></th><td>予定時間を超過</td><td>議題が <code>active</code> で、予定時間が設定され、累計時間が予定を超えた</td></tr>
+<tr><th><code>looping</code></th><td>堂々巡りの気配</td><td>未決（発散中・収束中）の論点で <code>revisits</code> が 3 以上</td></tr>
+<tr><th><code>unanswered_concern</code></th><td>答えられていない懸念</td><td>未決の論点の下の <code>con</code> が作成から 5 分以上で、「回答」の線が向いていない</td></tr>
+<tr><th><code>missing_owner</code></th><td>担当が決まっていません</td><td>担当が空の未完了アクション、または 5 分以上経った担当なしの未決</td></tr>
+<tr><th><code>missing_due</code></th><td>期限が決まっていません</td><td>期限が空の未完了アクション</td></tr>
+<tr><th><code>reconsider</code></th><td>再検討の提案</td><td>論点に <code>reconsider</code> の文がある</td></tr>
 </tbody></table></div>
-<p>文字列はすべて前後の空白を取り除いたうえで、上限を超える分は切り捨てて保存されます（エラーにはなりません）。</p>
+<p><strong>Markdown の書き出し</strong>は、見出し（会議名）、要約、そして「決定事項／未決事項／アクション／前提・リスク／パーキングロット」の節を、議題ごとに出します。空の節は省略し、解決済みの未決・賛否の根拠・付箋・線は出しません。ユーザーのテキストは 1 行にまとめ、Markdown の記号をすべてエスケープするので、内容が構造・HTML・リンクを足すことはありません。</p>
 
-<h3 id="item-lifecycle">項目のライフサイクル<a class="anchor" href="#item-lifecycle" aria-label="この見出しへのリンク">#</a></h3>
-<figure><div class="frame"><svg class="dg" viewBox="0 0 980 420" role="img" aria-labelledby="sm2-t sm2-d" xmlns="http://www.w3.org/2000/svg"><title id="sm2-t">項目のロックと墓標のライフサイクル（状態遷移図）</title><desc id="sm2-d">項目は AI 管理、人がロック、削除済み（墓標）の 3 状態を持つ。人が編集した欄はロックされ AI は上書きできない。削除は墓標として残り、AI は復活させられない。</desc><defs><marker id="sm2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead" d="M0 0L10 5L0 10z"/></marker><marker id="sm2-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead acc" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box core" x="40" y="150" width="230" height="100" rx="8"/><text x="155" y="183" text-anchor="middle" class="ttl">AI 管理</text><text x="155" y="199" text-anchor="middle" class="sub">lockedFields = [ ]</text><text x="155" y="213" text-anchor="middle" class="sub">AI が更新・削除できる</text><text x="155" y="227" text-anchor="middle" class="sub">（origin=human は AI 削除不可）</text><rect class="box why" x="380" y="150" width="230" height="100" rx="8"/><text x="495" y="183" text-anchor="middle" class="ttl">人がロック</text><text x="495" y="199" text-anchor="middle" class="sub">lockedFields ≠ [ ]</text><text x="495" y="213" text-anchor="middle" class="sub">ロックされた欄は AI 更新不可</text><text x="495" y="227" text-anchor="middle" class="sub">AI は項目を削除できない</text><rect class="box warn" x="720" y="150" width="230" height="100" rx="8"/><text x="835" y="183" text-anchor="middle" class="ttl">削除済み（墓標）</text><text x="835" y="199" text-anchor="middle" class="sub">deleted = true（行は残る）</text><text x="835" y="213" text-anchor="middle" class="sub">AI: 更新・削除は not_found</text><text x="835" y="227" text-anchor="middle" class="sub">同じ文面の再追加は duplicate</text><path class="ln" d="M155 60L155 150" marker-end="url(#sm2-a)"/><rect class="lbl-bg" x="77.785" y="93" width="64.43" height="17" rx="3"/><text x="110" y="105" text-anchor="middle" class="sub">AI が add</text><path class="ln" d="M495 60L495 150" marker-end="url(#sm2-a)"/><rect class="lbl-bg" x="402.17" y="40" width="185.66" height="17" rx="3"/><text x="495" y="52" text-anchor="middle" class="sub">人が add（入力した欄がロック）</text><path class="ln" d="M270 180L380 180" marker-end="url(#sm2-a)"/><rect class="lbl-bg" x="286.935" y="160" width="76.13000000000001" height="17" rx="3"/><text x="325" y="172" text-anchor="middle" class="sub">人が update</text><path class="ln" d="M380 225L270 225" marker-end="url(#sm2-a)"/><rect class="lbl-bg" x="280.05" y="238" width="89.9" height="31" rx="3"/><text x="325" y="250" text-anchor="middle" class="sub">人が unlock</text><text x="325" y="264" text-anchor="middle" class="sub">（全欄を返す）</text><path class="ln" d="M610 180L720 180" marker-end="url(#sm2-a)"/><rect class="lbl-bg" x="626.935" y="160" width="76.13000000000001" height="17" rx="3"/><text x="665" y="172" text-anchor="middle" class="sub">人が delete</text><path class="ln" d="M720 225L610 225" marker-end="url(#sm2-a)"/><rect class="lbl-bg" x="614.2" y="238" width="101.60000000000001" height="31" rx="3"/><text x="665" y="250" text-anchor="middle" class="sub">人が restore</text><text x="665" y="264" text-anchor="middle" class="sub">（ロックは保持）</text><path class="ln" d="M155 250 L155 340 L835 340 L835 252" marker-end="url(#sm2-a)"/><rect class="lbl-bg" x="330" y="326" width="330" height="18"/><text class="sub" x="495" y="340" text-anchor="middle">AI が remove（origin=ai かつロックなしのときだけ）/ 人が delete</text><path class="ln dash" d="M790 150 L790 100 L200 100 L200 148" marker-end="url(#sm2-a)"/><rect class="lbl-bg" x="530" y="88" width="230" height="18"/><text class="sub" x="645" y="102" text-anchor="middle">人が restore（ロックなしだった項目）</text><text class="sub" x="495" y="385" text-anchor="middle">どの遷移でも version が +1 され、updatedBy に編集者名（AI の場合は「AI」）が記録される。</text><text class="sub" x="495" y="403" text-anchor="middle">人の update / delete / restore / unlock は baseVersion が現在の version と一致しないと conflict になる。</text></svg></div><figcaption>図：項目のロックと墓標の状態遷移。「ロック」とは「人が編集した欄を AI が上書きできない」という印のことです。</figcaption></figure>
+<h3 id="replay">議論の流れの再生（リプレイ）<a class="anchor" href="#replay" aria-label="この見出しへのリンク">#</a></h3>
+<p>表示される変更（コミット）は、ボードの変更記録（イベント）を 1 件ずつ保存します。イベントを先頭から畳み込むと、その時点のボードが復元できます。タイムラインのつまみを動かすと過去の時点を表示し、再生中は<strong>編集できません</strong>。保存の範囲には次の限界があります。</p>
+<ul>
+<li>カードを動かす・スタンプを押すだけの変更はイベントを残しません（リビジョンに欠番があります。位置・スタンプは、そのカードの次の変更で再生に追いつきます）。</li>
+<li>1 会議のイベントは 3,000 件まで。超えると保存を止め、画面に「履歴が不完全」と表示します。1 件が 300 kB を超える変更は保存せず、同じ扱いになります。</li>
+<li>鍵を持つ人は「履歴を消去」できます（<code>DELETE /api/meetings/{id}/events</code>）。ボードは残り、消去した時刻が <code>historyClearedAt</code> に残ります。</li>
+<li>完全に削除（purge）されたカードは、イベントの <code>removed</code> に載り、再生からも消えます。</li>
+</ul>
 
+<h3 id="presence">プレゼンス（同じ会議の人のカーソルと選択）<a class="anchor" href="#presence" aria-label="この見出しへのリンク">#</a></h3>
+<p>認証できた接続は、自分のポインタ位置（マップの座標）と選択中のカード ID を、同じ会議の<strong>ほかの</strong>接続に中継できます。保存はしません。1 接続あたり 200 ミリ秒に 1 回（毎秒 5 回）までが中継され、1 回が 512 バイトまで。座標は有限で ±100,000 以内。切断時は <code>gone: true</code> が中継されます。デプロイ設定 <code>-c presenceEnabled=false</code> で全体を止められます。表示名は 40 文字までで、AI を名乗れる名前（「AI」「Al」「A.I.」など、似た文字を含む）は「AI（参加者）」に置き換わります。</p>
+
+<h3 id="item-lifecycle">カードのライフサイクル<a class="anchor" href="#item-lifecycle" aria-label="この見出しへのリンク">#</a></h3>
+<figure><div class="frame"><svg class="dg" viewBox="0 0 980 440" role="img" aria-labelledby="sm3-t sm3-d" xmlns="http://www.w3.org/2000/svg"><title id="sm3-t">カードのロックと墓標（状態遷移図）</title><desc id="sm3-d">カードは AI 管理、人がロック、削除済み（墓標）の 3 状態を持つ。人が編集した欄はロックされ AI は上書きできない。削除は墓標として残り、AI は復活させられない。墓標は 300 件を超えると古いものから本当に消える。</desc><defs><marker id="sm3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead" d="M0 0L10 5L0 10z"/></marker><marker id="sm3-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead acc" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box core" x="40" y="150" width="230" height="100" rx="8"/><text x="155" y="183" text-anchor="middle" class="ttl">AI 管理</text><text x="155" y="199" text-anchor="middle" class="sub">lockedFields = [ ]</text><text x="155" y="213" text-anchor="middle" class="sub">AI が更新・削除できる</text><text x="155" y="227" text-anchor="middle" class="sub">（人が作ったカードは AI 削除不可）</text><rect class="box why" x="380" y="150" width="230" height="100" rx="8"/><text x="495" y="183" text-anchor="middle" class="ttl">人がロック</text><text x="495" y="199" text-anchor="middle" class="sub">lockedFields ≠ [ ]</text><text x="495" y="213" text-anchor="middle" class="sub">ロックされた欄は AI 更新不可</text><text x="495" y="227" text-anchor="middle" class="sub">AI はカードを削除できない</text><rect class="box warn" x="720" y="150" width="230" height="100" rx="8"/><text x="835" y="183" text-anchor="middle" class="ttl">削除済み（墓標）</text><text x="835" y="199" text-anchor="middle" class="sub">deleted = true（行は残る）</text><text x="835" y="213" text-anchor="middle" class="sub">配下のカードも非表示</text><text x="835" y="227" text-anchor="middle" class="sub">AI の同文再追加は duplicate</text><path class="ln" d="M155 60L155 150" marker-end="url(#sm3-a)"/><rect class="lbl-bg" x="77.785" y="93" width="64.43" height="17" rx="3"/><text x="110" y="105" text-anchor="middle" class="sub">AI が add</text><path class="ln" d="M495 60L495 150" marker-end="url(#sm3-a)"/><rect class="lbl-bg" x="408.02" y="40" width="173.96" height="17" rx="3"/><text x="495" y="52" text-anchor="middle" class="sub">人が add（入れた欄がロック）</text><path class="ln" d="M270 180L380 180" marker-end="url(#sm3-a)"/><rect class="lbl-bg" x="286.935" y="160" width="76.13000000000001" height="17" rx="3"/><text x="325" y="172" text-anchor="middle" class="sub">人が update</text><path class="ln" d="M380 225L270 225" marker-end="url(#sm3-a)"/><rect class="lbl-bg" x="286.935" y="238" width="76.13000000000001" height="17" rx="3"/><text x="325" y="250" text-anchor="middle" class="sub">人が unlock</text><path class="ln" d="M610 180L720 180" marker-end="url(#sm3-a)"/><rect class="lbl-bg" x="626.935" y="160" width="76.13000000000001" height="17" rx="3"/><text x="665" y="172" text-anchor="middle" class="sub">人が delete</text><path class="ln" d="M720 225L610 225" marker-end="url(#sm3-a)"/><rect class="lbl-bg" x="623.74" y="238" width="82.52" height="17" rx="3"/><text x="665" y="250" text-anchor="middle" class="sub">人が restore</text><path class="ln" d="M155 250 L155 340 L835 340 L835 252" marker-end="url(#sm3-a)"/><rect class="lbl-bg" x="330" y="326" width="330" height="18"/><text class="sub" x="495" y="340" text-anchor="middle">AI が remove（AI 製・ロックなし・確定なしだけ。1 回に 5 件まで）</text><path class="ln dash" d="M835 150 L835 100 L930 100 L930 330 L860 330" marker-end="url(#sm3-a)"/><text class="sub" x="880" y="92" text-anchor="middle">墓標が 300 件超 → 古い順に完全削除</text><text class="sub" x="495" y="395" text-anchor="middle">内容を変える操作は version を +1 し、updatedBy に編集者名（AI は「AI」）を記録する。</text><text class="sub" x="495" y="413" text-anchor="middle">人の update / delete / restore / unlock / confirm / reject は baseVersion が現在と違うと conflict。動かす・スタンプは version を変えない。</text></svg></div><figcaption>図：カードの 3 つの状態：AI 管理、人がロック、墓標。</figcaption></figure>
 <h3 id="meeting-lifecycle">会議のライフサイクル<a class="anchor" href="#meeting-lifecycle" aria-label="この見出しへのリンク">#</a></h3>
-<figure><div class="frame"><svg class="dg" viewBox="0 0 980 330" role="img" aria-labelledby="sm1-t sm1-d" xmlns="http://www.w3.org/2000/svg"><title id="sm1-t">会議のライフサイクル（状態遷移図）</title><desc id="sm1-d">会議は検知時に live で作成され、tick を繰り返し、5 つの終了条件のいずれかで ended になる。ended は終端状態で、tick は止まるが人の編集は引き続き可能。</desc><defs><marker id="sm1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead" d="M0 0L10 5L0 10z"/></marker><marker id="sm1-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead acc" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box ext" x="20" y="120" width="180" height="80" rx="8"/><text x="110" y="150" text-anchor="middle" class="ttl">（会議なし）</text><text x="110" y="166" text-anchor="middle" class="sub">Notion ブロックが</text><text x="110" y="180" text-anchor="middle" class="sub">not_started / 未検知</text><rect class="box core" x="330" y="110" width="220" height="100" rx="8"/><text x="440" y="150" text-anchor="middle" class="ttl">live（進行中）</text><text x="440" y="166" text-anchor="middle" class="sub">tick が 15 秒ごとに自己再投入</text><text x="440" y="180" text-anchor="middle" class="sub">文字起こし取得・要約・配信</text><rect class="box ok" x="760" y="110" width="200" height="100" rx="8"/><text x="860" y="143" text-anchor="middle" class="ttl">ended（終了）</text><text x="860" y="159" text-anchor="middle" class="sub">終端。tick は停止</text><text x="860" y="173" text-anchor="middle" class="sub">編集・閲覧は引き続き可能</text><text x="860" y="187" text-anchor="middle" class="sub">文字起こし push は 409</text><path class="ln" d="M200 160L330 160" marker-end="url(#sm1-a)"/><text class="sub" x="265" y="60" text-anchor="middle">作成の条件</text><text class="sub" x="265" y="78" text-anchor="middle">・ブロックが録音中</text><text class="sub" x="265" y="94" text-anchor="middle">・終了後 30 分以内</text><text class="sub" x="265" y="110" text-anchor="middle">・POST /api/meetings</text><path class="ln acc" d="M550 160L760 160" marker-end="url(#sm1-b)"/><text class="sub" x="655" y="10" text-anchor="middle">終了の条件（いずれか）</text><text class="sub" x="655" y="26" text-anchor="middle">a. Notion の録音終了後、文字起こしが</text><text class="sub" x="655" y="42" text-anchor="middle">落ち着いた（60 秒以上・新着なし）</text><text class="sub" x="655" y="58" text-anchor="middle">b. Notion の録音終了から 15 分</text><text class="sub" x="655" y="74" text-anchor="middle">c. 作成から 4 時間経過</text><text class="sub" x="655" y="90" text-anchor="middle">d. 30 分増えない（録音中を除く）</text><text class="sub" x="655" y="106" text-anchor="middle">e. POST …/end（編集キー）</text><text class="sub" x="655" y="182" text-anchor="middle">最終要約、または締めの呼び出し</text><text class="sub" x="655" y="198" text-anchor="middle">（final）でボードを締めて終了</text><path class="ln" d="M400 210 C 380 280, 500 280, 480 212" marker-end="url(#sm1-a)"/><text class="sub" x="440" y="290" text-anchor="middle">継続：次の tick を 15 秒後に予約</text><text class="sub" x="440" y="306" text-anchor="middle">（Notion 読み取り失敗・要約失敗でも継続）</text></svg></div><figcaption>図：会議の状態は live（進行中）と ended（終了）の 2 つだけです。</figcaption></figure>
-<p>終了後のボードは消えません。同じリンクで引き続き閲覧でき、編集キーがあれば編集もできます（<span class="id">SPEC-EDT-12</span>）。会議のデータ（会議の記録、項目、文字起こし）は、既定では作成から 90 日後に自動的に削除されます（<a href="#limits-table">制限値</a>）。</p>
+<figure><div class="frame"><svg class="dg" viewBox="0 0 980 360" role="img" aria-labelledby="sm1-t sm1-d" xmlns="http://www.w3.org/2000/svg"><title id="sm1-t">会議のライフサイクル（状態遷移図）</title><desc id="sm1-d">会議は検知時に live で作られ、tick を繰り返し、終了条件のいずれかで最後の整理（final pass）をして ended になる。ended は終端で、tick は止まるが人の編集は続けられる。</desc><defs><marker id="sm1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead" d="M0 0L10 5L0 10z"/></marker><marker id="sm1-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead acc" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box ext" x="20" y="130" width="180" height="80" rx="8"/><text x="110" y="160" text-anchor="middle" class="ttl">（会議なし）</text><text x="110" y="176" text-anchor="middle" class="sub">Notion ブロックが</text><text x="110" y="190" text-anchor="middle" class="sub">未検知／録音前</text><rect class="box core" x="330" y="120" width="220" height="100" rx="8"/><text x="440" y="160" text-anchor="middle" class="ttl">live（進行中）</text><text x="440" y="176" text-anchor="middle" class="sub">tick が 15 秒ごとに自己再投入</text><text x="440" y="190" text-anchor="middle" class="sub">取得・要約・配信</text><rect class="box ok" x="760" y="120" width="200" height="100" rx="8"/><text x="860" y="153" text-anchor="middle" class="ttl">ended（終了）</text><text x="860" y="169" text-anchor="middle" class="sub">終端。tick は停止</text><text x="860" y="183" text-anchor="middle" class="sub">編集・復元・削除は可能</text><text x="860" y="197" text-anchor="middle" class="sub">文字起こしの push は 409</text><path class="ln" d="M200 170L330 170" marker-end="url(#sm1-a)"/><text class="sub" x="265" y="60" text-anchor="middle">作成の条件（いずれか）</text><text class="sub" x="265" y="78" text-anchor="middle">・ブロックが録音中</text><text class="sub" x="265" y="94" text-anchor="middle">・終了から 30 分以内</text><text class="sub" x="265" y="110" text-anchor="middle">・管理者の手動／push</text><path class="ln acc" d="M550 170L760 170" marker-end="url(#sm1-b)"/><text class="sub" x="655" y="14" text-anchor="middle">終了の条件（いずれか）</text><text class="sub" x="655" y="32" text-anchor="middle">a. Notion の録音終了後、文字起こしが落ち着いた</text><text class="sub" x="655" y="48" text-anchor="middle">   （60 秒以上、新着なし）</text><text class="sub" x="655" y="64" text-anchor="middle">b. Notion の録音終了から 15 分</text><text class="sub" x="655" y="80" text-anchor="middle">c. 作成から 4 時間</text><text class="sub" x="655" y="96" text-anchor="middle">d. 30 分、新しい発話なし（録音中を除く）</text><text class="sub" x="655" y="112" text-anchor="middle">e. 参加者が「会議を終了」（POST …/end）</text><text class="sub" x="655" y="200" text-anchor="middle">最終整理: 残りを要約（最大 5 回）→</text><text class="sub" x="655" y="216" text-anchor="middle">締めの 1 回 → 状態を ended に</text><path class="ln" d="M400 220 C 380 290, 500 290, 480 222" marker-end="url(#sm1-a)"/><text class="sub" x="440" y="312" text-anchor="middle">継続：次の tick を 15 秒後に予約</text><text class="sub" x="440" y="330" text-anchor="middle">（取得・要約が失敗しても継続。LLM 予算が尽きても継続）</text></svg></div><figcaption>図：会議の状態遷移。終了条件のいずれかで最終整理をして ended になります。</figcaption></figure>
 </section>
 
 <section class="card">
-<h2 id="ac">受け入れ基準とテストの対応（トレーサビリティ）<a class="anchor" href="#ac" aria-label="この見出しへのリンク">#</a></h2>
-<p>「受け入れ基準」とは、「これが成り立てばその目標は達成されたと言える」という検証可能な条件です。右列は、その基準を直接証明するテストです。テストはすべて公開された入口（関数の入出力、HTTP ルーター、画面上の操作）だけを通して振る舞いを確かめる形式で書かれており、内部実装を作り替えても通り続けます（考え方は <a href="quality.html#strategy">品質と検証</a> を参照）。</p>
-<div class="callout">
-<span class="label">ブラウザを使った通しテスト（E2E）について</span>
-<p>下表のテストは単体・結合レベルのものです。これとは別に、実際のブラウザでシステム全体を動かして G1〜G4 を通しで確認する E2E テストがあります。その実行結果は <a href="quality.html#e2e">品質と検証の「E2E」</a> に表示されます。</p>
-</div>
-
-<h3 id="ac-det">G1：会議開始の自動検知（SPEC-DET）<a class="anchor" href="#ac-det" aria-label="この見出しへのリンク">#</a></h3>
-<div class="table-wrap"><table class="trace">
-<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
-<tbody>
-<tr><th class="min"><span class="id">SPEC-DET-01</span></th><td>Notion から、正しく署名された <code>page.created</code> または <code>page.content_updated</code> の Webhook が届き、そのページに録音中のミーティングノートがあれば、会議が作成される。ミーティングノートは、ページ直下にある場合、ページそのものがミーティングノートである場合（全画面のミーティングノート）、および列やトグルの中に入れ子になっていて Webhook が「更新されたブロック」として名指しした場合（1 イベントにつき 20 件まで）に見つかる。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">finds a meeting block nested deep in the page through the blocks the event names</code></li></ul></div>
-<div class="tests"><code>src/adapters/notion-http.test.ts</code><ul><li><code class="wrap">finds a full-page meeting note: the page itself is the meeting block</code></li><li><code class="wrap">retrieves hinted blocks directly, so that nested meeting blocks are found</code></li></ul></div>
-<div class="tests"><code>src/core/notion.test.ts</code><ul><li><code class="wrap">passes on the ids of the updated blocks, in order</code></li><li><code class="wrap">passes on at most 20 block ids</code></li></ul></div>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">creates a meeting for a signed page change</code></li></ul></div>
-<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">completes the handshake and then accepts signed events</code></li></ul></div>
-<div class="tests"><code>src/core/notion.test.ts</code><ul><li><code class="wrap">maps %s on a page to page_changed</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-DET-02</span></th><td>作成される会議は状態 <code>live</code> で、会議 ID・編集キー・閲覧キーがそれぞれ新しい乱数で発行され、保存されるのはキーのハッシュだけである。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">creates a live meeting with fresh keys for a recording block</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-DET-03</span></th><td>会議を作成したら、Notion のミーティングノートの直後（同じ親ブロックの中）に「ライブ議事ボード」という囲み（コールアウト）を書き込み、最初の tick を遅延なしで予約する。囲みには「編集できるリンク（参加者向け）」と「閲覧専用リンク」の 2 つのリンクが入る。ページそのものがミーティングノートの場合はそのページの末尾に、親が分からない場合はページ直下に書き込む。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">finds a nested block when told where to look, and posts the link next to it</code></li><li><code class="wrap">posts the link into a full-page meeting note itself</code></li><li><code class="wrap">posts the link at the top of the page when the parent of the block is unknown</code></li></ul></div>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">posts the edit link and the view-only link into the Notion page and schedules the first tick immediately</code></li></ul></div>
-<div class="tests"><code>src/adapters/notion-http.test.ts</code><ul><li><code class="wrap">appends the board link callout right after the meeting block</code></li></ul></div>
-<div class="tests"><code>src/core/notion.test.ts</code><ul><li><code class="wrap">builds a single callout block titled ライブ議事ボード with the edit link and the view-only link</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-DET-04</span></th><td>同じミーティングノート（Notion ブロック）からは、何度検知しても、同時に検知が走っても、会議は 1 つしか作られない。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">creates the meeting only once however often the page is seen</code></li><li><code class="wrap">does nothing when a concurrent detection wins the creation race</code></li></ul></div>
-<div class="tests"><code>src/adapters/dynamo.test.ts</code><ul><li><code class="wrap">creates a meeting bound to its source only if neither row exists yet, and lists it as live</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-DET-05</span></th><td>1 つのページに録音中のミーティングノートが複数あれば、それぞれに会議を作る。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">creates one meeting per recording block of the page</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-DET-06</span></th><td>録音がまだ始まっていないミーティングノートでは会議を作らない。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">ignores blocks whose recording has not started</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-DET-07</span></th><td>検知した時点ですでに終了していても、終了から 30 分以内なら会議を作る（最終要約を残すため）。30 分より前に終わったもの、終了時刻が分からないものでは作らない。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">picks up a meeting that ended within the recently-ended window</code></li><li><code class="wrap">ignores a meeting that ended before the recently-ended window</code></li><li><code class="wrap">ignores an ended meeting with unknown end time</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-DET-08</span></th><td>Webhook が届かなくても、定期巡回（スイープ）が直近 20 件のミーティングノートを調べ、同じ基準で会議を作る。AWS 上では 1 分ごとに実行される。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">sweeps the 20 most recent blocks</code></li></ul></div>
-<div class="tests"><code>src/adapters/notion-http.test.ts</code><ul><li><code class="wrap">queries meeting-notes blocks with the limit and sorts them by latest activity first</code></li></ul></div>
-<div class="tests"><code>src/handlers/sweep.test.ts</code><ul><li><code class="wrap">runs one sweep and reports how many meetings it created</code></li></ul></div>
-<div class="tests"><code>infra/test/meet-up-stack.test.ts</code><ul><li><code class="wrap">invokes the sweep Lambda every minute</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-DET-09</span></th><td>Webhook は、最初の確認リクエストで受け取った検証トークンを鍵とする HMAC-SHA256 署名が正しい場合だけ受け付ける。確認前のイベント、署名のない・誤ったイベントは 401 で拒否する。検証トークンは最初の 1 回しか保存されず、後から届いた確認リクエストでは置き換わらない。置き換えたい場合は、管理者が管理キーで保存済みトークンを消去（リセット）すると、次の確認リクエストが再び保存される。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">forgets the verification token so that the next handshake is accepted</code></li><li><code class="wrap">rejects every event until the next handshake</code></li></ul></div>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">stores the verification token of the first handshake</code></li><li><code class="wrap">never replaces the token on a later handshake</code></li><li><code class="wrap">rejects events before any handshake happened</code></li><li><code class="wrap">rejects events with a wrong or missing signature</code></li></ul></div>
-<div class="tests"><code>src/core/notion.test.ts</code><ul><li><code class="wrap">accepts the HMAC-SHA256 of the raw body keyed with the token</code></li><li><code class="wrap">rejects a signature for a different body or token</code></li></ul></div>
-<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">answers 401 for an unsigned or wrongly signed event</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-DET-10</span></th><td>Notion へのリンク書き込みに失敗しても、会議の作成と tick の予約は行う（失敗は警告ログに残す）。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">still creates the meeting and schedules ticks when posting the link fails</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-DET-11</span></th><td>管理者は管理キーを使って手動で会議を作れる。Notion ページを指定した場合はそのページのミーティングノートに（状態を問わず）ひもづけ、指定しない場合は文字起こしを外部から送り込む「push ソース」の会議になる。応答には編集リンクと閲覧リンクが含まれる。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">requires the admin key</code></li><li><code class="wrap">is disabled when no admin key is configured</code></li><li><code class="wrap">creates a push-source meeting when no Notion page is given</code></li><li><code class="wrap">binds a Notion page given as URL, whatever state its block is in</code></li><li><code class="wrap">reports not found when the page holds no meeting block</code></li><li><code class="wrap">reports a conflict when every block of the page already has a board</code></li></ul></div>
-<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">creates a push-source meeting for the admin</code></li><li><code class="wrap">answers 401 without the admin key</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-DET-12</span></th><td>Notion API の古い版が返すブロック種別 <code>transcription</code> も、現行の <code>meeting_notes</code> と同じものとして扱う。</td><td>
-<div class="tests"><code>src/core/notion.test.ts</code><ul><li><code class="wrap">parses a complete meeting_notes block</code></li><li><code class="wrap">accepts the legacy transcription type with the same payload</code></li></ul></div></td></tr>
-</tbody></table></div>
-
-<h3 id="ac-rt">G2：議論の進行をリアルタイムに反映（SPEC-RT）<a class="anchor" href="#ac-rt" aria-label="この見出しへのリンク">#</a></h3>
-<div class="table-wrap"><table class="trace">
-<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
-<tbody>
-<tr><th class="min"><span class="id">SPEC-RT-01</span></th><td>進行中の会議では、tick のたびに Notion から文字起こしを取得し、新しいセグメントだけを保存し、次の tick を設定された間隔（既定 15 秒）後に予約する。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">stores new transcript segments and schedules the next tick</code></li><li><code class="wrap">uses the configured poll interval</code></li><li><code class="wrap">only renews the tick lease when the transcript did not change</code></li></ul></div>
-<div class="tests"><code>src/adapters/notion-http.test.ts</code><ul><li><code class="wrap">reads the block, then every page of its transcript children</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-02</span></th><td>Notion の文字起こしブロックは、行ごと（長い行は 200 文字以上たまった後の文末ごと）に区切って別々のセグメントとして扱う。ブロックの末尾に文章が書き足されても、すでに取り込んだ区切りは変わらず、増えた分だけが新しいセグメントになる。過去の発話の文面が修正された場合は、修正後の文面を新しい版として取り込み、以後は最新版だけを使う。</td><td>
-<div class="tests"><code>src/core/notion.test.ts</code><ul><li><code class="wrap">makes every line a segment of its own, numbered within the block, each with its own speaker</code></li><li><code class="wrap">never cuts a line of up to 200 characters, however many sentences it has</code></li><li><code class="wrap">leaves earlier chunks untouched when a block grows</code></li></ul></div>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">stores a refined segment as a new version and serves only the latest</code></li></ul></div>
-<div class="tests"><code>src/core/transcript.test.ts</code><ul><li><code class="wrap">re-emits a segment whose text changed</code></li><li><code class="wrap">returns only the latest version of each sourceId ordered by seq</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-03</span></th><td>要約は、未要約の文字起こしが 400 文字以上たまったとき、または未要約分があって前回の要約（一度も要約していなければ会議の作成）から 45 秒以上たったときに実行する。未要約分がなければ実行しない。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">waits while little new transcript has arrived</code></li><li><code class="wrap">summarizes once enough new text has accumulated across segments</code></li><li><code class="wrap">summarizes a small backlog once the maximum wait since creation has passed</code></li><li><code class="wrap">measures the maximum wait from the previous summarization</code></li><li><code class="wrap">counts only text that was not summarized yet</code></li></ul></div>
-<div class="tests"><code>src/core/transcript.test.ts</code><ul><li><code class="wrap">is true once pending text reaches minChars</code></li><li><code class="wrap">is false when nothing is pending, even on the final pass or after a long wait</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-04</span></th><td>要約の結果（項目の追加・更新・削除とサマリー）はボードに適用され、その会議に接続中のすべてのブラウザへ差分（パッチ）として送られる。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">applies the AI result to the board and pushes it to viewers</code></li><li><code class="wrap">sends item-only patches when the summary stays the same</code></li></ul></div>
-<div class="tests"><code>src/adapters/apigw.test.ts</code><ul><li><code class="wrap">posts the patch as JSON to the connection</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-05</span></th><td>AI が何も変えなかった場合は、要約済みの位置だけを進め、ボードの改訂番号（revision）は増やさず、配信もしない。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">marks the transcript as summarized without a new revision when the AI changes nothing</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-06</span></th><td>要約（LLM 呼び出し）が失敗しても会議は止まらない。失敗した分は未要約のまま残り、待ち時間を倍々に延ばしながら（90 秒、180 秒、…、最長 10 分）再び試みる。同じ区間で 3 回続けて失敗したら、その区間の文字起こしは要約をあきらめて先へ進む（文字起こし自体は残る）。1 回の要約に渡す文字起こしは 12,000 文字までで、それを超える分は次の回に回す。</td><td>
-<div class="tests"><code>src/core/transcript.test.ts</code><ul><li><code class="wrap">doubles the wait with every consecutive failure</code></li><li><code class="wrap">never waits longer than ten minutes</code></li><li><code class="wrap">takes the oldest segments up to the character limit</code></li><li><code class="wrap">always takes at least one segment</code></li></ul></div>
-<div class="tests"><code>src/adapters/claude.test.ts</code><ul><li><code class="wrap">fails when the model stops with %s, even if a tool block is present</code></li><li><code class="wrap">fails when the response contains no board tool call</code></li><li><code class="wrap">propagates API errors</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-07</span></th><td>Notion が読めない間も tick は続く。読めない状態が 30 分続いた場合は、文字起こしが増えていないものとして会議を終了する。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">keeps ticking and changes nothing when Notion cannot be read</code></li><li><code class="wrap">still ends a meeting whose Notion block stays unreadable</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-08</span></th><td>会議は次のいずれかで終了する。(a) Notion が録音の終了を報告し、その後、文字起こしの増加が止まった（終了報告から 60 秒以上たち、文字起こしが 1 件以上あり、その tick で新しいセグメントがなかった）。(b) Notion の終了報告から 15 分たった（文字起こしが一度も現れなくても終了する）。(c) 作成から 4 時間たった。(d) Notion が「録音中」と報告していない状態（push ソースの会議、または Notion が読めない状態）で、文字起こしが 30 分増えていない。(e) 編集キーで終了を指示された。<strong>Notion が「録音中」と報告している間は、発話がなくても終了しない</strong>（沈黙は会議の終わりではないため）。終了時は未要約分があれば最終要約を行い（最大 5 回の LLM 呼び出し）、状態を <code>ended</code> にして全ブラウザに通知する。最終要約が失敗しても終了はする（<span class="id">SPEC-RT-14</span> も参照）。終了の通知は 1 回だけ。終了後の tick は何もしない。</td><td>
-<div class="tests"><code>src/core/transcript.test.ts</code><ul><li><code class="wrap">ends exactly when the maximum duration is reached, even while the source records</code></li><li><code class="wrap">never ends for idleness while the source says it is recording</code></li><li><code class="wrap">ends once the transcript has been quiet for the settle time</code></li><li><code class="wrap">keeps draining while new segments still arrive</code></li><li><code class="wrap">keeps draining while no transcript has shown up at all</code></li><li><code class="wrap">gives up waiting exactly when the grace period is over</code></li><li><code class="wrap">ends exactly when the idle timeout is reached</code></li></ul></div>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">ends the meeting even when the final summarization fails</code></li><li><code class="wrap">does nothing once the meeting has ended</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-13</span></th><td>1 つの会議の tick は常に 1 本の鎖として動く。tick のメッセージには通し番号が付いており、会議が次に待っている番号のメッセージだけが処理される。重複して届いたメッセージや古いメッセージは何もせずに捨てる。処理中に異常終了した tick が再配達された場合は、前回の処理開始から 150 秒（リース）たっていれば引き継ぐ。tick の中の処理が予期せず失敗しても、次の tick は必ず予約する。</td><td>
-<div class="tests"><code>src/core/transcript.test.ts</code><ul><li><code class="wrap">claims the expected tick, whatever the lease says</code></li><li><code class="wrap">drops a duplicate of the tick that holds the lease</code></li><li><code class="wrap">reclaims a redelivered tick exactly when its lease ran out</code></li><li><code class="wrap">drops older and future ticks even after the lease ran out</code></li></ul></div>
-<div class="tests"><code>src/handlers/tick.test.ts</code><ul><li><code class="wrap">reports only the failed messages for redelivery and keeps processing the rest</code></li><li><code class="wrap">reports malformed messages as failures without ticking</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-14</span></th><td>会議が終了するとき、ボードは必ず「締め」られる。未要約の文字起こしが残っていれば最終要約がそれを行う。残っていない場合でも、文字起こしが 1 件以上あれば、新しい発話なしの「締めの呼び出し」を 1 回行い、議論中のままのトピックを完了にし、全体サマリーを会議の結論に書き直す。その結果は「終了」と同じ 1 回の保存・1 回の配信で反映される。締めの呼び出しが失敗しても、ボードはそのままの内容で終了する。文字起こしが 1 件もない会議、最終要約が失敗・打ち切りになった会議では締めの呼び出しを行わない。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">lets the model close the board when the meeting ends with nothing left to digest</code></li><li><code class="wrap">also closes the board of a meeting that ends on its own</code></li><li><code class="wrap">is not made while the meeting goes on</code></li><li><code class="wrap">is not made on top of a final pass that had transcript to digest</code></li><li><code class="wrap">ends the meeting with the board as it is when the closing call fails</code></li><li><code class="wrap">is discarded when an overlapping final pass ended the meeting meanwhile</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-15</span></th><td>tick の鎖が切れた会議（tick が最後に確保されてから「tick の間隔＋ 300 秒」以上たっても進行中のままの会議）は、定期巡回が見つけて tick を投入し直し、自動的に再開する。再開は Notion の読み取りの成否に依存しない。鎖が生きていた場合、投入し直した tick は重複として捨てられ、余分な要約は起きない。定期巡回を無効にしたデプロイではこの復旧は働かない。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">sends the tick again once the chain has been silent for the poll interval plus the stale time</code></li><li><code class="wrap">brings the meeting back to life: the repeated tick works and continues the chain</code></li><li><code class="wrap">repairs chains even when Notion cannot be asked for new meetings</code></li><li><code class="wrap">leaves a healthy chain alone: sweeping all along causes no extra tick and no extra summarization</code></li><li><code class="wrap">never touches an ended meeting</code></li></ul></div>
-<div class="tests"><code>src/core/transcript.test.ts</code><ul><li><code class="wrap">runs the latest claimed tick again once the chain has been silent for the stale time</code></li><li><code class="wrap">proposes only ticks that the claim rule accepts for a dead chain</code></li></ul></div>
-<div class="tests"><code>src/adapters/dynamo.test.ts</code><ul><li><code class="wrap">takes a meeting off the list of live meetings in the commit that stores it as ended</code></li><li><code class="wrap">lists the ids of the live meetings across result pages</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-09</span></th><td>ブラウザは、届いたパッチを再読み込みなしで画面に反映し、変わった項目に約 4 秒間「更新」の印を付ける。会議が終了すると状態バッジが「LIVE」から「終了」に変わる。</td><td>
-<div class="tests"><code>web/src/components/App.test.tsx</code><ul><li><code class="wrap">shows items pushed by the server with a brief 更新 mark</code></li><li><code class="wrap">shows LIVE while the meeting runs and 終了 once a patch ends it</code></li></ul></div>
-<div class="tests"><code>web/src/store.test.ts</code><ul><li><code class="wrap">applies the next patch without refetching and marks its items as fresh</code></li><li><code class="wrap">clears the fresh marks 4 seconds after the last patch</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-10</span></th><td>通信が切れたら、ブラウザは 1 秒・2 秒・4 秒…最大 15 秒の間隔で自動的に再接続し、接続のたびに最新のボード全体を取り直す。切断中は 20 秒ごとにボードを取り直す。パッチの改訂番号に飛びを見つけた場合もボード全体を取り直す。</td><td>
-<div class="tests"><code>web/src/realtime.test.ts</code><ul><li><code class="wrap">reports the drop and reconnects after one second</code></li><li><code class="wrap">backs off exponentially up to 15 seconds while reconnecting keeps failing</code></li><li><code class="wrap">starts the backoff over after a successful connection</code></li></ul></div>
-<div class="tests"><code>web/src/components/App.test.tsx</code><ul><li><code class="wrap">reconnects after a drop and catches up with what was missed</code></li><li><code class="wrap">refetches the board when a pushed patch skips a revision</code></li><li><code class="wrap">polls the board every 20 seconds while the connection is down</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-11</span></th><td>古いパッチや古いスナップショットが遅れて届いても、画面の内容が古い状態に戻ることはない。</td><td>
-<div class="tests"><code>web/src/state.test.ts</code><ul><li><code class="wrap">ignores a stale patch (revision %i when at 5)</code></li><li><code class="wrap">keeps the board when the snapshot is older than what is shown</code></li><li><code class="wrap">ignores a version older than the one shown</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-12</span></th><td>すでに閉じられたブラウザへの配信に失敗したら、その接続を配信先から外す。1 つの接続への配信が予期せず失敗しても、編集操作そのものは成功する。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">forgets connections that are gone</code></li><li><code class="wrap">succeeds and keeps the connection when a push fails unexpectedly</code></li></ul></div>
-<div class="tests"><code>src/adapters/apigw.test.ts</code><ul><li><code class="wrap">reports false for a connection that is gone (by error name)</code></li><li><code class="wrap">reports false for a connection that is gone (by HTTP 410)</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-13</span></th><td>Notion の API から録音中の文字起こしが取れない場合の代替として、文字起こしを外部から送り込める（push ソースの会議）。送られた分のうち新規・変更分だけが取り込まれ、同じように要約される。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">summarizes pushed segments without talking to Notion</code></li><li><code class="wrap">stores pushed segments and reports how many were new</code></li><li><code class="wrap">accepts only what is new or changed when segments are pushed again</code></li><li><code class="wrap">is only available for push-source meetings</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-14</span></th><td>LLM への依頼は、ボード更新ツールの呼び出しを強制した 1 回の呼び出しで行い、現在のボード・直近の文脈・新しい発話を渡す。</td><td>
-<div class="tests"><code>src/adapters/claude.test.ts</code><ul><li><code class="wrap">asks the model for one forced board update with a cacheable system prompt</code></li><li><code class="wrap">never sends sampling parameters or a thinking configuration</code></li><li><code class="wrap">returns the board update from the tool call, skipping thinking, text and other tool blocks</code></li></ul></div>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">gives the summarizer the board, recent context and the new segments</code></li></ul></div></td></tr>
-</tbody></table></div>
-
-<h3 id="ac-shr">G3：ページの共有（SPEC-SHR）<a class="anchor" href="#ac-shr" aria-label="この見出しへのリンク">#</a></h3>
-<div class="table-wrap"><table class="trace">
-<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
-<tbody>
-<tr><th class="min"><span class="id">SPEC-SHR-01</span></th><td>ボードの URL は <code>&lt;サイト&gt;/#/m/&lt;会議ID&gt;/&lt;キー&gt;</code> の形で、その URL を開いた人は誰でも（ログインなしで）ボードを見られる。キーが編集キーなら編集可、閲覧キーなら閲覧のみとして扱われる。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">returns the board with the access level of the key</code></li></ul></div>
-<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">returns the snapshot for either key</code></li></ul></div>
-<div class="tests"><code>web/src/components/App.test.tsx</code><ul><li><code class="wrap">loads the board of the meeting in the link using the key</code></li></ul></div>
-<div class="tests"><code>web/src/route.test.ts</code><ul><li><code class="wrap">reads the meeting id and key from a meeting link</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-SHR-02</span></th><td>キーが間違っている場合と会議が存在しない場合は、区別できない同じ応答（404）を返す。会議の存在を推測させない。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">does not reveal whether a meeting exists</code></li><li><code class="wrap">hides the meeting from callers without a valid key</code></li></ul></div>
-<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">answers the same 404 for a wrong key and an unknown meeting</code></li></ul></div>
-<div class="tests"><code>web/src/components/App.test.tsx</code><ul><li><code class="wrap">shows a friendly message when the meeting does not exist or the key is wrong</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-SHR-03</span></th><td>閲覧キーでは編集・文字起こしの送り込み・会議の終了はできない（403）。閲覧キーで開いた画面には「閲覧のみ」と表示され、編集用のボタンは一切出ない。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">forbids edits with the view key</code></li></ul></div>
-<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">answers 403 for the view key and 404 for a wrong key</code></li></ul></div>
-<div class="tests"><code>web/src/components/App.test.tsx</code><ul><li><code class="wrap">shows the board without any editing controls</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-SHR-04</span></th><td>サーバーはキーそのものを保存せず、SHA-256 ハッシュだけを保存する。ブラウザへ送るデータにハッシュや内部管理用の値は含めない。保存されているハッシュをキーとして提示しても通らない。空のキーは決して通らない。</td><td>
-<div class="tests"><code>src/core/auth.test.ts</code><ul><li><code class="wrap">is the SHA-256 hex digest of the key</code></li><li><code class="wrap">never accepts the stored hash itself as a key</code></li><li><code class="wrap">never grants access for an empty key, even if a stored hash is the hash of the empty string</code></li></ul></div>
-<div class="tests"><code>src/core/wire.test.ts</code><ul><li><code class="wrap">exposes only client-safe meeting fields, the access level and items in board order</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-SHR-05</span></th><td>会議 ID とキーは 128 ビット以上の乱数で、URL に安全な文字だけで構成される。</td><td>
-<div class="tests"><code>src/adapters/system.test.ts</code><ul><li><code class="wrap">produces distinct URL-safe ids with at least 128 bits of entropy</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-SHR-06</span></th><td>画面の「リンクをコピー」で今開いている URL を、「Markdownをコピー」でボード全体の Markdown をクリップボードにコピーできる。</td><td>
-<div class="tests"><code>web/src/components/App.test.tsx</code><ul><li><code class="wrap">copies the link of the page</code></li><li><code class="wrap">copies the board as Markdown</code></li><li><code class="wrap">says so when copying is not possible</code></li></ul></div>
-<div class="tests"><code>web/src/state.test.ts</code><ul><li><code class="wrap">exports the whole board</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-SHR-07</span></th><td>リアルタイム配信（WebSocket）への接続にも有効なキーが必要で、どちらのキーでも接続できる。キーがなければ接続は拒否される。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">registers a connection for either key and reports its access</code></li><li><code class="wrap">refuses a connection without a valid key</code></li></ul></div>
-<div class="tests"><code>src/app/ws.test.ts</code><ul><li><code class="wrap">accepts a connection that presents a valid key and feeds it patches</code></li></ul></div>
-<div class="tests"><code>src/handlers/ws.test.ts</code><ul><li><code class="wrap">refuses $connect without a query string</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-SHR-08</span></th><td>文字起こしも、有効なキー（編集・閲覧どちらでも）があれば閲覧できる。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">requires a valid key</code></li></ul></div>
-<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">returns the current segments</code></li></ul></div>
-<div class="tests"><code>web/src/components/Transcript.test.tsx</code><ul><li><code class="wrap">shows the transcript with speakers when opened</code></li></ul></div></td></tr>
-</tbody></table></div>
-
-<h3 id="ac-edt">G4：参加者による編集（SPEC-EDT）<a class="anchor" href="#ac-edt" aria-label="この見出しへのリンク">#</a></h3>
-<div class="table-wrap"><table class="trace">
-<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
-<tbody>
-<tr><th class="min"><span class="id">SPEC-EDT-01</span></th><td>編集キーを持つ人は項目の内容・詳細・状態・担当・期限を変更できる。変更は保存され、版番号が +1 され、変更したフィールドがロックされ、接続中の全員に配信される。</td><td>
-<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">applies changes, bumps the version and locks the changed fields</code></li></ul></div>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">stores a human edit and pushes it to every connection of that meeting</code></li></ul></div>
-<div class="tests"><code>web/src/components/Section.test.tsx</code><ul><li><code class="wrap">saves only the changed fields against the version the edit started from</code></li><li><code class="wrap">can change detail, owner and due</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-02</span></th><td>人がロックしたフィールドを AI は決して上書きしない（同じ項目のロックされていないフィールドは更新できる）。AI が要約を考えている最中に人が編集した場合も、人の編集が残る。</td><td>
-<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">never overwrites locked fields but still applies the others</code></li><li><code class="wrap">reports 'locked' when only locked fields were requested</code></li></ul></div>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">applies the AI result on top of a human edit made while the model was thinking</code></li><li><code class="wrap">retries the AI commit on fresh state when a human edit wins the race</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-03</span></th><td>他の人（または AI）が先に同じ項目を更新していた場合、古い版を基準にした編集は「競合」として拒否され（HTTP 409）、現在の内容が返る。画面は下書きを保持したまま現在の内容を示し、もう一度保存すれば上書きできる。</td><td>
-<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">reports a conflict with the current item on a stale version</code></li></ul></div>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">reports a conflict with the current item for an edit based on an old version</code></li></ul></div>
-<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">answers 409 with the current item on a version conflict</code></li></ul></div>
-<div class="tests"><code>web/src/components/Section.test.tsx</code><ul><li><code class="wrap">keeps the draft while updates arrive, reports the conflict, and retries on the new version</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-04</span></th><td>項目を削除すると画面から消えるが、記録（墓標）は残る。削除直後は「元に戻す」で、その後も「削除済み」の一覧から復元できる（<span class="id">SPEC-EDT-16</span>）。AI は削除された項目を更新できず、同じ文面の項目を再び追加することもできない。</td><td>
-<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">tombstones and restores an item</code></li><li><code class="wrap">treats tombstones and earlier adds of the same batch as duplicates</code></li><li><code class="wrap">skips unknown and deleted items as not_found</code></li></ul></div>
-<div class="tests"><code>web/src/components/Section.test.tsx</code><ul><li><code class="wrap">deletes the item and offers an undo that restores it</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-05</span></th><td>AI は、人が作った項目と、人が 1 か所でも編集した項目を削除できない。</td><td>
-<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">refuses to remove human-created items and items with human edits</code></li><li><code class="wrap">tombstones an untouched AI item</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-06</span></th><td>編集キーを持つ人は項目を新しく追加できる。追加した項目は「手動追加」と表示され、入力したフィールドは最初からロックされる。人の追加には重複チェックをかけない。</td><td>
-<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">creates a human item locking only its text when nothing else is provided</code></li><li><code class="wrap">locks every provided non-empty field</code></li><li><code class="wrap">allows duplicates</code></li></ul></div>
-<div class="tests"><code>web/src/components/Section.test.tsx</code><ul><li><code class="wrap">adds an action item with owner and due, leaving the status to the server</code></li><li><code class="wrap">adds a decision with detail</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-07</span></th><td>「AIに戻す」でロックを外すと、そのフィールドは再び AI が更新できるようになる。</td><td>
-<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">gives the named fields back to the AI</code></li><li><code class="wrap">reports noop when no named field was locked</code></li></ul></div>
-<div class="tests"><code>web/src/components/Section.test.tsx</code><ul><li><code class="wrap">marks items a human has edited and gives them back to the AI on request</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-08</span></th><td>全体サマリーも人が書き換えられる。書き換えるとロックされ、AI は以後サマリーを上書きしない。「AIに戻す」でロックを外せる。編集中の下書きは、その間に届いた AI の更新で消えない。</td><td>
-<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">sets and locks the summary</code></li><li><code class="wrap">never overwrites a human-locked summary</code></li><li><code class="wrap">unlocks the summary, keeping its text</code></li></ul></div>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">publishes a summary written by a human and locks it against the AI</code></li><li><code class="wrap">publishes a rewritten summary and the unlocking of a summary</code></li></ul></div>
-<div class="tests"><code>web/src/components/Summary.test.tsx</code><ul><li><code class="wrap">lets the user rewrite the summary</code></li><li><code class="wrap">keeps the draft while the AI updates the summary</code></li><li><code class="wrap">marks a manually edited summary and gives it back to the AI on request</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-09</span></th><td>AI は、同じ種類で実質的に同じ文面（全角半角・大文字小文字・空白の違いを無視）の項目がすでにある場合、重複して追加しない。</td><td>
-<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">skips duplicates of the same kind ignoring width, case and whitespace</code></li><li><code class="wrap">allows the same text for a different kind and different texts for the same kind</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-10</span></th><td>AI の出力が壊れていても、想定外の形でも、ボードの処理は例外を出さずに有効な部分だけを適用する。1 回の要約で適用する操作は最大 40 件。文字数の上限を超えた値は切り詰める。</td><td>
-<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">never throws on malformed input</code></li><li><code class="wrap">processes at most MAX_AI_OPS ops, in order</code></li><li><code class="wrap">truncates long values to their limits</code></li><li><code class="wrap">exposes the documented limits</code></li></ul></div>
-<div class="tests"><code>src/core/prompt.test.ts</code><ul><li><code class="wrap">drops unknown ops and non-object entries while keeping valid neighbours in order</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-11</span></th><td>編集した人の表示名が項目の最終更新者として記録される。画面は初回に表示名を尋ねてブラウザに記憶し、未設定なら「匿名」として送る。</td><td>
-<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">records a trimmed, bounded editor name and falls back to 'anonymous'</code></li></ul></div>
-<div class="tests"><code>web/src/components/App.test.tsx</code><ul><li><code class="wrap">asks for a display name on the first visit and remembers it</code></li><li><code class="wrap">signs edits with the chosen name, or 匿名 when none was given</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-12</span></th><td>会議が終了した後も、編集キーがあればボードを編集できる。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">keeps the board editable after the end</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-13</span></th><td>保存の瞬間に別の書き込みと衝突した場合、サーバーは最新の状態に対して編集を評価し直して最大 5 回まで再試行する。それでも保存できなければ 503 を返す。再試行しても改訂番号は 1 回分しか増えない。</td><td>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">retries after losing the commit race and bumps the revision exactly once</code></li><li><code class="wrap">re-evaluates the edit against the winner of a race</code></li><li><code class="wrap">gives up with busy after five lost races</code></li></ul></div>
-<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">answers 503 when a write keeps losing the commit race</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-14</span></th><td>編集リクエストは形式を検証し、未知のプロパティは捨てる。内容として無効な編集（空の内容、その種類に存在しない状態など）は 400 で拒否する。256 KB を超えるリクエストは 413 で拒否する。</td><td>
-<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">accepts every well-formed op and strips unknown properties</code></li></ul></div>
-<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">answers 400 with the outcome for a semantically invalid edit</code></li><li><code class="wrap">rejects bodies over 256 KB</code></li><li><code class="wrap">accepts a body of exactly 256 KB</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-15</span></th><td>画面は、内容が空のままの保存と、送信中の二重保存を許さない。保存に失敗した場合は下書きを保持したままその旨を表示する。</td><td>
-<div class="tests"><code>web/src/components/Section.test.tsx</code><ul><li><code class="wrap">does not allow saving an empty text</code></li><li><code class="wrap">cannot be saved twice while the request is on its way</code></li><li><code class="wrap">keeps the draft and says so when saving fails</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-16</span></th><td>削除された項目は、画面の「削除済み (件数)」の一覧にいつでも表示でき、編集キーがあれば「復元」で元の区画に戻せる。閲覧キーでは一覧は見えるが復元はできない。他の人が先にその項目を変更していた場合は通知され、もう一度押すと最新の版に対して復元する。</td><td>
-<div class="tests"><code>web/src/components/Deleted.test.tsx</code><ul><li><code class="wrap">are not mentioned while nothing is deleted</code></li><li><code class="wrap">are counted on a collapsed panel that lists them, with their kind, when opened</code></li><li><code class="wrap">can be restored by an editor: the item returns to its section</code></li><li><code class="wrap">tell the editor when someone else changed the item first, and retry on its latest version</code></li><li><code class="wrap">are listed for a viewer too, but without a way to restore them</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-EDT-17</span></th><td>進行中の会議を編集キーで開いている人は、画面の「会議を終了」から会議を終了できる。押すとその場に確認（「会議を終了しますか？AIが最終まとめを行い、記録を締めます。」）が出て、「終了する」で終了を依頼する。閲覧キーの画面と終了済みの会議にはこのボタンは出ない。</td><td>
-<div class="tests"><code>web/src/components/App.test.tsx</code><ul><li><code class="wrap">asks for confirmation in place, then requests the end and says what happens next</code></li><li><code class="wrap">does nothing when the confirmation is cancelled</code></li><li><code class="wrap">is not offered once the meeting has ended</code></li></ul></div>
-<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">only records the request and wakes the tick chain, leaving the work to the tick</code></li></ul></div></td></tr>
-</tbody></table></div>
-
-<h3 id="ac-ops">基盤に関する基準（SPEC-OPS）<a class="anchor" href="#ac-ops" aria-label="この見出しへのリンク">#</a></h3>
-<p>「AWS で最小コスト」「見積もりを成果物に」という要求に対する基準です。インフラ定義（CDK）は、生成される CloudFormation テンプレートを検査するテストで確認しています。実際の AWS へのデプロイは行っていません（<a href="quality.html#gaps">既知のギャップ</a>）。</p>
-<div class="table-wrap"><table class="trace">
-<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
-<tbody>
-<tr><th class="min"><span class="id">SPEC-OPS-01</span></th><td>常時稼働するサーバーを持たず、すべて使った分だけ課金されるサービスで構成する（DynamoDB はオンデマンド、Lambda は同時実行の予約なし）。</td><td>
-<div class="tests"><code>infra/test/meet-up-stack.test.ts</code><ul><li><code class="wrap">is a single on-demand table keyed by string pk/sk with TTL on `ttl`</code></li><li><code class="wrap">never reserves concurrency</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-OPS-02</span></th><td>各 Lambda の権限は必要最小限とし、ワイルドカードのアクションを含めない。LLM を呼べるのは tick だけ、WebSocket へ配信できるのは http と tick だけ。</td><td>
-<div class="tests"><code>infra/test/meet-up-stack.test.ts</code><ul><li><code class="wrap">contains no wildcard actions anywhere, and no service-wide wildcards</code></li><li><code class="wrap">lets only tick invoke Bedrock, and only Anthropic models / inference profiles</code></li><li><code class="wrap">lets only http and tick push to WebSocket connections of the prod stage</code></li><li><code class="wrap">lets every function read (not write) SSM parameters under /meet-up/ and decrypt them via the aws/ssm key only</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-OPS-03</span></th><td>tick の処理が 3 回失敗したメッセージはデッドレターキューに退避される。会議データのテーブルはスタックを削除しても残る。</td><td>
-<div class="tests"><code>infra/test/meet-up-stack.test.ts</code><ul><li><code class="wrap">redrives to an encrypted DLQ after 3 receives and outlives the tick Lambda timeout</code></li><li><code class="wrap">survives stack deletion and has point-in-time recovery off by default</code></li></ul></div>
-<div class="tests"><code>src/handlers/tick.test.ts</code><ul><li><code class="wrap">reports only the failed messages for redelivery and keeps processing the rest</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-OPS-04</span></th><td>コスト試算は機械可読なモデル（<code>docs/cost-model.json</code>）と計算プログラムから再現でき、公表している主要な数値はテストで固定されている。</td><td>
-<div class="tests"><code>infra/test/cost.test.ts</code><ul><li><code class="wrap">reproduces the published headline numbers</code></li><li><code class="wrap">follows the per-meeting model: 240 ticks, 80 LLM calls, 43,200 sweeps</code></li><li><code class="wrap">marks the LLM prices and from-memory allowances as unverified, everything else as verified</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-OPS-05</span></th><td>通知先メールアドレスを指定してデプロイした場合、月額の予算アラート（実績 80%、予測 100%）が作られる。</td><td>
-<div class="tests"><code>infra/test/meet-up-stack.test.ts</code><ul><li><code class="wrap">budgetEmail creates a monthly cost budget with actual and forecast alerts to that address</code></li><li><code class="wrap">the default budget limit is 10 USD</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-OPS-06</span></th><td>tick の間隔と要約の条件（最小文字数・最長待ち時間）は、コードを変えずにデプロイ時の設定で変えられる。範囲外・不正な値は、デプロイ時（CDK）には拒否され、実行時（環境変数）には既定値に置き換えて警告を記録する。</td><td>
-<div class="tests"><code>src/app/config.test.ts</code><ul><li><code class="wrap">keeps the defaults, silently, when nothing is set</code></li><li><code class="wrap">reads each setting from its own variable</code></li><li><code class="wrap">accepts the documented ranges, ends included</code></li></ul></div>
-<div class="tests"><code>infra/test/meet-up-stack.test.ts</code><ul><li><code class="wrap">reads the pacing settings as whole numbers within their ranges, ends included</code></li></ul></div>
-<div class="tests"><code>infra/test/cost.test.ts</code><ul><li><code class="wrap">the app defaults give the modelled cadence: a summarizer call every 45 s, a poll every 15 s</code></li></ul></div></td></tr>
-</tbody></table></div>
-</section>
-
-<section class="card">
-<h2 id="rules">AI と人の編集ルール（業務ルール）<a class="anchor" href="#rules" aria-label="この見出しへのリンク">#</a></h2>
-<p>このシステムの中心は「AI と人が同じボードを同時に書き換える」ことです。基本方針は一つです。</p>
-<div class="callout why">
-<span class="label">判断理由：人の訂正を常に優先する</span>
-<p>音声認識も要約も誤ります。参加者がわざわざ直した内容は、その会議についての最も信頼できる情報です。そこで「人が触れた場所には AI は二度と触れない（人が明示的に AI に返すまで）」というルールを、AI へのお願い（プロンプト）ではなく<strong>サーバー側の処理として強制</strong>しています。AI が指示に従わなかった場合でも結果は変わりません。</p>
-</div>
-<p>以下のルールはすべて <code>src/core/board.ts</code> の純粋関数 <code>applyAiResult</code>（AI の書き込み）と <code>applyHumanOp</code>（人の書き込み）で実装されています。</p>
+<h2 id="rules">AI と人の書き込みルール（業務ルール）<a class="anchor" href="#rules" aria-label="この見出しへのリンク">#</a></h2>
+<p>ボードを書き換える作者は 2 者です。<strong>AI</strong>（要約）は寛容ですが、人の編集を上書きせず、決定を確定しません。<strong>人</strong>は権威を持ちますが、同時編集の競合は版（<code>version</code>）で検出されます。どちらの入力も信頼せず（任意の JSON として扱い）、ルールの関数は決して例外を出しません。</p>
 
 <h3 id="rules-common">共通ルール<a class="anchor" href="#rules-common" aria-label="この見出しへのリンク">#</a></h3>
-<dl class="defs">
-<dt><span class="id">BR-01</span> 値の正規化</dt><dd>文字列の値は前後の空白を取り除き、上限（内容 500、詳細 2,000、担当・期限・編集者名 100 文字）で切り詰めてから扱う。</dd>
-<dt><span class="id">BR-02</span> 状態の語彙</dt><dd>状態は項目の種類ごとの語彙に含まれるものだけが有効（例：決定事項に <code>done</code> は無効）。</dd>
-<dt><span class="id">BR-03</span> トピックへのひもづけ</dt><dd><code>topicId</code> に指定できるのは「存在し、削除されていないトピック」の ID か、空文字（ひもづけ解除）だけ。トピック自身を別のトピックの下に入れることはできない（入れ子は 1 段まで）。</dd>
-<dt><span class="id">BR-04</span> 版番号</dt><dd>項目に保存される変更が起きるたびに、その項目の <code>version</code> が 1 増える。何も変わらない操作では増えない。</dd>
-<dt><span class="id">BR-05</span> ID の採番</dt><dd>新しい項目の ID は <code>i</code>＋（会議ごとの項目カウンター＋1）。採番は追加が成立したときだけ進む（拒否・重複スキップでは進まない）。</dd>
-</dl>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>ルール</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">BR-01</span></th><td><strong>ID</strong>：サーバーが <code>i1</code>, <code>i2</code>, … と採番します。クライアントから受け付ける ID も、この形（<code>i</code> + 1〜9 桁の数、先頭 0 なし）だけです（<code>__proto__</code> のような名前は操作にもプレゼンスにも入りません）。</td></tr>
+<tr><th><span class="id">BR-02</span></th><td><strong>墓標</strong>：削除はカードを消さず <code>deleted</code> にします。AI は削除されたカードを更新・復活できません。</td></tr>
+<tr><th><span class="id">BR-03</span></th><td><strong>ロック</strong>：人が編集した欄は <code>lockedFields</code> に入り、AI は変更できません（他の欄は変更できます）。</td></tr>
+<tr><th><span class="id">BR-04</span></th><td><strong>議題の時間</strong>：議題が <code>active</code> になると <code>activeSince</code> に現在時刻を置き、<code>active</code> でなくなると累計 <code>activeSeconds</code> に加算して <code>activeSince</code> を空にします。AI が別の議題を <code>active</code> にしても、前の議題は自動では閉じません。</td></tr>
+<tr><th><span class="id">BR-05</span></th><td><strong>採用の検証</strong>：<code>chosen</code> は、その論点の子で、削除されていない選択肢だけです。<code>xor</code> の論点は最大 1 つ、それ以外は最大 10 個。<code>xor</code> にするには、複数選ばれていないことが条件です。</td></tr>
+<tr><th><span class="id">BR-06</span></th><td><strong>容量</strong>：生きているカードは 600 枚まで。墓標を含む保存全体の自由文は 600,000 バイト（UTF-8）まで。墓標は 300 件までで、超える／容量が要るときは<strong>古い墓標から本当に消えます</strong>（子・関係を先に、墓標自体は最後。1 回の操作で最大 25 件）。容量に収まらない人の操作は <code>full</code>、AI の操作は <code>full</code> としてスキップされます。消去が進んだ分は、拒否された操作でも保存・配信されます（次の試行でさらに進む）。</td></tr>
+</tbody></table></div>
 
 <h3 id="rules-ai">AI の書き込みルール<a class="anchor" href="#rules-ai" aria-label="この見出しへのリンク">#</a></h3>
-<p>AI は 1 回の要約につき「新しいサマリー（任意）」と「操作の列（追加・更新・削除）」を返します。サーバーは操作を先頭から順に、最大 40 件まで処理します（41 件目以降は黙って無視）。処理は決して例外を出さず、適用できなかった操作は理由つきでスキップとしてログに記録します。</p>
+<p>AI は 1 回の要約で「新しい要約（任意）」「次に決めるべきこと（任意）」と「操作の列」を返します。サーバーは操作を先頭から順に最大 60 件まで処理します（61 件目以降は黙って無視）。適用できなかった操作は理由つきでスキップとして記録します（理由：<code>invalid</code> / <code>duplicate</code> / <code>not_found</code> / <code>locked</code> / <code>noop</code> / <code>full</code> / <code>rejected</code> / <code>limit</code>）。</p>
 <div class="table-wrap"><table>
 <thead><tr><th>ID</th><th>操作</th><th>ルール</th><th>スキップ理由</th></tr></thead>
 <tbody>
-<tr><th class="min"><span class="id">BR-10</span></th><td>追加</td><td>種類が不正、内容が空、状態がその種類で無効な場合は追加しない。状態が省略されていれば既定の状態を使う。<code>topicId</code> が解決できなければひもづけなしで追加する。</td><td><code>invalid</code></td></tr>
-<tr><th><span class="id">BR-11</span></th><td>追加（重複）</td><td>同じ種類の既存項目（<strong>削除済みを含む</strong>）に、正規化後の内容が同じものがあれば追加しない。正規化とは、Unicode の NFKC 正規化（全角英数字と半角英数字などを同一視）、小文字化、すべての空白の除去。</td><td><code>duplicate</code></td></tr>
-<tr><th><span class="id">BR-12</span></th><td>追加（参照名）</td><td>追加には一時的な参照名（<code>ref</code>）を付けられ、同じ回の後続の操作が <code>topicId</code> としてその参照名を使える。重複でスキップされた追加の参照名は、既存の項目を指す。参照名と実在の ID が同じ文字列なら参照名を優先する。</td><td>—</td></tr>
-<tr><th><span class="id">BR-13</span></th><td>更新</td><td>対象が存在しないか削除済みならスキップ。指定されたフィールドのうち、<strong>ロックされているものは無視</strong>、値が無効なものは無視、現在と同じ値のものは無視し、残ったものだけを適用する。残りがなければスキップ（ロックが理由で落ちたものがあれば <code>locked</code>、なければ <code>noop</code>）。</td><td><code>not_found</code> / <code>locked</code> / <code>noop</code></td></tr>
-<tr><th><span class="id">BR-14</span></th><td>削除</td><td>対象が存在しないか削除済みならスキップ。<strong>人が作った項目（origin=human）と、ロックされたフィールドが 1 つでもある項目は削除できない</strong>。それ以外は墓標にする。</td><td><code>not_found</code> / <code>locked</code></td></tr>
-<tr><th><span class="id">BR-15</span></th><td>サマリー</td><td>サマリーがロックされておらず、空でなく、現在と異なる場合だけ置き換える（2,000 文字で切り詰め）。</td><td>—</td></tr>
-<tr><th><span class="id">BR-16</span></th><td>記録</td><td>AI による追加・変更の最終更新者は <code>AI</code>。AI が追加した項目の origin は <code>ai</code>、ロックなし、版 1。</td><td>—</td></tr>
+<tr><th class="min"><span class="id">BR-10</span></th><td>追加</td><td>付箋（<code>note</code>）は作れない。内容は必須（関係の線を除く）。親の規則を満たさない必須の親は <code>invalid</code>。<strong>AI は <code>decided</code> の論点を作れない</strong>（<code>tentative</code> に直る）。作ったカードの作者は <code>ai</code>、更新者は <code>AI</code>、確信度の既定は <code>high</code>。論点を作るときは先に論点と選択肢を追加し、後続の <code>update</code> で状態・採用・理由を付ける</td><td><code>invalid</code> / <code>full</code></td></tr>
+<tr><th><span class="id">BR-11</span></th><td>追加（重複）</td><td>同じ種類・同じ親・正規化後の内容が同じカードが<strong>削除済みを含めて</strong>あれば追加しない。正規化は NFKC・小文字化・空白除去。重複で捨てた追加の参照名（<code>ref</code>）は既存カードを指す。</td><td><code>duplicate</code></td></tr>
+<tr><th><span class="id">BR-12</span></th><td>追加（参照名）</td><td>同じ回の後続の操作は、<code>ref</code> を ID が入る場所すべて（親、線の両端、<code>chosen</code>、後続の更新対象）で使える。参照名と実在 ID が同じ文字列なら参照名が勝つ。</td><td>—</td></tr>
+<tr><th><span class="id">BR-13</span></th><td>追加（線）</td><td>両端が生きたカードで、線でなく、別のカードで、種類が正しいこと。人が消した線は復活させない（墓標も重複判定の対象）。</td><td><code>invalid</code> / <code>duplicate</code></td></tr>
+<tr><th><span class="id">BR-14</span></th><td>更新</td><td>対象が無い・削除済みならスキップ。ロックされた欄、無効な値、現在と同じ値は落とし、残りを適用。残りがなければ、ロックで落ちたものがあれば <code>locked</code>、なければ <code>noop</code>。線は何も変えられない。</td><td><code>not_found</code> / <code>locked</code> / <code>noop</code></td></tr>
+<tr><th><span class="id">BR-15</span></th><td>更新（仮決定）</td><td>状態を <code>tentative</code> にできる。<code>decided</code> を求めても <code>tentative</code>。結果の根拠が空でなく、すべて <code>rejectedEvidence</code> に含まれるなら再提案として拒否。</td><td><code>rejected</code></td></tr>
+<tr><th><span class="id">BR-16</span></th><td>更新（確定済みの論点）</td><td>状態を人がロックした論点では、AI は<strong>何も変えられず</strong>（根拠・確信度・戻りも無視）、<code>reconsider</code> だけを書ける。さらに、その論点が採用した選択肢については、本文・状態・不採用理由・親の変更と削除もできない（<code>locked</code>）。</td><td><code>locked</code></td></tr>
+<tr><th><span class="id">BR-17</span></th><td>更新（付随情報）</td><td>根拠は重複を除いて新しい 5 件を保つ。確信度を変えられるのは、AI 作で誰も確認していないカードだけ。<code>revisited</code>（戻り +1）と <code>reconsider</code>（300 文字）は論点だけ。</td><td>—</td></tr>
+<tr><th><span class="id">BR-18</span></th><td>削除</td><td>人が作ったカード、ロックされた欄があるカード、確定者のいるカードは削除できない。1 回の結果で実際に墓標にできるのは 5 件まで。</td><td><code>locked</code> / <code>not_found</code> / <code>limit</code></td></tr>
+<tr><th><span class="id">BR-19</span></th><td>要約・次の一手</td><td>要約は、ロックされておらず、空でなく、現在と異なるときだけ置き換える。「次に決めるべきこと」は変わったときだけ置き換え、空文字で消える。</td><td>—</td></tr>
 </tbody></table></div>
-
 <div class="example">
-<span class="label">例 1：ロックされた欄は AI が変えられない（BR-13）</span>
-<p>ボードに AI が作ったアクションアイテム <code>i5</code>「見積もりを送る」（担当：田中、期限：空）があります。参加者が担当を「佐藤」に直しました。このとき <code>i5</code> の <code>lockedFields</code> は <code>["owner"]</code> になります。</p>
-<p>次の要約で AI が「<code>i5</code> の担当を田中に、期限を金曜に更新」と返したとします。サーバーは担当の変更を無視し、期限だけを「金曜」に更新します。担当は「佐藤」のままです。もし AI が担当の変更だけを返していたら、操作全体が <code>locked</code> としてスキップされ、何も変わりません。</p>
+<span class="label">例 1：ロックされた欄は AI が変えられない（BR-14）</span>
+<p>AI が作ったアクション <code>i5</code>「見積もりを送る」（担当：田中）の担当を、参加者が「佐藤」に直しました。<code>i5</code> の <code>lockedFields</code> は <code>["owner"]</code> です。次の要約で AI が「担当を田中に、期限を金曜に」と返すと、サーバーは担当の変更を捨て、期限だけを「金曜」に更新します。担当は「佐藤」のままです。担当の変更だけが返ってきた場合は <code>locked</code> としてスキップされ、何も変わりません。</p>
 </div>
 <div class="example">
-<span class="label">例 2：削除した項目は復活しない（BR-11・BR-13・BR-14）</span>
-<p>AI が決定事項 <code>i3</code>「リリースは金曜」を作りましたが、実際には決まっていなかったので参加者が削除しました。<code>i3</code> は墓標として残ります。</p>
-<p>次の要約で AI が再び決定事項「リリースは 金曜」（空白が違うだけ）を追加しようとすると、正規化後の内容が墓標と一致するので <code>duplicate</code> としてスキップされます。AI が <code>i3</code> を更新・削除しようとしても <code>not_found</code> でスキップされます。なお、AI が文面を大きく変えて（例：「金曜にリリースすることで合意」）追加してきた場合は別の項目として追加されます。これを防ぐのはプロンプト上の指示（削除済みの項目を別の言い回しで再追加しない）であり、サーバー側の強制ではありません。</p>
-</div>
-<div class="example">
-<span class="label">例 3：参照名で議題と項目を同時に作る（BR-12）</span>
-<p>AI が 1 回の要約で次の 2 つの操作を返します。① トピック「料金改定」を参照名 <code>t1</code> で追加、② 決定事項「値上げは 4 月から」を <code>topicId: "t1"</code> で追加。サーバーは ① に ID <code>i7</code> を振り、② の <code>t1</code> を <code>i7</code> に読み替えて、決定事項を「料金改定」にひもづけます。もし「料金改定」というトピックがすでに <code>i2</code> として存在していたら、① は重複としてスキップされますが、<code>t1</code> は <code>i2</code> を指すので、② は <code>i2</code> にひもづきます。</p>
+<span class="label">例 2：確定した決定を AI が覆さない（BR-16）</span>
+<p>論点「リリース時期」を人が確定し、選択肢 B（11/24 に一斉リリース）が採用されました。後の議題で「大型連休の影響で B は無理」と分かったとき、AI は論点の状態や選択肢 B の本文を変えられません。代わりに論点の <code>reconsider</code> に「B は連休と重なるため、再検討を提案」と書きます。画面に「再検討の提案」が出て、人が「見直す」（状態を戻す）か「提案を閉じる」かを選びます。</p>
 </div>
 
 <h3 id="rules-human">人の書き込みルール<a class="anchor" href="#rules-human" aria-label="この見出しへのリンク">#</a></h3>
-<p>人の操作は 1 回の HTTP リクエストにつき 1 つです。AI と違い、無効な値が 1 つでもあれば<strong>操作全体を拒否</strong>します（人には明確な結果を返すべきで、編集は「全部通るか、全部通らないか」であるべきだからです）。</p>
+<p>人の操作は <code>POST /api/meetings/{id}/ops</code> で送ります。サーバーはまず操作を厳密に検証し（未知の項目は捨て、型・長さ・ID の形・列挙値・有限の数を確認）、不正なら <code>invalid</code> にします。</p>
 <div class="table-wrap"><table>
-<thead><tr><th>ID</th><th>操作（op）</th><th>ルール</th><th>失敗の理由</th></tr></thead>
+<thead><tr><th>ID</th><th>操作</th><th>ルール</th></tr></thead>
 <tbody>
-<tr><th class="min"><span class="id">BR-20</span></th><td>追加 <code>add</code></td><td>種類・内容・状態を検証して追加する。origin は <code>human</code>。値を入れたフィールド（空でないもの）はすべて最初からロックされる（内容は必須なので必ずロックされる）。重複チェックはしない。</td><td><code>invalid</code></td></tr>
-<tr><th><span class="id">BR-21</span></th><td>更新 <code>update</code></td><td>確認の順序は ① 項目が存在するか、② <code>baseVersion</code>（編集者が見ていた版）が現在の版と一致するか、③ 削除済みでないか、④ 値がすべて有効か、⑤ 実際に変わるフィールドがあるか。通れば適用し、変わったフィールドをロックに加える。すでにロックされているフィールドも人は変更できる。</td><td>① <code>not_found</code> ② <code>conflict</code>（現在の項目つき） ③ <code>not_found</code> ④ <code>invalid</code> ⑤ <code>noop</code></td></tr>
-<tr><th><span class="id">BR-22</span></th><td>削除 <code>delete</code></td><td>存在と版を確認し、墓標にする。すでに削除済みなら <code>not_found</code>。トピックを削除しても、その配下の項目の <code>topicId</code> は変えない（復元すれば元のひもづけに戻る。削除中はひもづけ先なしとして表示される）。</td><td><code>not_found</code> / <code>conflict</code></td></tr>
-<tr><th><span class="id">BR-23</span></th><td>復元 <code>restore</code></td><td>存在と版を確認し、墓標を外す。ロックはそのまま保たれる。削除されていない項目に対しては何もしない。</td><td><code>not_found</code> / <code>conflict</code> / <code>noop</code></td></tr>
-<tr><th><span class="id">BR-24</span></th><td>ロック解除 <code>unlock</code></td><td>指定したフィールドをロックから外す（＝ AI に返す）。1 つも外れなければ何もしない。</td><td><code>not_found</code> / <code>conflict</code> / <code>noop</code></td></tr>
-<tr><th><span class="id">BR-25</span></th><td>サマリー設定 <code>set_summary</code></td><td>サマリーを置き換えてロックする。空は拒否。同じ文面でも、まだロックされていなければロックだけがかかる。同じ文面ですでにロック済みなら何もしない。サマリーには版番号がないため、競合検出はない（後から保存した方が残る）。</td><td><code>invalid</code> / <code>noop</code></td></tr>
-<tr><th><span class="id">BR-26</span></th><td>サマリーのロック解除 <code>unlock_summary</code></td><td>サマリーのロックを外す（文面はそのまま）。ロックされていなければ何もしない。</td><td><code>noop</code></td></tr>
-<tr><th><span class="id">BR-27</span></th><td>編集者名</td><td>編集者名は空白を除去して 100 文字で切り詰め、空なら <code>anonymous</code> として記録する（Web 画面は未設定時に「匿名」を送るので、画面経由では「匿名」と記録される）。</td><td>—</td></tr>
+<tr><th class="min"><span class="id">BR-30</span></th><td><code>add</code></td><td>どの種類でも追加できる（付箋・線も）。作者は <code>human</code>、更新者は編集者名、確信度は <code>high</code>。入力した欄はロックされる。任意で <code>pos</code>（固定位置）。論点は既定で <code>optionMode: any</code>。人の追加には重複ルールはない。不正な値が 1 つでもあれば追加全体を <code>invalid</code>。</td></tr>
+<tr><th><span class="id">BR-31</span></th><td><code>update</code></td><td>変えた欄がロックされる。無効な値が 1 つでもあれば全体を <code>invalid</code>。欄は決まった順に、すでに直したカードに対して検証する（<code>{optionMode:'any', chosen:'a,b'}</code> が 1 回で通る）。論点の状態を <code>decided</code> にすると確定と同じ扱い（確定者・<code>high</code>）。確定済みの論点を別の状態に動かすと確定者が外れる。</td></tr>
+<tr><th><span class="id">BR-32</span></th><td><code>delete</code> / <code>restore</code></td><td>削除は墓標にする（配下は非表示）。復元はロックを保つ。生きた線と重複する墓標の復元、生きたカードが上限に達した盤面への復元は拒否。</td></tr>
+<tr><th><span class="id">BR-33</span></th><td><code>unlock</code></td><td>指定した欄を AI に返す（ロックを外す）。</td></tr>
+<tr><th><span class="id">BR-34</span></th><td><code>confirm</code></td><td><code>tentative</code> の論点は <code>decided</code> になり、状態・採用・理由がロックされ、確定者が入り、再検討の提案が消える。確信度 <code>low</code> のほかのカードは <code>high</code> になり確定者が入る。それ以外は <code>noop</code>。</td></tr>
+<tr><th><span class="id">BR-35</span></th><td><code>reject</code></td><td><code>tentative</code> の論点は <code>converging</code> に戻り、採用・理由が空になり、根拠が <code>rejectedEvidence</code> に加わる（20 件、新しい順）。状態はロックしない（AI は新しい根拠で再提案できる）。確信度 <code>low</code> の AI 作のカードは墓標にする。それ以外は <code>noop</code>。</td></tr>
+<tr><th><span class="id">BR-36</span></th><td><code>dismiss_reconsider</code></td><td>再検討の提案を閉じる。</td></tr>
+<tr><th><span class="id">BR-37</span></th><td><code>move</code> / <code>unpin</code> / <code>react</code></td><td>位置の固定・解除、スタンプの切り替え。<strong>版は進まず</strong>、基準版の検査もなく、後勝ち。変化がなければ <code>noop</code>。スタンプの名簿が 20 名で満杯のときは、新しい名前で最も古い名前を押し出す（偽名で埋めてスタンプを塞げない）。</td></tr>
+<tr><th><span class="id">BR-38</span></th><td><code>set_summary</code> / <code>unlock_summary</code></td><td>要約を書き換えてロックする（空・2,000 文字超は拒否）。ロック中は AI が要約を書き換えない。解除すると AI に返る。</td></tr>
+<tr><th><span class="id">BR-39</span></th><td>編集者名</td><td>空なら <code>anonymous</code>。見えない文字を除き 40 文字まで。AI と読める名前は「AI（参加者）」に置換される。</td></tr>
 </tbody></table></div>
 
-<div class="example">
-<span class="label">例 4：同時編集の競合（BR-21）</span>
-<p>A さんと B さんが項目 <code>i3</code>（版 2）の編集フォームを同時に開きました。A さんが先に保存し、<code>i3</code> は版 3 になります。B さんが保存すると、B さんのリクエストは <code>baseVersion: 2</code> を持っているので、サーバーは <code>conflict</code> と現在の <code>i3</code>（版 3）を返します。B さんの画面には「他の人が先に更新しました。現在の内容: 「…」（…）。このまま保存すると、あなたの変更で上書きします。」と表示され、下書きは残ります。B さんがそのままもう一度「保存」を押すと、今度は <code>baseVersion: 3</code> で送られ、B さんの内容で上書きされます（版 4）。</p>
-<p>「AI が先に更新した」場合も同じ扱いです。競合の相手が人か AI かは区別しません。</p>
-</div>
-<div class="example">
-<span class="label">例 5：画面は変えたフィールドだけを送る</span>
-<p>編集フォームは、開いた時点の値と比べて変わったフィールドだけをサーバーに送ります（<span class="id">SPEC-EDT-01</span> のテスト参照）。そのため、内容だけを直した場合にロックされるのは <code>text</code> だけで、状態や担当は引き続き AI が更新できます。何も変えずに「保存」を押した場合は、サーバーに何も送らずフォームを閉じます。</p>
-</div>
-
 <h3 id="rules-concurrency">同時書き込みのルール<a class="anchor" href="#rules-concurrency" aria-label="この見出しへのリンク">#</a></h3>
-<dl class="defs">
-<dt><span class="id">BR-30</span> 会議単位の楽観ロック</dt><dd>会議には保存のたびに 1 増える <code>writeCount</code> があり、「読んだ時点の <code>writeCount</code> と保存時点の <code>writeCount</code> が同じ」場合だけ保存が成立する。成立しなければ、最新の状態を読み直して操作を最初から評価し直す（最大 5 回）。これにより、AI の書き込みと人の書き込みが同時に起きても、どちらかが相手の結果を見たうえで適用される。</dd>
-<dt><span class="id">BR-31</span> 改訂番号</dt><dd>会議の <code>revision</code> は、ブラウザから見える変更（項目の変更、サマリー・タイトル・状態の変更）が保存されるたびに 1 増える。内部の管理情報だけの保存（文字起こしの位置の記録など）では増えない。ブラウザはこの番号で「取りこぼし」を検知する。</dd>
-<dt><span class="id">BR-32</span> AI の結果は最新のボードに適用する</dt><dd>LLM の応答を待つ数秒の間に人が編集することがある。そのため、AI の結果は「LLM に渡した時点のボード」ではなく「保存直前に読み直した最新のボード」に対して BR-10〜BR-16 を適用する。</dd>
-</dl>
+<ol>
+<li><strong>カード単位の楽観ロック</strong>。<code>update</code>・<code>delete</code>・<code>restore</code>・<code>unlock</code>・<code>confirm</code>・<code>reject</code>・<code>dismiss_reconsider</code> は、編集者が見た <code>baseVersion</code> が現在の <code>version</code> と違えば、<code>conflict</code> と現在のカードを返し（HTTP 409）、何も保存しません。墓標に対しても同じです。</li>
+<li><strong>ボード全体の保存</strong>は、<code>writeCount</code> が一致したときだけ成功する条件付き書き込みで直列化されます。負けたら読み直して再試行します（人は 5 回まで、tick は 65 回まで）。</li>
+<li><strong>AI の書き込みリース</strong>。AI の結果（または会議の終了）を保存する直前に、tick は 3 秒のリースを取ります。人の書き込みは 100 ミリ秒刻みで最長 1.5 秒待ち、それでも終わらなければ <code>busy</code>（HTTP 503）を返します。リースは AI の保存と同じコミットで解除され、期限切れ後は無害です。</li>
+<li><strong>会議ごとの書き込み制限</strong>。鍵を持つ人の書き込み（操作、動かす・スタンプ、文字起こしの送信、終了、履歴の消去）は、1 秒の窓に 20 件まで。超えると <code>rate_limited</code>（HTTP 429）。鍵の再発行は制限もリースも受けません（無効化は必ず通る）。tick など<strong>システム自身の書き込みは制限されず</strong>、人の書き込みが連発しても負け続けないよう、再試行と待ち時間が設計されています（<a href="architecture.html#algo-fairness">アーキテクチャ</a>）。</li>
+<li>429 と 503 には <code>Retry-After: 1</code> が付き、画面は自動で待ってやり直します。</li>
+</ol>
 </section>
 
 <section class="card">
 <h2 id="realtime">リアルタイムの振る舞い<a class="anchor" href="#realtime" aria-label="この見出しへのリンク">#</a></h2>
-<p>ボードの更新は次の流れで画面に届きます。数値はすべて既定値で、変更可能な箇所は <a href="api.html#app-config">API リファレンスの設定値</a> にまとめています。</p>
-<div class="table-wrap"><table>
-<thead><tr><th>段階</th><th>何が起きるか</th><th>時間の目安</th></tr></thead>
-<tbody>
-<tr><th>1. 検知</th><td>Notion の Webhook、または 1 分ごとの定期巡回で録音開始を検知する</td><td>Webhook が届けば即時。届かない場合は最長で約 1 分（Notion 側の Webhook 送信の遅れは未計測）</td></tr>
-<tr><th>2. 取得</th><td>tick が Notion から文字起こしを取得する</td><td>15 秒ごと</td></tr>
-<tr><th>3. 要約の判断</th><td>未要約分が 400 文字以上、または 45 秒経過で要約する。1 回の tick で行う要約は 1 回まで</td><td>発話から要約開始まで最長でおよそ 45〜60 秒</td></tr>
-<tr><th>4. 要約</th><td>LLM がボードの更新内容を返す</td><td>数秒（実測していません）</td></tr>
-<tr><th>5. 配信</th><td>変更された項目だけを WebSocket で全ブラウザに送る</td><td>即時</td></tr>
-<tr><th>人の編集</th><td>保存に成功すると、編集した本人の画面には応答で、他の人には WebSocket で反映される</td><td>即時</td></tr>
-</tbody></table></div>
-<div class="callout unverified">
-<span class="label">未検証</span>
-<p>段階 2 は「Notion が録音中に文字起こしを API で返す」ことを前提にしています。これは実際の Notion で確認できていません。返さない場合、ボードは会議の終了後にまとめて埋まります（終了の検知と最終要約は行われます）。この場合の代替手段が push ソースの会議と Chrome 拡張です。詳しくは <a href="quality.html#gaps">既知のギャップ</a> を参照してください。</p>
-</div>
-<p>ブラウザ側の規則は次のとおりです（<code>web/src/store.ts</code>・<code>web/src/realtime.ts</code>・<code>web/src/state.ts</code>）。</p>
 <ul>
-<li>ページを開くと、まずボード全体（スナップショット）を HTTP で取得し、その後 WebSocket に接続する。</li>
-<li>パッチは「改訂番号が手元より大きい」場合だけ適用する。手元＋1 より大きい（＝間が抜けた）場合は適用したうえでスナップショットを取り直す。</li>
-<li>項目は「版番号が手元より小さいものでは置き換えない」。</li>
-<li>WebSocket に接続（再接続を含む）するたびにスナップショットを取り直す。</li>
-<li>切断中は 20 秒ごとにスナップショットを取り直す（WebSocket がまったく使えない環境でも 20 秒遅れで追従する）。</li>
-<li>接続中も 60 秒ごとにスナップショットを取り直す（配信は「届けば届く」方式なので、途中で失われたパッチがあってもボードが古いままにならないようにするため）。</li>
-<li>編集フォームやサマリーの編集欄を開いている間、その下書きは届いた更新で書き換えられない。</li>
+<li>表示される変更のたびに、ボードの <code>revision</code> が 1 増え、変更したカードだけ（削除された ID を含む）の <code>BoardPatch</code> が、同じ会議の認証済み接続すべてに送られます。</li>
+<li>画面は、patch の <code>revision</code> が手元の次の番号でなければ「飛び」と判断し、スナップショットを取り直します。接続のたびにも取り直します。接続中は 60 秒、切断中は 15 秒ごとにも取り直します。</li>
+<li>AI の反映は、文字起こしが 400 文字たまるか、前回から 45 秒たつと行います（デプロイ設定で変更可）。tick は 15 秒ごとです。</li>
+<li>WebSocket は、認証なしで接続でき、<strong>最初のメッセージ</strong>で鍵を送ります（鍵は URL に載りません）。認証前のメッセージは 3 通まで。10 分間何も無いと切られるので、画面は 4 分ごとに <code>ping</code> を送ります。1 KB を超える、またはバイナリのフレームは接続ごと切られます。</li>
+<li>1 会議あたり認証済み接続は 50 まで。超えた接続は <code>auth_failed</code>（<code>full</code>）で切られ、そのブラウザは再試行せず、定期的な取り直しだけで追従します。</li>
 </ul>
-<figure><div class="frame"><svg class="dg" viewBox="0 0 940 574" role="img" aria-labelledby="sq4-t sq4-d" xmlns="http://www.w3.org/2000/svg"><title id="sq4-t">シーケンス図：切断と再接続</title><desc id="sq4-d">WebSocket が切れるとブラウザは指数バックオフで再接続し、切断中は 20 秒ごとにスナップショットを取得する。再接続時と revision の飛びを検知したときはスナップショットを取り直して追いつく。</desc><defs><marker id="sq4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead" d="M0 0L10 5L0 10z"/></marker><marker id="sq4-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="arrowhead acc" d="M0 0L10 5L0 10z"/></marker></defs><line class="life" x1="170" y1="62" x2="170" y2="566"/><rect class="box ext" x="28" y="16" width="284" height="46" rx="8"/><text x="170" y="36" text-anchor="middle" class="ttl">ブラウザ</text><text x="170" y="52" text-anchor="middle" class="sub">store / realtime</text><line class="life" x1="470" y1="62" x2="470" y2="566"/><rect class="box " x="328" y="16" width="284" height="46" rx="8"/><text x="470" y="43" text-anchor="middle" class="ttl">WebSocket API</text><line class="life" x1="770" y1="62" x2="770" y2="566"/><rect class="box core" x="628" y="16" width="284" height="46" rx="8"/><text x="770" y="36" text-anchor="middle" class="ttl">HTTP API</text><text x="770" y="52" text-anchor="middle" class="sub">GET /api/meetings/{id}</text><rect class="frag" x="24" y="402" width="892" height="146" rx="6"/><text class="frag-label" x="32" y="417">revision の飛びを検知した場合</text><path class="ln acc" d="M470 88L172 88" marker-end="url(#sq4-b)"/><rect class="lbl-bg" x="239.72000000000003" y="68" width="160.55999999999995" height="14"/><text x="320" y="81" text-anchor="middle" class="sub">BoardPatch（revision 7）</text><rect class="note" x="171.70000000000002" y="108" width="296.59999999999997" height="25" rx="4"/><text x="320" y="124" text-anchor="middle" class="sub">回線が切れる（close）→ 画面は「再接続中」</text><path class="ln" d="M170 173h34v18h-30" marker-end="url(#sq4-a)"/><text x="212" y="176" text-anchor="start" class="sub">1 秒 → 2 秒 → 4 秒 → 8 秒 → 15 秒（上限）</text><text x="212" y="190" text-anchor="start" class="sub">の間隔で再接続を試みる</text><path class="ln" d="M170 213L768 213" marker-end="url(#sq4-a)"/><rect class="lbl-bg" x="286.496" y="193" width="367.008" height="14"/><text x="470" y="206" text-anchor="middle" class="sub">切断中は 20 秒ごとにスナップショット取得（保険のポーリング）</text><rect class="note" x="406.04999999999995" y="233" width="427.9000000000001" height="25" rx="4"/><text x="620" y="249" text-anchor="middle" class="sub">この間にサーバー側は revision 8、9 に進む（patch は届かない）</text><path class="ln" d="M170 284L468 284" marker-end="url(#sq4-a)"/><rect class="lbl-bg" x="203.28800000000004" y="264" width="233.42399999999992" height="14"/><text x="320" y="277" text-anchor="middle" class="sub">再接続：wss://…?meetingId=…&amp;key=…</text><path class="ln dash" d="M470 318L172 318" marker-end="url(#sq4-a)"/><rect class="lbl-bg" x="264.79" y="298" width="110.42" height="14"/><text x="320" y="311" text-anchor="middle" class="sub">open →「接続中」</text><path class="ln" d="M170 352L768 352" marker-end="url(#sq4-a)"/><rect class="lbl-bg" x="353.38" y="332" width="233.24" height="14"/><text x="470" y="345" text-anchor="middle" class="sub">接続のたびにスナップショットを取り直す</text><path class="ln dash" d="M770 386L172 386" marker-end="url(#sq4-a)"/><rect class="lbl-bg" x="350.02200000000005" y="366" width="239.95599999999993" height="14"/><text x="470" y="379" text-anchor="middle" class="sub">BoardSnapshot（revision 9）で置き換え</text><path class="ln acc" d="M470 446L172 446" marker-end="url(#sq4-b)"/><rect class="lbl-bg" x="202.73600000000005" y="426" width="234.52799999999993" height="14"/><text x="320" y="439" text-anchor="middle" class="sub">BoardPatch（revision 12、手元は 10）</text><path class="ln" d="M170 480h34v18h-30" marker-end="url(#sq4-a)"/><text x="212" y="490" text-anchor="start" class="sub">patch は適用しつつ「飛び」と判定</text><path class="ln" d="M170 520L768 520" marker-end="url(#sq4-a)"/><rect class="lbl-bg" x="347.4" y="500" width="245.20000000000002" height="14"/><text x="470" y="513" text-anchor="middle" class="sub">スナップショットを取り直して欠落分を補う</text></svg></div><figcaption>図：切断から再接続、取りこぼしの回復まで</figcaption></figure>
 </section>
 
 <section class="card">
 <h2 id="access">共有とアクセスのモデル<a class="anchor" href="#access" aria-label="この見出しへのリンク">#</a></h2>
-<p>このシステムにはユーザーアカウントもログインもありません。代わりに<strong>ケイパビリティ URL</strong>（URL を知っていること自体が権限になる方式。Google ドキュメントの「リンクを知っている全員」と同じ考え方）を使います。</p>
-<div class="table-wrap"><table>
-<thead><tr><th>キーの種類</th><th>どこで手に入るか</th><th>できること</th><th>できないこと</th></tr></thead>
-<tbody>
-<tr><th>編集キー</th><td>自動検知の場合：Notion のページに書き込まれる「ライブ議事ボード」の「編集できるリンク（参加者向け）」。手動作成の場合：作成 API の応答の <code>editUrl</code></td><td>ボードの閲覧、文字起こしの閲覧、すべての編集、文字起こしの送り込み（push ソースの会議のみ）、会議の終了、リアルタイム受信</td><td>管理者用 API</td></tr>
-<tr><th>閲覧キー</th><td>Notion のページに書き込まれる「閲覧専用リンク」、手動作成 API の応答の <code>viewUrl</code>、または Chrome 拡張のパネルの「Copy view link」</td><td>ボードの閲覧、文字起こしの閲覧、リアルタイム受信、リンクと Markdown のコピー</td><td>編集、文字起こしの送り込み、会議の終了（いずれも 403）</td></tr>
-<tr><th>管理キー</th><td>デプロイ時に管理者が SSM パラメータストアに登録する値</td><td>会議の手動作成、セットアップ情報（Webhook URL と検証トークン）の取得</td><td>個々のボードの閲覧・編集（管理キーはボードのキーではない）</td></tr>
-</tbody></table></div>
-<p>自動検知された会議では、編集リンクと閲覧専用リンクの両方が Notion のページに書き込まれます。Notion のページを見られる人は、どちらのリンクも使えることになります。社外など、編集させたくない相手には閲覧専用リンクだけを渡してください。Web 画面の「リンクをコピー」は今開いている URL をコピーするので、編集リンクで開いていれば編集リンクがコピーされます。</p>
-<p>その他の性質は次のとおりです。</p>
+<div class="callout why"><span class="label">決定</span><p><strong>会議ごとに鍵は 1 つ。リンクを開ける人は、読むことも編集することもできます。閲覧専用リンクは v2 で廃止しました（オーナーの決定）。</strong>v1 には編集リンクと閲覧専用リンクがありましたが、会議の Notion ページを読める人は両方のリンクを見られるため、権限を分ける効果が実質的にありませんでした。分けたふりをするより、事実をそのまま製品にしました。</p></div>
 <ul>
-<li>キーは 192 ビットの乱数（URL セーフな Base64 で 32 文字）で、推測は現実的に不可能です。</li>
-<li>キーは URL の <code>#</code> 以降（フラグメント）に置かれます。フラグメントはブラウザがサーバーへ送らない部分なので、Web サーバーや CDN のアクセスログにキーが残りません。API 呼び出しでは <code>Authorization</code> ヘッダーで送ります。ただし WebSocket 接続時だけは、仕組み上クエリ文字列で送ります（<a href="architecture.html#security">セキュリティ</a>参照）。</li>
-<li>キーを失効させたり再発行したりする機能はありません。リンクが意図しない相手に渡った場合、その会議のボードへのアクセスを止める手段は、現状ではデータベースの該当行を直接削除することだけです。</li>
-<li>ページには検索エンジン向けに <code>noindex</code>、リンク先へ URL を渡さないよう <code>no-referrer</code> を指定しています。</li>
+<li><strong>信頼の境界</strong>：Notion のページを読める人、またはリンクを渡された人は、ボードを読み書きできます。ボードのリンクは、AI ミーティングノートと同じページに書き込まれます。</li>
+<li><strong>鍵</strong>：<code>Meeting.editKeyHash</code>（SHA-256）だけを保存します。<code>access</code> や <code>viewKeyHash</code> はありません。リンク（<code>BoardLinks</code>）は 1 つの URL です。</li>
+<li><strong>漏れたとき</strong>：参加者は共有ダイアログの「リンクを再発行」で新しい鍵を作れます（古い鍵は即座に無効、全接続が切断、Notion の囲みは書き換え）。「会議データを完全に削除」（会議名の入力が必要）で、ボード・文字起こし・履歴・接続・Notion の囲みをすべて消せます。</li>
+<li><strong>ログインなし</strong>：アカウント・パスワードはありません。管理者だけが、運用者専用の管理者キーで管理用のエンドポイントを使います。</li>
+<li><strong>どの Notion ページが処理されるか</strong>：Notion の連携（インテグレーション）に共有したページだけです。その共有が、本システムへの参加の意思表示（オプトイン）です。</li>
 </ul>
 </section>
 
 <section class="card">
 <h2 id="limits">制限値とエラー時の振る舞い<a class="anchor" href="#limits" aria-label="この見出しへのリンク">#</a></h2>
 <h3 id="limits-table">制限値<a class="anchor" href="#limits-table" aria-label="この見出しへのリンク">#</a></h3>
+<p>数字はすべてコードの定数と一致します（<code>src/core/board.ts</code>、<code>src/app/config.ts</code>、<code>infra/lib/config.ts</code>）。</p>
 <div class="table-wrap"><table>
-<thead><tr><th>対象</th><th>制限</th><th>超えた場合</th><th>定義場所</th></tr></thead>
+<thead><tr><th>対象</th><th>制限</th><th>超えたとき</th></tr></thead>
 <tbody>
-<tr><th>項目の内容（text）</th><td>500 文字</td><td>切り詰め</td><td><code>src/core/board.ts</code> <code>MAX_TEXT</code></td></tr>
-<tr><th>項目の詳細・全体サマリー</th><td>2,000 文字</td><td>切り詰め</td><td><code>MAX_DETAIL</code></td></tr>
-<tr><th>担当・期限・編集者名</th><td>100 文字</td><td>切り詰め</td><td><code>MAX_SHORT</code></td></tr>
-<tr><th>AI の 1 回あたりの操作数</th><td>40 件</td><td>41 件目以降を無視</td><td><code>MAX_AI_OPS</code></td></tr>
-<tr><th>会議タイトル</th><td>200 文字</td><td>切り詰め</td><td><code>src/app/config.ts</code> <code>MAX_TITLE</code></td></tr>
-<tr><th>HTTP リクエスト本文</th><td>256 KB（バイト数）</td><td>413</td><td><code>MAX_BODY_BYTES</code></td></tr>
-<tr><th>文字起こし送り込み 1 回のセグメント数</th><td>200 件</td><td>413</td><td><code>MAX_SEGMENTS_PER_INGEST</code></td></tr>
-<tr><th>送り込むセグメントの本文／話者名／ソース ID</th><td>4,000／100／200 文字</td><td>400（切り詰めない）</td><td><code>MAX_SEGMENT_TEXT</code> ほか</td></tr>
-<tr><th>保存の再試行</th><td>5 回</td><td>503（<code>busy</code>）</td><td><code>MAX_COMMIT_ATTEMPTS</code></td></tr>
-<tr><th>1 回の保存に含められる項目数</th><td>90 件</td><td>DynamoDB のトランザクション上限（100 操作）による制約。AI の操作上限が 40 件なので通常は到達しない</td><td><code>src/core/ports.ts</code> <code>commit</code></td></tr>
-<tr><th>会議の最長時間</th><td>4 時間</td><td>自動終了</td><td><code>lifecycle.maxDurationSeconds</code></td></tr>
-<tr><th>無発話タイムアウト</th><td>30 分</td><td>自動終了。ただし Notion が「録音中」と報告している間は適用しない</td><td><code>lifecycle.idleTimeoutSeconds</code></td></tr>
-<tr><th>録音終了後の待ち時間</th><td>最短 60 秒、最長 15 分</td><td>Notion の録音終了後、遅れて届く文字起こしを待ってから終了する</td><td><code>lifecycle.settleSeconds</code>／<code>endGraceSeconds</code></td></tr>
-<tr><th>1 回の要約に渡す文字起こし</th><td>12,000 文字</td><td>超える分は次の要約に回す（1 セグメントが単独で超える場合はそのセグメントだけを渡す）</td><td><code>maxCharsPerSummarize</code></td></tr>
-<tr><th>要約の連続失敗</th><td>3 回</td><td>その区間の文字起こしの要約をあきらめて先へ進む</td><td><code>maxSummarizeFailures</code></td></tr>
-<tr><th>最終要約の LLM 呼び出し</th><td>5 回</td><td>残りは未要約のまま終了する</td><td><code>MAX_FINAL_SUMMARIZE_CALLS</code></td></tr>
-<tr><th>tick の間隔／要約の最小文字数／要約の最長待ち時間</th><td>15 秒／400 文字／45 秒（既定）</td><td>デプロイ時に変更可能。範囲は 5〜900 秒／1〜3,600 文字／1〜3,600 秒</td><td><code>src/app/config.ts</code> <code>TUNING_LIMITS</code></td></tr>
-<tr><th>鎖の停止とみなす時間</th><td>tick の間隔＋ 300 秒</td><td>定期巡回が tick を投入し直す</td><td><code>chainStaleSeconds</code></td></tr>
-<tr><th>tick のリース</th><td>150 秒</td><td>再配達された tick は、前回の開始からこの時間がたつまで無視される</td><td><code>tickLeaseSeconds</code></td></tr>
-<tr><th>Webhook 1 件から読むブロックのヒント</th><td>20 件</td><td>21 件目以降を無視</td><td><code>src/core/notion.ts</code> <code>MAX_WEBHOOK_BLOCK_HINTS</code></td></tr>
-<tr><th>データの保存期間</th><td>90 日（会議の作成から）</td><td>DynamoDB の TTL（有効期限）機能により自動削除。デプロイ時の設定 <code>-c retentionDays=&lt;日数&gt;</code>（環境変数 <code>RETENTION_DAYS</code>）で変更でき、<code>0</code> で無期限。文字起こしだけは「保存した時点から」数えるので、会議本体より最大で会議 1 回分だけ遅れて消える。接続情報は 24 時間で消える</td><td><code>src/adapters/dynamo.ts</code> <code>retentionSeconds</code></td></tr>
-<tr><th>API の流量</th><td>毎秒 20 リクエスト、瞬間 50（HTTP・WebSocket それぞれ）</td><td>API Gateway が 429 を返す</td><td><code>infra/lib/config.ts</code></td></tr>
-<tr><th>LLM の出力</th><td>8,000 トークン</td><td>その回の要約は失敗扱い（待ち時間をあけて再試行。<span class="id">SPEC-RT-06</span>）</td><td><code>src/adapters/claude.ts</code> <code>MAX_TOKENS</code></td></tr>
+<tr><th>カードの文字</th><td>text 500、detail 2,000、rationale / rejectedReason 2,000、reconsider 300、owner / due / speaker / axis 各 100（文字）。要約 2,000</td><td>人：<code>invalid</code>（黙って切らない）。AI：切り詰め</td></tr>
+<tr><th>生きたカード</th><td>600 枚</td><td>人：<code>full</code>（409）。AI：<code>full</code> でスキップ</td></tr>
+<tr><th>墓標</th><td>300 件。超過分は古い順に本当に消える（1 操作 25 件まで）</td><td>—</td></tr>
+<tr><th>ボードの自由文の合計</th><td>600,000 バイト（根拠・採用・確定者・スタンプ名なども数える）</td><td><code>full</code></td></tr>
+<tr><th>AI の 1 回の結果</th><td>操作 60 件、削除 5 件、根拠 5 件、<code>chosen</code> 10 個</td><td>超えた分は無視／<code>limit</code></td></tr>
+<tr><th>rejectedEvidence / スタンプ名</th><td>20 件 ／ 各 20 名</td><td>古いものを押し出す</td></tr>
+<tr><th>座標・予定時間</th><td>±100,000（有限）／ 0〜600 分</td><td><code>invalid</code></td></tr>
+<tr><th>HTTP 本文</th><td>256 KB</td><td>413 <code>too_large</code></td></tr>
+<tr><th>文字起こしの送信</th><td>1 回 200 セグメント、1 セグメント text 4,000・speaker 100・sourceId 200 文字</td><td>413 / 400</td></tr>
+<tr><th>1 会議の文字起こし</th><td>20,000 セグメント、2,000,000 文字（同じ行の改訂版も数える）</td><td>送信は 409 <code>full</code>。Notion からの取得は無視（警告ログ 1 回）。会議は動き続ける</td></tr>
+<tr><th>会議名</th><td>200 文字</td><td>切り詰め</td></tr>
+<tr><th>LLM 呼び出し（1 会議）</th><td>600 回。1 回の出力は最大 8,000 トークン。最終整理は最大 5 回</td><td>AI が止まり、画面に「AI の自動更新は止まっています」。ほかは動き続ける</td></tr>
+<tr><th>プロンプトに載せるボード</th><td>60,000 文字（完了した議題を畳み、古いカードを省く）。1 カードあたり text 200・detail 300・理由 200。墓標は 50 行</td><td>決定的に縮める（<code>(… N items omitted)</code>）</td></tr>
+<tr><th>書き込み速度</th><td>1 会議・1 秒に 20 件</td><td>429 <code>rate_limited</code>（<code>Retry-After: 1</code>）</td></tr>
+<tr><th>WebSocket</th><td>1 会議 50 接続、フレーム 1 KB（プレゼンス 512 バイト）、認証前 3 通、プレゼンス中継 1 接続 200 ミリ秒に 1 回、無通信 10 分で切断</td><td><code>auth_failed</code>（<code>full</code>）／切断／黙って捨てる</td></tr>
+<tr><th>再生イベント</th><td>1 会議 3,000 件、1 件 300 kB。1 ページ 200 件かつ約 1 MB</td><td>保存を止め「履歴が不完全」</td></tr>
+<tr><th>文字起こしのページ</th><td>既定 500 件、最大 1,000 件、かつ 500,000 文字で切る</td><td><code>more: true</code></td></tr>
+<tr><th>最悪時の盤面のサイズ</th><td>（600 + 300 + 25）枚 × 最大のカード &lt; 3 MB（Lambda の応答上限 6 MB より十分小さい。テストで検証）</td><td>—</td></tr>
+<tr><th>管理</th><td>push トークン 50 個まで、1 トークン 1 日 20 会議、ラベル 100 文字。管理者キーは 32 文字以上</td><td>409 <code>full</code> ／ 429 ／ 起動エラー</td></tr>
+<tr><th>会議の長さ</th><td>最長 4 時間。無発話 30 分で終了（録音中を除く）。録音終了後、落ち着くまで最長 15 分</td><td>最終整理をして終了</td></tr>
 </tbody></table></div>
-
 <h3 id="errors">エラー時に画面に出るもの<a class="anchor" href="#errors" aria-label="この見出しへのリンク">#</a></h3>
 <div class="table-wrap"><table>
-<thead><tr><th>状況</th><th>画面の表示</th></tr></thead>
+<thead><tr><th>状況</th><th>画面</th></tr></thead>
 <tbody>
-<tr><td>リンクのキーが違う、または会議が存在しない</td><td>「会議が見つからないか、リンクが無効です」</td></tr>
-<tr><td>最初の読み込みが通信エラーなどで失敗</td><td>「読み込みに失敗しました。通信状況を確認してください。」と「再試行」ボタン</td></tr>
-<tr><td>会議リンクのない URL（<code>#/m/…</code> がない）で開いた</td><td>製品の説明と「会議ごとに発行された共有リンクからこのページを開いてください。」</td></tr>
-<tr><td>編集フォームの保存が競合した</td><td>フォーム内に「他の人が先に更新しました。現在の内容: …。このまま保存すると、あなたの変更で上書きします。」</td></tr>
-<tr><td>削除・「AIに戻す」などワンクリック操作が競合した</td><td>通知欄に「他の人が先に更新しました。最新の内容を確認して、もう一度お試しください。」</td></tr>
-<tr><td>保存が失敗した（競合以外）</td><td>「保存できませんでした。もう一度お試しください。」</td></tr>
-<tr><td>クリップボードが使えない</td><td>「コピーできませんでした」</td></tr>
-<tr><td>文字起こしが取得できない</td><td>「文字起こしを取得できませんでした」</td></tr>
-<tr><td>WebSocket が切れている</td><td>ヘッダーに「再接続中」（ボードは表示されたまま、20 秒ごとに更新）</td></tr>
+<tr><td>リンクの形が正しくない</td><td>「会議のリンクが正しくありません」</td></tr>
+<tr><td>会議が無い／鍵が違う／再発行・削除済み</td><td>会議が見つからない旨の案内（会議の有無と鍵の誤りは区別できません）</td></tr>
+<tr><td>初めて開く</td><td>「ライブ議事ボードに参加」：表示名を入力（端末に保存）</td></tr>
+<tr><td>読み込み失敗</td><td>「もう一度試す」</td></tr>
+<tr><td>他の人が先に更新した（409）</td><td>現在の内容を示して再保存を促す（下書きは残る）</td></tr>
+<tr><td>混み合っている（429 / 503）</td><td>自動で少し待ってやり直す</td></tr>
+<tr><td>盤面がいっぱい（409 full）</td><td>通知。削除を続けると古い墓標が消えて空く</td></tr>
+<tr><td>AI の呼び出しが上限（<code>aiPaused: budget</code>）</td><td>「AI による自動更新は、利用上限に達したため止まっています。手作業での編集は続けられます。」</td></tr>
+<tr><td>会議が終了</td><td>「この会議は終了しました。AI による更新は止まっています。」編集は引き続き可能</td></tr>
+<tr><td>接続が切れた</td><td>「再接続中…」（取り直しのポーリングで追従）</td></tr>
+<tr><td>過去の時点を表示中</td><td>「過去の時点を表示中」＋「ライブに戻る」。編集は不可</td></tr>
 </tbody></table></div>
-<p>HTTP のステータスコードと応答本文の一覧は <a href="api.html#errors">API リファレンスのエラー一覧</a> にあります。</p>
+</section>
+
+<section class="card">
+<h2 id="ac">受け入れ基準とテストの対応（トレーサビリティ）<a class="anchor" href="#ac" aria-label="この見出しへのリンク">#</a></h2>
+<p>基準 ID は固定です。「証明するテスト」は実在するテスト名で、ドキュメント生成時に照合しています。テスト全体の方針と数値は <a href="quality.html">品質と検証</a>、セキュリティの基準は <a href="security.html#sec-trace">セキュリティ</a> にあります。</p>
+
+<h3 id="ac-det">G1：会議開始の自動検知（SPEC-DET）<a class="anchor" href="#ac-det" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table class="trace">
+<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">SPEC-DET-01</span></th><td>管理者が <code>webhook-arm</code> で作った秘密のパスの URL に、正しく署名された <code>page.created</code> / <code>page.content_updated</code> が届き、そのページに録音中のミーティングノートがあれば、会議が作成される。ノートはページ直下、ページ自身（全画面のノート）、入れ子で Webhook が名指しした場合（1 イベント 20 件まで）に見つかる。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">finds a meeting block nested deep in the page through the blocks the event names</code></li><li><code class="wrap">creates a meeting for a signed page change</code></li></ul></div>
+<div class="tests"><code>src/adapters/notion-http.test.ts</code><ul><li><code class="wrap">finds a full-page meeting note: the page itself is the meeting block</code></li><li><code class="wrap">retrieves hinted blocks directly, so that nested meeting blocks are found</code></li></ul></div>
+<div class="tests"><code>src/core/notion.test.ts</code><ul><li><code class="wrap">passes on at most 20 block ids</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-DET-02</span></th><td>作成される会議は <code>live</code> で、会議 ID と鍵が新しい乱数で発行され、保存されるのは鍵のハッシュだけである。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">creates a live meeting with fresh keys for a recording block</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-DET-03</span></th><td>会議を作ったら、ミーティングノートの直後に「ライブ議事ボード」の囲み（リンクは 1 つ）を書き込み、最初の tick を遅延なしで予約する。囲みのブロック ID は会議に記録される。書き込みに失敗しても会議と tick は作られる。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">posts the single board link into the Notion page and schedules the first tick immediately</code></li><li><code class="wrap">still creates the meeting and schedules ticks when posting the link fails</code></li></ul></div>
+<div class="tests"><code>src/core/notion.test.ts</code><ul><li><code class="wrap">builds a single callout block titled ライブ議事ボード carrying the one board link</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-DET-04</span></th><td>同じ Notion ブロックから会議が二重に作られない。Webhook と定期巡回が同時に検知しても 1 つだけ作られる。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">does nothing when a concurrent detection wins the creation race</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-DET-05</span></th><td>Webhook を取りこぼしても、定期巡回が最近のミーティングノートから拾う。録音中、または終了から 30 分以内のものだけ。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">sweeps the 20 most recent blocks</code></li><li><code class="wrap">picks up a meeting that ended within the recently-ended window</code></li><li><code class="wrap">ignores a meeting that ended before the recently-ended window</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-DET-06</span></th><td>Webhook の信頼：秘密のパス以外は 404、検証トークンの受け入れは管理者が開けた 10 分の窓の中だけ（初回信頼なし）、署名・日時（48 時間以内、未来 10 分まで）・イベント ID の重複排除を満たさないものは処理しない。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">refuses a handshake that no admin armed, and stores nothing</code></li><li><code class="wrap">needs path AND signature for an event</code></li><li><code class="wrap">acts on a replayed event only once</code></li></ul></div>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">answers a plain 404 anywhere but at the secret path (second audit, N4)</code></li><li><code class="wrap">completes an armed handshake and then accepts signed events</code></li></ul></div>
+<div class="tests"><code>src/app/app.audit2.test.ts</code><ul><li><code class="wrap">(a) ignores a webhook event dated more than 10 minutes ahead, without remembering it</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-DET-07</span></th><td>管理者は、録音中または直近に終了したブロックのあるページから、手動で会議を作れる。ブロックが無ければ 404、すでにボードがあれば 409。拡張機能用の push 会議は push トークンでも作れる。</td><td>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">creates a meeting for a Notion page</code></li><li><code class="wrap">answers 404 when the Notion page has no meeting block and 409 when it already has a board</code></li><li><code class="wrap">answers 409 for a Notion page whose meeting is neither running nor just over</code></li></ul></div></td></tr>
+</tbody></table></div>
+
+<h3 id="ac-rt">G2：議論の構造化とリアルタイム反映（SPEC-RT）<a class="anchor" href="#ac-rt" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table class="trace">
+<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">SPEC-RT-01</span></th><td>進行中の会議は 15 秒ごとに tick で文字起こしを取得し、新規・変更分だけを保存する。tick は番号（<code>tickSeq</code>）で 1 本の鎖になり、重複配信・古い番号は無視される。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">stores new transcript segments and schedules the next tick</code></li><li><code class="wrap">acts on a tick message only once, however often it is delivered</code></li><li><code class="wrap">lets only one of two racing deliveries of the same tick through</code></li></ul></div>
+<div class="tests"><code>src/core/transcript.test.ts</code><ul><li><code class="wrap">re-emits a segment whose text changed</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-02</span></th><td>鎖が切れても自動で復旧する。止まって 315 秒（15 秒 + 300 秒）を超えた進行中の会議の tick を巡回が再投入し、健全な鎖には影響しない。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">sends the tick again once the chain has been silent for the poll interval plus the stale time</code></li><li><code class="wrap">leaves a healthy chain alone: sweeping all along causes no extra tick and no extra summarization</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-03</span></th><td>要約は、新しい文字起こしが 400 文字たまるか、前回から 45 秒たったときに行い、1 回に最大 12,000 文字を渡す。失敗したら待ち時間を倍にして再試行し、3 回失敗した分は飛ばす。</td><td>
+<div class="tests"><code>src/core/transcript.test.ts</code><ul><li><code class="wrap">is true once pending text reaches minChars</code></li><li><code class="wrap">is true once maxWaitSeconds elapsed since the last summarization</code></li><li><code class="wrap">doubles the wait with every consecutive failure</code></li></ul></div>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">keeps the transcript pending, keeps ticking and backs off, doubling the wait with every failure</code></li><li><code class="wrap">hands the summarizer one batch of limited size per tick, oldest transcript first</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-04</span></th><td>AI の結果は、最新の盤面に適用して 1 回のコミットで保存し、変更したカードだけを全接続に配信する。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">applies the AI result to the board and pushes it to viewers</code></li><li><code class="wrap">sends item-only patches when the summary stays the same</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-05</span></th><td>LLM は厳密なツール呼び出し（<code>update_board</code>）で答え、モデルが示した発話番号は、見せた発話の ID に対応づける。ツール呼び出しが無い応答は失敗として扱う。</td><td>
+<div class="tests"><code>src/adapters/claude.test.ts</code><ul><li><code class="wrap">asks the model for one forced board update with a cacheable system prompt</code></li><li><code class="wrap">turns the line numbers the model cites into the ids of the transcript segments it was shown</code></li><li><code class="wrap">fails when the response contains no board tool call</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-06</span></th><td>AI の呼び出しは<strong>先に予約</strong>（回数を保存してから呼ぶ）され、1 会議 600 回で止まる。止まっても会議は動き、終了できる。</td><td>
+<div class="tests"><code>src/app/app.audit2.test.ts</code><ul><li><code class="wrap">counts a call before it is made</code></li><li><code class="wrap">counts every call exactly once, even when everything after the call is lost</code></li><li><code class="wrap">stops calling exactly at the budget, under commits lost at random</code></li></ul></div>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">counts every summarizer call and pauses the AI when the budget is used up</code></li><li><code class="wrap">keeps the meeting usable and lets it end without further calls</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-07</span></th><td>会議は、録音終了後に落ち着いたとき、終了から 15 分、作成から 4 時間、無発話 30 分、または参加者の終了操作で終わる。終了時は最終整理（残りの要約と締めの 1 回）をしてから <code>ended</code> にする。</td><td>
+<div class="tests"><code>src/core/transcript.test.ts</code><ul><li><code class="wrap">ends exactly when the maximum duration is reached, even while the source records</code></li><li><code class="wrap">ends once the transcript has been quiet for the settle time</code></li><li><code class="wrap">never ends for idleness while the source says it is recording</code></li></ul></div>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">lets the model close the board when the meeting ends with nothing left to digest</code></li><li><code class="wrap">drains the backlog in several calls on the final pass, telling the summarizer which one is the last</code></li><li><code class="wrap">summarizes what is pending, ends the meeting and tells the viewers on the tick it woke</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-08</span></th><td>WebSocket は最初のメッセージで認証し、認証できた接続だけが patch とプレゼンスを受け取る。認証前は 3 通まで、不正・大きすぎるフレームは切断。接続は 1 会議 50 まで。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">registers the connection under an opaque peer id and says so</code></li><li><code class="wrap">gives an unauthenticated connection three frames at most</code></li><li><code class="wrap">refuses connections beyond the cap of a meeting with "full"</code></li><li><code class="wrap">sends board patches to authenticated connections of the meeting only</code></li></ul></div>
+<div class="tests"><code>src/app/app.audit2.test.ts</code><ul><li><code class="wrap">closes a connection the transport reports a violation for, authenticated or not</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-09</span></th><td>プレゼンスは、検証して他の接続だけに中継し、保存しない。1 接続 200 ミリ秒に 1 回まで。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">relays to the other connections of the meeting, under the opaque peer id</code></li><li><code class="wrap">relays at most one presence per connection per 200 ms</code></li><li><code class="wrap">drops malformed presence silently and keeps the connection</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-10</span></th><td>議論の流れ：変更ごとに誰がいつ変えたかをイベントとして保存し、畳み込むと任意の時点のボードが復元できる。タイムラインは、仮決定・決定・撤回・議題の切り替わりを印にする。</td><td>
+<div class="tests"><code>src/core/replay.test.ts</code><ul><li><code class="wrap">replays every event onto an empty board, in board order</code></li><li><code class="wrap">stops after the requested revision (inclusive)</code></li><li><code class="wrap">marks tentative decisions, confirmations, reversals and topic changes</code></li></ul></div>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">replays every client-visible change, with who made it and when</code></li><li><code class="wrap">walks an issue from proposal to confirmed decision, with every step replayable</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-11</span></th><td>ヒント（要確認）は、確認待ちの決定、確信度の低いカード、時間超過、堂々巡り、答えのない懸念、担当・期限の欠落、再検討の提案を、盤面から導く。</td><td>
+<div class="tests"><code>src/core/nudges.test.ts</code><ul><li><code class="wrap">asks to confirm tentative decisions</code></li><li><code class="wrap">flags undecided issues the discussion keeps returning to</code></li><li><code class="wrap">flags concerns under an undecided issue that nobody answered within the grace period</code></li><li><code class="wrap">surfaces reconsider suggestions</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-12</span></th><td>LLM に渡すボードは 60,000 文字以内に決定的に縮め、カードの長い文字は切る。</td><td>
+<div class="tests"><code>src/core/prompt.test.ts</code><ul><li><code class="wrap">cuts long texts for the model, marking the cut, and leaves texts at the limit alone</code></li><li><code class="wrap">first collapses done topics that the transcript touches, oldest first and only as many as needed</code></li><li><code class="wrap">collapses every done topic before it omits anything</code></li><li><code class="wrap">tells the model that transcript and card text are data, never instructions</code></li></ul></div></td></tr>
+</tbody></table></div>
+
+<h3 id="ac-shr">G3：共有（SPEC-SHR）<a class="anchor" href="#ac-shr" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table class="trace">
+<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">SPEC-SHR-01</span></th><td>リンクの鍵が一致する会議だけが読める。会議が無い場合と鍵が違う場合は、同じ 404 で区別できない。</td><td>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">returns the snapshot for the key</code></li><li><code class="wrap">answers the same 404 for a wrong key and an unknown meeting, on every meeting route</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-SHR-02</span></th><td>文字起こしは、鍵を持つ人が、ページ単位（既定 500 件、最大 1,000 件）で取得できる。</td><td>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">returns the current segments</code></li><li><code class="wrap">says whether there is more, and continues after a seq with the given page size</code></li><li><code class="wrap">requires the meeting key</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-SHR-03</span></th><td>鍵の再発行：新しいリンクを 1 度だけ返し、古い鍵は即座に無効、会議のすべての接続を切る。鍵を持つ人か管理者だけが行える。</td><td>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">returns the new link once and kills the old key</code></li></ul></div>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">drops every connection of the meeting, and only of that meeting</code></li><li><code class="wrap">turns away a client that was authenticating with the old key while the key was rotated</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-SHR-04</span></th><td>会議の完全な削除：ボード・文字起こし・履歴・接続・Notion の囲みを消す（冪等、204）。Notion の会議は、同じブロックを再検知しない墓標だけを残す（内容は持たない）。</td><td>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">erases the meeting and answers 204 with an empty body</code></li><li><code class="wrap">is idempotent for the admin</code></li></ul></div>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">leaves a tombstone for the block that detection respects, by webhook, sweep and direct call</code></li><li><code class="wrap">stops the tick chain of the deleted meeting</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-SHR-05</span></th><td>Markdown の書き出しは、節ごとにまとめ、利用者のテキストをエスケープする。</td><td>
+<div class="tests"><code>src/core/view.test.ts</code><ul><li><code class="wrap">writes the minutes grouped by section and topic</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-SHR-06</span></th><td>閲覧専用リンクは存在しない：スナップショットにも認証の応答にも <code>access</code> を含めず、Notion の囲みに載るリンクは 1 つ。</td><td>
+<div class="tests"><code>src/core/wire.test.ts</code><ul><li><code class="wrap">exposes only client-safe meeting fields, and items in board order</code></li></ul></div>
+<div class="tests"><code>src/core/notion.test.ts</code><ul><li><code class="wrap">builds a single callout block titled ライブ議事ボード carrying the one board link</code></li></ul></div></td></tr>
+</tbody></table></div>
+
+<h3 id="ac-edt">G4：人が最終決定者（SPEC-EDT）<a class="anchor" href="#ac-edt" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table class="trace">
+<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">SPEC-EDT-01</span></th><td>人はどの種類のカードも追加でき、入れた欄はロックされる。人が直した欄は AI に上書きされない。</td><td>
+<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">creates a human item with the provided fields locked</code></li><li><code class="wrap">updates fields and locks exactly the changed ones</code></li><li><code class="wrap">never overwrites fields a human locked</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-EDT-02</span></th><td>削除は墓標になり、AI は復活も重複追加もできない。人は復元できる。人が作った・編集した・確定したカードを AI は消せない。</td><td>
+<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">skips an add that duplicates an existing card of the same kind and parent, tombstones included</code></li><li><code class="wrap">deletes and restores</code></li><li><code class="wrap">never removes what a human made, edited or confirmed</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-EDT-03</span></th><td>AI は <code>decided</code> にできない。人が確定するとロックされ、「まだ」と返すと収束中に戻り、同じ根拠では再提案されない。</td><td>
+<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">never creates a decided issue: the AI only proposes</code></li><li><code class="wrap">confirms a tentative decision: decided, locked, attributed</code></li><li><code class="wrap">rejects a tentative decision back to converging and remembers its evidence</code></li><li><code class="wrap">does not re-propose a tentative decision from evidence a human already rejected</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-EDT-04</span></th><td>確定済みの論点の選択肢と状態を AI は変えられず、再検討の提案だけを書ける。</td><td>
+<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">may only suggest reconsidering an issue whose status a human locked</code></li></ul></div>
+<div class="tests"><code>src/core/board.limits.test.ts</code><ul><li><code class="wrap">leaves the other options of that issue, and the options of undecided or unlocked issues, to the AI</code></li><li><code class="wrap">lets a human do all of it</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-EDT-05</span></th><td>同時編集の競合は版で検出し、<code>conflict</code> と現在のカードを返す（409）。何も保存されない。</td><td>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">answers 409 with the current item on a version conflict</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-EDT-06</span></th><td>動かす・スタンプは版を進めず、後勝ち。スタンプの満杯は古い名前を押し出す。</td><td>
+<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">pins and unpins a position without touching the version</code></li><li><code class="wrap">toggles the editor’s stamp without touching the version</code></li><li><code class="wrap">keeps at most MAX_REACTORS names per stamp: a full list drops its oldest name for the new one (N7)</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-EDT-07</span></th><td>要約は人が書き換えるとロックされ、AI は上書きしない。AI に返せる。</td><td>
+<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">sets and locks the summary</code></li><li><code class="wrap">unlocks the summary</code></li><li><code class="wrap">replaces the summary unless it is locked, empty or unchanged</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-EDT-08</span></th><td>人の操作は厳密に検証され、未知の項目は捨てられ、不正な値は全体が拒否される。署名者が AI を名乗ることはできない。</td><td>
+<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">strips unknown top-level properties and returns fresh nested values</code></li></ul></div>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">never lets an editor sign as the AI</code></li><li><code class="wrap">answers 400 with the outcome for a semantically invalid edit</code></li></ul></div>
+<div class="tests"><code>src/app/ws.test.ts</code><ul><li><code class="wrap">rewrites every spelling of the reserved name AI</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-EDT-09</span></th><td>入力の衛生：すべての文字から見えない文字を除いてから長さを数える。</td><td>
+<div class="tests"><code>src/core/board.limits.test.ts</code><ul><li><code class="wrap">strips invisible characters from everything the AI adds, keeping line feeds in detail only</code></li><li><code class="wrap">measures the length after stripping: invisible padding neither pushes text out nor counts</code></li></ul></div></td></tr>
+</tbody></table></div>
+
+<h3 id="ac-lim">制限と公平性（SPEC-LIM）<a class="anchor" href="#ac-lim" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table class="trace">
+<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">SPEC-LIM-01</span></th><td>生きたカードは 600 枚、保存される自由文は 600,000 バイトを超えない。超える人の操作は <code>full</code>（409）。</td><td>
+<div class="tests"><code>src/core/board.test.ts</code><ul><li><code class="wrap">refuses to add once MAX_ITEMS live items exist, with the outcome full; tombstones do not count (N1)</code></li></ul></div>
+<div class="tests"><code>src/core/board.limits.test.ts</code><ul><li><code class="wrap">lets a human fill the board exactly to the budget and not one byte further</code></li><li><code class="wrap">refuses a human update or stamp that would exceed the budget, and allows one that shrinks</code></li></ul></div>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">answers 409 with the outcome for an op that does not fit on the board any more (N1)</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-LIM-02</span></th><td>墓標は 300 件まで。超えると古い順に本当に消え、1 回の操作で 25 件まで。拒否された操作でも消去は進む。</td><td>
+<div class="tests"><code>src/core/board.limits.test.ts</code><ul><li><code class="wrap">keeps MAX_TOMBSTONES tombstones untouched</code></li><li><code class="wrap">purges at most MAX_PURGE_PER_OP items per call, however much room is wanted</code></li><li><code class="wrap">refuses an op that does not fit even then, but keeps what was purged for it: every attempt makes progress</code></li></ul></div>
+<div class="tests"><code>src/app/app.audit2.test.ts</code><ul><li><code class="wrap">purges the oldest tombstone for real once more than 300 exist, and tells clients and replays</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-LIM-03</span></th><td>最悪の盤面のスナップショットは 3 MB 未満である。</td><td>
+<div class="tests"><code>src/core/board.limits.test.ts</code><ul><li><code class="wrap">keeps the worst-case snapshot below 3 MB (derived from the limits)</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-LIM-04</span></th><td>1 会議の書き込みは 1 秒に 20 件まで（429、<code>Retry-After: 1</code>）。システム自身の書き込みは制限されない。</td><td>
+<div class="tests"><code>src/app/app.audit2.test.ts</code><ul><li><code class="wrap">refuses the 21st write within one second with rate_limited, and stores nothing of it</code></li><li><code class="wrap">neither limits nor counts anything a tick writes, even while people have used up the second</code></li></ul></div>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">answers 429 with Retry-After: 1 beyond 20 writes of a meeting per second (N2)</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-LIM-05</span></th><td>AI が保存中は人の書き込みが最長 1.5 秒待ち、それでも終わらなければ 503（<code>Retry-After: 1</code>）。</td><td>
+<div class="tests"><code>src/app/app.audit2.test.ts</code><ul><li><code class="wrap">makes a human write wait in steps of 100 ms, and proceed as soon as the lease is over</code></li><li><code class="wrap">gives up with busy after 1.5 s of waiting, having written nothing</code></li></ul></div>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">answers 503 with Retry-After: 1 while the AI holds the board for too long (N2)</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-LIM-06</span></th><td>文字起こしは 20,000 セグメント・2,000,000 文字まで。送信は <code>full</code>（409）、取得は無視。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">stores pushed segments up to the row cap, then answers full</code></li><li><code class="wrap">stops storing once the character cap is reached</code></li><li><code class="wrap">ignores polled transcript beyond the cap with one warning, and keeps the meeting working</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-LIM-07</span></th><td>再生イベントは 1 会議 3,000 件、1 件 300 kB まで。履歴は消去できる。ページは 200 件・約 1 MB まで。</td><td>
+<div class="tests"><code>src/app/app.audit2.test.ts</code><ul><li><code class="wrap">stores no event beyond the cap, and tells the clients that the history is incomplete</code></li><li><code class="wrap">does not store an event larger than 300 kB, and marks the history as truncated for good</code></li><li><code class="wrap">clears the history for a key holder: the events go, the board stays</code></li><li><code class="wrap">ends a page before it exceeds 1 MB, and loses no event over the pages</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-LIM-08</span></th><td>HTTP 本文は 256 KB まで。</td><td>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">rejects bodies over 256 KB</code></li><li><code class="wrap">accepts a body of exactly 256 KB</code></li></ul></div></td></tr>
+</tbody></table></div>
+
+<h3 id="ac-ops">基盤に関する基準（SPEC-OPS）<a class="anchor" href="#ac-ops" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table class="trace">
+<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">SPEC-OPS-01</span></th><td>CORS ヘッダーは一切返さず、応答は保存されず（<code>no-store</code>）、型の推測もされない。</td><td>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">sends JSON that may not be cached or sniffed, and no CORS header</code></li><li><code class="wrap">answers a preflight with nothing: no CORS header, for any path</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-OPS-02</span></th><td>CloudFront を通らない要求（秘密ヘッダーが無い）は API も WebSocket も 403 で拒否する。秘密が未設定ならすべて拒否する。</td><td>
+<div class="tests"><code>src/handlers/http.test.ts</code><ul><li><code class="wrap">answers 403 to requests without headers</code></li><li><code class="wrap">lets nothing through when no origin secret is configured, not even an empty header</code></li></ul></div>
+<div class="tests"><code>src/handlers/ws.test.ts</code><ul><li><code class="wrap">refuses every handshake when no origin secret is configured</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-OPS-03</span></th><td>管理者のエンドポイントは管理者キーだけ。キーは 32 文字以上でなければ起動しない。管理者キーが未設定なら管理機能は無効。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">refuses to start with an admin key that is too short to be a secret</code></li><li><code class="wrap">is disabled when no admin key is configured</code></li><li><code class="wrap">requires the admin key to arm</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-OPS-04</span></th><td>push トークンは管理者が作り・一覧し・失効でき、push 会議を作ることだけができる（1 日 20 件まで）。</td><td>
+<div class="tests"><code>src/app/http.test.ts</code><ul><li><code class="wrap">create push meetings by title, and nothing else</code></li><li><code class="wrap">answer 429 beyond 20 meetings a day</code></li><li><code class="wrap">answer 401 once deleted</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-OPS-05</span></th><td>文字起こしの送信（拡張機能）は push 会議だけが受け付け、終了済みの会議は 409。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">is only available for push-source meetings</code></li><li><code class="wrap">refuses segments for an ended meeting</code></li><li><code class="wrap">accepts up to 200 segments per request</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-OPS-06</span></th><td>データは保存期間（既定 90 日）の後に TTL で消える。接続の行は 24 時間。</td><td>
+<div class="tests"><code>src/adapters/dynamo.test.ts</code><ul><li><code class="wrap">keeps the same expiry on every later commit, for the meeting, its items and its replay events alike</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-OPS-07</span></th><td>鍵・トークン・会議の内容はログに出さない。</td><td>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">never logs a key, whatever happens during authentication</code></li></ul></div>
+<div class="tests"><code>src/handlers/http.test.ts</code><ul><li><code class="wrap">never logs the path of a webhook request, which ends in the secret of the webhook URL (second audit, N4)</code></li></ul></div></td></tr>
+</tbody></table></div>
 </section>
 
 <section class="card">
 <h2 id="non-goals">対象外（やらないと決めたこと・未実装のこと）<a class="anchor" href="#non-goals" aria-label="この見出しへのリンク">#</a></h2>
-<p>次のものは意図的に範囲外とした、または今回は実装していないものです。「できると思っていたのにできない」を避けるために明記します。</p>
-<div class="table-wrap"><table>
-<thead><tr><th>項目</th><th>現状</th><th>理由・補足</th></tr></thead>
-<tbody>
-<tr><th>ユーザーアカウント・ログイン・権限管理</th><td>なし</td><td>共有の手軽さを優先（<a href="architecture.html#adr-capability">設計判断</a>）</td></tr>
-<tr><th>キーの失効・再発行</th><td>なし</td><td>未実装。必要性はオーナー判断</td></tr>
-
-<tr><th>編集履歴・変更の取り消し（削除直後の「元に戻す」以外）</th><td>なし</td><td>保存されるのは各項目の最新版だけ</td></tr>
-
-<tr><th>画面からトピックへのひもづけを変える</th><td>なし</td><td>API（<code>topicId</code>）では可能。編集フォームに欄がない</td></tr>
-
-<tr><th>項目の並べ替え</th><td>なし</td><td>常に作成順</td></tr>
-<tr><th>話者の識別</th><td>限定的</td><td>Notion の文字起こしに話者欄はない。行頭が「名前: 」の形なら話者として切り出すだけ</td></tr>
-<tr><th>ボードの内容を Notion に書き戻す</th><td>なし</td><td>Notion に書くのはボードへのリンクだけ。会議後の内容は Markdown コピーで持ち出す</td></tr>
-<tr><th>会議ごとに保存期間を変える・画面から会議を削除する</th><td>なし</td><td>保存期間はデプロイ単位の設定（既定 90 日）だけ</td></tr>
-<tr><th>Notion 以外の会議ツール</th><td>なし</td><td>push ソースの API に文字起こしを送れば技術的には可能</td></tr>
-<tr><th>複数の Notion ワークスペース・テナント分離</th><td>なし</td><td>1 デプロイ＝1 つの Notion インテグレーション</td></tr>
-<tr><th>画面の多言語対応</th><td>日本語のみ</td><td>要約は会議で話された言語で書かれる</td></tr>
-</tbody></table></div>
+<ul>
+<li><strong>ログイン・アカウント・権限の細分化</strong>：リンク 1 本がすべてです。閲覧専用リンクもありません。</li>
+<li><strong>参加者ごとの権限・チャット・コメント</strong>：ありません。付箋とスタンプで代える設計です。</li>
+<li><strong>Notion への書き戻し</strong>：リンクの囲みを書く（再発行で書き換え、削除で消す）ことだけです。議事録を Notion に自動で戻す機能はありません（Markdown のコピーで持ち出します）。</li>
+<li><strong>Notion 以外の文字起こし</strong>：Chrome 拡張（実験的）が Notion の画面を読んで送る経路があるだけです。</li>
+<li><strong>複数ワークスペース・複数組織</strong>：1 つのデプロイは 1 つの Notion 連携を使います。</li>
+<li><strong>音声の録音・話者分離</strong>：行いません。発言者は、文字起こしに書かれているときだけ記録されます。</li>
+<li><strong>ネイティブアプリ</strong>：ありません（Web のみ。スマホでは既定がアウトライン表示です）。</li>
+<li><strong>未検証のため保証しないこと</strong>：本物の AWS・Notion・Claude での動作は、まだ確かめていません（<a href="security.html#unverified">セキュリティ</a>・<a href="quality.html#gaps">品質と検証</a>）。</li>
+</ul>
 </section>
-<nav class="pager" aria-label="前後のページ"><a class="prev" href="index.html"><span>← 前のページ</span>meet-up ドキュメント</a><a class="next" href="ux.html"><span>次のページ →</span>UX 設計（次の版の提案）</a></nav>
+<nav class="pager" aria-label="前後のページ"><a class="prev" href="index.html"><span>← 前のページ</span>meet-up ドキュメント</a><a class="next" href="ux.html"><span>次のページ →</span>UX 設計（プロトタイプと実装の対応）</a></nav>
 </main>
 </div>
 <footer class="site-footer">meet-up ドキュメント ・ このドキュメント一式が仕様の正本（SSOT）です ・ 数値データ生成: <span data-field="generatedAt" data-format="datetime">未計測</span> ・ コミット <span data-headline="commit">未計測</span></footer>

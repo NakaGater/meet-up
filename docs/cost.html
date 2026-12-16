@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>コスト試算 | meet-up ドキュメント</title>
-<meta name="description" content="AWS と LLM の月額コストを、前提・単価・シナリオごとに試算します。数値は docs/cost-model.json とコスト計算プログラムの出力から表示しています。">
+<meta name="description" content="AWS と LLM の月額コストを、前提・単価・シナリオごとに試算します（WAF の固定費を含む場合と含まない場合）。1 会議あたりの LLM 費用と、会議 1 件の最悪値も示します。数値は docs/cost-model.json とコスト計算プログラムの出力から表示しています。">
 <link rel="stylesheet" href="assets/docs.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
 <header class="site-header">
 <div class="inner">
 <a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>meet-up</span></a>
-<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="ux.html">UX設計</a><a href="architecture.html">設計</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html" aria-current="page">コスト</a><a href="worklog.html">作業記録</a></nav>
+<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="ux.html">UX設計</a><a href="architecture.html">設計</a><a href="security.html">セキュリティ</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html" aria-current="page">コスト</a><a href="worklog.html">作業記録</a></nav>
 </div>
 </header>
 <div class="layout">
@@ -24,7 +24,7 @@
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">コスト試算</li></ol></nav>
 <h1 class="page-title">コスト試算</h1>
-<p class="lead">AWS と LLM の月額コストを、前提・単価・シナリオごとに試算します。数値は docs/cost-model.json とコスト計算プログラムの出力から表示しています。</p>
+<p class="lead">AWS と LLM の月額コストを、前提・単価・シナリオごとに試算します（WAF の固定費を含む場合と含まない場合）。1 会議あたりの LLM 費用と、会議 1 件の最悪値も示します。数値は docs/cost-model.json とコスト計算プログラムの出力から表示しています。</p>
 <noscript><div class="callout warn"><span class="label">JavaScript が無効です</span><p>このページの表とグラフは <code>docs/assets/data.js</code> から JavaScript で描画します。JavaScript を有効にするか、リポジトリで <code>cd infra &amp;&amp; npm run cost</code> を実行して同じ内容の表を端末に表示してください。</p></div></noscript>
 
 <section class="card">

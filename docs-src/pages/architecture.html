@@ -4,11 +4,12 @@
 {{fig:context|システムの境界。左が利用者、右が外部サービス、中央が本システムです。}}
 <p>登場するものを整理します。</p>
 <dl class="defs">
-<dt>ボード</dt><dd>1 つの会議に対応する Web ページ。全体サマリー、進捗（トピック）、決定事項、未決事項、アクションアイテムを表示します。</dd>
+<dt>ボード（議論の地図）</dt><dd>1 つの会議に対応する Web ページ。要約、次に決めるべきこと、議題・論点・選択肢・根拠のカードとその関係の線を表示します（<a href="spec.html#board-model">モデル</a>）。</dd>
 <dt>tick（ティック）</dt><dd>進行中の会議 1 つにつき約 15 秒ごとに繰り返される 1 回分の処理。「文字起こしを取りに行く → 必要なら要約する → 次の tick を予約する」を行います。</dd>
-<dt>スイープ（定期巡回）</dt><dd>1 分ごとに動く見回りです。まず、tick が止まっている進行中の会議を見つけて tick を投入し直し、次に Notion 全体から最近のミーティングノートを調べて、Webhook で検知し損ねた会議を拾います。</dd>
+<dt>スイープ（定期巡回）</dt><dd>1 分ごとに動く見回りです。まず、tick が止まっている進行中の会議を見つけて tick を投入し直し、次に Notion 全体から最近のミーティングノートを調べて、Webhook で検知し損ねた会議を拾います（<a href="#algo-recovery">鎖の自動復旧</a>）。</dd>
 <dt>Webhook</dt><dd>Notion が「ページが変わった」ことを本システムの URL へ HTTP で知らせてくる仕組みです。</dd>
-<dt>ケイパビリティ URL</dt><dd>URL そのものが鍵になっている URL。知っている人だけがアクセスでき、ログインは不要です。</dd>
+<dt>ケイパビリティ URL（会議のリンク）</dt><dd>URL そのものが鍵になっている URL。知っている人は読み書きでき、ログインは不要です。会議ごとに鍵は 1 つです（<a href="spec.html#access">共有モデル</a>）。</dd>
+<dt>リース</dt><dd>「しばらくの間、私が書く」という予約。tick の二重実行を防ぐ tick リースと、AI の保存を待たせる AI 書き込みリースの 2 種類があります。</dd>
 </dl>
 </section>
 
@@ -19,12 +20,12 @@
 <div class="table-wrap"><table>
 <thead><tr><th>層</th><th>場所</th><th>役割</th><th>依存してよいもの</th></tr></thead>
 <tbody>
-<tr><th>コア</th><td><code>src/core/</code></td><td>入出力を一切行わない純粋な関数とデータ型。ボードの編集ルール（<code>board.ts</code>）、文字起こしの差分と要約・終了の判断（<code>transcript.ts</code>）、Notion のデータの解析（<code>notion.ts</code>）、プロンプトとツール定義（<code>prompt.ts</code>）、キーのハッシュ（<code>auth.ts</code>）、ブラウザ向けの整形（<code>wire.ts</code>）、型（<code>types.ts</code>）、ポート（<code>ports.ts</code>）</td><td>なし（Node.js 標準の暗号機能のみ）</td></tr>
+<tr><th>コア</th><td><code>src/core/</code></td><td>入出力を一切行わない純粋な関数とデータ型。ボードの編集ルール（<code>board.ts</code>）、文字起こしの差分と要約・終了の判断（<code>transcript.ts</code>）、Notion のデータの解析（<code>notion.ts</code>）、プロンプトとツール定義（<code>prompt.ts</code>）、キーのハッシュ（<code>auth.ts</code>）、ブラウザ向けの整形（<code>wire.ts</code>）、ヒント（<code>nudges.ts</code>）、再生（<code>replay.ts</code>）、Markdown と表示の導出（<code>view.ts</code>）、文字の衛生（<code>text.ts</code>）、型（<code>types.ts</code>）、ポート（<code>ports.ts</code>）</td><td>なし（Node.js 標準の暗号機能のみ）</td></tr>
 <tr><th>アプリケーション</th><td><code>src/app/</code></td><td>すべてのユースケース（<code>app.ts</code>）、HTTP の経路表（<code>http.ts</code>）、WebSocket の接続処理（<code>ws.ts</code>）、設定値と上限（<code>config.ts</code>）、エラー種別（<code>errors.ts</code>）</td><td>コア</td></tr>
 <tr><th>アダプター</th><td><code>src/adapters/</code></td><td>DynamoDB（<code>dynamo.ts</code>）、WebSocket 配信（<code>apigw.ts</code>）、SQS（<code>sqs.ts</code>）、SSM（<code>ssm.ts</code>）、Notion の HTTP API（<code>notion-http.ts</code>）、Claude（<code>claude.ts</code>）、時計・乱数・ログ（<code>system.ts</code>）</td><td>コア、AWS SDK、Anthropic SDK</td></tr>
 <tr><th>ハンドラー</th><td><code>src/handlers/</code></td><td>AWS Lambda の入口 4 つ（<code>http</code>・<code>ws</code>・<code>tick</code>・<code>sweep</code>）と、本物のアダプターを組み立てる <code>bootstrap.ts</code></td><td>すべて</td></tr>
 <tr><th>ローカル</th><td><code>src/local/</code></td><td>メモリ上の実装（<code>memory.ts</code>）、ローカルサーバー（<code>server.ts</code>、<code>main.ts</code>）、模擬 Notion、台本どおりに動く要約器（<code>demo-summarizer.ts</code>）</td><td>コア、アプリケーション</td></tr>
-<tr><th>画面</th><td><code>web/</code></td><td>ボードの画面（Preact という軽量な UI ライブラリで作った単一ページアプリ）</td><td>コアの型のみ</td></tr>
+<tr><th>画面</th><td><code>web/</code></td><td>ボードの画面（単一ページアプリ。マップ・フォーカス・アウトラインの 3 つの見方。<a href="ux.html">UX 設計</a>）</td><td>コアの型のみ</td></tr>
 <tr><th>インフラ</th><td><code>infra/</code></td><td>AWS の構成をコードで定義したもの（AWS CDK）とコスト計算</td><td>—</td></tr>
 <tr><th>拡張機能</th><td><code>extension/</code></td><td>Chrome 拡張（実験的。<a href="guide.html#extension">手引き</a>）</td><td>—</td></tr>
 </tbody></table></div>
@@ -34,25 +35,28 @@
 <section class="card">
 <h2 id="aws">AWS の構成</h2>
 {{fig:deploy|AWS 上の構成要素とデータの流れ。常時稼働するサーバーはありません。|wide}}
+<div class="callout warn"><span class="label">現状</span><p>この構成は CDK のテスト（<code>infra/test/meet-up-stack.test.ts</code>）と合成までは確認していますが、<strong>本物の AWS にはまだデプロイしていません</strong>。未検証の点は <a href="security.html#unverified">セキュリティ：未検証事項</a> に列挙しています。</p></div>
 <div class="table-wrap"><table>
 <thead><tr><th>構成要素</th><th>AWS サービス</th><th>役割と主な設定</th></tr></thead>
 <tbody>
-<tr><th>配信の入口</th><td>CloudFront</td><td>画面のファイルと API を同じドメインで配信します。<code>/api/*</code> と <code>/webhooks/*</code> は HTTP API へ転送（キャッシュなし、認証ヘッダーと Notion の署名ヘッダーをそのまま転送）、それ以外は S3 へ。日本に配信拠点がある最も安い料金クラス（PriceClass_200）を使います。</td></tr>
-<tr><th>画面のファイル</th><td>S3</td><td>非公開のバケット。CloudFront からだけ読めます（OAC）。<code>config.json</code>（WebSocket の URL）はデプロイ時に生成されます。</td></tr>
-<tr><th>HTTP API</th><td>API Gateway（HTTP API）</td><td><code>/api/{proxy+}</code> と <code>POST /webhooks/notion</code> を http Lambda に渡します。流量制限は毎秒 20、瞬間 50。</td></tr>
-<tr><th>WebSocket API</th><td>API Gateway（WebSocket API）</td><td>ブラウザとの常時接続を保持します（ステージ名 <code>prod</code>）。接続・切断のときだけ ws Lambda が動きます。</td></tr>
-<tr><th>http</th><td>Lambda（256 MB、15 秒）</td><td>REST API と Notion Webhook。LLM は呼びません。</td></tr>
-<tr><th>ws</th><td>Lambda（256 MB、10 秒）</td><td>WebSocket の接続時にキーを確認して接続を記録、切断時に削除。</td></tr>
-<tr><th>tick</th><td>Lambda（512 MB、180 秒）</td><td>会議ごとの定期処理。Notion の読み取りと LLM の呼び出しはここだけで行います。</td></tr>
-<tr><th>sweep</th><td>Lambda（256 MB、30 秒）</td><td>定期巡回（止まった会議の復旧と、新しい会議の検知）。</td></tr>
-<tr><th>tick キュー</th><td>SQS（標準キュー）</td><td>「この会議の次の tick」を遅延つきメッセージとして保持します。可視性タイムアウト 210 秒、保持 1 日、3 回失敗でデッドレターキュー（DLQ。失敗したメッセージの退避先。保持 14 日）へ。</td></tr>
-<tr><th>定期実行</th><td>EventBridge</td><td>1 分ごとに sweep を起動します（無効化・間隔変更が可能）。</td></tr>
-<tr><th>データ</th><td>DynamoDB</td><td>1 テーブル。オンデマンド課金。<code>ttl</code> 属性による自動削除が有効。スタックを削除してもテーブルは残ります。</td></tr>
-<tr><th>秘密情報</th><td>SSM Parameter Store</td><td><code>/meet-up/</code> 配下の暗号化パラメーター（Notion トークン、管理キー、任意で Anthropic API キー）。</td></tr>
-<tr><th>LLM</th><td>Amazon Bedrock</td><td>Claude Haiku 5.5。設定で Anthropic の直販 API に切り替えられます。</td></tr>
-<tr><th>予算アラート</th><td>AWS Budgets（任意）</td><td>メールアドレスを指定してデプロイした場合のみ作成。</td></tr>
+<tr><th>防御の入口</th><td>AWS WAF（CloudFront 用、us-east-1 の別スタック <code>MeetUpWafStack</code>）</td><td>既定で有効（<code>-c wafEnabled=false</code> で無効化）。既知の悪い入力を遮断、経路別の流量制限（5 分あたり：全体 1,000、Webhook 600、WebSocket 300、管理 50）。CommonRuleSet は検出のみ（誤遮断を避ける）。WAF のログとサンプリングは意図的に無効。固定費は月 11 米ドル（<a href="cost.html">費用</a>）。</td></tr>
+<tr><th>配信の入口</th><td>CloudFront</td><td>画面のファイルと API・WebSocket を<strong>同じドメインの 1 つのオリジン</strong>で配信します（CORS が要らない）。<code>/api/*</code>・<code>/webhooks/*</code>・<code>/ws</code> は API Gateway へ（キャッシュなし）、それ以外は S3 へ。<code>/ws</code> は CloudFront Function が <code>/</code> に書き換え、クエリを捨てます。オリジンへの要求には秘密ヘッダー（OriginSecret）を付け、これが無い要求は Lambda が 403 にします。セキュリティヘッダー（CSP、HSTS、X-Frame-Options: DENY など）を付与。PriceClass_200。</td></tr>
+<tr><th>画面のファイル</th><td>S3</td><td>非公開のバケット。CloudFront からだけ読めます（OAC）。ソースマップは配備しません。<code>config.json</code>（WebSocket の URL）はデプロイ時に生成されます。</td></tr>
+<tr><th>HTTP API</th><td>API Gateway（HTTP API）</td><td><code>/api/{proxy+}</code> と <code>POST /webhooks/notion/{token}</code> を http Lambda へ。経路別の流量制限（API 20/50、Webhook 5/20、管理 1/5。毎秒/瞬間）。</td></tr>
+<tr><th>WebSocket API</th><td>API Gateway（WebSocket API）</td><td>ブラウザとの常時接続（ステージ <code>prod</code>）。接続・切断・メッセージで ws Lambda が動きます。流量制限 20/50。</td></tr>
+<tr><th>http</th><td>Lambda（256 MB、15 秒、同時実行 20）</td><td>REST API と Notion Webhook。LLM は呼びません。</td></tr>
+<tr><th>ws</th><td>Lambda（256 MB、10 秒、同時実行 20）</td><td>接続時に秘密ヘッダーを確認、最初のメッセージで鍵を検証して接続を記録、切断時に削除、プレゼンスを中継。</td></tr>
+<tr><th>tick</th><td>Lambda（512 MB、180 秒、同時実行 10）</td><td>会議ごとの定期処理。Notion の読み取りと LLM の呼び出しはここだけで行います。</td></tr>
+<tr><th>sweep</th><td>Lambda（256 MB、30 秒、同時実行 1）</td><td>定期巡回（止まった会議の復旧と、新しい会議の検知）。</td></tr>
+<tr><th>tick キュー</th><td>SQS（標準キュー）</td><td>「この会議の次の tick」を遅延つきメッセージとして保持。可視性タイムアウト 210 秒、保持 1 日、3 回失敗で DLQ（保持 14 日）へ。</td></tr>
+<tr><th>定期実行</th><td>EventBridge</td><td>1 分ごと（<code>sweepRateMinutes</code>）に sweep を起動（<code>sweepEnabled=false</code> で無効化）。</td></tr>
+<tr><th>データ</th><td>DynamoDB</td><td>1 テーブル、オンデマンド課金、<code>ttl</code> による自動削除、ポイントインタイムリカバリ（既定で有効）、削除保護。スタックを削除してもテーブルは残ります（RETAIN）。</td></tr>
+<tr><th>秘密情報</th><td>SSM Parameter Store</td><td><code>/meet-up/</code> 配下の暗号化パラメーター。関数ごとに読める名前を絞っています（<a href="security.html#secrets">秘密の扱い</a>）。</td></tr>
+<tr><th>LLM</th><td>Amazon Bedrock</td><td>Claude Haiku 5.5（既定）。tick だけが、このアカウントの設定されたリージョンの Anthropic モデルを呼べます。<code>-c llmProvider=anthropic</code> で直販 API に切り替え可能。</td></tr>
+<tr><th>監視</th><td>CloudWatch アラーム、SNS</td><td>tick の DLQ、各 Lambda のエラー、管理操作の拒否、4xx の急増。<code>alarmEmail</code> を指定するとメール通知（<a href="guide.html#ops-monitor">監視</a>）。アクセスログは 30 日保持、経路名のみ（パスもクエリも記録しません）。</td></tr>
+<tr><th>予算アラート</th><td>AWS Budgets</td><td><code>budgetEmail</code> を指定したときだけ作成。既定の月額上限は 25 米ドル。</td></tr>
 </tbody></table></div>
-<p>Lambda はすべて Node.js 22・ARM64 で、ログは 2 週間保持します。設定できる項目の一覧は <a href="api.html#cdk-context">API リファレンスのデプロイ設定</a> にあります。</p>
+<p>Lambda はすべて Node.js 22・ARM64 で、ログは 2 週間保持します。設定項目の一覧は <a href="api.html#cdk-context">API リファレンスのデプロイ設定</a> にあります。</p>
 </section>
 
 <section class="card">
@@ -71,7 +75,7 @@
 <h3 id="adr-ws">ADR-2：リアルタイム配信は API Gateway の WebSocket</h3>
 <dl class="defs">
 <dt>選択肢</dt><dd>(a) API Gateway WebSocket。(b) 数秒ごとのポーリング。(c) Server-Sent Events（SSE）。(d) AppSync のサブスクリプション。</dd>
-<dt>決定</dt><dd>(a)。補助として低頻度のポーリング（切断中 20 秒、接続中 60 秒）を併用。</dd>
+<dt>決定</dt><dd>(a)。補助として低頻度のポーリング（切断中 15 秒、接続中 60 秒）を併用。</dd>
 <dt>理由</dt><dd>(b) は参加者数 × 頻度に比例してリクエストが発生し、遅延も大きくなります。(c) は Lambda では接続を長時間保てません。(d) は GraphQL のスキーマとリゾルバーが必要で、この規模には過剰です。(a) は接続時間と送信メッセージ数だけの課金で、サーバー側から即時に送れます。</dd>
 <dt>代償</dt><dd>配信は「送れたら送る」方式で、途中で失われる可能性があります。そのためパッチに改訂番号を付け、ブラウザが抜けを検知したら全体を取り直し、さらに定期的な取り直しを行います。</dd>
 </dl>
@@ -84,12 +88,12 @@
 <dt>代償</dt><dd>会議を横断する検索（一覧など）はできません。必要になったら索引の追加が必要です。</dd>
 </dl>
 
-<h3 id="adr-capability">ADR-4：ログインではなくケイパビリティ URL で共有する</h3>
+<h3 id="adr-capability">ADR-4：ログインではなくケイパビリティ URL で共有する（鍵は会議ごとに 1 つ）</h3>
 <dl class="defs">
 <dt>選択肢</dt><dd>(a) 推測不能な URL を知っている人に権限を与える。(b) Notion や Google のアカウントでログインさせる。</dd>
-<dt>決定</dt><dd>(a)。編集キーと閲覧キーの 2 種類を会議ごとに発行。</dd>
+<dt>決定</dt><dd>(a)。会議ごとに鍵は 1 つ。リンクを開ける人は読み書きできる（閲覧専用リンクは廃止）。</dd>
 <dt>理由</dt><dd>要求は「参加者が共有できる」「編集できる」で、リンクを貼るだけで済む方式が最も手間がありません。ログイン基盤（Cognito など）の構築・費用・運用も不要です。</dd>
-<dt>代償</dt><dd>URL が漏れると、その会議は誰でも見られ（編集キーなら編集も）ます。個別の失効や「誰が見たか」の記録はできません。編集者名は自己申告です。対策は <a href="#security">セキュリティ</a> を参照してください。</dd>
+<dt>代償</dt><dd>URL が漏れると、その会議は誰でも読み書きできます。個別の失効や「誰が見たか」の記録はできません。編集者名は自己申告です。対策は、鍵の再発行・会議の完全削除・各種の上限・管理者の監視です（<a href="security.html">セキュリティ</a>）。</dd>
 </dl>
 
 <h3 id="adr-llm">ADR-5：LLM は Claude Haiku 5.5、既定で Bedrock 経由</h3>
@@ -120,9 +124,45 @@
 <dl class="defs">
 <dt>状況</dt><dd>AI の要約結果と複数の人の編集が、同じ会議に同時に書き込みます。</dd>
 <dt>選択肢</dt><dd>(a) 会議ごとに 1 つのカウンター（<code>writeCount</code>）を持ち、「読んだ時点のカウンターと同じなら書く」。(b) 項目ごとに個別にロックする。(c) CRDT などの自動マージ。</dd>
-<dt>決定</dt><dd>(a)。失敗したら最新の状態を読み直して規則を適用し直す（最大 5 回）。</dd>
+<dt>決定</dt><dd>(a)。失敗したら最新の状態を読み直して規則を適用し直す（人は最大 5 回、AI の tick は最大 65 回）。</dd>
 <dt>理由</dt><dd>規則の多くが項目をまたぎます（重複の判定、トピックへのひもづけ、項目番号の採番）。全体を 1 つの単位にすると、どんな順序で書き込みが起きても「ある時点のボード全体に規則を適用した結果」になり、正しさを説明しやすくなります。1 会議への書き込みは毎秒 1 件にも満たないので、衝突はまれです。</dd>
-<dt>代償</dt><dd>1 つの会議に非常に多くの人が同時に書くと再試行が増え、5 回負けると 503 になります。1 回の保存に含められる項目は 90 件までです。</dd>
+<dt>代償</dt><dd>1 つの会議に非常に多くの人が同時に書くと再試行が増えます。そこで人の書き込みは 1 会議 1 秒 20 件に制限し、AI の保存はリースで優先します（<a href="#adr-fairness">ADR-9</a>）。</dd>
+</dl>
+
+<h3 id="adr-fairness">ADR-9：AI の保存を人の書き込みより優先し、人の書き込みは速度を制限する</h3>
+<dl class="defs">
+<dt>状況</dt><dd>2 回目の監査（N2）で、人が連打すると AI の保存が楽観ロックに負け続けることが分かりました。LLM は 1 回の呼び出しに数秒〜数十秒かかり、その結果を捨てるのは費用の無駄です。</dd>
+<dt>決定</dt><dd>(1) 会議ごとの人の書き込みは 1 秒 20 件まで（超えたら 429）。(2) AI は結果を保存する直前に 3 秒の書き込みリース（<code>aiLockUntil</code>）を取り、人の書き込みは 100 ミリ秒刻みで最長 1.5 秒待ち、それでも終わらなければ 503。リースは結果を保存するコミット自身で解除される。(3) システム自身（tick・リンクの書き込み・鍵の再発行）の書き込みは制限もリース待ちもせず、再試行を 65 回（3 × 20 + 5）とし、待ちに乱数の揺らぎを入れて、人の書き込みと足並みがそろって衝突し続けないようにする。</dd>
+<dt>理由</dt><dd>制限を超えた書き込みは何も保存せずに断るので、DynamoDB への負荷と費用が頭打ちになります。リースは期限が切れれば無害なので、tick が死んでも人が書けなくなりません。</dd>
+<dt>代償</dt><dd>混雑時、人の保存が最大 1.5 秒待たされるか 503 になります。画面は自動で待って再送します。</dd>
+</dl>
+
+<h3 id="adr-budget">ADR-10：LLM の呼び出しは先に予約し、1 会議 600 回で止める</h3>
+<dl class="defs">
+<dt>状況</dt><dd>呼び出し回数を「結果の保存と同時に」数えると、保存に失敗した呼び出しが数えられず、費用の上限が守れません（N2）。</dd>
+<dt>決定</dt><dd>呼び出す<strong>前に</strong>回数（<code>llmCalls</code>）を 1 増やして保存します（<code>reserveCall</code>）。呼び出しが失敗しても戻しません。600 回に達したら <code>aiPaused: budget</code> とし、以降 LLM を呼びません。会議は動き続け、人は編集・終了できます。</dd>
+<dt>理由</dt><dd>保存の失敗がいくら起きても、数えすぎる方向にだけずれるので、請求の上限が守られます。ランダムにコミットを失わせても上限ちょうどで止まることをテストで確認しています（<a href="spec.html#ac-rt">SPEC-RT-06</a>）。</dd>
+<dt>代償</dt><dd>障害が続くと実際の成功回数より早く止まります。1 会議の最悪の LLM 費用は約 7.8 米ドルに抑えられます（<a href="cost.html#worst-case">費用</a>）。</dd>
+</dl>
+
+<h3 id="adr-origin">ADR-11：入口は CloudFront の 1 オリジンに絞り、秘密ヘッダーで直接アクセスを拒む</h3>
+<dl class="defs">
+<dt>決定</dt><dd>画面・API・WebSocket・Webhook を 1 つのドメインで配信（CORS を一切使わない）。API Gateway は公開 URL を持つが、CloudFront が付ける秘密ヘッダー（<code>x-origin-verify</code>）が無い要求は Lambda が 403 にします。WAF は CloudFront にだけ付けます（既定で有効）。</dd>
+<dt>理由</dt><dd>WAF・流量制限・セキュリティヘッダーを回避して API Gateway に直接来る経路を断つため。CORS を使わないので、他のサイトのブラウザが API を呼ぶ経路もありません。秘密は CloudFormation の NoEcho パラメーターで渡し、SSM にも写して Lambda が読みます。</dd>
+<dt>代償</dt><dd>WebSocket を CloudFront 経由にする構成と、アイドル接続の維持（4 分ごとの ping）は未検証です（<a href="security.html#unverified">未検証事項</a>）。</dd>
+</dl>
+
+<h3 id="adr-webhook">ADR-12：Webhook は管理者が「武装」した秘密のパスだけが受け付ける</h3>
+<dl class="defs">
+<dt>状況</dt><dd>v1 は最初に届いた検証トークンを信頼しました（初回の信頼。1 回目の監査 M1）。</dd>
+<dt>決定</dt><dd>管理者が <code>POST /api/admin/webhook-arm</code> を呼ぶと、192 ビットの乱数の新しいパスを作り、そのハッシュだけを保存、保存済みの検証トークンを消し、10 分の「握手の窓」を開きます。Webhook の URL は <code>/webhooks/notion/&lt;パス&gt;</code>。パスが合わない要求は 404、握手は窓が開いていてトークン未保存のときだけ受け付けます。</dd>
+<dt>理由</dt><dd>URL を知らない第三者は握手も偽イベントも送れません（2 回目の監査 N4）。パスは URL にあるため、ログにも記録しません。</dd>
+<dt>代償</dt><dd>武装の手順が 1 つ増えます（<a href="guide.html#notion">手引き</a>）。パスは作成時の応答でしか分からないので、失くしたら再武装します。</dd>
+</dl>
+
+<h3 id="adr-push">ADR-13：拡張機能には最小権限の push トークンだけを渡す</h3>
+<dl class="defs">
+<dt>決定</dt><dd>管理者キーは拡張機能に入れません。管理者が発行する push トークン（<code>&lt;id&gt;.&lt;secret&gt;</code>、作成時に 1 度だけ表示、ハッシュだけ保存）は、「題名だけの push 会議を作る」ことだけができ、1 トークン 1 日 20 会議まで（日次カウンターは DynamoDB の原子的な加算）。会議を作った後は会議の鍵で文字起こしを送ります。トークンは最大 50 個、いつでも失効できます。</dd>
 </dl>
 </section>
 
@@ -133,9 +173,12 @@
 <ul>
 <li><strong>2 つのカウンター</strong>：<code>revision</code> は画面に見える変更があったときだけ増え、ブラウザがパッチの抜けを検知するために使います。<code>writeCount</code> は保存のたびに必ず増え、楽観ロックに使います。分けているのは、「要約済みの位置を進めただけ」のような裏方の保存でブラウザに無駄な通知を送らないためです。</li>
 <li><strong>文字起こしは追記のみ</strong>：同じ発話の文面が後から修正されたら、新しい通し番号（<code>seq</code>）で追記します。「どこまで要約したか」を番号 1 つ（<code>summarizedSeq</code>）で表せ、修正された発話は自然に「未要約」に戻ります。</li>
-<li><strong>削除は墓標</strong>：項目の行は消さず <code>deleted: true</code> にします。AI に「これは意図的に消された」と伝えるためです。</li>
+<li><strong>削除は墓標</strong>：項目の行は消さず <code>deleted: true</code> にします。AI に「これは意図的に消された」と伝えるためです。墓標は 300 件までで、超えた分は古い順に本当に消えます（<a href="spec.html#limits">制限値</a>）。</li>
+<li><strong>関係の線も項目の行</strong>：線（<code>link</code>）は <code>from</code>・<code>to</code> を持つ項目で、カードの数には入りません。</li>
 <li><strong>進行中の会議の索引</strong>：図にはありませんが、進行中の会議の ID を並べた <code>LIVE</code> という行の集まりがあります。定期巡回が「止まった会議」を探すために、テーブル全体を走査せずに済むようにするものです。</li>
-<li><strong>キーは保存しない</strong>：編集キー・閲覧キーは SHA-256 のハッシュだけを保存します。データベースが漏れてもリンクは復元できません。その代わり、リンクをなくすと再発行はできません。</li>
+<li><strong>キーは保存しない</strong>：会議の鍵は SHA-256 のハッシュだけを保存します。データベースが漏れてもリンクは復元できません。リンクは Notion のページに書かれるほか、鍵を持つ人は「リンクを再発行」できます（<a href="guide.html#share">手引き</a>）。</li>
+<li><strong>変更記録（イベント）</strong>：コミットのたびに <code>EVT#&lt;revision&gt;</code> の行を同じトランザクションで書きます（再生用。上限は<a href="#events">下記</a>）。</li>
+<li><strong>予約欄</strong>：会議の行に <code>llmCalls</code>（予約済みの呼び出し回数）、<code>aiLockUntil</code>（AI 書き込みリースの期限）、<code>opWindowStart</code>／<code>opWindowCount</code>（人の書き込み速度の窓）、<code>tickSeq</code>／<code>tickClaimedAt</code>（tick のリース）、<code>aiPaused</code>。</li>
 <li><strong>保存期間</strong>：会議・項目・ソースの行は「会議の作成時刻＋保存期間（既定 90 日）」で一斉に期限切れになります。編集のたびに期限を延ばさないのは、古い項目だけ先に消えてボードが欠けるのを防ぐためです。</li>
 </ul>
 {{fig:itemState|項目の状態。「ロック」は欄ごとに付きます。}}
@@ -147,11 +190,12 @@
 <h3 id="algo-detect">会議の検知</h3>
 {{fig:seqDetect|Webhook による検知（上）と、定期巡回による検知（下）。|wide}}
 <ol>
-<li>Webhook の本文を JSON として読み、種類を判定します。<code>verification_token</code> があれば確認リクエストで、トークンを「まだ保存されていなければ」保存します。</li>
-<li>それ以外は、保存済みトークンで署名を検証します。不一致は 401。</li>
+<li>URL のパスのハッシュが、武装時に保存したものと一致しなければ、何も言わず 404（武装されていないときもすべて 404）。</li>
+<li>本文に <code>verification_token</code> があれば握手です。<strong>管理者が武装した 10 分の窓が開いていて、トークンが未保存のときだけ</strong>保存します（それ以外は 401）。</li>
+<li>それ以外は、保存済みトークンで署名（HMAC-SHA256、本文そのまま）を検証します。不一致は 401。イベントの日時が 48 時間より古い場合、または 10 分より先の場合は覚えずに無視します（N10a）。イベント ID は一度処理したら再処理しません（重複排除）。</li>
 <li><code>page.created</code>／<code>page.content_updated</code> なら、そのページのミーティングノートを探します。探す場所は 3 つ：ページ直下の子ブロック、ページそのもの（全画面のミーティングノートはページ自身がブロックです）、Webhook が「更新された」と名指ししたブロック（入れ子の中でも見つけるため。20 件まで）。</li>
 <li>各ブロックについて、録音中、または終了から 30 分以内なら、「このブロックに会議がまだない」ことを条件に会議を作ります。条件付きの書き込みなので、同時に検知が走っても 1 つしか作られません。</li>
-<li>編集リンクと閲覧専用リンクを 1 つの囲みにして Notion に書き込み（失敗しても続行）、最初の tick を遅延 0 で投入します。</li>
+<li>会議のリンク 1 つを「ライブ議事ボード」の囲みにして Notion のミーティングノートの直後に書き込み（失敗しても続行。ブロック ID は会議に記録）、最初の tick を遅延 0 で投入します。Notion 側で削除された会議のブロックには墓標（<code>deleted-source:&lt;鍵&gt;</code>）が残り、再検知されません。</li>
 </ol>
 
 <h3 id="algo-tick">tick のループ</h3>
@@ -161,8 +205,8 @@
 <li><strong>確保</strong>：メッセージの通し番号 <code>seq</code> が会議の <code>tickSeq</code> と一致すれば、<code>tickSeq</code> を 1 増やし <code>tickClaimedAt</code> に現在時刻を保存して処理を始めます。<code>seq</code> が <code>tickSeq − 1</code> で、かつ前回の確保から 150 秒（リース）以上たっていれば、「前回の処理が途中で死んだ」とみなして引き継ぎます。それ以外（重複、古い番号、終了済みの会議）は何もしません。</li>
 <li><strong>取得</strong>：Notion 由来の会議なら文字起こしを取得し、保存済みのものと比べて新規・変更分だけを保存します。Notion が「終了」を報告し始めた時刻（<code>sourceEndedAt</code>）も記録します。取得に失敗したら警告を記録して、保存済みのデータで先へ進みます。</li>
 <li><strong>終了の判断</strong>（<code>lifecycleDecision</code>）：下の表のとおり。編集キーによる終了依頼（<code>endRequested</code>）があれば無条件に最終回とします。</li>
-<li><strong>要約</strong>：条件を満たせば LLM を呼びます（通常は 1 回、最終回は最大 5 回）。</li>
-<li><strong>締め</strong>（最終回のみ）：最終回の開始時点で未要約分がなく、文字起こしが 1 件以上ある場合は、新しい発話なし・<code>final: true</code> の「締めの呼び出し」を 1 回行います。モデルは議論中のトピックを完了にし、サマリーを会議の結論に書き直します。未要約分があった場合は、その最後の要約がすでに <code>final: true</code> で締めを兼ねているので行いません。</li>
+<li><strong>要約</strong>：条件を満たせば、まず呼び出し回数を<strong>予約</strong>（<a href="#adr-budget">ADR-10</a>。600 回に達していれば <code>aiPaused: budget</code> にして呼ばない）、LLM を呼びます（通常は 1 回、最終回は最大 5 回）。結果を保存する直前に AI の書き込みリース（3 秒）を取り、保存と同じコミットで解除します。</li>
+<li><strong>締め</strong>（最終回のみ）：最終回の開始時点で未要約分がなく、文字起こしが 1 件以上ある場合は、新しい発話なし・<code>final: true</code> の「締めの呼び出し」を 1 回行います（他の呼び出しと同じく予約されます）。モデルは議論中のトピックを完了にし、サマリーを会議の結論に書き直します。未要約分があった場合は、その最後の要約がすでに <code>final: true</code> で締めを兼ねているので行いません。</li>
 <li><strong>終了または継続</strong>：最終回なら、締めの結果の適用と状態 <code>ended</code> への変更を 1 回の保存で行って配信し（ブラウザには 1 つのパッチで届きます）、次の tick は投入しません。締めの呼び出しが失敗しても、ボードはそのままで終了します。そうでなければ 15 秒後の tick を、新しい <code>tickSeq</code> を付けて投入します。手順 2〜6 で予期しない失敗があっても、記録するだけで次の tick は必ず投入します。</li>
 </ol>
 <div class="table-wrap"><table>
@@ -177,6 +221,7 @@
 <div class="callout why"><span class="label">判断理由：通し番号とリース</span><p>SQS は同じメッセージを 2 回届けることがあり、また「終了依頼」は待機中の tick とは別に即時の tick を投入します。番号を照合することで、何通届いても処理されるのは 1 通だけになり、鎖が 2 本に分かれたり同じ文字起こしを 2 回要約したりしません。リース（150 秒）は tick Lambda の制限時間（180 秒）より短く見えますが、通常の tick は数秒で終わり、最悪の場合に備えて SQS の再配達（210 秒後）がリースより後になるようにしてあります。万一 2 つの tick が重なっても、要約結果を保存する時点で「その区間はもう要約済み」と分かれば結果を捨てます。</p></div>
 
 <h3 id="algo-recovery">鎖の自動復旧</h3>
+{{fig:seqSweep|定期巡回：新しい会議の検知と、止まった鎖の復旧。|wide}}
 <p>tick の鎖は、SQS のメッセージが 3 回続けて失敗して DLQ に落ちた場合などに切れます。切れた会議は「進行中」のまま更新されなくなります。これを定期巡回が直します。</p>
 <ol>
 <li>進行中の会議の一覧を持っておきます。DynamoDB に <code>LIVE</code> という索引の行を、会議の作成と同じトランザクションで追加し、会議を <code>ended</code> にする保存と同じトランザクションで削除します。</li>
@@ -185,6 +230,13 @@
 <li>鎖が実は生きていた場合、投入し直した tick は重複として捨てられるだけで、害はありません。</li>
 </ol>
 <p>既定値での最悪の復旧時間は、15 秒＋ 300 秒＋定期巡回の間隔（1 分）で、およそ 6〜7 分です。この処理は Notion を呼ぶ前に行うので、Notion の障害中でも働きます。<strong>定期巡回を無効（<code>-c sweepEnabled=false</code>）にすると、この復旧は働きません。</strong></p>
+
+<h3 id="algo-fairness">人と AI の書き込みの公平性</h3>
+<p>書き込みは 2 種類に分かれます。<strong>人</strong>（操作、動かす・スタンプ、文字起こしの送信、終了、履歴の消去）は、会議ごとに 1 秒 20 件まで（<code>opWindowStart</code>／<code>opWindowCount</code> の窓で数え、超えたら 429）、AI リースが有効なら最長 1.5 秒待って 503、それ以外は 5 回まで再試行。<strong>システム</strong>（tick の保存、リンクの書き込み、鍵の再発行）は制限もリース待ちもなく、65 回まで再試行します。鍵の再発行を人の書き込みの制限にもリースにも含めないのは、漏えいの止血が必ず通るようにするためです。仕様は <a href="spec.html#rules-concurrency">同時書き込みのルール</a>、証明は <a href="spec.html#ac-lim">SPEC-LIM</a> を参照してください。</p>
+
+<h3 id="algo-end">会議の終了</h3>
+{{fig:seqEnd|終了条件から最終整理、ended まで。|wide}}
+<p>終了の判断は <a href="#algo-tick">tick のループ</a> の表のとおりです。最終回は、未要約分を最大 5 回（1 回 12,000 文字）まで排出し、必要なら締めの呼び出しを 1 回して、状態を <code>ended</code> にします（最終変更と終了は 1 つのパッチ）。AI の呼び出し上限に達している場合は呼ばずに終了します。終了後もボードは編集できます（AI の更新だけが止まります）。<code>LIVE</code> 索引の行は終了と同じコミットで消えます。</p>
 
 <h3 id="algo-diff">文字起こしの差分</h3>
 <p>Notion の文字起こしブロックは、行ごと（長い行は 200 文字以上たまった後の文末ごと）に区切り、それぞれに <code>&lt;ブロックID&gt;:&lt;連番&gt;</code> という ID（<code>sourceId</code>）を付けます。区切り位置は「それより前の文面」だけで決まるので、ブロックの末尾に文章が足されても前の区切りは変わりません。差分（<code>diffTranscript</code>）は、各 <code>sourceId</code> について保存済みの最新版と文面・話者が同じなら無視し、違えば新しい <code>seq</code> で追記します。空白だけの区切りは無視します。</p>
@@ -201,13 +253,23 @@
 <div class="callout why"><span class="label">判断理由</span><p>400 文字と 45 秒は「速さ」と「費用」の釣り合いです。活発な議論では 400 文字は 1 分弱でたまり、静かな場面でも 45 秒で反映されます。一方で無音のあいだは LLM を呼ばないので費用が発生しません。失敗時の待ち時間と打ち切りは、LLM 側の障害や処理できない文面のために呼び出しを繰り返して費用を浪費したり、ボードが永久に止まったりするのを防ぐためです。</p></div>
 
 <h3 id="algo-commit">保存と再試行、編集の競合</h3>
-{{fig:seqEdit|2 人が同じ項目を編集したときの流れ。|wide}}
-<p>すべての書き込みは同じ手順（<code>tryTransact</code>）を通ります：会議を読む → 規則を適用して「何を保存するか」を決める → <code>writeCount</code> が読んだときと同じなら保存 → 違っていたら最初からやり直す（最大 5 回）。LLM の呼び出しはこの手順の<strong>外</strong>で行い、結果を適用する段階だけをやり直すので、LLM が考えている数秒のあいだに人が編集しても、その編集の上に AI の結果が正しく重なります（人がロックした欄は AI の更新から除外されます）。</p>
+{{fig:seqEdit|人の編集：競合（409）、速度制限（429）、AI リースによる待ち（503）。|wide}}
+<p>すべての書き込みは同じ手順（<code>tryTransact</code>）を通ります：会議を読む → 規則を適用して「何を保存するか」を決める → <code>writeCount</code> が読んだときと同じなら保存 → 違っていたら最初からやり直す（人は最大 5 回）。LLM の呼び出しはこの手順の<strong>外</strong>で行い、結果を適用する段階だけをやり直すので、LLM が考えている数秒のあいだに人が編集しても、その編集の上に AI の結果が正しく重なります（人がロックした欄は AI の更新から除外されます）。</p>
 <p>これとは別に、人の編集には項目ごとの版番号（<code>baseVersion</code>）があります。編集画面を開いた時点の版と保存時の版が違えば 409 を返し、画面は相手の変更内容を見せて再保存を促します。</p>
+
+<h3 id="algo-realtime">リアルタイムの更新とプレゼンス</h3>
+{{fig:seqRealtime|WebSocket の認証、パッチの配信、プレゼンスの中継、ping。|wide}}
+<ol>
+<li>ブラウザは認証情報なしで接続します。<code>$connect</code> は CloudFront が付ける秘密ヘッダーがあれば何も登録せず 200 を返します。</li>
+<li>最初のメッセージ <code>{type:'auth', meetingId, key, name}</code> で鍵を検証し、合えば接続を登録して <code>auth_ok</code>（不透明な <code>peer</code> ID 付き）、だめなら <code>auth_failed</code>（<code>invalid</code> か <code>full</code>。1 会議 50 接続まで）を返して切断します。認証前のメッセージは 3 通まで。</li>
+<li>コミットのたびに、変更したカードだけのパッチを同じ会議の認証済み接続に送ります。切断済みの接続は一覧から消します。</li>
+<li><code>presence</code> は、形と大きさ（512 バイト）を検証し、1 接続 200 ミリ秒に 1 回まで、<strong>ほかの</strong>接続に中継します（保存しない）。<code>ping</code> は何もしません。1 KB を超える、バイナリ、または空のフレームは接続ごと切断します（N9）。</li>
+<li>API Gateway のアイドル切断（10 分）に備え、画面は 4 分ごとに <code>ping</code> を送ります。</li>
+</ol>
 
 <h3 id="algo-reconnect">再接続</h3>
 {{fig:seqReconnect|通信が切れてから追いつくまで。|wide}}
-<p>ブラウザは WebSocket が切れると 1 秒、2 秒、4 秒…最長 15 秒の間隔で再接続し、つながるたびにボード全体を取り直します。受け取ったパッチの改訂番号が「手元＋1」でなければ抜けがあったと判断して全体を取り直します。</p>
+<p>ブラウザは WebSocket が切れると 1、2、4、8、15 秒（上限）の間隔で再接続し、つながるたびにボード全体を取り直します。受け取ったパッチの改訂番号が「手元＋1」でなければ抜けがあったと判断して全体を取り直します。</p>
 </section>
 
 <section class="card">
@@ -215,14 +277,14 @@
 <p>LLM への入力は 2 つの部分からなります（<code>src/core/prompt.ts</code>）。</p>
 <dl class="defs">
 <dt>システムプロンプト（毎回同じ）</dt><dd>役割（会議の書記）、ボードの構造、更新の方針、人の編集の扱い、正確さの規則、ツールの使い方を英語で記述。毎回同じ内容なので、プロンプトキャッシュ（同じ前置きの再利用による割引）の対象に指定しています。</dd>
-<dt>ユーザーメッセージ（毎回変わる）</dt><dd>会議名と段階（<code>live</code>／<code>final</code>）、現在のサマリー、現在の項目（1 行 1 項目の JSON。ロックされた欄と削除済みの印を含む）、直前の文字起こし 3 件（文脈用）、新しい文字起こし。</dd>
+<dt>ユーザーメッセージ（毎回変わる）</dt><dd>会議名と段階（<code>live</code>／<code>final</code>）、現在のサマリー、現在のボード（議題を根とするインデントつきの木。ロックされた欄・確信度・根拠・関係の線を含む）、削除済みカードの一覧（最大 50 行）、直前の文字起こし 3 件（文脈用）、新しい文字起こし（行番号つき）。モデルは根拠として行番号を返し、サーバーが発話 ID に直します。</dd>
 </dl>
 <p>システムプロンプトが指示している主な方針は次のとおりです。</p>
 <ul>
-<li>新規追加より既存項目の更新を優先し、言い換えの重複を作らない。</li>
-<li>進行はトピックの状態で表す（議論中は 1 つ、話題が移ったら完了）。</li>
-<li>決定事項は実際に合意したものだけ。提案や意見は決定ではない。</li>
-<li>解決した未決事項は削除せず「解決済み」にする。</li>
+<li>新規追加より既存カードの更新を優先し、言い換えの重複を作らない。</li>
+<li>議論を議題 → 論点 → 選択肢 → 根拠の木で表し、関係（対立・支持・先に必要・発展・回答）を線で結ぶ。議題は議論中のものを 1 つにし、話題が移ったら完了にする。</li>
+<li>合意に達したと読める論点は<strong>仮決定</strong>（<code>tentative</code>）まで。確定は人だけ。人が「まだ」と返した根拠だけでは再提案しない。確定済みの決定を覆しそうなときは <code>reconsider</code> に提案を書くだけ。</li>
+<li>解決した未決は削除せず「解決済み」にする。付箋は作らない。</li>
 <li>文面は会議の言語で簡潔に。翻訳しない。</li>
 <li>ロックされた欄は変えない。削除済みの項目は言い換えても再追加しない。</li>
 <li>文字起こしにあることだけを使う。担当者や期限を創作しない。音声認識の誤りは文脈で読み解き、判読できない箇所は使わない。</li>
@@ -230,42 +292,26 @@
 <li>最終回（<code>final</code>）では、新しい文字起こしがあれば反映したうえで、議論中のトピックを（明らかに途中でない限り）完了にし、サマリーを会議の結論として書き直す。未着手のトピックは未着手のまま。何も創作しない。</li>
 </ul>
 <div class="callout"><span class="label">注意</span><p>プロンプトは「お願い」であり、守られる保証はありません。そのため、人の編集の保護（ロック、墓標、重複の拒否、値の検証）はすべてサーバー側の規則（<a href="spec.html#rules-ai">AI の書き込みルール</a>）で強制しています。プロンプトは無駄な操作を減らすためのものです。</p></div>
+<p>ボードの文字は 1 カードあたり text 200・detail 300・理由 200 文字で切り（切ったことを <code>…</code> で示す）、全体が 60,000 文字を超えるときは、完了した議題を古い順に畳み、それでも超えるなら古いカードを省いて「(… N items omitted)」と書きます（決定的。同じ入力は同じ出力）。ツール <code>update_board</code> は厳密スキーマ（和集合 16 以内）で、最大 60 操作。<code>LLM_TOOL_CHOICE</code>（<code>forced</code> / <code>auto</code>）と <code>LLM_FINAL_MODEL</code>（最終回だけ別モデルを使い、<code>haiku</code> 以外のときは <code>auto</code> で呼ぶ）で呼び方を変えられます。</p>
 <p>LLM の呼び出しでは、温度などのサンプリング設定は送りません。出力上限は 8,000 トークン、1 回の呼び出しの制限時間は 60 秒、SDK による再試行は 1 回です。応答が拒否（<code>refusal</code>）や出力上限（<code>max_tokens</code>）で終わった場合、またツール呼び出しが含まれない場合は失敗として扱います。</p>
 </section>
 
 <section class="card">
+<h2 id="events">変更記録（再生用イベント）の限界</h2>
+<p>コミットのたびに、変更したカードと消えた ID を 1 件のイベント（<code>EVT#&lt;revision&gt;</code>）として同じトランザクションで保存します。保存する量には上限があります。</p>
+<ul>
+<li>配置だけの変更（動かす・スタンプ）はイベントを作りません（リビジョンに欠番ができます）。</li>
+<li>1 会議 3,000 件まで。超えたらそれ以降は保存せず、会議の <code>historyTruncated</code> を立てます。</li>
+<li>1 件が 300,000 バイトを超える変更は保存せず、同じく <code>historyTruncated</code> を立てます（以後ずっと）。</li>
+<li>取得は 1 ページ最大 200 件かつ約 1 MB。ページの途中でも超える直前で切り、<code>more: true</code> を返します（取りこぼしなし）。</li>
+<li>鍵を持つ人は <code>DELETE /api/meetings/{id}/events</code> で消去できます（<code>historyClearedAt</code> が残る）。</li>
+</ul>
+</section>
+
+<section class="card">
 <h2 id="security">セキュリティ</h2>
-<h3 id="sec-model">守るものと、守り方</h3>
-<div class="table-wrap"><table>
-<thead><tr><th>対象</th><th>脅威</th><th>対策</th><th>残るリスク</th></tr></thead>
-<tbody>
-<tr><th>ボードの内容</th><td>無関係な人に見られる・書き換えられる</td><td>会議 ID とキーはそれぞれ 192 ビットの乱数で推測不能。キーはハッシュだけ保存。キーの誤りと会議の不在を同じ 404 にして存在を探らせない。キーは URL の <code>#</code> 以降に置くので、ブラウザはそれをサーバーへの最初のリクエストや参照元（Referer）に含めない。API へは <code>Authorization</code> ヘッダーで送る</td><td>リンクの転送・画面共有・ブラウザ履歴からの漏えい。WebSocket 接続時はキーが URL のクエリに載るため、API Gateway のアクセスログを有効にする場合は注意（現状は無効）</td></tr>
-<tr><th>Webhook</th><td>第三者が偽のイベントを送り、会議を作らせる</td><td>Notion が署名した本文だけを受け付ける（HMAC-SHA256、一定時間比較）</td><td>下記「初回の信頼」</td></tr>
-<tr><th>管理 API</th><td>第三者が会議を作る、検証トークンを読む・消す</td><td>管理キー（SSM に保存）を Bearer トークンとして要求。未設定なら管理 API は無効</td><td>管理キーの漏えい。定期的に更新する</td></tr>
-<tr><th>LLM</th><td>文字起こしの中の文言でモデルを操る（プロンプトインジェクション）</td><td>モデルができるのはボードの操作だけ（ツール 1 つ）。操作はサーバー側で検証。プロンプトでも無視を指示</td><td>誤った項目がボードに載る可能性。人が修正・削除すればロック・墓標で再発しない</td></tr>
-<tr><th>入力全般</th><td>巨大な入力でメモリや費用を消費させる</td><td>本文 256 KB、各欄の長さ、件数の上限。API Gateway の流量制限</td><td>上限内での連続アクセスによる費用増。予算アラートで検知</td></tr>
-<tr><th>画面</th><td>項目の文面にスクリプトを埋め込まれる（XSS）</td><td>文面はすべてテキストとして描画（HTML として解釈しない）。CloudFront が標準のセキュリティヘッダーを付与</td><td>—</td></tr>
-<tr><th>AWS の権限</th><td>1 つの Lambda が侵害されたときの被害の拡大</td><td>最小権限（下記）</td><td>—</td></tr>
-</tbody></table></div>
-
-<h3 id="sec-tofu">Webhook の「初回の信頼」</h3>
-<p>Notion の Webhook は、購読を作ったときに検証トークンを 1 回送ってきます。本システムは<strong>最初に届いたトークンを無条件に信頼して保存</strong>します（Trust On First Use）。保存後は置き換えません。</p>
-<div class="callout warn"><span class="label">注意</span><p>デプロイしてから Notion で購読を作るまでのあいだに、Webhook の URL を知った第三者が偽の確認リクエストを先に送ると、偽のトークンが保存されます。その場合、本物の Notion のイベントは署名が合わず拒否され（自動検知が Webhook 経由では働かなくなる）、攻撃者は署名つきの偽イベントを送れます。ただし偽イベントでできるのは「指定したページを調べさせる」ことだけで、実在するミーティングノートがなければ会議は作られません。<strong>対策：デプロイ後すぐに購読を作り、<code>GET /api/admin/setup</code> が返すトークンが Notion の画面に表示されたものと一致することを確認してください。</strong>一致しなければ <code>POST /api/admin/webhook-reset</code> で消去してやり直します（<a href="guide.html#notion">手順</a>）。</p></div>
-
-<h3 id="sec-iam">IAM の最小権限</h3>
-<div class="table-wrap"><table>
-<thead><tr><th>権限</th><th>http</th><th>ws</th><th>tick</th><th>sweep</th></tr></thead>
-<tbody>
-<tr><th>DynamoDB（行の読み書きのみ。全件走査やテーブル管理は不可）</th><td>○</td><td>○</td><td>○</td><td>○</td></tr>
-<tr><th>SSM <code>/meet-up/*</code> の読み取りと、その復号</th><td>○</td><td>○</td><td>○</td><td>○</td></tr>
-<tr><th>tick キューへの送信（sweep は新しい会議の最初の tick と、止まった鎖の復旧に使う）</th><td>○</td><td>—</td><td>○</td><td>○</td></tr>
-<tr><th>WebSocket 接続への配信</th><td>○</td><td>—</td><td>○</td><td>—</td></tr>
-<tr><th>Bedrock の Anthropic モデルの呼び出し</th><td>—</td><td>—</td><td>○</td><td>—</td></tr>
-</tbody></table></div>
-<div class="callout unverified"><span class="label">未検証</span><p>Bedrock の Messages API 用エンドポイント（SDK の <code>AnthropicBedrockMantle</code> が使うもの）に必要な IAM のアクション名（<code>bedrock-mantle:CreateInference</code>）とリソース ARN の書式は、公式ドキュメントで確認できていません。初回デプロイ後に tick のログに権限エラー（AccessDenied）が出た場合は、エラーに表示されたアクションとリソースを <code>infra/lib/meet-up-stack.ts</code> の該当箇所に反映してください（<a href="quality.html#gap-bedrock">詳細</a>）。</p></div>
-
-<h3 id="sec-logs">ログに残るもの</h3>
-<p>ログは 1 行 1 件の JSON で CloudWatch Logs に出ます（2 週間保持）。記録するのは、会議 ID、処理の失敗とその理由、AI の操作が規則で却下された理由、tick の番号などです。<strong>文字起こしの本文、ボードの項目の文面、キー、検証トークンは記録しません。</strong>ただし、外部サービスが返したエラーメッセージはそのまま記録されます。</p>
+<p>脅威モデル、信頼の境界、監査の結果、秘密の扱い、ログ、残るリスクは <a href="security.html">セキュリティのページ</a> にまとめました。ここには設計上の位置づけだけを書きます。</p>
+{{fig:trust|信頼の境界。|wide}}
 </section>
 
 <section class="card">
@@ -274,16 +320,19 @@
 <thead><tr><th>起きること</th><th>システムの挙動</th><th>利用者から見えること</th><th>人手の対応</th></tr></thead>
 <tbody>
 <tr><th>Notion API が一時的に失敗・遅延</th><td>各リクエストは 10 秒で打ち切り。429／529 は最大 3 回まで待って再試行（待ちは最長 5 秒）。tick は警告を記録して続行</td><td>ボードの更新が一時的に止まる</td><td>不要</td></tr>
-<tr><th>Notion が読めない状態が続く（権限の削除など）</th><td>30 分後に会議を終了</td><td>ボードが「終了」になる</td><td>インテグレーションの接続を確認</td></tr>
+<tr><th>Notion が読めない状態が続く（権限の削除など）</th><td>最後の文字起こしの変化から 30 分後に会議を終了</td><td>ボードが「終了」になる</td><td>インテグレーションの接続を確認</td></tr>
 <tr><th>LLM の呼び出しが失敗</th><td>待ち時間を延ばしながら再試行。3 回続けて失敗した区間は飛ばす。会議は続く</td><td>ボードの更新が遅れる。飛ばした区間は反映されない（文字起こしには残る）</td><td>ログの <code>summarizer failed</code> を確認</td></tr>
 <tr><th>tick の処理中に予期しない例外</th><td>記録して次の tick を投入</td><td>ほぼ影響なし</td><td>ログの <code>tick failed</code> を確認</td></tr>
 <tr><th>tick Lambda が異常終了・タイムアウト</th><td>SQS が 210 秒後に再配達し、リース切れとして引き継ぐ</td><td>最長で約 3.5 分、更新が止まる</td><td>不要</td></tr>
 <tr><th>同じ tick が 3 回続けて失敗</th><td>メッセージが DLQ に移り、その会議の tick の鎖が止まる。定期巡回が「tick の間隔＋ 300 秒」以上止まっている会議を見つけ、tick を投入し直して再開させる</td><td>最長でおよそ 6〜7 分、ボードの更新が止まる。人の編集は可能</td><td>通常は不要。定期巡回を無効にしている場合は手動で復旧（<a href="guide.html#ops-dlq">手順</a>）。DLQ に残ったメッセージは原因調査の手がかりになる</td></tr>
 <tr><th>締めの呼び出し（終了時）が失敗</th><td>記録して、ボードはそのままの内容で終了する</td><td>議論中のままのトピックや途中のサマリーが残ることがある</td><td>必要なら手で直す</td></tr>
-<tr><th>WebSocket の配信に失敗</th><td>切断済みの接続は一覧から削除。その他の失敗は警告のみ</td><td>そのブラウザは次の取り直し（最長 60 秒）で追いつく</td><td>不要</td></tr>
-<tr><th>書き込みの衝突が 5 回続く</th><td>503（<code>busy</code>）</td><td>「保存できませんでした」。下書きは残る</td><td>もう一度保存</td></tr>
+<tr><th>WebSocket の配信に失敗</th><td>切断済みの接続は一覧から削除。その他の失敗は警告のみ</td><td>そのブラウザは次の取り直し（最長 60 秒、切断中は 15 秒）で追いつく</td><td>不要</td></tr>
+<tr><th>書き込みの衝突が 5 回続く、または AI の保存が 1.5 秒を超えて続く</th><td>503（<code>busy</code>、<code>Retry-After: 1</code>）。何も保存しない</td><td>画面が自動で待って再送。下書きは残る</td><td>通常は不要</td></tr>
+<tr><th>書き込みが 1 秒に 20 件を超える</th><td>429（<code>rate_limited</code>）。何も保存しない</td><td>画面が自動で待って再送</td><td>不要</td></tr>
+<tr><th>LLM の呼び出しが 1 会議 600 回に達した</th><td><code>aiPaused: budget</code>。以後 LLM を呼ばない。会議は続き、終了もできる</td><td>「AI による自動更新は、利用上限に達したため止まっています」</td><td>必要なら会議を作り直す（上限は設定ではなく定数）</td></tr>
+<tr><th>ボードが満杯（600 枚／600,000 バイト）</th><td>人の追加は 409 <code>full</code>、AI の追加は <code>full</code> でスキップ。古い墓標は自動で消える</td><td>通知。削除すると空く</td><td>不要</td></tr>
 <tr><th>Webhook が届かない</th><td>定期巡回が 1 分以内に検知</td><td>ボードの作成が最長 1 分ほど遅れる</td><td>不要</td></tr>
-<tr><th>Notion へのリンク書き込みに失敗</th><td>会議は作成される。リンクを知る手段がない（キーは保存されていない）</td><td>ボードの場所が分からない</td><td>権限を直す。その会議のリンクは回復できない（<a href="guide.html#faq">FAQ</a>）</td></tr>
+<tr><th>Notion へのリンク書き込みに失敗</th><td>会議は作成される。リンクを知る手段がない（鍵は保存されていない）</td><td>ボードの場所が分からない</td><td>権限を直し、管理者または鍵を持つ人が鍵を再発行して新しいリンクを得る（<a href="guide.html#faq">FAQ</a>）。鍵が無ければ管理者が会議を削除して作り直す</td></tr>
 <tr><th>Lambda の起動時に SSM が読めない</th><td>すべてのリクエストが 500。次の呼び出しで再度読みに行く</td><td>画面が読み込めない</td><td>パラメーターの有無と名前を確認</td></tr>
 </tbody></table></div>
 </section>
@@ -296,8 +345,9 @@
 <tbody>
 <tr><th>同時に進行する会議</th><td>数十</td><td>Notion API の流量制限（毎秒約 3 リクエスト）。1 会議の tick は 15 秒ごとに 2 リクエスト以上を使うので、計算上 20 会議前後から制限に当たり始めます。間隔を延ばせば緩和できます</td></tr>
 <tr><th>1 会議の参加者（接続数）</th><td>数十</td><td>配信は接続ごとに 1 回の API 呼び出しです。数百を超えると 1 回の配信に時間がかかります</td></tr>
-<tr><th>1 会議の項目数</th><td>100 前後</td><td>毎回すべての項目を読み、LLM にも渡します。数百になると LLM の入力が増えて費用と遅延が増えます</td></tr>
+<tr><th>1 会議のカード数</th><td>100 前後（上限は生きたカード 600 枚）</td><td>毎回すべての項目を読み、LLM にも渡します（60,000 文字まで）。多いと LLM の入力が増えて費用と遅延が増えます</td></tr>
 <tr><th>会議の長さ</th><td>4 時間まで（上限）</td><td>文字起こしは tick のたびに全件を読みます。4 時間でおよそ数千件になり、DynamoDB の読み取り費用が後半ほど増えます</td></tr>
-<tr><th>API の流量</th><td>毎秒 20</td><td>API Gateway の設定値。変更可能</td></tr>
+<tr><th>API の流量</th><td>経路別（API 20/50、Webhook 5/20、管理 1/5、WebSocket 20/50）</td><td>API Gateway の設定値。<code>-c</code> で変更可能。Lambda の同時実行は予約（http 20、ws 20、tick 10、sweep 1）。新しい AWS アカウントでは予約が通らず 0 にする必要があるかもしれません（未検証）</td></tr>
+<tr><th>1 会議の接続数・書き込み</th><td>接続 50、人の書き込み 1 秒 20 件</td><td>設計上の上限。配信 1 回は接続数ぶんの API 呼び出し</td></tr>
 </tbody></table></div>
 </section>

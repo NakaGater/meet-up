@@ -1,0 +1,91 @@
+/**
+ * S1: the screenshots of the documentation (device scale factor 2), taken from the full demo meeting:
+ * the three views, the catch-up panel, the timeline replay, the end confirmation, the ended board,
+ * the dark scheme and the phone layout. Directory: docs/assets/screens/ (E2E_SHOTS_DIR overrides).
+ */
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DEMO_SCRIPT } from '../src/local/demo-script.js';
+import { absent, check, visible } from './harness.js';
+import type { Page } from './harness.js';
+import { PHONE, boardWhere, cardOf, detectedMeeting, issueFrame, lines, settled, sim, speak, viewButton, viewLabel, card, cardText, LINE, type Scenario } from './world.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const SHOTS = process.env.E2E_SHOTS_DIR ?? path.join(root, 'docs/assets/screens');
+
+async function shoot(page: Page, name: string): Promise<void> {
+  // Highlights of fresh changes ("更新") fade after a moment; shoot the calm board.
+  await absent(page.locator('[data-pulse]'), 'change highlights');
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+}
+
+export const shots: Scenario[] = [
+  {
+    id: 'S1',
+    title: 'documentation screenshots: views, catch-up panel, timeline replay, end confirmation, ended board, dark, phone',
+    async run(env) {
+      const meeting = await detectedMeeting(DEMO_SCRIPT.title);
+      await speak(meeting, lines(1, 14), (board) => board.items.length > 10);
+      await speak(meeting, lines(15, 31), cardOf(31));
+      await speak(meeting, lines(32, 38), cardOf(38));
+      const page = await env.open(meeting, { name: '佐藤', view: 'map' });
+      await visible(viewLabel(page, 'map'), 'the map');
+      // Live follow: the camera sits on the topic being discussed.
+      await settled(issueFrame(page, cardText(32)), 'the live-follow camera');
+      await shoot(page, 'ux-map-detail');
+      await page.getByRole('group', { name: 'ズーム' }).getByRole('button', { name: '全体を表示' }).click();
+      await settled(page.getByRole('group', { name: /^議題：リリース時期/ }), 'the map camera');
+      await shoot(page, 'ux-map');
+
+      await viewButton(page, 'focus').click();
+      await visible(viewLabel(page, 'focus'), 'the focus view');
+      await shoot(page, 'ux-focus');
+      await viewButton(page, 'outline').click();
+      await visible(viewLabel(page, 'outline'), 'the outline');
+      await shoot(page, 'ux-outline');
+
+      await viewButton(page, 'map').click();
+      await page.getByRole('button', { name: 'ここまでの要点' }).click();
+      await visible(page.getByRole('tabpanel', { name: 'ここまでの要点' }), 'the catch-up panel');
+      await shoot(page, 'ux-catchup');
+      await page.getByRole('button', { name: 'パネルを閉じる' }).click();
+
+      // Replay: the moment a decision was taken back.
+      await page.getByRole('contentinfo', { name: 'タイムライン' }).getByRole('button', { name: 'タイムライン', exact: true }).click();
+      const mark = page.getByRole('button', { name: /撤回：|仮決定：/ });
+      await visible(mark.last(), 'a mark on the timeline');
+      const reverted = page.getByRole('button', { name: /撤回：/ });
+      await ((await reverted.count()) > 0 ? reverted.last() : mark.last()).click();
+      await visible(page.getByText('過去の時点を表示中'), 'the replay banner');
+      await settled(issueFrame(page, cardText(LINE.issue1)), 'the replayed board');
+      await shoot(page, 'ux-replay');
+      await page.getByRole('contentinfo').getByRole('button', { name: 'ライブに戻る' }).click();
+      await absent(page.getByText('過去の時点を表示中'), 'the replay banner');
+
+      // End confirmation, then the ended board.
+      await viewButton(page, 'outline').click();
+      await page.getByRole('button', { name: 'その他の操作' }).click();
+      await page.getByRole('menuitem', { name: '会議を終了' }).click();
+      await visible(page.getByRole('menu', { name: '会議の終了の確認' }), 'the end confirmation');
+      await shoot(page, 'board-end-confirm');
+      await page.getByRole('menu', { name: '会議の終了の確認' }).getByRole('menuitem', { name: 'キャンセル' }).click();
+
+      const dark = await env.open(meeting, { name: '佐藤', view: 'map', colorScheme: 'dark' });
+      await dark.getByRole('group', { name: 'ズーム' }).getByRole('button', { name: '全体を表示' }).click();
+      await settled(card(dark, '選択肢', cardText(LINE.optionA)), 'the dark map camera');
+      await shoot(dark, 'ux-dark');
+      const phone = await env.open(meeting, { name: '佐藤', device: PHONE });
+      await visible(viewLabel(phone, 'outline'), 'the outline is the default on a phone');
+      await shoot(phone, 'ux-mobile');
+
+      await sim.say(meeting.blockId, ...lines(39, 40));
+      await sim.stopRecording(meeting.blockId);
+      await boardWhere(meeting, 'the meeting ended', (board) => board.meeting.status === 'ended');
+      await visible(page.getByText('この会議は終了しました。AI による更新は止まっています。'), 'the ended banner');
+      await shoot(page, 'board-ended');
+      check(true, 'done');
+    },
+  },
+];

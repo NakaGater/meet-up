@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>UX 設計（次の版の提案） | meet-up ドキュメント</title>
-<meta name="description" content="ボードの項目と見せ方を作り直す提案です。会議に本当に必要な情報は何か、それをどう見せ、どう操作するかを、動くプロトタイプとともに示します。実装に必要な変更、段階的な計画、リスク、オーナーへの確認事項も扱います。">
+<title>UX 設計（プロトタイプと実装の対応） | meet-up ドキュメント</title>
+<meta name="description" content="ボードの項目と見せ方の設計です。会議に本当に必要な情報は何か、それをどう見せ、どう操作するか。動くプロトタイプとともに示し、どこまでが実装に入り、何が変わり、何が未実装かを明記します。">
 <link rel="stylesheet" href="assets/docs.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
 <header class="site-header">
 <div class="inner">
 <a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>meet-up</span></a>
-<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="ux.html" aria-current="page">UX設計</a><a href="architecture.html">設計</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html">コスト</a><a href="worklog.html">作業記録</a></nav>
+<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="ux.html" aria-current="page">UX設計</a><a href="architecture.html">設計</a><a href="security.html">セキュリティ</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html">コスト</a><a href="worklog.html">作業記録</a></nav>
 </div>
 </header>
 <div class="layout">
@@ -22,9 +22,9 @@
 <nav aria-label="このページの目次"><ol><li><a href="#answer">結論：いまの項目セットは「必要」だが「十分」ではない</a><ol><li><a href="#missing">何が欠けていたか</a></li></ol></li><li><a href="#principles">設計の原則</a></li><li><a href="#model">情報モデル</a><ol><li><a href="#model-kinds">扱うもの</a></li><li><a href="#model-states">論点と決定の状態</a></li><li><a href="#model-relations">カードどうしの関係</a></li><li><a href="#model-trust">確かさと根拠</a></li><li><a href="#model-nudges">進行のヒント</a></li></ol></li><li><a href="#views">3 つの表示</a><ol><li><a href="#view-map">マップ：議論の全体像（PC の既定）</a></li><li><a href="#view-focus">フォーカス：いま決めること（共有画面・進行役向け）</a></li><li><a href="#view-outline">アウトライン：決定と宿題の一覧（スマホの既定・書き出し用）</a></li><li><a href="#view-chrome">どの表示にも共通するもの</a></li></ol></li><li><a href="#interaction">操作の設計</a><ol><li><a href="#ix-confirm">確認チップ：いちばん大事な操作</a></li><li><a href="#ix-evidence">根拠をたどる</a></li><li><a href="#ix-replay">議論の流れを再生する</a></li><li><a href="#ix-keyboard">キーボードとアクセシビリティ</a></li></ol></li><li><a href="#deviations">当初の方針から変えた点</a></li><li><a href="#simulated">プロトタイプで模擬しているもの</a></li><li><a href="#impl">実装するには何を変えるか</a><ol><li><a href="#impl-domain">データモデル（src/core/types.ts）</a></li><li><a href="#impl-ops">AI と人の操作（AiOp・HumanOp）</a></li><li><a href="#impl-prompt">プロンプトとツールスキーマ（src/core/prompt.ts）</a></li><li><a href="#impl-cost">LLM の費用</a></li><li><a href="#impl-realtime">リアルタイム通信</a></li><li><a href="#impl-replay">リプレイ</a></li><li><a href="#impl-web">画面（web/）</a></li></ol></li><li><a href="#plan">段階的な実装計画</a></li><li><a href="#risks">リスクと未検証の前提</a></li><li><a href="#questions">オーナーへの確認事項</a></li></ol></nav>
 </details>
 <main id="main">
-<nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">UX 設計（次の版の提案）</li></ol></nav>
-<h1 class="page-title">UX 設計（次の版の提案）</h1>
-<p class="lead">ボードの項目と見せ方を作り直す提案です。会議に本当に必要な情報は何か、それをどう見せ、どう操作するかを、動くプロトタイプとともに示します。実装に必要な変更、段階的な計画、リスク、オーナーへの確認事項も扱います。</p>
+<nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">UX 設計（プロトタイプと実装の対応）</li></ol></nav>
+<h1 class="page-title">UX 設計（プロトタイプと実装の対応）</h1>
+<p class="lead">ボードの項目と見せ方の設計です。会議に本当に必要な情報は何か、それをどう見せ、どう操作するか。動くプロトタイプとともに示し、どこまでが実装に入り、何が変わり、何が未実装かを明記します。</p>
 <div class="callout warn"><span class="label">このページの位置づけ</span><p>これは<strong>次の版に向けた提案</strong>です。ここに書いた画面と機能は、まだ本体（<code>src/</code>・<code>web/</code>）には実装していません。いま動いている画面の仕様は<a href="spec.html">仕様</a>が正です。動かして確かめられるのは、サンプルデータで動く<a href="prototype/index.html">プロトタイプ</a>だけです。</p></div>
 
 <section class="card">

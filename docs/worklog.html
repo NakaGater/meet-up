@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>作業記録 | meet-up ドキュメント</title>
-<meta name="description" content="一晩の作業をどう分担して進めたか、調査で分かったこと・分からなかったこと、自律的に下した判断とその理由、当初計画からの変更点、オーナーへの確認事項を記録します。">
+<meta name="description" content="v1 の一晩の作業と、v2 への作り直し、2 回のセキュリティ監査、モデル利用方針の変更を、どう進めたか・何を判断したか・何が残ったかとして記録します。">
 <link rel="stylesheet" href="assets/docs.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
 <header class="site-header">
 <div class="inner">
 <a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>meet-up</span></a>
-<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="ux.html">UX設計</a><a href="architecture.html">設計</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html">コスト</a><a href="worklog.html" aria-current="page">作業記録</a></nav>
+<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="ux.html">UX設計</a><a href="architecture.html">設計</a><a href="security.html">セキュリティ</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html">コスト</a><a href="worklog.html" aria-current="page">作業記録</a></nav>
 </div>
 </header>
 <div class="layout">
@@ -24,7 +24,7 @@
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">作業記録</li></ol></nav>
 <h1 class="page-title">作業記録</h1>
-<p class="lead">一晩の作業をどう分担して進めたか、調査で分かったこと・分からなかったこと、自律的に下した判断とその理由、当初計画からの変更点、オーナーへの確認事項を記録します。</p>
+<p class="lead">v1 の一晩の作業と、v2 への作り直し、2 回のセキュリティ監査、モデル利用方針の変更を、どう進めたか・何を判断したか・何が残ったかとして記録します。</p>
 <section class="card">
 <h2 id="about">この記録について<a class="anchor" href="#about" aria-label="この見出しへのリンク">#</a></h2>
 <p>このページは、オーナーが不在の一晩のあいだに、AI エージェントのチームがこのシステムをどう作ったかの記録です。目的は 2 つあります。(1) 成果物がどういう経緯と判断でこの形になったかを後から追えるようにすること。(2) エージェントが<strong>自分の判断で決めたこと</strong>を一覧にして、オーナーが必要なら覆せるようにすること。</p>
