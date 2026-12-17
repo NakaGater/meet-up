@@ -230,7 +230,7 @@ export class SlackSimulator {
     this.requests.push({ method, url: String(url), headers, args, signal: init?.signal });
     const reply = this.scripted.get(method)?.shift();
     if (reply?.throws) throw reply.throws;
-    if (reply) return new Response(JSON.stringify(reply.json ?? {}), { status: reply.status ?? 200, headers: reply.headers });
+    if (reply) return new Response(JSON.stringify(reply.json === undefined ? {} : reply.json), { status: reply.status ?? 200, headers: reply.headers });
     const authorized = headers.Authorization === `Bearer ${this.botToken}`;
     return new Response(JSON.stringify(authorized ? this.handle(method, args) : refused('invalid_auth')));
   }) as typeof fetch;
