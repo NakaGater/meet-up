@@ -8,6 +8,7 @@
 <tr><th>会議に出ていて、ボードのリンクをもらった</th><td><a href="#participant">参加者向け</a>（<a href="#views">3 つの見方</a>、<a href="#editing">カードを直す</a>、<a href="#decisions-ui">決定を確認する</a>）</td></tr>
 <tr><th>まず手元で動かして見たい</th><td><a href="#local">手元で試す</a></td></tr>
 <tr><th>システムを動かす（運用者）</th><td><a href="#operator">運用者向け</a>（<a href="#deploy">デプロイ</a> → <a href="#notion">Notion の設定</a> → <a href="#smoke">動作確認</a>）</td></tr>
+<tr><th>Slack のハドルでも使いたい（運用者）</th><td><a href="#slack-setup">Slack の設定（任意・未検証）</a>、<a href="#slack-use">Slack のハドルでの使い方</a></td></tr>
 <tr><th>困っている</th><td><a href="#faq">FAQ</a></td></tr>
 </tbody></table></div>
 </section>
@@ -48,11 +49,26 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <tr><th><code>NOTION_TOKEN</code></th><td>—</td><td>模擬ではなく本物の Notion API を使う（<code>/dev/*</code> は使えなくなる）</td></tr>
 </tbody></table></div>
 <p>本物の Claude や Notion を使う場合は、間隔が本番と同じ（15 秒ごとの取得、400 文字または 45 秒で要約）になります。</p>
+<div class="callout"><span class="label">本物の Notion をつないだときの注意</span><p><code>NOTION_TOKEN</code> を設定すると、ローカルサーバーは<strong>定期巡回を時刻で動かしません</strong>（巡回は <code>/dev/sweep</code> を手で呼んだときだけで、模擬の <code>/dev/*</code> は本物の Notion には効きません）。また、Notion の Webhook は手元の <code>localhost</code> に届きません。したがって、<strong>本物の Notion の「自動検知」は、手元では確かめられません</strong>。確かめるには、AWS にデプロイして <a href="#smoke">動作確認</a>をします。</p></div>
+
+<h3 id="local-slack">Slack のハドルとして試す</h3>
+<p>同じ台本のデモを、Slack のハドルとして流せます。Slack に接続するわけではなく、<strong>模擬の Slack</strong>（署名つきのイベントの配信と Web API の両方を演じます）が相手です。Slack の連携は、ローカルサーバーでは常に有効です（模擬のワークスペースとアプリだけに対して）。</p>
+<pre><code>npm run dev -- --demo-slack</code></pre>
+<p>手で操作する場合は、デモなしで起動して、模擬の Slack を操作します（模擬 Notion の <code>/dev/*</code> と同じ使い方です。エンドポイントの一覧は <a href="api.html#local-api">API</a>）。</p>
+<pre><code># ハドルを始める（署名つきのイベントが本物の経路に届き、会議が検知される）。channelId と messageTs が返る
+curl -s -X POST http://localhost:8787/dev/slack/huddles -d '{"name":"設計レビュー"}'
+# ハドルで発言する
+curl -s -X POST http://localhost:8787/dev/slack/transcript -d '{"channelId":"&lt;channelId&gt;","messageTs":"&lt;messageTs&gt;","speaker":"田中","text":"次の議題は、リリース時期です。"}'
+# ハドルを終える（会議は、落ち着いたところで終わる）
+curl -s -X POST http://localhost:8787/dev/slack/end -d '{"channelId":"&lt;channelId&gt;","messageTs":"&lt;messageTs&gt;"}'
+# ボードのリンク（模擬 Slack のハドルのスレッドへの返信）を見る
+curl -s http://localhost:8787/dev/state</code></pre>
+<p><code>{"notes":"off"}</code> を付けて始めると AI ノートのないハドル、<code>{"late":true}</code> を付けると終了後に初めて文字起こしが現れるハドルになります（どちらも、本物の Slack で起こりうる場合の確認用です）。</p>
 </section>
 
 <section class="card" id="participant-card">
 <h2 id="participant">参加者向け：ボードを使う</h2>
-<p>会議が始まると（Notion のミーティングノートで録音を始めると）、1 分ほどでミーティングノートの直後に<strong>「ライブ議事ボード」</strong>の囲みが現れます。そのリンクを開くだけで使えます。ログインは要りません。初めて開くと、<strong>表示名</strong>を聞かれます（他の人にあなたの編集やカーソルを見せるための名前で、この端末に保存されます）。</p>
+<p>会議が始まると（Notion のミーティングノートで録音を始めると）、1 分ほどでミーティングノートの直後に<strong>「ライブ議事ボード」</strong>の囲みが現れます。そのリンクを開くだけで使えます。ログインは要りません。<strong>Slack のハドルでは</strong>、ハドルのスレッドへの返信としてリンクが届きます（<a href="#slack-use">Slack のハドルでの使い方</a>）。初めて開くと、<strong>表示名</strong>を聞かれます（他の人にあなたの編集やカーソルを見せるための名前で、この端末に保存されます）。</p>
 <div class="callout warn"><span class="label">リンクを知っている人は、誰でも編集できます</span><p>閲覧専用のリンクはありません。ボードのリンクは Notion のページにも書かれているので、<strong>そのページを読める人は全員が編集できます</strong>。理由は <a href="spec.html#access">共有モデル</a> にあります。</p></div>
 <figure class="shot"><div class="frame"><img src="assets/screenshots/ux-map.png" alt="マップ表示のボード" loading="lazy"></div><figcaption>図：マップ表示。議題を枠にして、論点・選択肢・賛成の根拠・懸念が線で結ばれます。</figcaption></figure>
 
@@ -61,8 +77,8 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <div class="table-wrap"><table>
 <thead><tr><th>見方</th><th>向いている場面</th><th>できること</th></tr></thead>
 <tbody>
-<tr><th>マップ（M）</th><td>議論の全体像を見る。画面共有で映す</td><td>議題の枠、論点・選択肢・根拠の木、対立・支持などの線。拡大縮小・移動、カードのドラッグ、ミニマップ、他の人のカーソルと選択。「AI を追う」で、AI が触ったところへ自動で移動します</td></tr>
-<tr><th>フォーカス（F）</th><td>いま話している議題だけを見る</td><td>議論中の議題を中心に、論点と選択肢を大きく表示。「議論を自動で追う」で議題の切り替わりに追従。議題の予定時間に対する進み具合、次に決めるべきこと</td></tr>
+<tr><th>マップ（M）</th><td>議論の全体像を見る。画面共有で映す</td><td>議題の枠、論点・選択肢・根拠の木、対立・支持などの線。拡大縮小・移動、カードのドラッグ、ミニマップ、他の人のカーソルと選択。「AI を追う」で、AI が触ったところへ自動で移動します。カードを 1 枚選んで「＋ 追加」で、その下にカードを足せます（<a href="#editing">下記</a>）</td></tr>
+<tr><th>フォーカス（F）</th><td>いま話している議題だけを見る</td><td>議論中の議題を中心に、論点と選択肢を大きく表示。「議論を自動で追う」で議題の切り替わりに追従。議題の予定時間に対する進み具合、次に決めるべきこと。論点の下と各選択肢の下に「＋ 追加」があり、カードにカーソルを載せると鉛筆（編集）が出ます</td></tr>
 <tr><th>アウトライン（O）</th><td>手早く読む・入力する。スマートフォンの既定</td><td>議題ごとの箇条書き。追加の入力欄、「削除済み」の一覧と復元、Markdown のコピー</td></tr>
 </tbody></table></div>
 <figure class="shot"><div class="frame"><img src="assets/screenshots/ux-focus.png" alt="フォーカス表示のボード" loading="lazy"></div><figcaption>図：フォーカス表示。いま議論中の議題に集中します。</figcaption></figure>
@@ -78,7 +94,7 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <tr><th>共有</th><td>リンクのコピー、リンクの再発行、履歴の消去、会議データの削除（<a href="#share">共有と持ち出し</a>）</td></tr>
 <tr><th>要点</th><td>「ここまでの要点」パネル（<a href="#catchup">途中から参加したとき</a>）</td></tr>
 <tr><th>要確認（n）</th><td>人の確認を待っているもの（仮決定、聞き取りに自信がない項目、時間超過、堂々巡り、担当・期限なし、再検討の提案など）の一覧</td></tr>
-<tr><th>文字起こし</th><td>文字起こしのパネル。カードの根拠になった発話に移れます</td></tr>
+<tr><th>文字起こし</th><td>文字起こしのパネル。カードの根拠になった発話に移れます。<strong>開いているあいだ、会議に自動で追従します</strong>（ボードが更新されたときと 30 秒ごとに、新しい行を取りに行きます。要求は 10 秒以上あけ、同時に 1 つだけ）。過去を再生しているあいだと、閉じているあいだは取りに行きません。会議が終わると、最後の 1 回だけ取ります。すぐに取りたいときは「更新」を押します。いちばん下を見ているときだけ、新しい行に合わせて下へ進みます（上へ戻って読んでいる最中は、勝手に動きません）。Slack のハドルでは、文字起こしそのものが遅れて現れることがあります（<a href="#slack-use">下記</a>）</td></tr>
 <tr><th>配色、ヘルプ（?）、その他（⋯）</th><td>システム／ライト／ダークの切り替え。ショートカット一覧。元に戻す／やり直す、Markdown をコピー、表示名の変更、会議を終了</td></tr>
 </tbody></table></div>
 <p>ボードの上に帯が出ることがあります：<strong>「過去の時点を表示中」</strong>（タイムラインをさかのぼっているあいだ。「ライブに戻る」で戻る）、<strong>「AI による自動更新は、利用上限に達したため止まっています」</strong>（1 会議の AI 呼び出しの上限。手作業の編集は続けられます）、<strong>「この会議は終了しました」</strong>。通信やリンクの確認で一時的に開けないときは、ボードの上に帯<strong>「再接続しています…」</strong>が出て、自動で数回やり直します。それでも開けないと<strong>「アクセスできませんでした。通信状況とリンクを確認してください。」</strong>という警告になり、<strong>「もう一度試す」</strong>で最初からやり直せます（「会議が見つかりません」と表示されるのは、リンクが本当に使えなくなったときだけです）。</p>
@@ -91,11 +107,20 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <li><strong>文言を直す</strong>：ダブルクリック、または <kbd>Enter</kbd> / <kbd>F2</kbd>。補足、担当、期限、状態なども直せます。保存すると、直した欄に鍵のしるしが付きます。</li>
 <li><strong>AI に返す</strong>：「AI に戻す」で、直した欄の保護を外します。「自動配置に戻す」は、ドラッグで固定した位置を外します。</li>
 <li><strong>消す・戻す</strong>：「削除」は消すのではなく墓標にします（AI が同じものを作り直しません）。アウトラインの「削除済み」から「復元」できます。<kbd>Ctrl/⌘</kbd>+<kbd>Z</kbd> で直前の操作を元に戻せます。</li>
-<li><strong>足す</strong>：アウトラインの入力欄や、マップの <kbd>N</kbd>（付箋）から。AI が拾わなかった論点や宿題、自由なメモ（付箋）も足せます。付箋は AI が作りません。</li>
+<li><strong>足す</strong>：AI が拾わなかった論点・宿題（アクション）・未決・前提・リスク・パーキングロット、自由なメモも足せます（付箋は AI が作りません）。三つの見方のどれからでもできます。
+<ul>
+<li><strong>マップ</strong>：カード・論点・議題の枠を<strong>1 つだけ</strong>選ぶと、選択バーに<strong>「＋ 追加」</strong>が出ます。押して種類を選び、内容を入れて <kbd>Enter</kbd>（<kbd>Esc</kbd> で閉じる）。追加したカードが選ばれ、選択バーからそのまま続けて直せます。空いたところに付箋だけを置くなら <kbd>N</kbd> です。</li>
+<li><strong>フォーカス</strong>：表示中の論点の下と、各選択肢の下に「＋ 追加」があります。論点の下には選択肢を先頭に、未決・アクションなどを、選択肢の下には賛成の根拠・懸念を足せます。</li>
+<li><strong>アウトライン</strong>：各行の入力欄から。</li>
+</ul>
+どこに何が足せるかは 3 つの見方で共通です：<strong>議題の下</strong>には論点・未決・アクション・前提・リスク・パーキングロット・メモ、<strong>論点の下</strong>には選択肢・未決・アクション・前提・リスク・パーキングロット・メモ（論点にもパーキングロットとメモを足せます）、<strong>選択肢の下</strong>には賛成の根拠・懸念。過去を再生しているあいだは出ません。</li>
+<li><strong>編集できることの手がかり</strong>：フォーカス表示は共有画面向けに読み取り専用に見えますが、<strong>編集はできます</strong>。カードにカーソルを載せる（またはキーボードで移動する）と、右上に鉛筆（「…」を編集）が出て、押すと編集欄が開きます。タッチ端末では出ないので、カードをタップして選び、「編集」を押します。</li>
 <li><strong>つなぐ</strong>：マップの「線」ツール（<kbd>C</kbd>）で、元のカードをクリックし、次に先のカードをクリックすると、関係の種類（対立・支持・先に必要・発展・回答）を選ぶ小さな選択肢が出ます。</li>
 <li><strong>スタンプ</strong>：同意・質問・懸念の 3 種類。もう一度押すと外れます。</li>
 <li><strong>動かす</strong>：マップでカードをドラッグすると、その位置に固定されます。</li>
 </ul>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/ux-map-add.png" alt="マップで選択肢を選び、選択バーの追加の欄に種類と内容を入れているところ" loading="lazy"></div><figcaption>図：マップで選択肢を選び、選択バーの「＋ 追加」で賛成の根拠や懸念を足しているところ。</figcaption></figure>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/ux-focus-add.png" alt="フォーカス表示で、論点の下と選択肢の下に追加のボタンが出ている画面" loading="lazy"></div><figcaption>図：フォーカス表示。論点の下と各選択肢の下に「＋ 追加」があります。</figcaption></figure>
 <figure class="shot"><div class="frame"><img src="assets/screenshots/board-editing.png" alt="カードを編集中のボード" loading="lazy"></div><figcaption>図：カードの編集。保存すると、直した欄が保護されます。</figcaption></figure>
 <figure class="shot"><div class="frame"><img src="assets/screenshots/board-conflict.png" alt="編集の競合を知らせる表示" loading="lazy"></div><figcaption>図：他の人と同時に同じカードを直したとき。「他の参加者が先に保存した内容です」と相手の内容が示され、「最新の内容を取り込む」で取り込めます。あなたの入力は残ります。</figcaption></figure>
 <p>同時に編集して相手が先に保存した場合（409）は、「他の参加者が先に更新しました。最新の内容を確認して、もう一度操作してください」と知らせ、編集欄に<strong>相手が先に保存した内容</strong>が示されます。あなたの入力は消えません。相手の内容に合わせ直すなら<strong>「最新の内容を取り込む」</strong>を押し、そのまま上書きしたいなら「保存」を押します（要約の編集でも同じです）。混み合っているとき（429、503）は、画面が自動で待ってやり直します。ボードがいっぱいのとき（生きたカード 600 枚、または容量の上限）は通知が出ます。削除すると空きます。</p>
@@ -108,6 +133,14 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <li><strong>聞き取りに自信がない項目</strong>：「この内容で合っていますか？」で「合っている」を押すと確かな項目になり、「違う」を押すと消えます。</li>
 <li><strong>再検討の提案</strong>：確定した決定を、あとの議論が覆しそうなとき、AI は決定を変えずに「再検討の提案」を添えます。見直すか、閉じるかを選びます。</li>
 </ul>
+<h4 id="reopen">確定したあとに直したくなったとき</h4>
+<p>確定は取り消せます。方法は 2 つです。</p>
+<ol>
+<li><strong>「決定を見直す」</strong>：確定した論点には、決定の欄に<strong>「決定を見直す」</strong>ボタンが出ます。1 回押すと、論点が「決定」から「収束中」（議論中）に戻ります（確定者の表示は外れます）。押すだけで、確認の画面はありません。間違えて押したときは、編集で状態を「決定」に直せば、確定した扱いに戻ります。</li>
+<li><strong>編集で直す</strong>：論点を選び、選択バーの「編集」を開いて、<strong>状態</strong>・<strong>採用した案</strong>・<strong>理由</strong>を直接直します。決定の中身（どの案か、理由）だけを直したいときに向いています。</li>
+</ol>
+<div class="callout"><span class="label">見直したあと、AI は勝手に仮決定にしません</span><p>「決定を見直す」で戻した状態は「人が直した欄」として保護されます。そのため、<strong>AI は、あなたが論点の「AI に戻す」を押すまで、その論点を再び仮決定にしません</strong>（確定のときに付いた採用・理由の保護も残ります）。議論をやり直して、また AI に提案してほしいときは、「AI に戻す」を押してください。AI に頼らず人が決めるなら、そのまま「確定」を押せます。</p></div>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/board-decided.png" alt="アウトライン表示で、確定した論点の決定の欄に「決定を見直す」ボタンが出ている画面" loading="lazy"></div><figcaption>図：確定した論点（アウトライン表示）。決定の欄の「決定を見直す」で、論点を収束中に戻せます。</figcaption></figure>
 
 <h3 id="summary-edit">要約と「次に決めるべきこと」</h3>
 <p>ボードの上部の要約は、AI が更新し続けます。<strong>要約を直すと、保護（鍵）がかかり、AI は上書きしません。</strong>「AI に任せる」で保護を外せます。「次に決めるべきこと」は AI の提案で、常に AI が更新します。</p>
@@ -148,7 +181,7 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <tr><th>マップ：<kbd>Enter</kbd> <kbd>F2</kbd> <kbd>Delete</kbd> <kbd>Ctrl/⌘</kbd>+<kbd>A</kbd></th><td>文言を編集／削除／すべて選択</td></tr>
 <tr><th><kbd>←</kbd> <kbd>→</kbd> <kbd>Home</kbd> <kbd>End</kbd></th><td>タイムライン：前／次の変更、最初／ライブ</td></tr>
 </tbody></table></div>
-<p class="small">マップでは <kbd>C</kbd> は線（つなぐ）ツールです。「ここまでの要点」は <kbd>G</kbd> です。入力欄にフォーカスがあるあいだ、文字キーのショートカットは働きません。</p>
+<p class="small">ショートカットは変わっていません。「＋ 追加」にはキーがなく、ボタンを押して開いた入力欄で <kbd>Enter</kbd>（追加）・<kbd>Esc</kbd>（閉じる）を使います。マップでは <kbd>C</kbd> は線（つなぐ）ツールです。「ここまでの要点」は <kbd>G</kbd> です。入力欄にフォーカスがあるあいだ、文字キーのショートカットは働きません。</p>
 </section>
 <section class="card">
 <h2 id="operator">運用者向け：デプロイから運用まで</h2>
@@ -220,6 +253,49 @@ curl -s -X POST -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/webhook-a
 <tr><th>リンクが現れない</th><td>検知に失敗しています</td><td><a href="#faq">FAQ</a> の「リンクが現れない」</td></tr>
 </tbody></table></div>
 
+<h3 id="slack-setup">4. Slack の設定（任意・未検証）</h3>
+<div class="callout unverified"><span class="label">本物の Slack では、一度も動かしていません</span>
+<p><strong>Slack にはハドルの文字起こしをリアルタイムに返す API がありません。</strong>文字起こしは、Slack の AI ハドルノートが有効な場合（有料プラン）にだけ作られ、ハドルの最中に現れるのか、終わってから現れるのかも分かりません。したがって<strong>ボードは、ハドルの最中には埋まらず、終わってからまとめて埋まるかもしれません。AI ノートがなければ、ボードは作られても空のままです。</strong>Slack の挙動についてのコードの前提は <code>src/adapters/slack-http.ts</code> の冒頭にすべて列挙してあり、最初の本物のハドルで 1 つずつ確かめる必要があります（<a href="quality.html#gap-slack">既知のギャップ 8</a>）。この節は<strong>任意</strong>で、Notion だけを使うなら読む必要はありません（Slack は既定で無効で、何も作られず、費用もかかりません）。</p></div>
+<p>Slack のアプリは<strong>お客様が自分で作ります</strong>（この製品は配布しません）。</p>
+<ol class="steps">
+<li><strong>Slack アプリを作る</strong>
+<p>api.slack.com/apps で「Create New App」→「From scratch」を選び、ワークスペースの<strong>内部アプリ</strong>として作ります（配布はしません）。「OAuth &amp; Permissions」の Bot Token Scopes に、次の 4 つ（非公開チャンネルでも使うなら 5 つ）を付けます：<code>channels:history</code>（非公開チャンネルなら <code>groups:history</code> も）、<code>files:read</code>、<code>users:read</code>、<code>chat:write</code>。そのうえでアプリをワークスペースにインストールします。</p></li>
+<li><strong>2 つの秘密を SSM に登録する</strong>
+<p>「Basic Information」の <em>Signing Secret</em> と、「OAuth &amp; Permissions」の <em>Bot User OAuth Token</em>（<code>xoxb-</code> で始まる）です。値が履歴に残らない形で登録します。</p>
+<pre><code>read -rs V &amp;&amp; aws ssm put-parameter --type SecureString --name /meet-up/slack-signing-secret --value "$V"
+read -rs V &amp;&amp; aws ssm put-parameter --type SecureString --name /meet-up/slack-bot-token --value "$V"</code></pre>
+<p>署名シークレットは http の関数だけが読み、ボットトークンは http と tick が読みます（ws と sweep は読めません）。どちらも、Slack を有効にしてデプロイしたときにだけ読まれます。</p></li>
+<li><strong>ワークスペース ID とアプリ ID を指定してデプロイする</strong>
+<p>ワークスペース ID は <code>T</code> で、アプリ ID は <code>A</code> で始まります（どちらも秘密ではありません）。<strong>両方が必要で、片方だけではデプロイできません</strong>（「どのワークスペースでも」はありません）。</p>
+<pre><code>cd infra &amp;&amp; npx cdk deploy --all ... -c slackTeamId=T0123ABCD -c slackAppId=A0123ABCD</code></pre>
+<p>この 2 つを付けなければ、経路 <code>/webhooks/slack/events</code> は存在せず（404）、どの関数も Slack の秘密を読めません。同時に動くハドルのボードの上限は、全体 20・1 チャンネル 3 が既定です（<code>-c maxLiveHuddles=… -c maxLiveHuddlesPerChannel=…</code> で変更）。</p></li>
+<li><strong>イベントの購読を設定する</strong>
+<p>アプリの「Event Subscriptions」を有効にし、Request URL に <code>$SITE_URL/webhooks/slack/events</code> を入れます。Slack が送る URL 検証は、署名つきのものにだけ答えます（デプロイが済んでいないと検証が通りません）。「Subscribe to bot events」に <code>message.channels</code>（非公開チャンネルなら <code>message.groups</code> も）を追加して保存します。</p></li>
+<li><strong>ボットをチャンネルに招待する</strong>
+<p>ハドルにボードを付けたいチャンネルで、ボットを招待します。<strong>招待が、そのチャンネルのハドルを処理してよいという意思表示（オプトイン）です。</strong>招待していないチャンネルのハドルは、見えません。</p></li>
+</ol>
+<div class="callout warn"><span class="label">Slack を有効にすると、費用と流量に影響があります</span>
+<p>ボットがいるチャンネルの<strong>すべてのメッセージ</strong>が 1 件ずつこのシステムに届き、署名を確かめて捨てられます（1 件ごとに短い処理 1 回。データベースは触りません）。WAF を有効にしている場合で 100 万件あたり約 2 米ドル（CloudFront・WAF・API Gateway のリクエスト料金。<a href="cost.html#slack-on">コスト試算</a>）。発言の多いワークスペースでは、Webhook の流量制限（<code>webhookRateLimit</code>、<code>wafWebhookRateLimit</code>）に当たって、ハドルの開始のイベントが拒否されることがあります。Slack は拒否された配信を数分後に最大 3 回再送しますが、それでも届かなければ、そのハドルのボードは作られません（定期巡回では拾えません）。そのような規模では、2 つの制限を一緒に引き上げてください（理由と注意は <code>infra/lib/waf-stack.ts</code> のコメント）。</p></div>
+
+<h3 id="slack-use">Slack のハドルでの使い方</h3>
+<ol>
+<li>ボットが入っているチャンネルでハドルを始めます。</li>
+<li>少しすると、<strong>ハドルのスレッドに、ボットの返信としてボードのリンクが現れます</strong>（1 つだけ。「このリンクを知っている人は閲覧・編集できます」と添えてあります）。このリンクを開けば、Notion の会議と同じボードが使えます。<strong>リンクを知っている人は誰でも編集できます</strong>。スレッドを読めるチャンネルのメンバー全員が、リンクを見られます。</li>
+<li>ボードは、ハドルの AI ノートの文字起こしから埋まります。文字起こしの取得は 15 秒ごとで、ハドルの最中と、終了後の猶予のあいだ続きます。<strong>AI ノートが有効でなければ、ボードは空のまま</strong>です（手で書き込むことはできます）。文字起こしが最中に現れるか、終わってからかは、実際のハドルで確かめるまで分かりません。</li>
+<li>ハドルが終わると、文字起こしが落ち着いた時点（最短 60 秒後、遅くとも 15 分後）で、ボードは「終了」になります。ハドルが続いていても、会議は作成から 4 時間で終わります。</li>
+<li>リンクを再発行すると、ボットの返信が新しいリンクに書き換わります。会議データを削除すると、返信も消えます。削除したハドルのボードは、30 日間は作り直されません。</li>
+</ol>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/board-slack.png" alt="Slack のハドルの文字起こしから作られたボード（マップ表示）" loading="lazy"></div><figcaption>図：Slack のハドルの文字起こしから作られたボード。画面は Notion の会議と同じです（模擬の Slack でのデモを撮影したもので、本物の Slack ではありません）。</figcaption></figure>
+<h4 id="slack-smoke">動作確認（最初の 1 回）</h4>
+<div class="table-wrap"><table>
+<thead><tr><th>結果</th><th>意味</th><th>次にすること</th></tr></thead>
+<tbody>
+<tr><th>ハドルを始めると、スレッドにリンクが返信され、発言に合わせてボードが埋まる</th><td>前提（AI ノートが最中に現れる）が成り立っています</td><td>そのまま使えます</td></tr>
+<tr><th>リンクは返信されるが、ハドルが終わるまでボードが空。終わるとまとめて埋まる</th><td>AI ノートの文字起こしは終了後にしか現れません</td><td>「会議の直後に議事録ができる道具」として使います</td></tr>
+<tr><th>リンクは返信されるが、終わっても空</th><td>AI ノートがないか、コードの前提と違う形で投稿されています（<a href="#faq">FAQ</a>）</td><td>AI ハドルノートの設定と、スレッドに投稿された文字起こしのファイルの有無を確認</td></tr>
+<tr><th>リンクが返信されない</th><td>検知に失敗しています</td><td><a href="#faq">FAQ</a> の「ハドルを始めてもリンクが返信されない」</td></tr>
+</tbody></table></div>
+
 <h3 id="manual">手動でボードを作る（管理者）</h3>
 <pre><code># 録音中（または終了から 30 分以内）のミーティングノートを持つ Notion ページから
 curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" \
@@ -273,8 +349,11 @@ node extension/build.mjs</code></pre></li>
 <thead><tr><th>メッセージ</th><th>レベル</th><th>意味と対応</th></tr></thead>
 <tbody>
 <tr><th><code>admin request refused</code></th><td>warn</td><td>管理 API の資格が違った。頻発するならアラーム <code>AdminRefused</code></td></tr>
-<tr><th><code>posting the board link failed</code></th><td>warn</td><td>Notion へのリンク書き込みに失敗。インテグレーションの権限を確認</td></tr>
-<tr><th><code>fetching the transcript failed</code></th><td>warn</td><td>Notion の読み取りに失敗。一時的なら問題なし。続くならトークンと共有設定を確認</td></tr>
+<tr><th><code>posting the board link failed</code></th><td>warn</td><td>入力元へのリンク書き込みに失敗。Notion ならインテグレーションの権限を確認。Slack ならボードは作られており、tick が投稿を再試行する</td></tr>
+<tr><th><code>slack event of another workspace or app ignored</code></th><td>warn</td><td>別のワークスペースまたはアプリのイベントを無視した。自分のアプリなのに出るなら、<code>slackTeamId</code>・<code>slackAppId</code> の値を確認</td></tr>
+<tr><th><code>too many live huddle boards: this huddle gets none for now</code></th><td>warn</td><td>同時に動くハドルのボードの上限（既定は全体 20、1 チャンネル 3）に達し、そのハドルにはボードを作らなかった。ほかのボードが終われば、次のイベントで作られる</td></tr>
+<tr><th><code>settling the board link failed</code>、<code>rewriting the board link failed</code>、<code>removing the board link failed</code></th><td>warn</td><td>入力元（Slack の返信、Notion の囲み）への、リンクの書き込み・書き換え・削除に失敗。書き込みは未払いとして残り、tick が再試行する（<code>board link settled with a new key</code> が出れば解消）。続くなら Slack の <code>chat:write</code> の権限と、ボットがチャンネルにいるかを確認</td></tr>
+<tr><th><code>fetching the transcript failed</code></th><td>warn</td><td>Notion または Slack の読み取りに失敗。一時的なら問題なし。続くならトークンと共有設定を確認</td></tr>
 <tr><th><code>summarizer failed</code></th><td>error</td><td>LLM の呼び出しに失敗。<code>AccessDenied</code> なら Bedrock の権限・モデル利用設定を確認</td></tr>
 <tr><th><code>transcript skipped after repeated summarizer failures</code></th><td>error</td><td>3 回続けて失敗した区間の要約をあきらめた。その区間はボードに反映されていない</td></tr>
 <tr><th><code>AI op skipped</code></th><td>info</td><td>AI の操作を規則で却下した（ロック、重複、容量など）。正常な動作</td></tr>
@@ -309,12 +388,13 @@ node extension/build.mjs</code></pre></li>
 <li><strong>1 会議の LLM 呼び出しは 600 回まで</strong>（<a href="cost.html#worst-case">最悪の場合の費用</a>）。超えると AI の更新だけが止まり、会議は続きます。</li>
 <li>予算アラート（<code>-c budgetEmail=…</code>、既定 25 米ドル）。実績が 80%、予測が 100% を超えるとメールが届きます。<strong>通知だけで、自動停止はしません。</strong></li>
 <li>会議は最長 4 時間で必ず終了し、LLM は発話があるときしか呼ばれません。</li>
-<li>緊急停止：Notion の Webhook 購読を止め、定期巡回を止め（<code>-c sweepEnabled=false</code>）、tick キューを空にします。</li>
+<li>緊急停止：Notion の Webhook 購読と Slack の Event Subscriptions（または <code>slackTeamId</code>・<code>slackAppId</code> を外して再デプロイ）を止め、定期巡回を止め（<code>-c sweepEnabled=false</code>）、tick キューを空にします。</li>
 </ul>
 
 <h3 id="ops-keys">キーの更新</h3>
 <dl class="defs">
-<dt>会議の鍵（リンクが漏れた）</dt><dd>画面の共有ダイアログの「リンクを再発行」、または <code>POST /api/meetings/&lt;会議ID&gt;/rotate-keys</code>（会議の鍵または管理者キー）。古いリンクはただちに使えなくなり、新しい URL が返ります。</dd>
+<dt>会議の鍵（リンクが漏れた）</dt><dd>画面の共有ダイアログの「リンクを再発行」、または <code>POST /api/meetings/&lt;会議ID&gt;/rotate-keys</code>（会議の鍵または管理者キー）。古いリンクはただちに使えなくなり、新しい URL が返ります。<strong>鍵を持つ人は、同じ会議で 30 秒に 1 回まで</strong>です（それより早いと 429。管理者は制限なし）。Notion の囲み・Slack の返信の書き換えは待たずに 1 回だけで、失敗したときは次の tick が<strong>さらに新しいリンク</strong>で書き直します。その場合、返された URL が使えなくなることがあるので、<strong>入力元（Notion の囲み、ハドルのスレッド）に書かれた最新のリンクを使ってください</strong>。</dd>
+<dt>Slack の署名シークレット・ボットトークン</dt><dd>SSM の <code>/meet-up/slack-signing-secret</code>・<code>/meet-up/slack-bot-token</code> を <code>--overwrite</code> で更新し、Lambda を入れ替えます（起動時に 1 回しか読みません）。署名シークレットを Slack 側で作り直したら、SSM の値の更新が済むまで、イベントは 401 になります。</dd>
 <dt>管理者キー・Notion トークン・Anthropic API キー</dt><dd>SSM の値を <code>aws ssm put-parameter --overwrite …</code> で更新します。Lambda は起動時に 1 回しか読まないため、反映には再デプロイなど Lambda の入れ替えが必要です。管理者キーは 32 文字以上。</dd>
 <dt>オリジン秘密</dt><dd>SSM の <code>/meet-up/origin-secret</code> を新しい値にし、<code>cdk deploy --parameters OriginSecret=&lt;新しい値&gt;</code> で再デプロイして、Lambda を入れ替えます。切り替わるまでの数分間は 403 が出ます。</dd>
 <dt>Webhook</dt><dd>もう一度 <code>webhook-arm</code> を呼び（<a href="#notion">手順 3〜5</a>）、Notion の購読の URL を新しいものに変えます。</dd>
@@ -325,7 +405,7 @@ node extension/build.mjs</code></pre></li>
 <ul>
 <li>会議のデータは作成から 90 日で自動的に削除されます（<code>-c retentionDays=…</code>、<code>0</code> で無期限）。DynamoDB の自動削除は期限から最大で数日遅れることがあります。文字起こしには発言がそのまま含まれるため、保存期間は社内の規程に合わせてください。</li>
 <li><strong>履歴だけを消す</strong>：共有ダイアログの「履歴を消去」、または <code>DELETE /api/meetings/&lt;会議ID&gt;/events</code>。</li>
-<li><strong>会議を完全に消す</strong>：共有ダイアログの「会議データを完全に削除」、または <code>DELETE /api/meetings/&lt;会議ID&gt;</code>（会議の鍵または管理者キー）。ボード・文字起こし・履歴・接続・Notion の囲みが消えます。Notion の会議は、同じブロックが再検知されないための墓標だけが残ります（内容なし）。ポイントインタイムリカバリが有効な間は、バックアップに削除前のデータが残ります。</li>
+<li><strong>会議を完全に消す</strong>：共有ダイアログの「会議データを完全に削除」、または <code>DELETE /api/meetings/&lt;会議ID&gt;</code>（会議の鍵または管理者キー）。ボード・文字起こし・履歴・接続・Notion の囲みが消えます。Notion の会議は、同じブロックが再検知されないための墓標だけが残ります（内容なし）。Slack のハドルの会議は、ボットの返信も消え、同じハドルのボードが 30 日間作り直されない墓標が残ります（チャンネルとハドルの時刻だけで、内容なし）。ポイントインタイムリカバリが有効な間は、バックアップに削除前のデータが残ります。</li>
 <li>テーブルを時点復旧すると新しいテーブルができます。<code>TABLE_NAME</code> を新しいテーブルに向けるか、行を戻してください。</li>
 </ul>
 
@@ -346,8 +426,19 @@ node extension/build.mjs</code></pre></li>
 <p>その会議の LLM 呼び出しが 600 回に達しました。会議は続き、手作業の編集と終了はできます。AI の更新が必要なら、新しい会議として作り直します（上限は設定ではなく定数です）。</p></details>
 <details class="more"><summary>ボードが「LIVE」のまま止まっている</summary>
 <p>tick が止まっています。定期巡回が有効なら 6〜7 分以内に自動で再開します。再開しない、または繰り返す場合は tick のログと DLQ を確認します（<a href="#ops-dlq">詳細</a>）。会議を終わらせてよければ、「会議を終了」を押します。</p></details>
+<details class="more"><summary>ハドルを始めてもリンクが返信されない（Slack）</summary>
+<ol>
+<li>Slack を有効にしてデプロイしたか。<code>-c slackTeamId=… -c slackAppId=…</code> が両方ないと、経路が存在しません（Slack の Event Subscriptions の Request URL が検証されません）。</li>
+<li>ボットがそのチャンネルに招待されているか。<code>message.channels</code>（非公開チャンネルなら <code>message.groups</code> も）を購読しているか。</li>
+<li>http のログに <code>slack event of another workspace or app ignored</code> が出ていないか（ID の指定違い）。署名エラー（401）が続くなら、SSM の署名シークレットが Slack の Signing Secret と一致しているか。</li>
+<li><code>too many live huddle boards</code> が出ていないか（同時に動くボードの上限）。</li>
+<li>返信が出ないがボードはあるなら、<code>chat:write</code> の権限とボットの招待を確認（tick が投稿を再試行します。投稿されるまで、そのボードには AI を呼びません）。</li>
+<li>開始のイベントを取りこぼした可能性。Notion と違い、定期巡回では拾えません。ハドルの後続のイベント（メッセージの編集）で作られることはあります。Slack のアプリの Event Subscriptions で配信の失敗を確認します。</li>
+</ol></details>
+<details class="more"><summary>リンクは返信されたが、ボードが空のまま（Slack）</summary>
+<p>まず、そのワークスペース・ハドルで AI ハドルノートが有効かを確認します（有料プランの機能です）。ノートがなければ文字起こしはなく、ボードは空のまま終了から 15 分で終わります。ノートがあるのに空なら、文字起こしがハドルの最中には現れず、終了後に現れる可能性があります（<a href="#slack-smoke">動作確認</a>の表）。それでも空なら、ハドルのスレッドに、<strong>Slack 自身（Slackbot）が</strong>文字起こしのファイルを投稿しているかを見ます。コードは、ハドルのメッセージ自身か Slack 自身の返信に付いたファイルだけを文字起こしとみなします（チャンネルのメンバーが共有したファイルは、別のハドルの文字起こしを装えるため見ません）。投稿者が違う形だと、何も見つからず、<strong>これが最初に確かめる点</strong>です（前提 B7。<a href="quality.html#gap-slack">既知のギャップ 8</a>）。</p></details>
 <details class="more"><summary>ボードのリンクをなくした</summary>
-<p>サーバーは鍵のハッシュしか持たないので、リンクは復元できません。Notion のページに書かれた「ライブ議事ボード」の囲みを探してください。無ければ、管理者が <code>rotate-keys</code>（管理者キーで可）で新しいリンクを発行できます。</p></details>
+<p>サーバーは鍵のハッシュしか持たないので、リンクは復元できません。Notion のページに書かれた「ライブ議事ボード」の囲み（Slack ではハドルのスレッドへのボットの返信）を探してください。無ければ、管理者が <code>rotate-keys</code>（管理者キーで可）で新しいリンクを発行できます。</p></details>
 <details class="more"><summary>リンクが漏れたかもしれない</summary>
 <p>共有ダイアログの「リンクを再発行」を押します。新しいリンクを参加者に配り直します。内容を消したいなら「会議データを完全に削除」。</p></details>
 <details class="more"><summary>「保存できませんでした」「混み合っています」と出る</summary>
@@ -362,6 +453,7 @@ node extension/build.mjs</code></pre></li>
 # データのテーブルは意図的に残り、削除保護もかかっています。不要なら：
 aws dynamodb update-table --table-name &lt;出力 TableName の値&gt; --no-deletion-protection-enabled
 aws dynamodb delete-table --table-name &lt;出力 TableName の値&gt;
-aws ssm delete-parameters --names /meet-up/notion-token /meet-up/admin-key /meet-up/origin-secret /meet-up/anthropic-api-key</code></pre>
-<p>あわせて Notion 側で Webhook の購読とインテグレーションを削除します。</p>
+aws ssm delete-parameters --names /meet-up/notion-token /meet-up/admin-key /meet-up/origin-secret /meet-up/anthropic-api-key \
+  /meet-up/slack-signing-secret /meet-up/slack-bot-token</code></pre>
+<p>あわせて Notion 側で Webhook の購読とインテグレーションを、Slack を使っていたなら Slack のアプリ（Event Subscriptions とインストール）を削除します。</p>
 </section>

@@ -2,7 +2,7 @@
 <h2 id="conventions">共通の決まり</h2>
 <dl class="defs">
 <dt>基底 URL</dt><dd>AWS ではスタック出力 <code>SiteUrl</code>（CloudFront の URL、または独自ドメイン）。ローカルでは <code>http://localhost:8787</code>。以下のパスはこの後ろに付けます。画面・API・WebSocket・Webhook はすべて同じ origin です。</dd>
-<dt>認証</dt><dd><code>Authorization: Bearer &lt;キー&gt;</code>。キーは、会議の API では<strong>会議の鍵</strong>（リンクの最後の部分。1 種類だけ）、管理 API では<strong>管理者キー</strong>、会議の作成だけは <strong>push トークン</strong>（<code>&lt;id&gt;.&lt;secret&gt;</code>）も使えます。Cookie やセッションはありません。会議の鍵は管理者キーでも代用できる経路があります（下の表）。</dd>
+<dt>認証</dt><dd><code>Authorization: Bearer &lt;キー&gt;</code>。キーは、会議の API では<strong>会議の鍵</strong>（リンクの最後の部分。1 種類だけ）、管理 API では<strong>管理者キー</strong>、会議の作成だけは <strong>push トークン</strong>（<code>&lt;id&gt;.&lt;secret&gt;</code>）も使えます。Cookie やセッションはありません。会議の鍵は管理者キーでも代用できる経路があります（下の表）。Notion の Webhook は秘密のパスと署名、<strong>Slack のイベントは署名だけ</strong>で認証します（キーは使いません）。</dd>
 <dt>リンクの形式</dt><dd><code>&lt;基底 URL&gt;/#/m/&lt;会議ID&gt;/&lt;鍵&gt;[/&lt;表示&gt;]</code>。鍵は <code>#</code> 以降にあるので、HTTP 要求や Referer には含まれません。表示は <code>map</code> / <code>focus</code> / <code>outline</code>。</dd>
 <dt>本文</dt><dd>要求・応答とも JSON（UTF-8）。要求の本文は 256 KB まで（超えると 413）。</dd>
 <dt>CORS</dt><dd><strong>CORS ヘッダーは一切返しません</strong>。<code>OPTIONS</code> は常に空の 204 で、<code>Access-Control-*</code> は付きません。</dd>
@@ -16,12 +16,12 @@
 <thead><tr><th>HTTP</th><th>コード</th><th>意味</th></tr></thead>
 <tbody>
 <tr><th>400</th><td><code>invalid</code></td><td>本文が JSON でない、形式・長さ・ID の形が不正、<code>after</code> や <code>limit</code> が範囲外、対象外の操作</td></tr>
-<tr><th>401</th><td><code>unauthorized</code></td><td>管理者キー・push トークンがない・違う・未設定。Webhook の署名が不正、握手の窓が閉じている、検証トークンが保存済み</td></tr>
+<tr><th>401</th><td><code>unauthorized</code></td><td>管理者キー・push トークンがない・違う・未設定。Webhook の署名が不正、握手の窓が閉じている、検証トークンが保存済み。<strong>Slack のイベントの署名がない・誤り・5 分より古い／先</strong></td></tr>
 <tr><th>403</th><td><code>forbidden</code></td><td>push トークンで、許されていない操作（Notion ページの指定など）をした。オリジン秘密のヘッダーがない</td></tr>
-<tr><th>404</th><td><code>not_found</code></td><td>会議がない、<strong>または</strong>鍵が違う（区別できません）。該当する経路がない。Webhook のパスが違う。指定した Notion ページにミーティングノートがない</td></tr>
+<tr><th>404</th><td><code>not_found</code></td><td>会議がない、<strong>または</strong>鍵が違う（区別できません）。該当する経路がない。Webhook のパスが違う。指定した Notion ページにミーティングノートがない。<strong>Slack が無効（<code>/webhooks/slack/events</code> は、署名シークレット・ワークスペース・アプリのどれかが未設定なら無い）</strong></td></tr>
 <tr><th>409</th><td><code>conflict</code> / <code>full</code></td><td>編集の競合（<a href="#ep-ops">ops</a> は別形式）。盤面がいっぱい（<code>full</code>）、文字起こしの上限、終了した会議への送信、すでにボードがあるブロック、押し寄せた push トークンの数の上限</td></tr>
 <tr><th>413</th><td><code>too_large</code></td><td>本文が 256 KB 超、またはセグメントが 200 件超</td></tr>
-<tr><th>429</th><td><code>rate_limited</code></td><td>1 会議・1 秒に 20 件を超える書き込み、push トークンが 1 日 20 会議を超えた。アプリの 429 は <code>Retry-After: 1</code>。<strong>WAF の IP ごとの制限</strong>も 429 で、本文は <code>{"error":"rate_limited"}</code>（<code>message</code> なし）、<code>Content-Type: application/json</code>、<code>Retry-After: 30</code>。API Gateway の流量制限（共有の備え）による 429 は <code>{"message":"Too Many Requests"}</code> で <code>Retry-After</code> がなく、同時実行の上限に当たった関数は 503 を返します（HTTP API は応答を設定できないため、この 2 つは形を揃えられません）</td></tr>
+<tr><th>429</th><td><code>rate_limited</code></td><td>1 会議・1 秒に 20 件を超える書き込み、<strong>鍵を持つ人（管理者を除く）が同じ会議で 30 秒に 2 回以上の鍵の再発行をした（<a href="#ep-rotate">rotate-keys</a>）</strong>、push トークンが 1 日 20 会議を超えた。アプリの 429 は <code>Retry-After: 1</code>。<strong>WAF の IP ごとの制限</strong>も 429 で、本文は <code>{"error":"rate_limited"}</code>（<code>message</code> なし）、<code>Content-Type: application/json</code>、<code>Retry-After: 30</code>。API Gateway の流量制限（共有の備え）による 429 は <code>{"message":"Too Many Requests"}</code> で <code>Retry-After</code> がなく、同時実行の上限に当たった関数は 503 を返します（HTTP API は応答を設定できないため、この 2 つは形を揃えられません）</td></tr>
 <tr><th>503</th><td><code>busy</code></td><td>書き込みの衝突が続く、または AI が保存中で 1.5 秒待っても空かない。<code>Retry-After: 1</code>。何も保存されていません</td></tr>
 <tr><th>500</th><td><code>internal</code></td><td>予期しない失敗（ログに記録されます）</td></tr>
 </tbody></table></div>
@@ -40,15 +40,16 @@
 <tr><th><a href="#ep-ops"><code>POST /api/meetings/{id}/ops</code></a></th><td>会議の鍵</td><td>人の編集操作</td></tr>
 <tr><th><a href="#ep-segments"><code>POST /api/meetings/{id}/segments</code></a></th><td>会議の鍵</td><td>文字起こしの送り込み（push ソースの会議のみ）</td></tr>
 <tr><th><a href="#ep-end"><code>POST /api/meetings/{id}/end</code></a></th><td>会議の鍵</td><td>会議の終了依頼</td></tr>
-<tr><th><a href="#ep-rotate"><code>POST /api/meetings/{id}/rotate-keys</code></a></th><td>会議の鍵、または管理者キー</td><td>鍵の再発行</td></tr>
+<tr><th><a href="#ep-rotate"><code>POST /api/meetings/{id}/rotate-keys</code></a></th><td>会議の鍵（30 秒に 1 回まで）、または管理者キー</td><td>鍵の再発行</td></tr>
 <tr><th><a href="#ep-delete"><code>DELETE /api/meetings/{id}</code></a></th><td>会議の鍵、または管理者キー</td><td>会議の完全削除</td></tr>
 <tr><th><a href="#ep-create"><code>POST /api/meetings</code></a></th><td>管理者キー、または push トークン</td><td>会議の手動作成</td></tr>
 <tr><th><a href="#ep-setup"><code>GET /api/admin/setup</code></a></th><td>管理者キー</td><td>Webhook の設定状態の確認</td></tr>
 <tr><th><a href="#ep-arm"><code>POST /api/admin/webhook-arm</code></a></th><td>管理者キー</td><td>Webhook の武装（秘密の URL の作成）</td></tr>
 <tr><th><a href="#ep-push"><code>POST/GET /api/admin/push-tokens</code>、<code>DELETE /api/admin/push-tokens/{id}</code></a></th><td>管理者キー</td><td>push トークンの発行・一覧・失効</td></tr>
 <tr><th><a href="#ep-webhook"><code>POST /webhooks/notion/{token}</code></a></th><td>秘密のパスと Notion の署名</td><td>Notion からの Webhook の受け口</td></tr>
+<tr><th><a href="#ep-slack"><code>POST /webhooks/slack/events</code></a></th><td>Slack の署名（Slack を有効にしたときだけ存在）</td><td>Slack の Events API の受け口（ハドルの検知）</td></tr>
 </tbody></table></div>
-<p>書き込み系（<code>ops</code>・<code>segments</code>・<code>end</code>・<code>DELETE …/events</code>）は、1 会議・1 秒 20 件の制限を受けます（鍵の再発行と削除は受けません）。鍵が違う場合と会議がない場合は、どの経路でも同じ 404 です。</p>
+<p>書き込み系（<code>ops</code>・<code>segments</code>・<code>end</code>・<code>DELETE …/events</code>）は、1 会議・1 秒 20 件の制限を受けます（鍵の再発行と削除は受けません。ただし再発行には、次の 30 秒の間隔があります）。鍵が違う場合と会議がない場合は、どの経路でも同じ 404 です。</p>
 
 <h3 id="ep-snapshot">GET /api/meetings/{id}</h3>
 <p>ボードの現在の全体（スナップショット）。<code>items</code> は作成順で、削除済み（墓標）と関係の線も含みます。</p>
@@ -106,7 +107,13 @@
 <p>会議の終了を依頼します。次の tick が最終整理をして <code>ended</code> にします。応答は <code>{"ok": true}</code>。終了済みの会議には何も起きません。</p>
 
 <h3 id="ep-rotate">POST /api/meetings/{id}/rotate-keys</h3>
-<p>鍵を再発行します。古い鍵は<strong>即座に</strong>無効になり、その会議のすべての WebSocket 接続が切られ、Notion に書いたリンクの囲みが書き換えられます（失敗しても続行）。応答は <code>200 {"url": "&lt;新しいリンク&gt;"}</code>（新しい鍵が分かるのはこのとき 1 回だけ）。速度制限は受けません。</p>
+<p>鍵を再発行します。古い鍵は<strong>即座に</strong>無効になり、その会議のすべての WebSocket 接続が切られ、入力元に書いたリンク（Notion の囲み、Slack ではハドルのスレッドへの返信）が書き換えられます。応答は <code>200 {"url": "&lt;新しいリンク&gt;"}</code>（新しい鍵が分かるのはこのとき 1 回だけ）。1 秒 20 件の書き込み制限は受けません。</p>
+<p>第 4 回監査（<a href="security.html#audit4">S3</a>）で次のように変わりました。</p>
+<ul>
+<li><strong>入力元への書き込みは待たず、1 回だけ、5 秒で打ち切ります。</strong>以前は流量制限を待って 1 呼び出しあたり約 10 秒眠ることがありました（Notion も同じでした）。書き込みが失敗しても、応答は 200 で新しい URL を返します。書けなかったリンクは「未払い」として会議に残り、次の tick が<strong>さらに新しい鍵</strong>でリンクを書き直します。<strong>その場合、返された URL は、tick が書き直した時点で使えなくなります</strong>（入力元に最新のリンクが書かれます）。</li>
+<li><strong>鍵を持つ人は、同じ会議で 30 秒に 1 回まで</strong>。それより早いと <code>429 rate_limited</code>（<code>Retry-After</code> は付きますが 1 秒で、実際に再発行できるのは 30 秒後です）で、何も変わりません。<strong>管理者の資格は常に再発行でき</strong>、鍵は変わります。ただし直前の書き込みから 30 秒以内なら、入力元のリンクの書き換えは tick に任せます。</li>
+<li>会議が終了していても再発行できます（リンクのためだけの tick が起こされます）。</li>
+</ul>
 
 <h3 id="ep-delete">DELETE /api/meetings/{id}</h3>
 <p>会議を完全に削除します：会議・カード・文字起こし・イベント・接続・Notion との結びつき・進行中の索引、そして Notion に書いた囲み。応答は <code>204</code>（本文なし）。管理者キーでは冪等（すでに無くても 204）、会議の鍵では鍵が合わなければ 404。Notion の会議は、同じブロックが再検知されないための墓標（中身なし）だけが残ります。</p>
@@ -145,6 +152,21 @@
 
 <h3 id="ep-webhook">POST /webhooks/notion/{token}</h3>
 <p>Notion 専用です。<code>{token}</code> は武装で作った秘密のパスで、合わなければ<strong>何も言わず 404</strong>（武装されていないときもすべて 404）。詳細は <a href="#notion-webhook">Webhook の処理</a>。応答は <code>{"ok":true,"result":"verification"|"page_changed"|"ignore"}</code>。エラー：400（JSON でない）、401（署名不正、握手の窓が閉じている、トークン保存済み）、404。</p>
+<h3 id="ep-slack">POST /webhooks/slack/events</h3>
+<div class="callout unverified"><span class="label">未検証</span><p>Slack の Events API の形は、公開資料に基づく前提で、本物の Slack では確かめていません（<code>src/adapters/slack-http.ts</code> の冒頭に前提 A0〜A6 を列挙）。</p></div>
+<p>Slack 専用です。<strong>Slack を有効にしたデプロイにだけ存在します</strong>（<code>slackTeamId</code> と <code>slackAppId</code> を指定し、SSM に署名シークレットを置いたとき。ほかは<strong>何を送っても 404</strong>）。パスに秘密はなく、<strong>すべての要求が署名で守られます</strong>。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>項目</th><th>内容</th></tr></thead>
+<tbody>
+<tr><th>署名</th><td><code>X-Slack-Signature: v0=&lt;16 進小文字&gt;</code>。値は「<code>v0:&lt;X-Slack-Request-Timestamp&gt;:&lt;受け取った本文そのもの&gt;</code> を署名シークレットで HMAC-SHA256 したもの」。タイムスタンプ（秒）は、現在時刻の前後 5 分以内。比較は定数時間。ヘッダーがない・誤り・古い・未来、本文が 1 バイトでも違う、のどれも <strong>401</strong> で、Slack を呼ばず、何も保存しません。</td></tr>
+<tr><th>本文の大きさ</th><td>256 KB まで。超えると、署名を確かめるより前に <strong>413</strong>（HMAC の計算を強いられません）。API Gateway が base64 で渡した本文は、元のバイトに戻してから署名を確かめます。</td></tr>
+<tr><th>URL 検証</th><td>署名つきの <code>{"type":"url_verification","challenge":"…"}</code> に、200 と <code>{"challenge":"&lt;同じ文字列&gt;"}</code>（512 文字まで）で答えます。署名のないものには答えません（401）。</td></tr>
+<tr><th>イベント</th><td>署名の後で本文を読みます（JSON でなければ 400）。ハドルのメッセージ（<code>message</code> で <code>subtype: "huddle_thread"</code>、または編集後の <code>message_changed</code> の中の同じメッセージ）だけを対象とし、それ以外は無視します。<code>team_id</code> と <code>api_app_id</code> が設定と一致しないものも無視します。同じ <code>event_id</code> は 1 時間のあいだ 1 回だけ処理します。</td></tr>
+<tr><th>応答</th><td><code>200 {"ok":true,"result":"huddle"|"ignore"}</code>。<code>huddle</code> は「そのハドルを処理した」（ボードを作った、すでにあった、上限や削除の記憶で作らなかった、のいずれでも）、<code>ignore</code> は対象外または重複。ボードの作成に失敗した配信は覚えず、エラーにして Slack の再送に任せます。</td></tr>
+<tr><th>エラー</th><td>400（署名は正しいが JSON でない）、401（署名）、404（Slack が無効）、413（256 KB 超）。3 秒以内に 2xx を返さない配信を Slack は再送します（前提 A6）。</td></tr>
+</tbody></table></div>
+<p>呼び出し先の Slack Web API は <code>https://slack.com/api/&lt;メソッド&gt;</code> だけで、リダイレクトは辿りません。使うのは <code>conversations.replies</code>・<code>files.info</code>・<code>users.info</code>（tick）と、<code>chat.postMessage</code>・<code>chat.update</code>・<code>chat.delete</code>（リンクの返信。待たず 1 回だけ、5 秒で打ち切り）で、ボットトークンを <code>Authorization: Bearer</code> で送ります。URL・ホスト・パスは、受け取った本文からは決して取りません（ファイルは ID で <code>files.info</code> を引き、<code>url_private</code> はダウンロードしません）。ID は、Slack の ID／時刻の形に合うものだけを送ります。エラーの記録には、メソッド名と Slack のエラーコードだけを書き、本文もトークンも書きません。</p>
+
 </section>
 
 <section class="card">
@@ -300,13 +322,15 @@
 <tr><th><code>budgetUsd</code></th><td><code>25</code></td><td>予算アラートの月額（米ドル）</td></tr>
 <tr><th><code>alarmEmail</code></th><td>（なし）</td><td>指定すると、アラームの通知を SNS のメールで受け取る</td></tr>
 <tr><th><code>httpRateLimit</code>／<code>httpBurstLimit</code></th><td><code>200</code>／<code>400</code></td><td>HTTP API（<code>/api/*</code>）の流量制限（毎秒／瞬間）。全員で共有する「備え」で、1 つのアドレスを縛るのは WAF の IP ごとの制限です</td></tr>
-<tr><th><code>webhookRateLimit</code>／<code>webhookBurstLimit</code></th><td><code>5</code>／<code>20</code></td><td>Webhook の経路</td></tr>
+<tr><th><code>webhookRateLimit</code>／<code>webhookBurstLimit</code></th><td><code>5</code>／<code>20</code></td><td>Webhook の経路（Notion の Webhook と、Slack を有効にしたときの Slack のイベント。それぞれ別の枠）</td></tr>
 <tr><th><code>adminRateLimit</code>／<code>adminBurstLimit</code></th><td><code>1</code>／<code>5</code></td><td>管理 API の経路</td></tr>
 <tr><th><code>wsRateLimit</code>／<code>wsBurstLimit</code></th><td><code>50</code>／<code>100</code></td><td>WebSocket API の流量制限（ハンドシェイクとメッセージ。全員で共有）</td></tr>
 <tr><th><code>httpConcurrency</code>／<code>wsConcurrency</code>／<code>tickConcurrency</code>／<code>sweepConcurrency</code></th><td><code>20</code>／<code>20</code>／<code>10</code>／<code>1</code></td><td>Lambda の予約済み同時実行。<code>0</code> で予約なし（新しいアカウントでは <code>0</code> が必要なことがある）</td></tr>
 <tr><th><code>presenceEnabled</code></th><td><code>true</code></td><td><code>false</code> でカーソルと選択の中継を止める</td></tr>
 <tr><th><code>wafEnabled</code></th><td><code>true</code></td><td><code>false</code> で WAF を作らない（<a href="security.html#edge">入口の防御</a>）</td></tr>
 <tr><th><code>wafRateLimit</code>／<code>wafWebhookRateLimit</code>／<code>wafWsRateLimit</code>／<code>wafAdminRateLimit</code></th><td><code>3000</code>／<code>600</code>／<code>100</code>／<code>50</code></td><td>WAF の IP ごとのレート制限（5 分あたりのリクエスト数）。順に、一般（画面と会議の API）、Webhook、WebSocket のハンドシェイク、管理 API。超えたアドレスには 429（<code>{"error":"rate_limited"}</code>、<code>Retry-After: 30</code>）を返します。経路は URL デコードと正規化のあとで分類します（<code>/api/%61dmin/x</code>、<code>/api//admin/x</code> も管理 API の扱い）。大文字小文字は区別します（<code>/api/Admin/x</code> は管理 API ではなく 404）</td></tr>
+<tr><th><code>slackTeamId</code>＋<code>slackAppId</code></th><td>（なし。Slack は<strong>無効</strong>）</td><td>Slack のハドルを使う場合の、ワークスペース ID（<code>T…</code>）と Slack アプリ ID（<code>A…</code>）。<strong>両方指定したときだけ</strong>、経路 <code>POST /webhooks/slack/events</code> ができ（Webhook と同じ流量クラス）、SSM の <code>slack-signing-secret</code>・<code>slack-bot-token</code> を http が、<code>slack-bot-token</code> を tick が読めるようになる。ID は秘密ではなく、http に環境変数 <code>SLACK_TEAM_ID</code>・<code>SLACK_APP_ID</code> として渡す。片方だけ・形が違う値は、デプロイの前にエラー（<a href="guide.html#slack-setup">手順</a>）</td></tr>
+<tr><th><code>maxLiveHuddles</code>／<code>maxLiveHuddlesPerChannel</code></th><td>（アプリの既定 <code>20</code>／<code>3</code>）</td><td>同時に動く Slack ハドルのボードの上限（デプロイ全体／1 チャンネル）。1〜1,000 の整数。超えたハドルにはボードを作らない</td></tr>
 <tr><th><code>accessLogs</code></th><td><code>true</code></td><td>API Gateway のアクセスログ（30 日保持。経路名だけ）</td></tr>
 <tr><th><code>domainName</code>／<code>certificateArn</code></th><td>（なし）</td><td>独自ドメインと、us-east-1 の ACM 証明書（最低 TLS 1.2_2021）。2 つ一緒に指定</td></tr>
 <tr><th><code>allowMissingWeb</code></th><td><code>false</code></td><td>画面をビルドしていなくてもデプロイを許す（テスト用）</td></tr>
@@ -328,6 +352,8 @@
 <tr><th><code>ORIGIN_SECRET_PARAM</code>、<code>PRESENCE_ENABLED</code></th><td>オリジン秘密の SSM 名、プレゼンスの有無</td></tr>
 <tr><th><code>RETENTION_DAYS</code></th><td>保存日数</td></tr>
 <tr><th><code>POLL_INTERVAL_SECONDS</code>、<code>SUMMARIZE_MIN_CHARS</code>、<code>SUMMARIZE_MAX_WAIT_SECONDS</code></th><td>tick の間隔と要約の条件。対応するデプロイ設定を指定したときだけ設定されます。未設定・空なら既定値。整数でない値や範囲外の値は既定値に置き換えられ、警告（<code>invalid setting ignored, using the default</code>）が記録されます</td></tr>
+<tr><th><code>SLACK_TEAM_ID</code>、<code>SLACK_APP_ID</code></th><td>Slack のイベントを処理するワークスペースとアプリ（http の関数のみ。両方なければ Slack の経路は 404）</td></tr>
+<tr><th><code>MAX_LIVE_HUDDLES</code>、<code>MAX_LIVE_HUDDLES_PER_CHANNEL</code></th><td>同時に動くハドルのボードの上限。対応するデプロイ設定を指定したときだけ設定され、範囲外・整数でない値は既定値に置き換えられます（警告つき）</td></tr>
 <tr><th><code>API_BASE_URL</code></th><td>（任意。スタックは設定しません）API を画面と別のドメインに置く場合の Webhook URL 表示用</td></tr>
 </tbody></table></div>
 
@@ -339,6 +365,8 @@
 <tr><th><code>/meet-up/admin-key</code></th><td>必須</td><td>管理 API の鍵（自分で決める長い乱数。<strong>32 文字以上</strong>、短いと起動しない）</td></tr>
 <tr><th><code>/meet-up/origin-secret</code></th><td>自動</td><td>CloudFront とのオリジン秘密。スタックが <code>OriginSecret</code> パラメーターから作る</td></tr>
 <tr><th><code>/meet-up/anthropic-api-key</code></th><td><code>llmProvider=anthropic</code> のときだけ</td><td>Anthropic の API キー</td></tr>
+<tr><th><code>/meet-up/slack-signing-secret</code></th><td>Slack を有効にしたときだけ</td><td>Slack アプリの Signing Secret。http だけが読む。すべてのイベントはこれで署名されていなければ 401</td></tr>
+<tr><th><code>/meet-up/slack-bot-token</code></th><td>Slack を有効にしたときだけ</td><td>Slack アプリの Bot User OAuth Token。http と tick が読む（<code>slack.com/api/</code> にだけ使う）</td></tr>
 </tbody></table></div>
 
 <h3 id="app-config">アプリケーションの既定値</h3>
@@ -363,6 +391,8 @@
 <tr><th><code>maxEventsPerMeeting</code></th><td>3,000</td><td>1 会議の再生イベントの上限</td></tr>
 <tr><th><code>deleteRowsPerCall</code></th><td>4,000</td><td>会議の削除 1 回（要求、定期巡回、遅れて書かれた文字起こしの後始末）が消す行の目安</td></tr>
 <tr><th><code>presenceEnabled</code></th><td>true</td><td>プレゼンスの中継</td></tr>
+<tr><th><code>maxLiveHuddles</code>／<code>maxLiveHuddlesPerChannel</code></th><td>20／3</td><td>同時に動く Slack ハドルのボードの上限（全体／1 チャンネル）</td></tr>
+<tr><th><code>slackSigningSecret</code>／<code>slackTeamId</code>／<code>slackAppId</code></th><td>空（無効）</td><td>3 つとも設定されたときだけ Slack のイベントの経路が有効</td></tr>
 <tr><th><code>chainStaleSeconds</code></th><td>300</td><td>tick の間隔にこの秒数を足した時間だけ tick が確保されていない会議を、定期巡回が「止まった」とみなす</td></tr>
 </tbody></table></div>
 </section>
@@ -379,27 +409,29 @@
 <tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>EVT#&lt;リビジョンを 8 桁にゼロ埋め&gt;</code></td><td><code>data</code>（BoardEvent）</td><td>会議の作成＋保存期間</td></tr>
 <tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>CONN#&lt;接続ID&gt;</code></td><td><code>connectionId</code></td><td>24 時間</td></tr>
 <tr><th><code>CONN#&lt;接続ID&gt;</code></th><td><code>META</code></td><td><code>meetingId</code></td><td>24 時間</td></tr>
-<tr><th><code>SRC#notion:&lt;ブロックID&gt;</code></th><td><code>META</code></td><td><code>meetingId</code></td><td>会議の作成＋保存期間</td></tr>
+<tr><th><code>SRC#notion:&lt;ブロックID&gt;</code>、<code>SRC#slack:&lt;チャンネル&gt;-&lt;時刻（点は -）&gt;</code></th><td><code>META</code></td><td><code>meetingId</code></td><td>会議の作成＋保存期間</td></tr>
 <tr><th><code>LIVE</code></th><td><code>&lt;会議ID&gt;</code></td><td>（キーのみ）進行中の会議の索引。会議の作成時に追加、終了時に削除</td><td>会議の作成＋保存期間</td></tr>
-<tr><th><code>CFG#&lt;キー&gt;</code></th><td><code>META</code></td><td><code>value</code>。キー：<code>notion.verificationToken</code>、Webhook の武装（パスのハッシュ・握手の窓）、<code>whk:&lt;イベントID&gt;</code>（重複排除、48 時間）、<code>deleted-source:&lt;鍵&gt;</code>（削除した Notion 会議の墓標）、push トークンのハッシュと <code>pushuse:&lt;id&gt;</code>、<code>pushcount:&lt;id&gt;:&lt;UTC の日付&gt;</code>（1 日の作成数。原子的な加算、2 日で消える）</td><td>キーによる</td></tr>
+<tr><th><code>CFG#&lt;キー&gt;</code></th><td><code>META</code></td><td><code>value</code>。キー：<code>notion.verificationToken</code>、Webhook の武装（パスのハッシュ・握手の窓）、<code>whk:&lt;イベントID&gt;</code>（重複排除、48 時間）、<code>deleted-source:&lt;鍵&gt;</code>（削除した Notion・Slack 会議の墓標。Notion は最長の会議の長さ＋30 分、Slack は 30 日）、<code>slk:&lt;イベントID&gt;</code>（Slack の配信の重複排除、1 時間）、push トークンのハッシュと <code>pushuse:&lt;id&gt;</code>、<code>pushcount:&lt;id&gt;:&lt;UTC の日付&gt;</code>（1 日の作成数。原子的な加算、2 日で消える）</td><td>キーによる</td></tr>
 </tbody></table></div>
 <p>例（会議の行）：</p>
 <pre><code>{ "pk": "M#Zk3…", "sk": "META", "writeCount": 57, "ttl": 1805000000,
   "data": { "id": "Zk3…", "title": "週次定例", "status": "live",
-            "source": { "type": "notion", "pageId": "…", "blockId": "…" },
+            "source": { "type": "notion", "pageId": "…", "blockId": "…" },   // または { "type": "slack", "teamId", "channelId", "messageTs" } ／ { "type": "push" }
             "editKeyHash": "9b74…",
             "summary": "…", "summaryLocked": false, "nextUp": "…", "llmCalls": 31, "calloutBlockIds": ["…"],
             "revision": 12, "writeCount": 57, "summarizedSeq": 40, "lastSeq": 44, "itemCounter": 11,
             "createdAt": "…", "updatedAt": "…", "lastTranscriptAt": "…", "lastSummarizedAt": "…", "endedAt": "",
             "tickSeq": 93, "tickClaimedAt": "…", "endRequested": false,
             "aiLockUntil": "", "opWindowStart": "…", "opWindowCount": 3, "eventCount": 12, "historyClearedAt": "",
-            "summarizeFailures": 0, "lastSummarizeAttemptAt": "", "sourceEndedAt": "" } }</code></pre>
+            "summarizeFailures": 0, "lastSummarizeAttemptAt": "", "sourceEndedAt": "",
+            "linkPendingSince": "", "rotatedAt": "", "transcriptFileId": "", "threadSearchedTs": "" } }</code></pre>
+<p><code>calloutBlockIds</code> は、Notion ではリンクの囲みのブロック ID、Slack ではハドルのスレッドへの返信の時刻（<code>ts</code>、要素 1 つ）です。<code>linkPendingSince</code>・<code>rotatedAt</code> はリンクの書き込みの記録（<a href="architecture.html#algo-link">リンクの書き込み</a>）、<code>transcriptFileId</code>・<code>threadSearchedTs</code> は Slack のハドルだけが使います（文字起こしのファイルの固定と、スレッドの探索の位置）。他の入力元では空です。</p>
 <p>書き込みの条件：会議の作成は「会議の行と SRC の行がどちらも存在しないこと」（同時に LIVE の行も追加）、通常の保存は「<code>writeCount</code> が期待値と等しいこと」を条件としたトランザクションです。読み取りはすべて強い整合性（直前の書き込みが必ず見える読み方）で行います。</p>
 </section>
 
 <section class="card">
 <h2 id="local-api">ローカルサーバーだけのエンドポイント</h2>
-<p><code>npm run dev</code> で起動するローカルサーバーは、上記の API に加えて、模擬 Notion を操作するための開発用エンドポイントを持ちます。AWS には存在しません。<code>NODE_ENV=production</code> では無効で、127.0.0.1 からの要求だけを受け付けます。サーバー自体も 127.0.0.1 だけで待ち受け、起動のたびに乱数の管理者キーを 1 度だけ表示し（<code>ADMIN_KEY</code>、32 文字以上で固定も可）、<code>Host</code> が許可リストにない要求は 421 にします。環境変数：<code>PORT</code>（8787）、<code>WEB_ROOT</code>、<code>DEMO_LINE_MS</code>、<code>ANTHROPIC_API_KEY</code> または <code>LLM_PROVIDER=bedrock</code>、<code>NOTION_TOKEN</code>。</p>
+<p><code>npm run dev</code> で起動するローカルサーバーは、上記の API に加えて、模擬 Notion を操作するための開発用エンドポイントを持ちます。AWS には存在しません。<code>NODE_ENV=production</code> では無効で、127.0.0.1 からの要求だけを受け付けます。サーバー自体も 127.0.0.1 だけで待ち受け、起動のたびに乱数の管理者キーを 1 度だけ表示し（<code>ADMIN_KEY</code>、32 文字以上で固定も可）、<code>Host</code> が許可リストにない要求は 421 にします。環境変数：<code>PORT</code>（8787）、<code>WEB_ROOT</code>、<code>DEMO_LINE_MS</code>、<code>ANTHROPIC_API_KEY</code> または <code>LLM_PROVIDER=bedrock</code>、<code>NOTION_TOKEN</code>。Slack は常に模擬で、模擬のワークスペースとアプリ（起動のたびに作る署名シークレットとボットトークン）に対してだけ有効です（<code>npm run dev -- --demo-slack</code>）。</p>
 <div class="table-wrap"><table>
 <thead><tr><th>エンドポイント</th><th>本文</th><th>効果</th></tr></thead>
 <tbody>
@@ -411,6 +443,9 @@
 <tr><th><code>POST /dev/disconnect</code></th><td>—</td><td>すべての WebSocket を切断する（再接続の確認用）</td></tr>
 <tr><th><code>POST /dev/chain/kill</code></th><td><code>{"meetingId"}</code></td><td>その会議の待機中の tick を失わせる（鎖が切れた状態の再現）。<code>{"dropped"}</code> を返す</td></tr>
 <tr><th><code>POST /dev/sweep</code></th><td>—</td><td>定期巡回を 1 回実行する。<code>{"created"}</code>（新しく作られた会議の数）を返す</td></tr>
-<tr><th><code>GET /dev/state</code></th><td>—</td><td>模擬 Notion の状態。書き込まれたボードのリンク（<code>boardLinks</code>：<code>blockId</code>・<code>url</code> など。リンクは 1 つ）を含む</td></tr>
+<tr><th><code>GET /dev/state</code></th><td>—</td><td>模擬 Notion の状態。書き込まれたボードのリンク（<code>boardLinks</code>：<code>blockId</code>・<code>url</code> など。リンクは 1 つ）と、模擬 Slack のハドルのスレッドに返信されたリンク（<code>slackLinks</code>）を含む</td></tr>
+<tr><th><code>POST /dev/slack/huddles</code></th><td><code>{"name"?, "notes"?, "late"?}</code></td><td>模擬 Slack でハドルを始め、署名つきのイベントを本物の経路（<code>/webhooks/slack/events</code>）へ配信する。<code>notes</code> は文字起こしの見つかり方（<code>file</code>（既定）・<code>canvas</code>・<code>canvas_info</code>・<code>off</code>（AI ノートなし））、<code>late: true</code> は終了後に初めて文字起こしが現れる。<code>channelId</code> と <code>messageTs</code> を返す</td></tr>
+<tr><th><code>POST /dev/slack/transcript</code></th><td><code>{"channelId","messageTs","text","speaker"?}</code></td><td>ハドルの文字起こしに 1 行足す（<code>index</code> を返す）</td></tr>
+<tr><th><code>POST /dev/slack/end</code></th><td><code>{"channelId","messageTs"}</code></td><td>ハドルを終わらせ、その編集のイベントを配信する</td></tr>
 </tbody></table></div>
 </section>

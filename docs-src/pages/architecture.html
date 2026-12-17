@@ -1,13 +1,14 @@
 <section class="card">
 <h2 id="context">全体像</h2>
-<p>このシステムは、Notion が作る会議の文字起こしを定期的に読み取り、大規模言語モデル（LLM。ここでは Anthropic 社の Claude）に「いまのボードをどう更新すべきか」を答えさせ、その結果を Web ページに即時配信します。参加者はそのページを共有し、自分でも編集できます。</p>
-{{fig:context|システムの境界。左が利用者、右が外部サービス、中央が本システムです。}}
+<p>このシステムは、Notion が作る会議の文字起こし（有効にした場合は Slack のハドルの AI ノート。<strong>Slack は本物では未検証</strong>）を定期的に読み取り、大規模言語モデル（LLM。ここでは Anthropic 社の Claude）に「いまのボードをどう更新すべきか」を答えさせ、その結果を Web ページに即時配信します。参加者はそのページを共有し、自分でも編集できます。</p>
+{{fig:context|システムの境界。左が利用者、右が外部サービス、中央が本システムです。下の Slack は任意で、既定では無効です。}}
 <p>登場するものを整理します。</p>
 <dl class="defs">
 <dt>ボード（議論の地図）</dt><dd>1 つの会議に対応する Web ページ。要約、次に決めるべきこと、議題・論点・選択肢・根拠のカードとその関係の線を表示します（<a href="spec.html#board-model">モデル</a>）。</dd>
 <dt>tick（ティック）</dt><dd>進行中の会議 1 つにつき約 15 秒ごとに繰り返される 1 回分の処理。「文字起こしを取りに行く → 必要なら要約する → 次の tick を予約する」を行います。</dd>
 <dt>スイープ（定期巡回）</dt><dd>1 分ごとに動く見回りです。まず、tick が止まっている進行中の会議を見つけて tick を投入し直し、次に Notion 全体から最近のミーティングノートを調べて、Webhook で検知し損ねた会議を拾います（<a href="#algo-recovery">鎖の自動復旧</a>）。</dd>
 <dt>Webhook</dt><dd>Notion が「ページが変わった」ことを本システムの URL へ HTTP で知らせてくる仕組みです。</dd>
+<dt>入力元（ソース）</dt><dd>会議が文字起こしを受け取る元。Notion、Slack のハドル（任意）、push（外から送り込む）の 3 種類で、<code>Meeting.source</code> に記録します。Slack では Events API（Slack が署名つきで知らせてくる、Webhook に近い仕組み）で会議を見つけ、Web API で文字起こしを読みます（<a href="spec.html#sources">会議の入力元</a>）。</dd>
 <dt>ケイパビリティ URL（会議のリンク）</dt><dd>URL そのものが鍵になっている URL。知っている人は読み書きでき、ログインは不要です。会議ごとに鍵は 1 つです（<a href="spec.html#access">共有モデル</a>）。</dd>
 <dt>リース</dt><dd>「しばらくの間、私が書く」という予約。tick の二重実行を防ぐ tick リースと、AI の保存を待たせる AI 書き込みリースの 2 種類があります。</dd>
 </dl>
@@ -20,11 +21,11 @@
 <div class="table-wrap"><table>
 <thead><tr><th>層</th><th>場所</th><th>役割</th><th>依存してよいもの</th></tr></thead>
 <tbody>
-<tr><th>コア</th><td><code>src/core/</code></td><td>入出力を一切行わない純粋な関数とデータ型。ボードの編集ルール（<code>board.ts</code>）、文字起こしの差分と要約・終了の判断（<code>transcript.ts</code>）、Notion のデータの解析（<code>notion.ts</code>）、プロンプトとツール定義（<code>prompt.ts</code>）、キーのハッシュ（<code>auth.ts</code>）、ブラウザ向けの整形（<code>wire.ts</code>）、ヒント（<code>nudges.ts</code>）、再生（<code>replay.ts</code>）、Markdown と表示の導出（<code>view.ts</code>）、文字の衛生（<code>text.ts</code>）、型（<code>types.ts</code>）、ポート（<code>ports.ts</code>）</td><td>なし（Node.js 標準の暗号機能のみ）</td></tr>
+<tr><th>コア</th><td><code>src/core/</code></td><td>入出力を一切行わない純粋な関数とデータ型。ボードの編集ルール（<code>board.ts</code>）、文字起こしの差分と要約・終了の判断（<code>transcript.ts</code>）、Notion のデータの解析（<code>notion.ts</code>）、プロンプトとツール定義（<code>prompt.ts</code>）、キーのハッシュ（<code>auth.ts</code>）、Slack の署名の検証とペイロードの解析（<code>slack.ts</code>）、ブラウザ向けの整形（<code>wire.ts</code>）、ヒント（<code>nudges.ts</code>）、再生（<code>replay.ts</code>）、Markdown と表示の導出（<code>view.ts</code>）、文字の衛生（<code>text.ts</code>）、型（<code>types.ts</code>）、ポート（<code>ports.ts</code>）</td><td>なし（Node.js 標準の暗号機能のみ）</td></tr>
 <tr><th>アプリケーション</th><td><code>src/app/</code></td><td>すべてのユースケース（<code>app.ts</code>）、HTTP の経路表（<code>http.ts</code>）、WebSocket の接続処理（<code>ws.ts</code>）、設定値と上限（<code>config.ts</code>）、エラー種別（<code>errors.ts</code>）</td><td>コア</td></tr>
-<tr><th>アダプター</th><td><code>src/adapters/</code></td><td>DynamoDB（<code>dynamo.ts</code>）、WebSocket 配信（<code>apigw.ts</code>）、SQS（<code>sqs.ts</code>）、SSM（<code>ssm.ts</code>）、Notion の HTTP API（<code>notion-http.ts</code>）、Claude（<code>claude.ts</code>）、時計・乱数・ログ（<code>system.ts</code>）</td><td>コア、AWS SDK、Anthropic SDK</td></tr>
+<tr><th>アダプター</th><td><code>src/adapters/</code></td><td>DynamoDB（<code>dynamo.ts</code>）、WebSocket 配信（<code>apigw.ts</code>）、SQS（<code>sqs.ts</code>）、SSM（<code>ssm.ts</code>）、Notion の HTTP API（<code>notion-http.ts</code>）、Slack の Web API（<code>slack-http.ts</code>。Slack の形についての未検証の前提は、このファイルの冒頭に 1 件ずつ列挙）、Claude（<code>claude.ts</code>）、時計・乱数・ログ（<code>system.ts</code>）</td><td>コア、AWS SDK、Anthropic SDK</td></tr>
 <tr><th>ハンドラー</th><td><code>src/handlers/</code></td><td>AWS Lambda の入口 4 つ（<code>http</code>・<code>ws</code>・<code>tick</code>・<code>sweep</code>）と、本物のアダプターを組み立てる <code>bootstrap.ts</code></td><td>すべて</td></tr>
-<tr><th>ローカル</th><td><code>src/local/</code></td><td>メモリ上の実装（<code>memory.ts</code>）、ローカルサーバー（<code>server.ts</code>、<code>main.ts</code>）、模擬 Notion、台本どおりに動く要約器（<code>demo-summarizer.ts</code>）</td><td>コア、アプリケーション</td></tr>
+<tr><th>ローカル</th><td><code>src/local/</code></td><td>メモリ上の実装（<code>memory.ts</code>）、ローカルサーバー（<code>server.ts</code>、<code>main.ts</code>）、模擬 Notion、模擬 Slack（<code>slack-sim.ts</code>）、台本どおりに動く要約器（<code>demo-summarizer.ts</code>）</td><td>コア、アプリケーション</td></tr>
 <tr><th>画面</th><td><code>web/</code></td><td>ボードの画面（単一ページアプリ。マップ・フォーカス・アウトラインの 3 つの見方。<a href="ux.html">UX 設計</a>）</td><td>コアの型のみ</td></tr>
 <tr><th>インフラ</th><td><code>infra/</code></td><td>AWS の構成をコードで定義したもの（AWS CDK）とコスト計算</td><td>—</td></tr>
 <tr><th>拡張機能</th><td><code>extension/</code></td><td>Chrome 拡張（実験的。<a href="guide.html#extension">手引き</a>）</td><td>—</td></tr>
@@ -44,11 +45,12 @@
 <tr><th>画面のファイル</th><td>S3</td><td>非公開のバケット。CloudFront からだけ読めます（OAC）。ソースマップは配備しません。<code>config.json</code>（WebSocket の URL）はデプロイ時に生成されます。</td></tr>
 <tr><th>HTTP API</th><td>API Gateway（HTTP API）</td><td><code>/api/{proxy+}</code> と <code>POST /webhooks/notion/{token}</code> を http Lambda へ。経路別の流量制限（API 200/400、Webhook 5/20、管理 1/5。毎秒/瞬間）。全員で共有する備えで、1 アドレスを縛るのは WAF の IP ごとの制限です（<a href="security.html#audit3">第 3 回監査 I1</a>）。</td></tr>
 <tr><th>WebSocket API</th><td>API Gateway（WebSocket API）</td><td>ブラウザとの常時接続（ステージ <code>prod</code>）。接続・切断・メッセージで ws Lambda が動きます。流量制限 50/100（共有の備え）。認証後の接続は 10 秒に 30 フレームまで。</td></tr>
-<tr><th>http</th><td>Lambda（256 MB、15 秒、同時実行 20）</td><td>REST API と Notion Webhook。LLM は呼びません。</td></tr>
+<tr><th>http</th><td>Lambda（256 MB、15 秒、同時実行 20）</td><td>REST API、Notion Webhook、Slack のイベント（有効時）。LLM は呼びません。Slack には、リンクの返信の投稿・書き換え・削除のためにだけ、待たずに 1 回だけ呼びます。</td></tr>
 <tr><th>ws</th><td>Lambda（256 MB、10 秒、同時実行 20）</td><td>接続時に秘密ヘッダーを確認、最初のメッセージで鍵を検証して接続を記録、切断時に削除、プレゼンスを中継。</td></tr>
-<tr><th>tick</th><td>Lambda（512 MB、180 秒、同時実行 10）</td><td>会議ごとの定期処理。Notion の読み取りと LLM の呼び出しはここだけで行います。</td></tr>
+<tr><th>tick</th><td>Lambda（512 MB、180 秒、同時実行 10）</td><td>会議ごとの定期処理。Notion と Slack の読み取りと、LLM の呼び出しはここだけで行います（Slack の読み取りは流量制限を最大 2 回待ちます）。</td></tr>
 <tr><th>sweep</th><td>Lambda（256 MB、30 秒、同時実行 1）</td><td>定期巡回（止まった会議の復旧と、新しい会議の検知）。</td></tr>
 <tr><th>tick キュー</th><td>SQS（標準キュー）</td><td>「この会議の次の tick」を遅延つきメッセージとして保持。可視性タイムアウト 210 秒、保持 1 日、3 回失敗で DLQ（保持 14 日）へ。</td></tr>
+<tr><th>Slack 連携（任意）</th><td>（追加のリソースなし）</td><td>既定で無効。<code>-c slackTeamId=… -c slackAppId=…</code> を両方指定したときだけ、経路 <code>POST /webhooks/slack/events</code>（Webhook と同じ流量クラス）が加わり、SSM の <code>slack-signing-secret</code>・<code>slack-bot-token</code> を http が、<code>slack-bot-token</code> を tick が読めるようになります。ws と sweep は読めません。ワークスペースとアプリの ID（秘密ではない）は http だけに渡されます。<code>slack.com/api/</code> への送信は tick と http から出ます。</td></tr>
 <tr><th>定期実行</th><td>EventBridge</td><td>1 分ごと（<code>sweepRateMinutes</code>）に sweep を起動（<code>sweepEnabled=false</code> で無効化）。</td></tr>
 <tr><th>データ</th><td>DynamoDB</td><td>1 テーブル、オンデマンド課金、<code>ttl</code> による自動削除、ポイントインタイムリカバリ（既定で有効）、削除保護。スタックを削除してもテーブルは残ります（RETAIN）。</td></tr>
 <tr><th>秘密情報</th><td>SSM Parameter Store</td><td><code>/meet-up/</code> 配下の暗号化パラメーター。関数ごとに読める名前を絞っています（<a href="security.html#secrets">秘密の扱い</a>）。</td></tr>
@@ -164,6 +166,15 @@
 <dl class="defs">
 <dt>決定</dt><dd>管理者キーは拡張機能に入れません。管理者が発行する push トークン（<code>&lt;id&gt;.&lt;secret&gt;</code>、作成時に 1 度だけ表示、ハッシュだけ保存）は、「題名だけの push 会議を作る」ことだけができ、1 トークン 1 日 20 会議まで（日次カウンターは DynamoDB の原子的な加算）。会議を作った後は会議の鍵で文字起こしを送ります。トークンは最大 50 個、いつでも失効できます。</dd>
 </dl>
+
+<h3 id="adr-slack">ADR-14：Slack のハドルは、イベントで見つけて tick で読む第 2 の入力元にする（任意・既定で無効）</h3>
+<dl class="defs">
+<dt>状況</dt><dd>Notion を使っていない組織では、Slack のハドルが会議の場になります。Slack にはハドルの文字起こしをリアルタイムに返す API がなく、AI ハドルノートが有効な（有料の）ワークスペースでだけ、文字起こしがファイルとして作られます。それが最中に現れるのか、終了後なのかは未確認です。</dd>
+<dt>選択肢</dt><dd>(a) Events API でハドルの開始を知り、既存の tick で Web API を読む。(b) ハドルに参加して音声を録り、文字起こしするボット。(c) 画面操作（UI の自動化）で字幕を読む。</dd>
+<dt>決定</dt><dd>(a)。入力元の違いは <code>source</code> の種類とリンクの置き場所だけにし、ボード・AI・編集・共有・制限は Notion と共通にした。既定は無効で、<code>slackTeamId</code> と <code>slackAppId</code> を両方指定し、SSM に 2 つの秘密を置いたときだけ経路ができる。</dd>
+<dt>理由</dt><dd>(b) は音声の処理費用が約 10 倍になり、規約と参加者の同意の問題があり、より重い資格情報が要る。(c) は画面の変更で壊れる（Chrome 拡張と同じ弱点）。(a) なら新しい常駐の仕組みは要らず、費用はほぼ増えず、権限は読み取りと返信の投稿だけで済む。署名の検証だけが入口の防御になる（パスに秘密を入れられないため）ので、署名・ワークスペース・アプリの 3 つを確かめ、同時に動く数に上限を置いた（<a href="security.html#audit4">第 4 回監査</a>）。</dd>
+<dt>代償</dt><dd>本物の Slack では動かしていない。ボードがハドルの最中に埋まらないかもしれない。開始のイベントを取りこぼすとボードがない（定期巡回では拾えない）。ボットがいるチャンネルのすべてのメッセージが届き、署名を確かめて捨てる費用がかかる。Slack のアプリは利用者が自分で作る。</dd>
+</dl>
 </section>
 
 <section class="card">
@@ -175,9 +186,11 @@
 <li><strong>文字起こしは追記のみ</strong>：同じ発話の文面が後から修正されたら、新しい通し番号（<code>seq</code>）で追記します。「どこまで要約したか」を番号 1 つ（<code>summarizedSeq</code>）で表せ、修正された発話は自然に「未要約」に戻ります。</li>
 <li><strong>削除は墓標</strong>：項目の行は消さず <code>deleted: true</code> にします。AI に「これは意図的に消された」と伝えるためです。墓標は 300 件までで、超えた分は古い順に本当に消えます（<a href="spec.html#limits">制限値</a>）。</li>
 <li><strong>関係の線も項目の行</strong>：線（<code>link</code>）は <code>from</code>・<code>to</code> を持つ項目で、カードの数には入りません。</li>
+<li><strong>入力元の索引と設定の行</strong>：1 つの Notion ブロック、または 1 つの Slack ハドルから会議が二重に作られないよう、<code>SRC#notion:&lt;ブロック ID&gt;</code> と <code>SRC#slack:&lt;チャンネル&gt;-&lt;時刻&gt;</code> の行を会議の作成と同じトランザクションで書きます。設定の行には、Slack の配信の重複排除（<code>slk:&lt;イベント ID&gt;</code>、1 時間）と、削除した会議の墓標（<code>deleted-source:…</code>。Notion は最長の会議の長さ＋30 分、Slack は 30 日）があります。</li>
 <li><strong>進行中の会議の索引</strong>：図にはありませんが、進行中の会議の ID を並べた <code>LIVE</code> という行の集まりがあります。定期巡回が「止まった会議」を探すために、テーブル全体を走査せずに済むようにするものです。</li>
 <li><strong>キーは保存しない</strong>：会議の鍵は SHA-256 のハッシュだけを保存します。データベースが漏れてもリンクは復元できません。リンクは Notion のページに書かれるほか、鍵を持つ人は「リンクを再発行」できます（<a href="guide.html#share">手引き</a>）。</li>
 <li><strong>変更記録（イベント）</strong>：コミットのたびに <code>EVT#&lt;revision&gt;</code> の行を同じトランザクションで書きます（再生用。上限は<a href="#events">下記</a>）。</li>
+<li><strong>リンクと入力元の欄</strong>（第 4 回監査）：<code>source</code> は <code>notion{pageId, blockId}</code>・<code>slack{teamId, channelId, messageTs}</code>・<code>push</code> のどれか。<code>calloutBlockIds</code> は、Notion では囲みのブロック ID、Slack ではリンクの返信の時刻（ts）。<code>linkPendingSince</code> は、入力元のリンクが未投稿または現在の鍵になっていない（未払い）とき、その始まりの時刻（空なら未払いなし）。<code>rotatedAt</code> は、最後にリンクを書き始めた時刻で、30 秒間ほかの書き込みを止めるために使う。<code>transcriptFileId</code> は Slack が指した文字起こしのファイルで、一度決めたら変えない。<code>threadSearchedTs</code> は、そのファイルを探してスレッドをどこまで読んだか（Slack のみ）。</li>
 <li><strong>予約欄</strong>：会議の行に <code>llmCalls</code>（予約済みの呼び出し回数）、<code>aiLockUntil</code>（AI 書き込みリースの期限）、<code>opWindowStart</code>／<code>opWindowCount</code>（人の書き込み速度の窓）、<code>tickSeq</code>／<code>tickClaimedAt</code>（tick のリース）、<code>aiPaused</code>。</li>
 <li><strong>保存期間</strong>：会議・項目・ソースの行は「会議の作成時刻＋保存期間（既定 90 日）」で一斉に期限切れになります。編集のたびに期限を延ばさないのは、古い項目だけ先に消えてボードが欠けるのを防ぐためです。</li>
 </ul>
@@ -198,24 +211,38 @@
 <li>会議のリンク 1 つを「ライブ議事ボード」の囲みにして Notion のミーティングノートの直後に書き込み（失敗しても続行。ブロック ID は会議に記録）、最初の tick を遅延 0 で投入します。Notion 側で削除された会議のブロックには墓標（<code>deleted-source:&lt;鍵&gt;</code>）が残り、再検知されません。</li>
 </ol>
 
+<h3 id="algo-slack">Slack ハドルの検知と取り込み（任意・未検証）</h3>
+<div class="callout unverified"><span class="label">未検証</span><p>この節の Slack の挙動の前提は、本物の Slack で確かめていません。一覧は <code>src/adapters/slack-http.ts</code> の冒頭にあります（<a href="quality.html#gap-slack">品質と検証</a>）。</p></div>
+{{fig:seqSlack|Slack ハドルの検知（上）と、tick での文字起こしの取得（下）。|wide}}
+<ol>
+<li><strong>入口</strong>：<code>POST /webhooks/slack/events</code>。パスには秘密がなく、<strong>すべての要求が署名で守られます</strong>。署名シークレット・ワークスペース・アプリのどれかが未設定なら 404（経路ごと無い）。本文は 256 KB を超えれば、署名の検査より前に 413。次に署名（<code>v0=HMAC-SHA256</code>、タイムスタンプが 5 分以内）。通らなければ 401 で、何も読まず保存せず、Slack も呼びません。</li>
+<li><strong>解析</strong>：本文は信頼しない JSON として、例外を出さずに読みます（形が違えば「ハドルではない」）。URL 検証（<code>challenge</code>）は署名つきのものにだけ、同じ文字列を返します。ハドルのメッセージ（開始、または編集後の姿）だけが対象で、ワークスペースとアプリの ID が設定と一致しなければ無視します。同じ <code>event_id</code> の再送は 1 時間覚えて、2 回目は何もしません（処理に失敗した配信は忘れ、再送で処理されます）。</li>
+<li><strong>会議の作成</strong>：<code>SRC#slack:…</code> の行が無く、削除の墓標も無く、同時に動くハドルの上限（デプロイ全体 20・チャンネルごと 3）に空きがあれば、<code>source: slack</code> の会議を作ります。<strong>最初の tick を先に予約し</strong>、そのあとでボードのリンクをハドルのスレッドへ返信します。<code>linkPendingSince</code> は作成時に記録し、投稿できたら空にします。Slack が応答しなくても、tick の鎖が先にあるので、ボードは放置されません。</li>
+<li><strong>tick での取得</strong>：まず未払いのリンクを書き（<a href="#algo-link">リンクの書き込み</a>）、<code>conversations.replies</code> でハドルの状態とスレッドを読みます。文字起こしのファイルは、<strong>ハドルのメッセージ自身、または Slack 自身（<code>USLACKBOT</code>）の返信</strong>に付いたものだけを探します（メンバーが共有したファイルは見ない。S1）。見つかったら <code>files.info</code> で行を読み、そのファイルを会議に固定します（<code>transcriptFileId</code>）。行の識別子は「ファイル ID:位置」です。スレッドが長いときは 1 回に 3 ページまで読み、続きは前回の位置（<code>threadSearchedTs</code>）から探します（S5）。話者名は <code>users.info</code> で調べ（1 つの文字起こしで 50 人まで）、無名の話者には番号つきの札を付けます。</li>
+<li><strong>変更の比較</strong>：Slack の行は<strong>本文だけ</strong>で「変わったか」を決めます。話者名は、tick を処理した Lambda の中のキャッシュによって、同じ行でも名前が変わりうるので、比較に入れません（S2。以前は 200 行が 1,400 行に増え、6 回の tick で 7 回 LLM を呼んだ）。</li>
+<li><strong>終了</strong>：ハドルの状態（<code>room</code> の終了）は、イベントではなく、tick が毎回スレッドの先頭のメッセージから読みます。終了後は <a href="#algo-tick">tick の判断の表</a>のとおり、文字起こしが落ち着けば最短 60 秒、遅くとも 15 分で終わります。ハドルの最中に文字起こしが現れるのか、終わってからなのかは分かりません（どちらでも動きます）。</li>
+</ol>
+<div class="callout why"><span class="label">判断理由：なぜ「会議に参加するボット」ではなく、イベントと読み取りか</span><p>Slack にはハドルの文字起こしをリアルタイムに返す API がありません。文字起こしが取れるのは Slack の AI ハドルノートが有効な場合だけで、その出方も未確認です。そこで、Notion と同じ「見つけて、読み取りを繰り返す」形にし、既存の tick の鎖と要約の仕組みをそのまま使いました。ハドルに参加して録音するボットは、費用が約 10 倍、画面操作に頼る不安定さ、規約と参加者の同意、より重い資格情報、の理由で採りませんでした（調査と判断は <a href="worklog.html#research-slack">作業記録</a>）。代償は、ボードがハドルの最中には埋まらないかもしれないこと、取りこぼしを拾う定期巡回がないことです。</p></div>
+
 <h3 id="algo-tick">tick のループ</h3>
 {{fig:seqTick|1 回の tick。これが会議の終了まで繰り返されます。|wide}}
 <p>1 回の tick は次の順で進みます（<code>src/app/app.ts</code> の <code>tick</code>・<code>claimTick</code>・<code>runTick</code>）。</p>
 <ol>
 <li><strong>確保</strong>：メッセージの通し番号 <code>seq</code> が会議の <code>tickSeq</code> と一致すれば、<code>tickSeq</code> を 1 増やし <code>tickClaimedAt</code> に現在時刻を保存して処理を始めます。<code>seq</code> が <code>tickSeq − 1</code> で、かつ前回の確保から 150 秒（リース）以上たっていれば、「前回の処理が途中で死んだ」とみなして引き継ぎます。それ以外（重複、古い番号、終了済みの会議）は何もしません。</li>
-<li><strong>取得</strong>：Notion 由来の会議なら文字起こしを取得し、保存済みのものと比べて新規・変更分だけを保存します。Notion が「終了」を報告し始めた時刻（<code>sourceEndedAt</code>）も記録します。取得に失敗したら警告を記録して、保存済みのデータで先へ進みます。</li>
+<li><strong>リンク</strong>（第 4 回監査）：未払いのリンクがあれば、先に書きます（<a href="#algo-link">下記</a>）。終了した会議では、これだけが tick の仕事です。</li>
+<li><strong>取得</strong>：Notion または Slack 由来の会議なら文字起こしを取得し、保存済みのものと比べて新規・変更分だけを保存します。入力元が「終了」を報告し始めた時刻（<code>sourceEndedAt</code>）も記録します。取得に失敗したら警告を記録して、保存済みのデータで先へ進みます。</li>
 <li><strong>終了の判断</strong>（<code>lifecycleDecision</code>）：下の表のとおり。編集キーによる終了依頼（<code>endRequested</code>）があれば無条件に最終回とします。</li>
 <li><strong>要約</strong>：条件を満たせば、まず呼び出し回数を<strong>予約</strong>（<a href="#adr-budget">ADR-10</a>。600 回に達していれば <code>aiPaused: budget</code> にして呼ばない）、LLM を呼びます（通常は 1 回、最終回は最大 5 回）。結果を保存する直前に AI の書き込みリース（3 秒）を取り、保存と同じコミットで解除します。</li>
 <li><strong>締め</strong>（最終回のみ）：最終回の開始時点で未要約分がなく、文字起こしが 1 件以上ある場合は、新しい発話なし・<code>final: true</code> の「締めの呼び出し」を 1 回行います（他の呼び出しと同じく予約されます）。モデルは議論中のトピックを完了にし、サマリーを会議の結論に書き直します。未要約分があった場合は、その最後の要約がすでに <code>final: true</code> で締めを兼ねているので行いません。</li>
-<li><strong>終了または継続</strong>：最終回なら、締めの結果の適用と状態 <code>ended</code> への変更を 1 回の保存で行って配信し（ブラウザには 1 つのパッチで届きます）、次の tick は投入しません。締めの呼び出しが失敗しても、ボードはそのままで終了します。そうでなければ 15 秒後の tick を、新しい <code>tickSeq</code> を付けて投入します。手順 2〜6 で予期しない失敗があっても、記録するだけで次の tick は必ず投入します。</li>
+<li><strong>終了または継続</strong>：最終回なら、締めの結果の適用と状態 <code>ended</code> への変更を 1 回の保存で行って配信し（ブラウザには 1 つのパッチで届きます）、次の tick は投入しません。締めの呼び出しが失敗しても、ボードはそのままで終了します。そうでなければ 15 秒後の tick を、新しい <code>tickSeq</code> を付けて投入します。手順 2 以降で予期しない失敗があっても、記録するだけで次の tick は必ず投入します。</li>
 </ol>
 <div class="table-wrap"><table>
 <thead><tr><th>順</th><th>条件</th><th>結果</th></tr></thead>
 <tbody>
 <tr><th>1</th><td>作成から 4 時間以上</td><td>終了</td></tr>
-<tr><th>2</th><td>Notion が終了を報告済み（排出中）：終了報告から 15 分以上、<em>または</em>「この tick でも終了と読めた・文字起こしが 1 件以上ある・この tick で新着なし・終了報告から 60 秒以上」</td><td>終了。満たさなければ継続</td></tr>
-<tr><th>3</th><td>Notion が録音中と報告</td><td>継続（無発話でも終了しない）</td></tr>
-<tr><th>4</th><td>それ以外（push ソース、Notion が読めない）：最後の文字起こしの変化（なければ作成）から 30 分以上</td><td>終了。満たさなければ継続</td></tr>
+<tr><th>2</th><td>入力元（Notion の録音、Slack のハドル）が終了を報告済み（排出中）：終了報告から 15 分以上、<em>または</em>「この tick でも終了と読めた・文字起こしが 1 件以上ある・この tick で新着なし・終了報告から 60 秒以上」</td><td>終了。満たさなければ継続</td></tr>
+<tr><th>3</th><td>入力元が録音中・ハドル中と報告</td><td>継続（無発話でも終了しない）</td></tr>
+<tr><th>4</th><td>それ以外（push ソース、Notion・Slack が読めない）：最後の文字起こしの変化（なければ作成）から 30 分以上</td><td>終了。満たさなければ継続</td></tr>
 </tbody></table></div>
 <div class="callout why"><span class="label">判断理由：なぜ「排出中」の段階があるのか</span><p>Notion は録音が終わってから文字起こしを確定・追記する可能性があります（録音中に API で読めるかどうかが未検証であるため、「終了後に初めて現れる」場合も想定しています）。終了を検知した瞬間に会議を閉じると、その分を取りこぼします。そこで終了報告の後も tick を続け、文字起こしが落ち着いたのを確認してから最終要約をします。</p></div>
 <div class="callout why"><span class="label">判断理由：通し番号とリース</span><p>SQS は同じメッセージを 2 回届けることがあり、また「終了依頼」は待機中の tick とは別に即時の tick を投入します。番号を照合することで、何通届いても処理されるのは 1 通だけになり、鎖が 2 本に分かれたり同じ文字起こしを 2 回要約したりしません。リース（150 秒）は tick Lambda の制限時間（180 秒）より短く見えますが、通常の tick は数秒で終わり、最悪の場合に備えて SQS の再配達（210 秒後）がリースより後になるようにしてあります。万一 2 つの tick が重なっても、要約結果を保存する時点で「その区間はもう要約済み」と分かれば結果を捨てます。</p></div>
@@ -230,6 +257,18 @@
 <li>鎖が実は生きていた場合、投入し直した tick は重複として捨てられるだけで、害はありません。</li>
 </ol>
 <p>既定値での最悪の復旧時間は、15 秒＋ 300 秒＋定期巡回の間隔（1 分）で、およそ 6〜7 分です。この処理は Notion を呼ぶ前に行うので、Notion の障害中でも働きます。<strong>定期巡回を無効（<code>-c sweepEnabled=false</code>）にすると、この復旧は働きません。</strong></p>
+
+<h3 id="algo-link">リンクの書き込みと鍵の再発行（第 4 回監査 S3・S4）</h3>
+<p>ボードのリンクを入力元（Notion の囲み、Slack の返信）に書くのは、遅くて失敗しうる外部呼び出しです。第 4 回監査の前は、鍵の再発行の中で Slack や Notion の流量制限を待って約 10 秒眠り（http の関数が 1 呼び出しごとに待たされる）、失敗すると、スレッドに無効なリンクが残ったまま、呼び出した人だけが新しい鍵を知る状態になりえました。現在の規則です（<a href="spec.html#rules-link">BR-40〜43</a>）。</p>
+<ol>
+<li><strong>再発行</strong>：新しい鍵のハッシュを保存し、古い鍵と全接続を切り、入力元へのリンクの書き込みを<strong>1 回だけ、5 秒の期限つきで</strong>試します。書き込みを始めた時刻を <code>rotatedAt</code> に残し、書き込みのあいだ（30 秒）はほかの誰も書きません。鍵を持つ人は 30 秒に 1 回まで、管理者は常に再発行できます。</li>
+<li><strong>書けなかったら</strong>：<code>linkPendingSince</code> に始まりの時刻を残し、リンクを「未払い」にします。呼び出し自体は成功し、新しい URL を返します。</li>
+<li><strong>tick が書き終える</strong>：tick は毎回、先に未払いを確かめます（<code>settleLink</code>）。ほかの書き込みが進行中でなければ、書き手になり、<strong>さらに新しい鍵</strong>を作ってそのリンクを書き、書けたらその鍵を会議の鍵にして接続を切ります（保存してあるのは現在の鍵のハッシュだけで、その鍵のリンクは作り直せないため）。書けなければ鍵は変えず、30 秒後の tick が再試行します。</li>
+<li><strong>書き込みの確認</strong>：書き込みが 15 秒を超えて遅れたとき、鍵が書いている間に変わったとき、ほかの書き手が始まったときは、「書けた」と数えません（<code>confirmLink</code>）。時計が進んでいる Lambda があっても、後から始めた書き手が優先されます。</li>
+<li><strong>終了した会議</strong>：tick の鎖がないので、未払いが生じたら再発行の側が、リンクのためだけの tick を起こします。投稿済みのリンクが未払いになってから 1 時間は続き、未払いが解消されれば止まります。一度も投稿されなかったリンクの会議は、終了したらもう書きに行きません。</li>
+<li><strong>投稿できていないボード</strong>：リンクが一度も投稿されていない Slack のボードでは、tick は文字起こしを保存しますが LLM を呼びません。誰も開けないボードに費用をかけないためです。</li>
+</ol>
+<div class="callout why"><span class="label">判断理由と代償</span><p>鍵の再発行が確実に鍵を無効にすることを最優先し、リンクの書き換えは「できる範囲で、待たずに」にしました。代償として、書き込みが失敗した再発行では、呼び出し元に返った URL が、のちに tick が書き直した新しい鍵で無効になりえます。その場合はスレッド（Notion では囲み）の最新のリンクを使います（<a href="security.html#audit4-residual">残るリスク</a>）。</p></div>
 
 <h3 id="algo-fairness">人と AI の書き込みの公平性</h3>
 <p>書き込みは 2 種類に分かれます。<strong>人</strong>（操作、動かす・スタンプ、文字起こしの送信、終了、履歴の消去）は、会議ごとに 1 秒 20 件まで（<code>opWindowStart</code>／<code>opWindowCount</code> の窓で数え、超えたら 429）、AI リースが有効なら最長 1.5 秒待って 503、それ以外は 5 回まで再試行。<strong>システム</strong>（tick の保存、リンクの書き込み、鍵の再発行）は制限もリース待ちもなく、65 回まで再試行します。鍵の再発行を人の書き込みの制限にもリースにも含めないのは、漏えいの止血が必ず通るようにするためです。仕様は <a href="spec.html#rules-concurrency">同時書き込みのルール</a>、証明は <a href="spec.html#ac-lim">SPEC-LIM</a> を参照してください。</p>
@@ -368,6 +407,8 @@
 <tr><th>LLM の呼び出しが 1 会議 600 回に達した</th><td><code>aiPaused: budget</code>。以後 LLM を呼ばない。会議は続き、終了もできる</td><td>「AI による自動更新は、利用上限に達したため止まっています」</td><td>必要なら会議を作り直す（上限は設定ではなく定数）</td></tr>
 <tr><th>ボードが満杯（600 枚／600,000 バイト）</th><td>人の追加は 409 <code>full</code>、AI の追加は <code>full</code> でスキップ。古い墓標は自動で消える</td><td>通知。削除すると空く</td><td>不要</td></tr>
 <tr><th>Webhook が届かない</th><td>定期巡回が 1 分以内に検知</td><td>ボードの作成が最長 1 分ほど遅れる</td><td>不要</td></tr>
+<tr><th>Slack が応答しない・流量制限を返す（リンクの書き込み）</th><td>待たずに 1 回だけで打ち切り（5 秒）。リンクは「未払い」として残り、tick が書き終える。投稿されるまで、そのボードには LLM を呼ばない（文字起こしは保存する）</td><td>ハドルのスレッドにリンクが出るのが遅れる。再発行では、スレッドの古いリンクが一時的に残る</td><td>不要。続く場合は Slack のアプリの権限（<code>chat:write</code>）とボットの招待を確認</td></tr>
+<tr><th>Slack のイベントが届かない・拒否される</th><td>そのハドルのボードは作られない（定期巡回では拾えない）。ハドルのメッセージの後続のイベントで作られることはある</td><td>リンクが現れない</td><td>Slack のアプリの Event Subscriptions の再試行の状況を確認。<code>wafWebhookRateLimit</code> に当たっていないか確認</td></tr>
 <tr><th>Notion へのリンク書き込みに失敗</th><td>会議は作成される。リンクを知る手段がない（鍵は保存されていない）</td><td>ボードの場所が分からない</td><td>権限を直し、管理者または鍵を持つ人が鍵を再発行して新しいリンクを得る（<a href="guide.html#faq">FAQ</a>）。鍵が無ければ管理者が会議を削除して作り直す</td></tr>
 <tr><th>Lambda の起動時に SSM が読めない</th><td>すべてのリクエストが 500。次の呼び出しで再度読みに行く</td><td>画面が読み込めない</td><td>パラメーターの有無と名前を確認</td></tr>
 </tbody></table></div>
@@ -384,6 +425,7 @@
 <tr><th>1 会議のカード数</th><td>100 前後（上限は生きたカード 600 枚）</td><td>毎回すべての項目を読み、LLM にも渡します（60,000 文字まで）。多いと LLM の入力が増えて費用と遅延が増えます</td></tr>
 <tr><th>会議の長さ</th><td>4 時間まで（上限）</td><td>文字起こしは tick のたびに全件を読みます。4 時間でおよそ数千件になり、DynamoDB の読み取り費用が後半ほど増えます</td></tr>
 <tr><th>API の流量</th><td>経路別（API 200/400、Webhook 5/20、管理 1/5、WebSocket 50/100）。アドレスごとは WAF（5 分あたり 3,000 / 600 / 100 / 50）</td><td>API Gateway と WAF の設定値。<code>-c</code> で変更可能。Lambda の同時実行は予約（http 20、ws 20、tick 10、sweep 1）。新しい AWS アカウントでは予約が通らず 0 にする必要があるかもしれません（未検証）</td></tr>
+<tr><th>Slack のハドル（有効時）</th><td>同時 20（1 チャンネル 3）が上限</td><td>1 つのハドルの tick は 15 秒ごとに Slack の Web API を数回呼びます（スレッド、文字起こしのファイル、話者名）。Slack 側の流量制限は未確認で、429 には <code>Retry-After</code> に従って待ちます（最大 2 回）。また、ボットがいるチャンネルの全メッセージが <code>/webhooks/slack/events</code> に届くので、発言の多い組織では Webhook の流量クラスと WAF の制限が先に限界になりえます（<a href="spec.html#slack-limits">分かっている限界</a>）</td></tr>
 <tr><th>1 会議の接続数・書き込み</th><td>接続 50、人の書き込み 1 秒 20 件</td><td>設計上の上限。配信 1 回は接続数ぶんの API 呼び出し</td></tr>
 </tbody></table></div>
 </section>

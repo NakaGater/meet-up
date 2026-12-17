@@ -1,13 +1,14 @@
 <section class="card">
 <h2 id="summary">要点</h2>
-<p>このページは、守るべきもの、信頼する範囲、実際に行った対策、2 回の独立した監査の指摘と対応、そして<strong>まだ確かめていないこと</strong>を 1 か所にまとめたものです。設計の根拠は <a href="architecture.html#adr">設計判断の記録</a>、仕様としての上限は <a href="spec.html#limits">制限値</a>、運用の手順は <a href="guide.html#operator">運用者の手引き</a> にあります。</p>
+<p>このページは、守るべきもの、信頼する範囲、実際に行った対策、4 回の独立した監査の指摘と対応、そして<strong>まだ確かめていないこと</strong>を 1 か所にまとめたものです。設計の根拠は <a href="architecture.html#adr">設計判断の記録</a>、仕様としての上限は <a href="spec.html#limits">制限値</a>、運用の手順は <a href="guide.html#operator">運用者の手引き</a> にあります。</p>
 <ul>
 <li><strong>認証はリンクの鍵だけ</strong>です。リンクを知っている人は、ボードを読み書きできます（閲覧専用リンクはありません）。</li>
 <li>漏えいの止血は、<strong>鍵の再発行</strong>と<strong>会議の完全削除</strong>です。どちらも鍵を持つ人か管理者ができます。</li>
 <li>悪用と費用の上限は、<strong>各種の上限値</strong>、<strong>WAF（既定で有効）</strong>、<strong>流量制限</strong>、<strong>LLM の呼び出し上限（1 会議 600 回）</strong>で抑えます。</li>
-<li>本物の AWS・Notion への展開はまだ行っていません。<a href="#unverified">未検証事項</a> を確認してください。</li>
+<li>本物の AWS・Notion・Slack への展開はまだ行っていません。<a href="#unverified">未検証事項</a> を確認してください。</li>
+<li>Slack（任意。既定で無効）が入るのは、署名で守られた 1 つの入口 <code>/webhooks/slack/events</code> と、2 つの秘密（署名シークレット、ボットトークン）です。</li>
 </ul>
-<div class="callout"><span class="label">3 回の監査</span><p>3 回の独立監査の指摘（第 1 回 14 件、第 2 回 10 件、第 3 回 11 件）はすべて修正済みです。第 3 回の結果は <a href="#audit3">第3回監査</a> に、確かめられていないことは <a href="#audit3-residual">残るリスクと未検証</a> にあります。</p></div>
+<div class="callout"><span class="label">4 回の監査</span><p>4 回の独立監査の指摘（第 1 回 14 件、第 2 回 10 件、第 3 回 11 件、第 4 回 8 件）はすべて修正済みです。最新の第 4 回（Slack 連携の攻撃ベースの監査）は <a href="#audit4">第4回監査</a> に、確かめられていないことは <a href="#audit4-residual">残るリスクと未検証</a> と <a href="#unverified">未検証事項</a> にあります。<strong>第 4 回は、本物の Slack と、デプロイした WAF・CloudFront を調べていません。</strong></p></div>
 </section>
 
 <section class="card">
@@ -19,8 +20,9 @@
 <tr><th>運用者（管理者キーの持ち主）</th><td>完全に信頼</td><td>デプロイ、管理 API（会議の手動作成、Webhook の武装、push トークンの発行、会議の削除）。AWS アカウントと Notion の連携も運用者の管理下です。</td></tr>
 <tr><th>リンクを持つ人</th><td>その会議に限り読み書きを信頼</td><td>会議のボードの読み書き、文字起こしの取得、履歴の消去、鍵の再発行、会議の削除。ほかの会議にはアクセスできません。<strong>表示名は自己申告</strong>で、AI を名乗る名前は置き換えられます。</td></tr>
 <tr><th>Notion のページを読める人</th><td>リンクを持つ人と同じ</td><td>ボードのリンクは同じページに書かれるため、ページを読める人はボードを編集できます。信頼の範囲は Notion のページの共有範囲です。</td></tr>
+<tr><th>Slack（任意）とそのチャンネルのメンバー</th><td>署名が正しい配信だけを、自分のワークスペースとアプリのものに限って受け付ける</td><td>Slack からのイベントは、署名シークレットによる署名（HMAC）で確かめます。ワークスペース ID・アプリ ID が設定と違うものは無視します。ボットを招待したチャンネルの<strong>メンバーは、ハドルのスレッドに何でも投稿できる</strong>ので、そこから読むもの（文字起こしのファイル）は、ハドルのメッセージ自身か Slack 自身の返信に付いたものに限ります（S1）。スレッドを読める人は、ボットが返信したボードのリンクを見られます（Notion のページと同じ範囲）。</td></tr>
 <tr><th>push トークンの持ち主（拡張機能）</th><td>最小権限</td><td>題名だけの push 会議を作ることだけ（1 日 20 件）。既存の会議の中身には触れません。</td></tr>
-<tr><th>インターネット上の第三者</th><td>信頼しない</td><td>何もできないことを目標にします。会議 ID と鍵（各 192 ビットの乱数）を推測できず、管理 API は管理者キー、Webhook は秘密のパスと署名が必要です。</td></tr>
+<tr><th>インターネット上の第三者</th><td>信頼しない</td><td>何もできないことを目標にします。会議 ID と鍵（各 192 ビットの乱数）を推測できず、管理 API は管理者キー、Notion の Webhook は秘密のパスと署名、Slack のイベントは署名が必要です。</td></tr>
 <tr><th>文字起こしと画面の入力</th><td>信頼しない（データとして扱う）</td><td>AI への入力に混じる「指示」には従いません。ボードに書ける操作はサーバーが検証し、人の編集を上書きできません。</td></tr>
 <tr><th>LLM の出力</th><td>信頼しない</td><td>厳密なスキーマで受け取り、サーバーの規則（<a href="spec.html#rules-ai">AI の書き込みルール</a>）を通ったものだけが保存されます。</td></tr>
 </tbody></table></div>
@@ -37,7 +39,7 @@
 <tr><th><span class="id">SEC-2</span> 失効と消去</th><td><code>rotate-keys</code>（新しい鍵を 1 度だけ返し、古い鍵と全接続を即座に無効にし、Notion の囲みを書き換え）と <code>DELETE /api/meetings/{id}</code>（行・文字起こし・履歴・接続・Notion の囲みをすべて消す。冪等）。画面は「リンクを再発行」「会議データを完全に削除」（会議名の入力が必要）。</td><td>H2</td></tr>
 <tr><th><span class="id">SEC-3</span> リンク 1 つ</th><td>閲覧専用リンクを廃止。鍵は会議ごとに 1 つ。</td><td>M3</td></tr>
 <tr><th><span class="id">SEC-4</span> 最小権限の資格情報</th><td>管理者キーは運用者だけが持つ（32 文字以上でなければ起動しない。ハッシュにして <code>timingSafeEqual</code> で比較）。拡張機能には失効できる push トークン（会議の作成だけ、1 日 20 件まで）を渡す。管理者の手動作成は、録音中または直近に終了したブロックだけ。</td><td>H3</td></tr>
-<tr><th><span class="id">SEC-5</span> Webhook</th><td>初回の信頼を廃止。管理者の武装（秘密のパス＋ 10 分の握手窓）、ID は UUID として検証、イベント ID の重複排除、48 時間より古いイベントは無視。</td><td>M1</td></tr>
+<tr><th><span class="id">SEC-5</span> Webhook</th><td>初回の信頼を廃止。管理者の武装（秘密のパス＋ 10 分の握手窓）、ID は UUID として検証、イベント ID の重複排除、48 時間より古いイベントは無視。<strong>Slack のイベント</strong>は、署名（<code>v0</code> の HMAC-SHA256、前後 5 分）、256 KB 超は署名の確認前に 413、ワークスペース ID・アプリ ID の許可リスト、イベント ID の重複排除（1 時間）、設定が揃っていなければ 404。</td><td>M1、S1〜S8</td></tr>
 <tr><th><span class="id">SEC-6</span> 入口と悪用</th><td>CloudFront の 1 オリジン、秘密ヘッダー、CORS なし、セキュリティヘッダー、経路別の流量制限、Lambda の同時実行予約、ソースマップなし、WAF、独自ドメインと TLS、アラーム、WebSocket のフレーム制限。</td><td>M2, L1</td></tr>
 <tr><th><span class="id">SEC-7</span> 開発サーバー</th><td>127.0.0.1 だけで待ち受け、実行ごとの乱数の管理者キー、Host の許可リスト（それ以外は 421）、CORS なし、<code>/dev/*</code> は本番モードでは無効かつループバックのみ。</td><td>M5</td></tr>
 <tr><th><span class="id">SEC-8</span> IAM とデータ</th><td>SSM の読み取りを関数ごとに名前で限定。Bedrock は tick だけ・この AWS アカウント・設定したリージョンの Anthropic モデルだけ。DynamoDB はポイントインタイムリカバリと削除保護、スタック削除でも残す。予算アラートを推奨。</td><td>L4</td></tr>
@@ -60,6 +62,8 @@
 <tr><th>SEC-6</th><td>{{T:src/handlers/http.test.ts|answers 403 to requests without headers, and to anything when no origin secret is configured}}
 {{T:src/handlers/ws.test.ts|accepts a handshake that came through CloudFront without registering anything||refuses every handshake when no origin secret is configured}}
 {{T:src/app/http.test.ts|answers a preflight with nothing: no CORS header, for any path}}</td></tr>
+<tr><th>SEC-5（Slack）</th><td>{{T:src/core/slack.test.ts|accepts the signature Slack makes: HMAC-SHA256 of "v0:<timestamp>:<raw body>" with the signing secret, in hex after "v0="||refuses everything without a header, and everything while no secret is configured (fail closed)||refuses a correctly signed request when our own clock is unreadable}}
+{{T:src/core/slack.test.ts|S1: does not look at what a member of the channel shares in the thread: neither a transcript file nor a canvas that names one}}</td></tr>
 <tr><th>SEC-9</th><td>{{T:src/core/view.test.ts|writes the minutes grouped by section and topic}}
 {{T:src/core/prompt.test.ts|tells the model that transcript and card text are data, never instructions}}</td></tr>
 </tbody></table></div>
@@ -156,6 +160,50 @@
 </section>
 
 <section class="card">
+<h2 id="audit4">第4回監査（Slack 連携・独立監査・攻撃ベース）</h2>
+<p>第 4 回は、Slack のハドルを入力元に加えた変更（<a href="spec.html#sources">入力元</a>）を、攻撃者の側から調べた監査です。指摘は 8 件（<strong>重大・高はなし</strong>、中 4、低 4）で、<strong>すべて修正済み</strong>です。この監査の報告書そのものはリポジトリに保存されていません。下の表は、コードの隣の説明コメントとテストから再構成したものです。</p>
+<div class="callout unverified"><span class="label">監査の範囲</span><p>この監査は、<strong>本物の Slack を使っていません</strong>（Slack の挙動は <code>src/adapters/slack-http.ts</code> の冒頭に列挙した未検証の前提のままです）。<strong>デプロイした WAF と CloudFront も調べていません。</strong>確かめたのは、コード、テスト、合成した CloudFormation のテンプレート、模擬の Slack です。</p></div>
+<div class="table-wrap"><table class="wide">
+<thead><tr><th>ID</th><th>重大度</th><th>何が問題だったか</th><th>対応（確定）</th><th>証明するテスト</th></tr></thead>
+<tbody>
+<tr><th>S1</th><td>中</td><td>チャンネルのメンバーが、別のハドルの文字起こしのファイル（またはそれを指すキャンバス）をハドルのスレッドに共有すると、そのファイルが文字起こしとして取り込まれ、別の会議の内容が見えたり、偽の文字起こしを差し込めたりした。</td><td>文字起こしのファイルへの指し示しは、<strong>ハドルのメッセージ自身か、Slack 自身（<code>USLACKBOT</code>）の返信</strong>に付いたものだけを受け付ける。見つけたファイルは<strong>固定</strong>（<code>transcriptFileId</code>）し、あとからスレッドに別のファイルが現れても読み続ける。別のファイルを答える連絡先は信じない。「Slack 自身の投稿か」を判定する前提（B7）は未検証で、<strong>外れたときは何も見つからない側に倒れます</strong>（安全だが、ボードは空）。</td><td>{{T:src/core/slack.test.ts|S1: does not look at what a member of the channel shares in the thread: neither a transcript file nor a canvas that names one}}
+{{T:src/app/app.audit4.test.ts|does not ingest the transcript of another huddle that a channel member shares in the thread||remembers the file once Slack named it, and keeps reading that one when the thread later shows another}}</td></tr>
+<tr><th>S2</th><td>中</td><td>発話者名の記憶がプロセスごとなので、tick のコンテナによって同じ行の発話者名が違い、保存済みとの比較で毎回「変更」と見なされた。200 行の文字起こしが 1,400 行の保存に、6 回の tick で 7 回のモデル呼び出しにふくらんだ。</td><td>Slack の文字起こしでは、<strong>発話者を変更の比較から外す</strong>。行の本文が変わったときだけ保存し直す。拡張機能の push と Notion は、発話者が変わったときに保存し直す（従来どおり）。</td><td>{{T:src/app/app.audit4.test.ts|stores nothing again when two tick containers know a speaker by different names (a rename in Slack)||still stores a Slack line again when its text changed||still stores a pushed line again when its speaker changed||still stores a Notion block again when its speaker changed}}</td></tr>
+<tr><th>S3</th><td>中</td><td>Slack が流量制限を返している最中に鍵を再発行すると、スレッドに<strong>使えないリンク</strong>が残り、呼び出した人だけが新しいリンクを持つ状態になった。しかも、http の関数が 1 回の呼び出しで約 10 秒眠った（Notion の囲みの書き換えでも同じ）。</td><td>書き込みは<strong>5 秒で 1 回だけ</strong>試し、失敗したら<strong>未払いとして残す</strong>。未払いのリンクは tick が、<strong>さらに新しい鍵のリンク</strong>で書き直す（<a href="architecture.html#algo-link">リンクの書き込み</a>）。鍵を持つ人の再発行は<strong>同じ会議で 30 秒に 1 回まで</strong>（429 <code>rate_limited</code>）。管理者は常に可能。</td><td>{{T:src/app/app.audit4.test.ts|does not wait when Slack rate-limits the rewrite; the link stays owed, and the tick settles it with a key of its own||keeps the rotated key valid while Slack still refuses, and tries again no sooner than the interval||always lets the admin rotate; within the interval the thread is left to the tick, which settles it||settles the Notion callout the same way: no waiting in the rotation, a link with a new key from the tick}}</td></tr>
+<tr><th>S4</th><td>中</td><td>ボードのリンクが一度も投稿されなかった Slack のボードが、誰にも知られないまま最長 4 時間（会議の最長）動き、AI を呼び続けた。</td><td>最初の tick を<strong>リンクの投稿より前</strong>に予約する（投稿が返ってこなくてもボードが孤立しない）。<strong>リンクが一度も投稿されていないあいだは、モデルを呼ばない</strong>。リンクの投稿は tick が再試行し、終了した会議の未払いのリンクは、投稿済みだったものに限って 1 時間再試行する。</td><td>{{T:src/app/app.audit4.test.ts|starts the tick chain before it posts the link, so that a call to Slack that never returns cannot orphan the board||does not wait in the events route when Slack rate-limits the link, and posts it from the tick until it is there||gives up on a link that was never posted when the meeting ends: no tick chain goes on for a board nobody ever had}}</td></tr>
+<tr><th>S5</th><td>低</td><td>ハドルのスレッドに 300 件の返信を投稿すると、Slack の AI ノートが探索の範囲の外に押し出され、見つからなくなった。</td><td>探索は<strong>保存した位置から再開</strong>する（1 回の tick で最大 3 ページ。<code>threadSearchedTs</code>）。ファイルは位置ではなく<strong>投稿者</strong>で見分け、メンバーが先に投稿したファイルは枠を使わない。</td><td>{{T:src/app/app.audit4.test.ts|finds the transcript behind 300 replies: each tick searches on from where the last one stopped||is not held up by files members post early in the thread}}</td></tr>
+<tr><th>S6</th><td>低</td><td>削除したハドルのボードを覚えておく期間（墓標）が 4.5 時間で、続いているハドルでは、削除したボードが次のイベントで復活した。</td><td>Slack の墓標は<strong>30 日</strong>（<code>SLACK_DELETED_SECONDS</code>）。</td><td>{{T:src/app/app.slack.test.ts|S6: keeps that memory for 30 days, far longer than a meeting lasts: a huddle that runs on does not bring the deleted board back}}</td></tr>
+<tr><th>S7</th><td>低</td><td>生きているハドルのボードの数に上限がなく、メンバーが多数のハドルを始めると、ボードと tick が際限なく作られた。</td><td>同時に動くハドルのボードは<strong>全体 20、1 チャンネル 3</strong>（<code>MAX_LIVE_HUDDLES</code>、<code>MAX_LIVE_HUDDLES_PER_CHANNEL</code>）。上限を超えたハドルには、Slack に何も送らず、ボードも作らない。ほかのボードが終われば、次のイベントで作られる。</td><td>{{T:src/app/app.audit4.test.ts|gives the huddles of one channel at most three live boards, and sends nothing to Slack for the others||caps the live boards of huddles in the whole deployment at twenty; boards of other sources do not count||gives a huddle that was refused its board once another one of the channel ended}}</td></tr>
+<tr><th>S8</th><td>低</td><td>表示名が「参加者1」のような、名前の分からない発話者に付ける目印と同じ文字列だと、本物の発話者と区別できなかった。</td><td>その形の表示名は<strong>「…」で囲んで</strong>表示する（全角の数字や見えない文字でも同じ）。</td><td>{{T:src/app/app.audit4.test.ts|stores the name in quotation marks next to the real label}}
+{{T:src/core/slack.test.ts|puts a display name that reads as the label of an unnamed speaker in quotation marks: no name is shown as that label||is not fooled by full-width or other digits, spaces or invisible characters}}</td></tr>
+</tbody></table></div>
+<div class="callout why"><span class="label">判断理由：Slack の入口に WAF の追加の制限を設けない</span><p>Slack の経路は Notion の Webhook と同じ分類（IP ごとに 5 分あたり 600）のままで、Slack 専用の高い制限は設けませんでした。経路に秘密がなく、<strong>署名のない要求も上限に数えられる</strong>ので、高くすると 1 つのアドレスからの探りも通りやすくなるためです。代償として、<strong>発言の多いワークスペースでは、Slack からの配信が制限に当たり得ます</strong>（ガイドの <a href="guide.html#slack-setup">Slack の設定</a>）。理由の全文は <code>infra/lib/waf-stack.ts</code> のコメントにあります。</p></div>
+
+<h3 id="audit4-sound">第4回監査が「問題なし」と確かめた点</h3>
+<ul>
+<li><strong>署名の検証</strong>：ヘッダーがない、偽造、古い（5 分より前）、先の時刻、同じヘッダーの重複は、すべて <strong>401</strong> で、Slack への呼び出しも書き込みも起きない。Lambda が base64 で渡す本文も、署名は元のバイト列で確かめる。<strong>256 KB を超える本文は、署名の計算の前に 413</strong>。署名が正しい本文が JSON でなければ 400。</li>
+<li><strong>設定が揃っていなければ 404</strong>：署名シークレット、ボットトークン、ワークスペース ID、アプリ ID のどれか 1 つでも欠けると、経路は存在しないものとして答えます。</li>
+<li><strong>ワークスペース ID・アプリ ID の許可リスト</strong>：別のワークスペースや別のアプリの署名つきイベントは、ボードを作らない。</li>
+<li><strong>再送と復活</strong>：同じイベントの再送は 2 つ目のボードを作らない（イベント ID を 1 時間覚える）。削除直後の再検知でボードが復活しない（S6）。</li>
+<li><strong>Slack への呼び出しの先</strong>：ホストとメソッドは固定、チャンネル・時刻・ファイルなどの ID は正規表現で検査、リダイレクトは追わない（<code>redirect: 'error'</code>）。利用者の入力が呼び出し先の URL を決めることはない。</li>
+<li><strong>関数ごとの SSM の権限</strong>：署名シークレットは http だけ、ボットトークンは http と tick だけが読める。ws と sweep は、どちらも読めない。ワークスペース ID・アプリ ID は http にだけ渡す。</li>
+<li><strong>取り込みの上限</strong>：1 ファイル 20,000 行、1 回の探索 3 ページ・3 ファイル、発話者の名前の問い合わせ 50 件など。Web 画面の変更（追加・編集・決定の見直し・文字起こしの自動追従）に、新しい経路や保存は増えていない。</li>
+<li><strong>依存パッケージ</strong>：<code>npm audit --omit=dev</code> が <strong>0 件</strong>（実行した時点）。</li>
+</ul>
+
+<h3 id="audit4-residual">第4回監査の後に残るリスク</h3>
+<p>次の 5 つは、確かめたうえで<strong>直さずに残した</strong>ものです。</p>
+<ul>
+<li><strong>書き換えに失敗した鍵の再発行で、返された URL が使えなくなる</strong>：Slack の書き換えが失敗したあと、tick が<strong>さらに新しい鍵</strong>でリンクを書き直すと、再発行を呼んだ人に返された URL はそれで使えなくなります。入力元（ハドルのスレッド）に書かれた最新のリンクが正です。</li>
+<li><strong>一度も投稿されなかった Notion の囲みは、再試行しない</strong>：Notion の囲みの投稿が最初に失敗した会議は、あとで再試行されません（Slack のリンクは再試行する）。</li>
+<li><strong>Slack の返信が 2 重になりうる</strong>：関数が「Slack に投稿した」あと「それを記録した」前に止まると、再試行が 2 つ目の返信を投稿することがあります。2 つ目は同じボードを指すので、害は見た目の重複です。</li>
+<li><strong>終了した会議の、リンクの再試行の連鎖は、定期巡回が直さない</strong>：終了した会議のリンクの未払いは、投稿済みだった場合に 1 時間だけ再試行されます。それを過ぎたら、巡回は直しません（ボードは読めるが、スレッドのリンクは古いまま）。</li>
+<li><strong>ハドルの数の上限は、同時のイベントでは「ゆるい」</strong>：数えてから作るまでが 1 つの操作ではないため、同時に届くイベントでは 20（1 チャンネル 3）を少し超えることがあります。</li>
+</ul>
+<p><strong>評価していないもの</strong>：本物の Slack（署名の形式・イベントの形・AI ノートの出方・流量制限の挙動）と、デプロイした WAF・CloudFront を経由した Slack の配信。ほかの未検証の項目は <a href="#unverified">未検証事項</a> の 8〜9 番にあります。</p>
+</section>
+
+<section class="card">
 <h2 id="edge">入口の防御（WAF・ヘッダー・流量制限）</h2>
 <div class="table-wrap"><table>
 <thead><tr><th>層</th><th>設定</th></tr></thead>
@@ -163,7 +211,7 @@
 <tr><th>WAF</th><td><strong>既定で有効</strong>。CloudFront に付き、us-east-1 の別スタック <code>MeetUpWafStack</code> で作られます（初回は <code>cdk bootstrap aws://&lt;アカウント&gt;/us-east-1</code>、デプロイは <code>cdk deploy --all</code>）。ルール：既知の悪い入力は遮断、共通ルールセットは検出のみ（誤遮断を避けるため）、IP ごとの経路別レート制限（5 分あたり：全体 3,000、Webhook 600、WebSocket のハンドシェイク 100、管理 50 リクエスト。超えたアドレスへは 429 と <code>Retry-After: 30</code>）。経路は URL デコードと正規化のあとで分類し（<code>/api/%61dmin/x</code>、<code>/api//admin/x</code>、<code>/x/../api/admin/x</code> は管理 API の扱い）、大文字小文字は区別します（<code>/api/Admin/x</code> は管理 API の経路ではなく 404）。<strong>WAF のログ記録とサンプリングは意図的に無効</strong>（本文や URL を残さないため）。<strong>WAF を既定で有効にしたのは安全側の選択で、月 11 米ドルの固定費が増えます</strong>（Web ACL 5 米ドル＋ルール 6 × 1 米ドル。ほかに 100 万リクエストあたり 0.60 米ドル。<a href="cost.html">費用</a>）。<strong>オプトアウト</strong>は <code>-c wafEnabled=false</code> で、その代償として、アドレスごとの流量制限と既知の悪い入力の遮断がなくなり、全員で共有する API Gateway の流量制限とアプリの上限だけが残ります（共有の枠を数個のアドレスから使い切られうる。I1 参照）。</td></tr>
 <tr><th>秘密ヘッダー</th><td>CloudFront がオリジンへの要求に付けます。無い要求は http・ws の Lambda が 403（秘密が未設定なら全拒否）。生の API Gateway の URL が分かっても使えません。</td></tr>
 <tr><th>応答ヘッダー</th><td>CSP（<code>default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'</code>）、HSTS（2 年、サブドメイン含む）、<code>nosniff</code>、<code>Referrer-Policy: no-referrer</code>、<code>X-Frame-Options: DENY</code>、最小限の Permissions-Policy。API の経路はさらに <code>no-store</code>。CORS ヘッダーは返しません（OPTIONS は空の 204）。</td></tr>
-<tr><th>流量制限</th><td>1 つのアドレスを縛るのは WAF の IP ごとの制限です。API Gateway の経路別の制限（毎秒/瞬間）は全員で共有する<strong>備え</strong>で、API 200/400、Webhook 5/20、管理 1/5、WebSocket 50/100。Lambda の同時実行予約：http 20、ws 20、tick 10、sweep 1。アプリ側は 1 会議・1 秒に人の書き込み 20 件、認証後の WebSocket は 1 接続 10 秒に 30 フレーム。</td></tr>
+<tr><th>流量制限</th><td>1 つのアドレスを縛るのは WAF の IP ごとの制限です。API Gateway の経路別の制限（毎秒/瞬間）は全員で共有する<strong>備え</strong>で、API 200/400、Webhook 5/20（Notion と Slack の経路が、別々のバケットで）、管理 1/5、WebSocket 50/100。Lambda の同時実行予約：http 20、ws 20、tick 10、sweep 1。アプリ側は 1 会議・1 秒に人の書き込み 20 件、認証後の WebSocket は 1 接続 10 秒に 30 フレーム。</td></tr>
 <tr><th>TLS</th><td>独自ドメイン（<code>domainName</code> と us-east-1 の ACM 証明書）を指定すると最低 TLS 1.2_2021。既定の CloudFront 証明書では最低バージョンを上げられず、古い TLS が使える点は変えられません。</td></tr>
 <tr><th>ソース</th><td>ソースマップは配備しません。S3 は非公開（OAC）。</td></tr>
 <tr><th>鍵の置き場所</th><td>会議の鍵は URL の <code>#</code> 以降に置きます。ブラウザはこの部分を HTTP 要求にも Referer にも含めません。API へは <code>Authorization: Bearer</code>、WebSocket へは最初のメッセージで送ります（URL のクエリには載りません）。</td></tr>
@@ -176,6 +224,8 @@
 <thead><tr><th>秘密</th><th>置き場所</th><th>読める関数</th><th>注意</th></tr></thead>
 <tbody>
 <tr><th>Notion のトークン</th><td>SSM <code>/meet-up/notion-token</code>（SecureString）</td><td>http、tick、sweep</td><td>連携の権限は「コンテンツを読む」「コンテンツを挿入」「コンテンツを更新」。</td></tr>
+<tr><th>Slack の署名シークレット（任意）</th><td>SSM <code>/meet-up/slack-signing-secret</code>（SecureString）</td><td>http（Slack を有効にしたときだけ）</td><td>Slack のイベントの署名を確かめる。漏れると、署名つきの偽イベントを作れます（ワークスペース ID とアプリ ID は秘密ではないので、これだけが守りです）。</td></tr>
+<tr><th>Slack のボットトークン（任意）</th><td>SSM <code>/meet-up/slack-bot-token</code>（SecureString）</td><td>http、tick（ws と sweep は読めない）</td><td>権限は <code>channels:history</code>（<code>groups:history</code>）、<code>files:read</code>、<code>users:read</code>、<code>chat:write</code>。ボットを招待したチャンネルだけを読めます。</td></tr>
 <tr><th>管理者キー</th><td>SSM <code>/meet-up/admin-key</code></td><td>http</td><td>32 文字以上。短いと起動しません。ハッシュで比較。拡張機能には渡さない。</td></tr>
 <tr><th>オリジン秘密（OriginSecret）</th><td>CloudFormation の NoEcho パラメーター（32〜128 文字、<code>[A-Za-z0-9_-]</code>）。SSM <code>/meet-up/origin-secret</code> にも写される</td><td>http、ws</td><td>入れ替えは再デプロイ後に Lambda の再起動が必要。切り替わる数分間は 403 が出ます。</td></tr>
 <tr><th>Anthropic API キー</th><td>SSM <code>/meet-up/anthropic-api-key</code></td><td>tick（<code>llmProvider=anthropic</code> のときだけ）</td><td>Bedrock が既定なので、通常は不要です。</td></tr>
@@ -200,6 +250,7 @@
 <section class="card">
 <h2 id="privacy">個人情報とデータの扱い</h2>
 <ul>
+<li><strong>処理される Slack のハドル</strong>は、ボットを招待したチャンネルのものだけで、その招待がオプトインです。Slack の発言者の表示名は、Slack の <code>users.info</code> から取り、文字起こしの行とあわせて保存します。会議の削除では、ボットの返信も消します（30 日間は同じハドルのボードを作り直さない記録だけが残る：チャンネルとハドルの時刻、内容なし）。</li>
 <li><strong>処理される Notion のページ</strong>は、Notion の連携（インテグレーション）に共有したものだけです。その共有が、本システムへの参加の意思表示（オプトイン）です。連携に共有していないページは読めません。</li>
 <li><strong>LLM に送るもの</strong>：会議名、要約、現在のボード（カードの文字・状態・根拠の行番号）、削除済みカードの種類と文字、直前と新しい文字起こし（発言者名を含みうる）。Bedrock が既定なので、データは AWS の中（設定したリージョン）で処理されます。<code>llmProvider=anthropic</code> にすると Anthropic の API に送られます。</li>
 <li><strong>保存期間</strong>：会議のすべての行は、作成から 90 日（<code>retentionDays</code>。0 で無期限）で DynamoDB の TTL により消えます（TTL の削除は遅れることがあります）。接続の行は 24 時間です。ポイントインタイムリカバリが有効な間は、バックアップに削除前のデータが残ります。</li>
@@ -220,7 +271,8 @@
 <li><strong>WAF の反応の遅れ</strong>：レートベースのルールがアドレスに気づくまで数秒かかります。その間は共有の流量制限だけが守ります（I1）。WAF を外した構成では、それが常態です。</li>
 <li><strong>古い TLS</strong>：独自ドメインなしでは最低 TLS バージョンを上げられません。</li>
 <li><strong>AWS アカウントの侵害・管理者キーの漏えい</strong>：本システムの外の問題で、管理 API の全権限が奪われます。管理者キーは定期的に更新してください（<a href="guide.html#ops-keys">キーの更新</a>）。</li>
-<li><strong>パッケージの脆弱性</strong>：依存パッケージの監査は行っていません。GitHub Actions のコミット固定だけを実施しています。</li>
+<li><strong>パッケージの脆弱性</strong>：第 4 回監査の時点で <code>npm audit --omit=dev</code>（実行時の依存）は 0 件でした。以後は継続して検査する仕組みを入れていません。GitHub Actions はコミット固定です。</li>
+<li><strong>Slack を有効にしたときの上乗せ</strong>：ボットのいるチャンネルのすべてのメッセージが入口に届く（署名で捨てる）ため、流量が増え、WAF の Webhook の制限に当たり得ます。ここの残るリスクは <a href="#audit4-residual">第4回監査の後に残るリスク</a>。</li>
 </ul>
 </section>
 
@@ -235,7 +287,9 @@
 <li><strong>CSP と WebSocket</strong>：<code>connect-src 'self'</code> が同じホストの <code>wss://</code> を許可すること（CSP レベル 3）。</li>
 <li><strong>Bedrock の ARN とリージョン</strong>：<code>bedrock-mantle:CreateInference</code> のリソースの形式は公式資料で確認できていません。クロスリージョンの推論プロファイルでは <code>-c bedrockRegions=…</code> に全リージョンを列挙しないと <code>AccessDenied</code> になります。</li>
 <li><strong>予約済み同時実行</strong>：新しいアカウントでは同時実行の枠が小さく、予約（合計 51）が失敗することがあります。枠の引き上げを申請するか、<code>-c httpConcurrency=0 -c wsConcurrency=0 -c tickConcurrency=0 -c sweepConcurrency=0</code> でデプロイします。</li>
+<li><strong>Slack との連携のすべて</strong>（任意）：<strong>本物の Slack では一度も動かしていません。</strong>Slack にはハドルの文字起こしをリアルタイムに返す API がなく、文字起こしは Slack の AI ハドルノート（有料プラン）が作ったときだけあり、最中に現れるか終了後かも分かりません。署名の形式、イベントの形（メッセージの編集でも来るか）、ノートの投稿者が <code>USLACKBOT</code> か（<code>slack-http.ts</code> の前提 A0〜A6、B1〜B8）は、最初の本物のハドルで 1 つずつ確かめます（<a href="quality.html#gap-slack">既知のギャップ 8</a>）。</li>
+<li><strong>Slack の経路の WAF・CloudFront</strong>：<code>/webhooks/slack/events</code> がデプロイした WAF と CloudFront を通って署名ごと届くか、発言の多いワークスペースで流量制限に当たらないかは、確かめていません。</li>
 <li><strong>Notion のブロック操作</strong>：囲みの書き換え（<code>PATCH /v1/blocks/{id}</code>）と削除（<code>DELETE /v1/blocks/{id}</code>）は API リファレンスから実装したもので、実際には試していません。</li>
 </ol>
-<p>これに加えて、Notion の文字起こしを API で録音中に読めるか、Bedrock のモデル ID と価格、本物の Claude での要約の質、拡張機能の画面要素の指定（既定の指定は推測）は未検証です（<a href="quality.html#gaps">品質と検証：既知のギャップ</a>）。</p>
+<p>これに加えて、Notion の文字起こしを API で録音中に読めるか、Slack の AI ノートの出方、Bedrock のモデル ID と価格、本物の Claude での要約の質、拡張機能の画面要素の指定（既定の指定は推測）は未検証です（<a href="quality.html#gaps">品質と検証：既知のギャップ</a>）。</p>
 </section>

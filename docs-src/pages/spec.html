@@ -13,7 +13,7 @@
 <dl class="defs">
 <dt>ボード（議論の地図）</dt><dd>1 つの会議につき 1 つ作られる Web ページ。会議の「要約」と「次に決めるべきこと」、およびカード（項目）の木と、カードどうしの関係の線から成ります。</dd>
 <dt>カード（項目）</dt><dd>ボードに載る 1 枚。議題・論点・選択肢・根拠・前提・リスク・未決・アクション・パーキング・付箋のいずれか。関係の線も内部では項目ですが、カードとは数えません。</dd>
-<dt>文字起こし（トランスクリプト）</dt><dd>Notion の AI ミーティングノートが録音から作る発話のテキスト。本システムの入力です。1 単位をセグメントと呼びます。</dd>
+<dt>文字起こし（トランスクリプト）</dt><dd>Notion の AI ミーティングノート（または、有効にした場合は Slack のハドルの AI ノート）が録音から作る発話のテキスト。本システムの入力です。1 単位をセグメントと呼びます。</dd>
 <dt>tick（ティック）</dt><dd>進行中の会議 1 件につき 15 秒ごとにサーバーが行う 1 回分の処理（取得 → 必要なら要約 → 配信）。</dd>
 <dt>会議のリンク</dt><dd><code>https://&lt;サイト&gt;/#/m/&lt;会議ID&gt;/&lt;鍵&gt;</code> の形の URL。鍵はランダムで、サーバーはそのハッシュだけを保存します。リンクを知っていることが権限のすべてです（ログインはありません）。</dd>
 </dl>
@@ -25,7 +25,7 @@
 <div class="table-wrap"><table>
 <thead><tr><th>目標</th><th>内容</th></tr></thead>
 <tbody>
-<tr><th class="min"><span class="id">G1</span></th><td><strong>自動検知</strong>。Notion で AI ミーティングノートの録音を始めるだけで、ボードが自動的に用意され、リンクが同じページに書き込まれる。</td></tr>
+<tr><th class="min"><span class="id">G1</span></th><td><strong>自動検知</strong>。Notion で AI ミーティングノートの録音を始めるだけで、ボードが自動的に用意され、リンクが同じページに書き込まれる。Slack のハドルも、管理者が有効にしてあれば同じ（リンクはハドルのスレッドへの返信になる。<a href="#sources">会議の入力元</a>。<strong>Slack は本物では未検証</strong>）。</td></tr>
 <tr><th><span class="id">G2</span></th><td><strong>議論の構造化とリアルタイム反映</strong>。議論が進むにつれて、論点・選択肢・賛否の根拠・仮決定・宿題が、数十秒以内にボードへ現れ、全員の画面に即座に配信される。</td></tr>
 <tr><th><span class="id">G3</span></th><td><strong>共有</strong>。リンクを渡すだけで、アカウント作成なしに同じボードを開ける。リンクの持ち主は読み書きでき、漏れたときは再発行と削除で止められる。</td></tr>
 <tr><th><span class="id">G4</span></th><td><strong>人が最終決定者</strong>。AI は間違えるので、人はいつでもカードを直し・消し・足せる。人が直した内容は AI に上書きされず、決定を確定できるのは人だけ。</td></tr>
@@ -47,6 +47,8 @@
 <tr><th><span class="id">US-10</span></th><td>参加者</td><td>リンクが漏れたら再発行したい。会議のデータを完全に消したい</td><td>リンクの持ち主は全員が編集できるため、止める手段が必要</td><td>G3</td></tr>
 <tr><th><span class="id">US-11</span></th><td>管理者</td><td>自動検知が働かない場合に手動でボードを作りたい。拡張機能には最小権限の鍵だけを渡したい</td><td>Webhook の設定前や障害時の代替。管理者キーを配らない</td><td>G1</td></tr>
 <tr><th><span class="id">US-12</span></th><td>管理者</td><td>費用と悪用に上限を設けたい（AI の呼び出し回数、書き込み速度、接続数、データ量）</td><td>リンクが漏れても、請求とサービスが壊れないようにする</td><td>G3</td></tr>
+<tr><th><span class="id">US-13</span></th><td>参加者</td><td>Slack のハドルを始めるだけで、そのハドルのボードが用意され、リンクがハドルのスレッドに返ってきてほしい（Slack を使っている組織の場合）</td><td>会議のたびに別ツールを起動する手間をなくす。ただし Slack には録音中の文字起こしを返す API がなく、ボードの更新は Slack の AI ハドルノートが出る時期に左右される（<a href="#sources">入力元</a>）</td><td>G1</td></tr>
+<tr><th><span class="id">US-14</span></th><td>管理者</td><td>Slack との連携を使うかどうかを自分で決めたい。使うなら、どのワークスペースとアプリか、いくつのハドルまでかを絞りたい</td><td>Slack ではチャンネルの全メッセージがこのシステムに届くため、既定は無効にし、有効にするときも対象と上限を決めておく</td><td>G1</td></tr>
 </tbody></table></div>
 </section>
 
@@ -105,6 +107,7 @@
 <li>人が<strong>「まだ」</strong>と答えると <code>converging</code> に戻り、採用・理由は空になり、そのときの根拠が <code>rejectedEvidence</code> に残ります。AI は<strong>新しい根拠</strong>があるときだけ、再び仮決定を提案できます。</li>
 <li>確定済みの決定を、後の議論が覆しそうなとき、AI は決定を変えず、<code>reconsider</code> に短い提案を書くだけです（人が「提案を閉じる」まで表示）。決定が揺れるたび、論点の <code>revisits</code> が増え、3 回以上で「堂々巡り」のヒントが出ます。</li>
 <li>終了時の最終整理で、決まらなかった論点は <code>deferred</code>（持ち越し）になります。仮決定は仮決定のまま残ります（確定は人の仕事です）。</li>
+<li><strong>決定を見直す</strong>（人だけ）。確定した決定（<code>decided</code>）は、画面の「決定を見直す」を 1 回押すだけで、<code>converging</code>（収束中）に戻せます。これは人が論点の状態を <code>update</code> で変えるのと同じ操作で（<a href="#rules-human">BR-31</a>）、確定者は外れます。<strong>状態は「人が直した欄」としてロックされる</strong>ので、AI は、誰かが「AI に戻す」（<code>unlock</code>）を押すまで、この論点を再び仮決定にしません（確定のときに付いた採用・理由の保護もそのまま残ります）。選択して「編集」から、状態・採用した案・理由を直接直すこともできます。「まだ」（<code>reject</code>）との違いは、「まだ」は<strong>仮決定</strong>に対する返事で、採用・理由を空にして AI が新しい根拠で再提案できる状態に戻すのに対し、「見直す」は<strong>確定済み</strong>の決定を、AI の再提案なしで議論に戻す点です。</li>
 </ol>
 <p>選択肢の見た目の状態（採用・仮採用・不採用・撤回・検討中）は、論点の <code>chosen</code> と状態から導きます。<code>optionMode</code> が <code>xor</code> の論点では採用は 1 つだけです。</p>
 
@@ -154,6 +157,48 @@
 {{fig:itemState|カードの 3 つの状態：AI 管理、人がロック、墓標。}}
 <h3 id="meeting-lifecycle">会議のライフサイクル</h3>
 {{fig:meetingState|会議の状態遷移。終了条件のいずれかで最終整理をして ended になります。}}
+<p>Slack のハドルの会議も同じ状態遷移です。「録音の終了」を「ハドルの終了」に読み替えます（<a href="#sources">会議の入力元</a>）。</p>
+</section>
+
+<section class="card">
+<h2 id="sources">会議の入力元（Notion・Slack・push）</h2>
+<p>会議は「入力元」から文字起こしを受け取ります。入力元は 3 種類で、ボードの扱い（AI の書き込みルール、編集、共有、制限）は入力元によらず同じです。違うのは、会議をどう見つけ、文字起こしをどう読み、終わりをどう知り、リンクをどこに置くかだけです。</p>
+<div class="table-wrap"><table>
+<thead><tr><th></th><th>Notion（AI ミーティングノート）</th><th>Slack（ハドル）</th><th>push（拡張機能など）</th></tr></thead>
+<tbody>
+<tr><th>状態</th><td>既定で有効</td><td><strong>既定で無効</strong>。管理者が設定したときだけ有効</td><td>既定で有効</td></tr>
+<tr><th>会議の見つけ方</th><td>Webhook と定期巡回（取りこぼしを拾う）</td><td>Events API の署名つきイベントだけ。<strong>定期巡回はない</strong></td><td>管理者・push トークンが API で作る</td></tr>
+<tr><th>文字起こしの読み方</th><td>tick ごとに Notion API で取得</td><td>tick ごとに Slack Web API で、ハドルのスレッドと AI ノートのファイルを取得</td><td>外から API で送り込まれる</td></tr>
+<tr><th>終わりの知り方</th><td>録音の状態</td><td>ハドルの状態（終了）</td><td>無発話 30 分、または終了操作</td></tr>
+<tr><th>リンクの置き場所</th><td>ミーティングノートの直後の囲み</td><td>ハドルのスレッドへの返信</td><td>なし（作成した人に返す）</td></tr>
+</tbody></table></div>
+
+<h3 id="sources-slack">Slack のハドル</h3>
+<div class="callout unverified"><span class="label">未検証：本物の Slack では一度も動かしていません</span>
+<p><strong>Slack には、ハドルの文字起こしをリアルタイムに返す API がありません。</strong>文字起こしは、Slack の「AI ハドルノート」を有効にしている場合（有料プラン）にだけ作られ、ハドルの最中に現れるのか、終わってから初めて現れるのかも分かっていません。<strong>したがって、ボードがハドルの最中に埋まっていくとは限りません。終わってからまとめて埋まる、あるいは AI ノートがなければ何も埋まらない（ボードは作られるが AI の内容は空）ことがありえます。</strong>Slack の挙動についての前提はすべて、公開されている資料から実装したもので、<code>src/adapters/slack-http.ts</code> の冒頭に 1 件ずつ列挙してあります（<a href="quality.html#gap-slack">品質と検証：既知のギャップ 8</a>）。手元のテストと模擬の Slack（<code>npm run dev -- --demo-slack</code>）で確かめた範囲だけが検証済みです。</p></div>
+<h4 id="slack-flow">どう動くか</h4>
+<ol>
+<li><strong>検知</strong>：Slack アプリ（ボット）が入っているチャンネルでハドルが始まると、Slack が Events API で <code>POST /webhooks/slack/events</code> に署名つきのイベントを送ります。ボットをチャンネルに招待することが、そのチャンネルのハドルを処理してよいという意思表示（オプトイン）です。リクエストは、署名（HMAC-SHA256、5 分以内）、ワークスペースとアプリの ID、配信の重複（1 時間覚える）の順に確かめます。どれかが満たされなければ何も読まず、保存も送信もしません。</li>
+<li><strong>会議の作成</strong>：ハドル 1 つにつき会議（ボード）は 1 つです（チャンネルとハドルのメッセージの時刻で識別）。会議名はハドルの名前で、無ければ「Slack ハドル」です。同じハドルのイベントが何度届いても、2 つ目は作りません。</li>
+<li><strong>リンクの返信</strong>：最初の tick を先に予約してから、ボードのリンクを<strong>ハドルのスレッドへの返信</strong>として投稿します（リンクは 1 つ。「このリンクを知っている人は閲覧・編集できます」と書き添えます）。</li>
+<li><strong>文字起こしの取得</strong>：既存の tick（既定 15 秒）が、ハドルの最中と、終了後の猶予のあいだ、Slack の Web API でハドルのスレッドを読みます。AI ノートの文字起こしのファイルが見つかったら、そのファイルを会議に固定し、行を 1 行ずつ追記して、Notion と同じように要約します。話者名は Slack の表示名（人が自分で決めた名前）で、AI を名乗れない規則（<a href="#access">表示名と「AI」</a>）を通します。</li>
+<li><strong>終了</strong>：ハドルが終わると、<a href="#meeting-lifecycle">会議のライフサイクル</a>の規則で会議が終わります（文字起こしが落ち着いてから最短 60 秒、遅くとも終了から 15 分。無い場合も終了から 15 分で終わる）。ハドルが続いていても、会議は作成から 4 時間で終わります。</li>
+<li><strong>鍵の再発行・削除</strong>：再発行すると返信のリンクを書き換え、削除すると返信を消します。削除したハドルのボードは、<strong>30 日間</strong>作り直しません（ハドルは長く続きえ、メッセージの編集のたびにイベントが来るため。覚えるのはチャンネルとハドルの時刻だけで、内容は持ちません）。</li>
+</ol>
+<h4 id="slack-config">有効にする条件と範囲</h4>
+<ul>
+<li><strong>既定では無効</strong>で、<code>POST /webhooks/slack/events</code> の経路そのものがありません（404）。有効になるのは、デプロイ時に <code>slackTeamId</code> と <code>slackAppId</code> の両方を指定し、SSM に署名シークレットとボットトークンを登録したときだけです。ワークスペースもアプリも 1 つずつで、「どのワークスペースでも」はありません（片方だけの指定はデプロイできません）。手順は <a href="guide.html#slack-setup">手引き</a>、設定の一覧は <a href="api.html#cdk-context">API</a> にあります。</li>
+<li>ボットに必要な権限は <code>channels:history</code>（非公開チャンネルなら <code>groups:history</code> も）、<code>files:read</code>、<code>users:read</code>、<code>chat:write</code>。購読するイベントは <code>message.channels</code>（非公開なら <code>message.groups</code> も）です。</li>
+<li><strong>同時に動くハドルのボードは、デプロイ全体で 20、1 チャンネルで 3</strong>（<code>MAX_LIVE_HUDDLES</code>、<code>MAX_LIVE_HUDDLES_PER_CHANNEL</code>。デプロイ設定 <code>maxLiveHuddles</code>・<code>maxLiveHuddlesPerChannel</code> で 1〜1,000）。超えたハドルには、ほかのボードが終わるまでボードを作りません（ログ 1 行だけで、Slack には何も送りません）。ハドルのメッセージが編集されるたびにイベントが来るので、空きができれば、そのときのイベントでボードができます。同時に届いたイベントのあいだでは、この上限は厳密ではありません（わずかに超えうる）。</li>
+</ul>
+<h4 id="slack-limits">分かっている限界</h4>
+<ul>
+<li><strong>取りこぼしを拾う手段がありません。</strong>ハドルの開始のイベントが届かなかった場合（Slack が配信できなかった、このシステムが落ちていたなど）、そのハドルのボードは作られません。Notion のような定期巡回はありません。ただし、ハドルのメッセージは終了などで編集されるたびにイベントが届くので、ハドルが続いているか終了後 30 分以内なら、そのイベントでボードが作られることがあります。</li>
+<li><strong>チャンネルのメッセージはすべてこのシステムに届きます。</strong>Slack を有効にすると、ボットがいるチャンネルの<strong>すべてのメッセージ</strong>が 1 件ずつ <code>/webhooks/slack/events</code> に届き、署名を確かめて捨てられます。1 件あたりの費用は小さい（WAF 込みで 100 万件あたり約 2 米ドル。<a href="cost.html#slack-on">費用</a>）ものの、発言の多い組織では件数が増えます。</li>
+<li><strong>流量制限に当たりうる。</strong>この経路は Notion の Webhook と同じ「Webhook の種別」の制限（1 アドレスあたり 5 分に 600、経路全体で毎秒 5 件・瞬間 20 件）に入っていて、Slack 用に上げていません（理由は <code>infra/lib/waf-stack.ts</code> に記録してあります。経路の枠が、誰かが偽の要求で使い切れてしまう量になるのを避けるためです）。非常に発言の多いワークスペースでは、制限に当たって開始のイベントが拒否されることがありえます。Slack は拒否された配信を数分後に最大 3 回再送しますが、それでも届かなければボードは作られません（誤った相手にボードが見えることはありません）。そのような規模では <code>webhookRateLimit</code> と <code>wafWebhookRateLimit</code> を一緒に引き上げます。</li>
+<li><strong>Slack のアプリはお客様が自分で作ります</strong>（この製品は配布しません）。</li>
+<li><strong>AI ノートがなければ AI の内容はありません。</strong>ハドルに AI ノートがない場合、会議は作られ、リンクも返信されますが、文字起こしがないので要約されず、ボードは空のまま、終了から 15 分で終わります。人が手で書き込むことはできます。</li>
+</ul>
 </section>
 
 <section class="card">
@@ -219,9 +264,20 @@
 <li><strong>カード単位の楽観ロック</strong>。<code>update</code>・<code>delete</code>・<code>restore</code>・<code>unlock</code>・<code>confirm</code>・<code>reject</code>・<code>dismiss_reconsider</code> は、編集者が見た <code>baseVersion</code> が現在の <code>version</code> と違えば、<code>conflict</code> と現在のカードを返し（HTTP 409）、何も保存しません。墓標に対しても同じです。</li>
 <li><strong>ボード全体の保存</strong>は、<code>writeCount</code> が一致したときだけ成功する条件付き書き込みで直列化されます。負けたら読み直して再試行します（人は 5 回まで、tick は 65 回まで）。</li>
 <li><strong>AI の書き込みリース</strong>。AI の結果（または会議の終了）を保存する直前に、tick は 3 秒のリースを取ります。人の書き込みは 100 ミリ秒刻みで最長 1.5 秒待ち、それでも終わらなければ <code>busy</code>（HTTP 503）を返します。リースは AI の保存と同じコミットで解除され、期限切れ後は無害です。</li>
-<li><strong>会議ごとの書き込み制限</strong>。鍵を持つ人の書き込み（操作、動かす・スタンプ、文字起こしの送信、終了、履歴の消去）は、1 秒の窓に 20 件まで。超えると <code>rate_limited</code>（HTTP 429）。鍵の再発行は制限もリースも受けません（無効化は必ず通る）。tick など<strong>システム自身の書き込みは制限されず</strong>、人の書き込みが連発しても負け続けないよう、再試行と待ち時間が設計されています（<a href="architecture.html#algo-fairness">アーキテクチャ</a>）。</li>
+<li><strong>会議ごとの書き込み制限</strong>。鍵を持つ人の書き込み（操作、動かす・スタンプ、文字起こしの送信、終了、履歴の消去）は、1 秒の窓に 20 件まで。超えると <code>rate_limited</code>（HTTP 429）。鍵の再発行は、1 秒 20 件の制限もリースも受けません（無効化は必ず通る）。ただし、鍵を持つ人（管理者を除く）は、同じ会議で 30 秒に 1 回までです（<a href="#rules-link">BR-42</a>）。tick など<strong>システム自身の書き込みは制限されず</strong>、人の書き込みが連発しても負け続けないよう、再試行と待ち時間が設計されています（<a href="architecture.html#algo-fairness">アーキテクチャ</a>）。</li>
 <li>429 と 503 には <code>Retry-After: 1</code> が付き、画面は自動で待ってやり直します。</li>
 </ol>
+<h3 id="rules-link">ボードのリンクの書き込みのルール（第 4 回監査）</h3>
+<p>リンクを入力元（Notion の囲み、Slack の返信）に書くのは、作成、鍵の再発行、そして tick の仕事です。外部の API が遅いときに、http の関数が待たされたり、古いリンクが残ったりしないための規則です（<a href="security.html#audit4">S3・S4</a>）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>ルール</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">BR-40</span></th><td><strong>リンクの書き込みは 1 回だけ試し、5 秒で打ち切る。</strong>Slack が流量制限（429）を返しても待たない（待つのは tick の中の読み取りだけ）。鍵の再発行を受けた http の関数が、Slack や Notion の応答を待って延々と眠ることはありません。</td></tr>
+<tr><th><span class="id">BR-41</span></th><td><strong>書けなかったリンクは「未払い」として会議に残り</strong>（<code>linkPendingSince</code>）、<strong>tick が書き終える。</strong>再発行の書き込みが失敗した場合、スレッド（Notion では囲み）には、すでに無効な古い鍵のリンクが残っています。tick は<strong>さらに新しい鍵を作ってそのリンクを書き</strong>、書けたらその鍵を会議の鍵にします（接続中の人は切断され、投稿されたリンクで入り直します。書けなければ鍵は変えず、次の機会に再試行します）。終了した会議でも、投稿済みのリンクが未払いになってから 1 時間は、リンクのためだけに tick が続きます。Notion の囲みの書き換えにも同じ規則が働きますが、Notion で一度も投稿できなかった囲みは再試行しません（<a href="security.html#audit4-residual">残るリスク</a>）。</td></tr>
+<tr><th><span class="id">BR-42</span></th><td><strong>リンクを書き始めてから 30 秒は、ほかの誰も書かない</strong>（<code>rotatedAt</code>）。そのあいだ、鍵を持つ人は鍵を再発行できません（<code>rate_limited</code>、429）。管理者は常に再発行できます（鍵は変わりますが、30 秒以内ならリンクの書き換えは tick に任せます）。書き込みが 15 秒を超えて遅れたときは、書けたとは数えず、tick が書き直します。</td></tr>
+<tr><th><span class="id">BR-43</span></th><td><strong>リンクが一度も投稿されていない Slack のボードには、AI を呼ばない</strong>（誰も開けないボードに費用をかけない）。文字起こしは保存され、リンクが投稿されたところから要約が始まります。リンクが投稿されないまま会議が終わったら、もう書きに行きません。リンクの返信より先に最初の tick が予約されているので、Slack が応答しなくても、ボードが放置されることはありません。</td></tr>
+</tbody></table></div>
+<p>副作用として、<strong>書き込みに失敗した再発行では、呼び出し元に返った URL が、tick が新しい鍵で書き直した時点で使えなくなる</strong>ことがあります（<a href="security.html#audit4-residual">残るリスク</a>）。その場合は、スレッドに投稿された新しいリンクを使います。</p>
 </section>
 
 <section class="card">
@@ -277,7 +333,12 @@
 <tr><th>文字起こしのページ</th><td>既定 500 件、最大 1,000 件、かつ 500,000 文字で切る</td><td><code>more: true</code></td></tr>
 <tr><th>最悪時の盤面のサイズ</th><td>（600 + 300 + 25）枚 × 最大のカード &lt; 3 MB（Lambda の応答上限 6 MB より十分小さい。テストで検証）</td><td>—</td></tr>
 <tr><th>管理</th><td>push トークン 50 個まで、1 トークン 1 日 20 会議、ラベル 100 文字。管理者キーは 32 文字以上</td><td>409 <code>full</code> ／ 429 ／ 起動エラー</td></tr>
-<tr><th>会議の長さ</th><td>最長 4 時間。無発話 30 分で終了（録音中を除く）。録音終了後、落ち着くまで最長 15 分</td><td>最終整理をして終了</td></tr>
+<tr><th>会議の長さ</th><td>最長 4 時間。無発話 30 分で終了（録音中を除く）。録音（Slack ではハドル）の終了後、落ち着くまで最長 15 分</td><td>最終整理をして終了</td></tr>
+<tr><th>Slack：同時に動くハドルのボード</th><td>デプロイ全体で 20、1 チャンネルで 3（<code>MAX_LIVE_HUDDLES</code>、<code>MAX_LIVE_HUDDLES_PER_CHANNEL</code>。1〜1,000 に変更可）</td><td>そのハドルにはボードを作らない（ログ 1 行。次のイベントで空いていれば作る）</td></tr>
+<tr><th>Slack：イベントの受け入れ</th><td>署名は 5 分以内、本文 256 KB まで（それ以上は署名の検査の前に 413）、配信の重複は 1 時間覚える。署名・ワークスペース・アプリが合わないものは何もしない</td><td>401（署名なし・誤り・期限切れ）／404（Slack が無効）／無視（合っているが対象外）</td></tr>
+<tr><th>Slack：リンクの書き込み</th><td>1 回だけ・5 秒で打ち切り。書き始めから 30 秒は誰も書かない。15 秒を超えた書き込みは書けたと数えない。投稿済みで未払いのリンクは、終了後 1 時間まで tick が書き直す</td><td>未払いとして残り、tick が書き直す（<a href="#rules-link">BR-40〜43</a>）</td></tr>
+<tr><th>Slack：文字起こしの探索</th><td>1 回の取得でスレッドを 3 ページまで（続きは前回の位置から）、ほかのファイルは 3 つまで、話者名の問い合わせは 1 つの文字起こしで 50 人まで、1 つの文字起こしから 20,000 行まで。1 会議の文字起こしの上限（20,000 セグメント・2,000,000 文字）はそのまま</td><td>それ以上は読まない（次の tick が続きから探す）</td></tr>
+<tr><th>Slack：削除したハドルの記憶</th><td>30 日（Notion は、最長の会議の長さ＋30 分）</td><td>その間、同じハドルのボードは作り直さない</td></tr>
 </tbody></table></div>
 <h3 id="errors">エラー時に画面に出るもの</h3>
 <div class="table-wrap"><table>
@@ -328,6 +389,36 @@
 {{T:src/app/http.test.ts|creates a meeting for a Notion page||answers 404 when the Notion page has no meeting block and 409 when it already has a board||answers 409 for a Notion page whose meeting is neither running nor just over}}</td></tr>
 </tbody></table></div>
 
+<h3 id="ac-slk">G1（Slack）：ハドルの検知と取り込み（SPEC-SLK）</h3>
+<div class="callout unverified"><span class="label">未検証</span><p>この表のテストは、模擬の Slack（<code>src/local/slack-sim.ts</code>）に対するものです。本物の Slack の挙動は確かめていません。</p></div>
+<div class="table-wrap"><table class="trace">
+<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">SPEC-SLK-01</span></th><td>Slack は既定で無効：署名シークレット・ワークスペース・アプリのどれかが欠けていれば、イベントの経路は署名が正しくても 404（「どのワークスペースでも」はない）。</td><td>
+{{T:src/app/app.slack.test.ts|is not an endpoint while no signing secret is configured, even for a correctly signed huddle||is not an endpoint by default||is not an endpoint while the workspace or the app is not configured: there is no "any workspace"}}
+{{T:src/handlers/http.test.ts|is a 404 unless Slack is configured, even for a correctly signed event}}</td></tr>
+<tr><th><span class="id">SPEC-SLK-02</span></th><td>署名の検証：<code>X-Slack-Signature</code>（HMAC-SHA256、5 分以内）が正しくない・欠けている・古い・別のシークレットのものは 401 で、何も読まず、保存せず、Slack を呼ばない。署名のあとで初めて本文を読み、URL 検証（<code>challenge</code>）は署名されたものだけに答える。</td><td>
+{{T:src/core/slack.test.ts|accepts the signature Slack makes: HMAC-SHA256 of "v0:<timestamp>:<raw body>" with the signing secret, in hex after "v0="||refuses a body that differs by one byte, another timestamp than the signed one, and another secret||refuses everything without a header, and everything while no secret is configured (fail closed)}}
+{{T:src/app/app.slack.test.ts|refuses a huddle signed with another secret before anything is read, stored or sent||refuses a correctly signed request that is older than five minutes (a replay), and takes one that is not||checks the signature before it looks at the body: unsigned garbage is unauthorized, signed garbage invalid||answers a signed URL verification with its challenge, and does nothing else}}
+{{T:src/handlers/http.test.ts|answers 401 to whatever is not signed by Slack, and does no work for it}}</td></tr>
+<tr><th><span class="id">SPEC-SLK-03</span></th><td>ほかのワークスペース・ほかのアプリのイベントは無視する。同じ配信（再送）は一度しか処理せず、処理に失敗した配信は覚えない（再送で処理される）。</td><td>
+{{T:src/app/app.slack.test.ts|ignores the huddle of another workspace, and says so in the log without a payload||ignores the huddle delivered to another app||acts on a delivery once: the retry Slack sends is acknowledged and changes nothing||forgets a delivery it could not process, so that the retry Slack sends is acted on}}</td></tr>
+<tr><th><span class="id">SPEC-SLK-04</span></th><td>ハドル 1 つにつき会議は 1 つ。<code>live</code> で作り、最初の tick を予約し、ボードのリンクをハドルのスレッドに返信する。同じハドルの後続のイベントや同時の配信は、2 つ目を作らない。</td><td>
+{{T:src/app/app.slack.test.ts|creates a live meeting bound to the huddle, starts its tick chain and posts the edit link into the huddle thread||makes one board per huddle: later events of the same huddle (edits of its message) create nothing||makes one board when two deliveries race for the same huddle||gives a huddle without a name a neutral title}}</td></tr>
+<tr><th><span class="id">SPEC-SLK-05</span></th><td>文字起こしはハドルの AI ノートから tick ごとに読み、Notion と同じように要約する。ハドルの終了後に初めて現れた文字起こしも取り込む。話者名は「AI」を名乗れない規則を通る。</td><td>
+{{T:src/app/app.slack.test.ts|stores what the huddle transcript holds, tick after tick, and hands it to the summarizer||picks up a transcript that only shows up after the huddle ended, and summarizes it before the meeting ends||does not let a participant speak as the AI: the name is folded like any display name}}</td></tr>
+<tr><th><span class="id">SPEC-SLK-06</span></th><td>ハドルが続くあいだ会議は続き、終了後に落ち着いたところで終わる。AI ノートがないハドルは、文字起こしも AI の呼び出しもないまま終わる。スレッドが読めなくなったハドルは、無発話の時間切れで終わる。</td><td>
+{{T:src/app/app.slack.test.ts|stays live while the huddle runs, and ends once the huddle has been over for the settle time||gives a huddle without AI notes a board without AI content: no transcript, no model call, and it still ends||ends a huddle whose thread can no longer be read by the idle timeout, like a Notion meeting}}</td></tr>
+<tr><th><span class="id">SPEC-SLK-07</span></th><td>リンクは鍵に従う：再発行でスレッドの返信を書き換え、削除で返信を消す（Notion には触れない）。Slack に届かなくても再発行・削除は成功する。削除したハドルのボードは 30 日間作り直さない。</td><td>
+{{T:src/app/app.slack.test.ts|rewrites the reply when the key is rotated: the old link is gone from the thread||rotates the key even when Slack cannot be reached||removes the reply when the board is deleted, and never touches Notion for a huddle||deletes the board even when Slack cannot be reached||S6: keeps that memory for 30 days, far longer than a meeting lasts: a huddle that runs on does not bring the deleted board back}}</td></tr>
+<tr><th><span class="id">SPEC-SLK-08</span></th><td>同時に動くハドルのボードは、チャンネルごとに 3、全体で 20（設定で変更可）。超えたハドルには Slack に何も送らずボードを作らず、空きができれば次のイベントで作る。</td><td>
+{{T:src/app/app.audit4.test.ts|gives the huddles of one channel at most three live boards, and sends nothing to Slack for the others||gives a huddle that was refused its board once another one of the channel ended||caps the live boards of huddles in the whole deployment at twenty; boards of other sources do not count||takes both caps from the configuration}}</td></tr>
+<tr><th><span class="id">SPEC-SLK-09</span></th><td>文字起こしの出どころ（S1・S2・S5・S8）：文字起こしのファイルは Slack 自身の投稿から見つけて会議に固定し、メンバーがスレッドで共有した別のハドルのファイルは取り込まない。話者名の変化だけでは行を取り込み直さない。スレッドの探索は前回の位置から続き、雑談が何百件あっても AI ノートを見失わない。表示名が「参加者 1」のような無名話者の札に見えるときは「…」で囲む。</td><td>
+{{T:src/app/app.audit4.test.ts|does not ingest the transcript of another huddle that a channel member shares in the thread||remembers the file once Slack named it, and keeps reading that one when the thread later shows another||finds the transcript behind 300 replies: each tick searches on from where the last one stopped||stores nothing again when two tick containers know a speaker by different names (a rename in Slack)||stores the name in quotation marks next to the real label}}</td></tr>
+<tr><th><span class="id">SPEC-SLK-10</span></th><td>リンクの書き込み（S3・S4）：待たずに 1 回だけ試し、書けなければ未払いとして tick が書き終える。リンクが一度も投稿されていないボードには AI を呼ばない。最初の tick はリンクの返信より先に予約される。</td><td>
+{{T:src/app/app.audit4.test.ts|does not wait when Slack rate-limits the rewrite; the link stays owed, and the tick settles it with a key of its own||starts the tick chain before it posts the link, so that a call to Slack that never returns cannot orphan the board||does not wait in the events route when Slack rate-limits the link, and posts it from the tick until it is there||gives up on a link that was never posted when the meeting ends: no tick chain goes on for a board nobody ever had}}</td></tr>
+</tbody></table></div>
+
 <h3 id="ac-rt">G2：議論の構造化とリアルタイム反映（SPEC-RT）</h3>
 <div class="table-wrap"><table class="trace">
 <thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
@@ -355,6 +446,9 @@
 {{T:src/app/app.audit2.test.ts|closes a connection the transport reports a violation for, authenticated or not}}</td></tr>
 <tr><th><span class="id">SPEC-RT-09</span></th><td>プレゼンスは、検証して他の接続だけに中継し、保存しない。1 接続 200 ミリ秒に 1 回まで。</td><td>
 {{T:src/app/app.test.ts|relays to the other connections of the meeting, under the opaque peer id||relays at most one presence per connection per 200 ms||drops malformed presence silently and keeps the connection}}</td></tr>
+<tr><th><span class="id">SPEC-RT-10</span></th><td>文字起こしのタブは、開いているあいだ会議に自動で追従する：ボードの revision が進んだとき、および 30 秒ごとに、前回以降の行を取りに行く。要求は同時に 1 つ、開始の間隔は 10 秒以上。閉じているとき・過去を再生しているときは取りに行かず、会議が終わったときに最後の 1 回だけ取る。取得の失敗は黙って待ち（間隔を延ばす）、「更新」で今すぐ取れる。読み手が末尾にいるときだけ、末尾に追従する。</td><td>
+{{T:web/src/components/panel/Panel.test.tsx|shows what was said as soon as the board moves on||shows what was said while the board stays as it is, within the poll interval||shows nothing about a failed automatic fetch, and the note stays for the manual one||keeps the reader at the end when they were there, and where they are when they scrolled up}}
+{{T:web/src/store.test.ts|fetches once more after the meeting ended, and then stops}}</td></tr>
 <tr><th><span class="id">SPEC-RT-10</span></th><td>議論の流れ：変更ごとに誰がいつ変えたかをイベントとして保存し、畳み込むと任意の時点のボードが復元できる。タイムラインは、仮決定・決定・撤回・議題の切り替わりを印にする。</td><td>
 {{T:src/core/replay.test.ts|replays every event onto an empty board, in board order||stops after the requested revision (inclusive)||marks tentative decisions, confirmations, reversals and topic changes}}
 {{T:src/app/app.test.ts|replays every client-visible change, with who made it and when||walks an issue from proposal to confirmed decision, with every step replayable}}</td></tr>
@@ -372,9 +466,10 @@
 {{T:src/app/http.test.ts|returns the snapshot for the key||answers the same 404 for a wrong key and an unknown meeting, on every meeting route}}</td></tr>
 <tr><th><span class="id">SPEC-SHR-02</span></th><td>文字起こしは、鍵を持つ人が、ページ単位（既定 500 件、最大 1,000 件）で取得できる。</td><td>
 {{T:src/app/http.test.ts|returns the current segments||says whether there is more, and continues after a seq with the given page size||requires the meeting key}}</td></tr>
-<tr><th><span class="id">SPEC-SHR-03</span></th><td>鍵の再発行：新しいリンクを 1 度だけ返し、古い鍵は即座に無効、会議のすべての接続を切る。鍵を持つ人か管理者だけが行える。</td><td>
+<tr><th><span class="id">SPEC-SHR-03</span></th><td>鍵の再発行：新しいリンクを 1 度だけ返し、古い鍵は即座に無効、会議のすべての接続を切る。鍵を持つ人か管理者だけが行える。鍵を持つ人は同じ会議で 30 秒に 1 回まで（超えると 429 <code>rate_limited</code>）。管理者は常に行える。入力元（Notion の囲み、Slack の返信）への書き込みは待たずに 1 回だけで、書けなければ tick が書き終える（<a href="#rules-link">BR-40〜42</a>）。</td><td>
 {{T:src/app/http.test.ts|returns the new link once and kills the old key}}
-{{T:src/app/app.test.ts|drops every connection of the meeting, and only of that meeting||turns away a client that was authenticating with the old key while the key was rotated}}</td></tr>
+{{T:src/app/app.test.ts|drops every connection of the meeting, and only of that meeting||turns away a client that was authenticating with the old key while the key was rotated}}
+{{T:src/app/app.audit4.test.ts|limits a key holder on a board without a source as well, from the first rotation on||always lets the admin rotate; within the interval the thread is left to the tick, which settles it}}</td></tr>
 <tr><th><span class="id">SPEC-SHR-04</span></th><td>会議の完全な削除：ボード・文字起こし・履歴・接続・Notion の囲みを消す（冪等、204）。Notion の会議は、同じブロックを再検知しない墓標だけを残す（内容は持たない）。削除は中断しても続きから進む：最初の 1 回のトランザクションで会議が読めず書き込めなくなり、残りの行は要求と定期巡回が約 4,000 行ずつ消す。</td><td>
 {{T:src/app/http.test.ts|erases the meeting and answers 204 with an empty body||is idempotent for the admin}}
 {{T:src/app/app.test.ts|leaves a tombstone for the block that detection respects, by webhook, sweep and direct call||stops the tick chain of the deleted meeting}}
@@ -411,6 +506,13 @@
 {{T:src/app/ws.test.ts|rewrites every spelling of the reserved name AI}}</td></tr>
 <tr><th><span class="id">SPEC-EDT-09</span></th><td>入力の衛生：すべての文字から見えない文字を除いてから長さを数える。</td><td>
 {{T:src/core/board.limits.test.ts|strips invisible characters from everything the AI adds, keeping line feeds in detail only||measures the length after stripping: invisible padding neither pushes text out nor counts}}</td></tr>
+<tr><th><span class="id">SPEC-EDT-10</span></th><td>カードの追加は、どの表示からもできる。マップ（1 枚だけ選んだときの選択バーの「＋ 追加」）・フォーカス（表示中の論点の下と、各選択肢の下の「＋ 追加」）・アウトラインとも、親の種類ごとに追加できる種類は同じ表（議題の下：論点・未決・アクション・前提・リスク・パーキング・メモ。論点の下：選択肢・未決・アクション・前提・リスク・パーキング・メモ。選択肢の下：賛成の根拠・懸念）。追加したカードは選択され、過去を再生しているあいだは出ない。</td><td>
+{{T:web/src/components/map/MapView.add.test.tsx|offers what fits under an option, with the text field focused||adds it, selects it and gives the keyboard back to the map||offers what fits under an issue and under a topic||is not offered for cards that cannot have children or for several cards||is not offered while replaying the past}}
+{{T:web/src/components/focus/FocusView.add.test.tsx|adds under the shown issue, offering option first and every kind that fits||adds a reason under each option, for or against||is not offered while replaying the past}}</td></tr>
+<tr><th><span class="id">SPEC-EDT-11</span></th><td>フォーカスのカードには、ホバー・フォーカス時に鉛筆（「…」を編集）が出て、同じ編集欄が開く（タッチ端末、再生中、選択中・編集中のカードには出ない）。</td><td>
+{{T:web/src/components/focus/FocusView.add.test.tsx|has an edit button on every card that opens the same editor, without selecting||is not shown on a selected card (its toolbar has 編集) nor on one being edited}}</td></tr>
+<tr><th><span class="id">SPEC-EDT-12</span></th><td>確定した決定には「決定を見直す」が出て、1 回で論点を <code>converging</code>（収束中）に戻す。仮決定や過去の再生では押せない。戻した状態は人が直した欄なので、「AI に戻す」まで AI は再提案しない。</td><td>
+{{T:web/src/components/cards/Issue.test.tsx|a confirmed decision can be reopened: 決定を見直す sends it back to the discussion||only a confirmed decision offers 決定を見直す, and not while replaying the past}}</td></tr>
 </tbody></table></div>
 
 <h3 id="ac-lim">制限と公平性（SPEC-LIM）</h3>
@@ -468,9 +570,10 @@
 <ul>
 <li><strong>ログイン・アカウント・権限の細分化</strong>：リンク 1 本がすべてです。閲覧専用リンクもありません。</li>
 <li><strong>参加者ごとの権限・チャット・コメント</strong>：ありません。付箋とスタンプで代える設計です。</li>
-<li><strong>Notion への書き戻し</strong>：リンクの囲みを書く（再発行で書き換え、削除で消す）ことだけです。議事録を Notion に自動で戻す機能はありません（Markdown のコピーで持ち出します）。</li>
-<li><strong>Notion 以外の文字起こし</strong>：Chrome 拡張（実験的）が Notion の画面を読んで送る経路があるだけです。</li>
-<li><strong>複数ワークスペース・複数組織</strong>：1 つのデプロイは 1 つの Notion 連携を使います。</li>
+<li><strong>Notion・Slack への書き戻し</strong>：リンクの囲み（Slack ではハドルのスレッドへの返信）を書く（再発行で書き換え、削除で消す）ことだけです。議事録を Notion に自動で戻す機能はありません（Markdown のコピーで持ち出します）。</li>
+<li><strong>Notion 以外の文字起こし</strong>：Slack のハドル（既定で無効。本物では未検証。<a href="#sources">会議の入力元</a>）と、Chrome 拡張（実験的）が Notion の画面を読んで送る経路があるだけです。Microsoft Teams は調べただけで、着手していません（<a href="worklog.html#research-teams">作業記録</a>）。</li>
+<li><strong>Slack のリアルタイムの文字起こし、会議に参加して録音するボット</strong>：Slack にリアルタイムの文字起こしの API がないため、できません。ハドルに参加する録音ボットは、費用・画面操作の不安定さ・規約と同意・資格情報の重さの理由で採りませんでした（<a href="worklog.html#research-slack">作業記録</a>）。</li>
+<li><strong>複数ワークスペース・複数組織</strong>：1 つのデプロイは 1 つの Notion 連携を使います。Slack を有効にした場合も、1 つのワークスペースと 1 つの Slack アプリだけです。</li>
 <li><strong>音声の録音・話者分離</strong>：行いません。発言者は、文字起こしに書かれているときだけ記録されます。</li>
 <li><strong>ネイティブアプリ</strong>：ありません（Web のみ。スマホでは既定がアウトライン表示です）。</li>
 <li><strong>未検証のため保証しないこと</strong>：本物の AWS・Notion・Claude での動作は、まだ確かめていません（<a href="security.html#unverified">セキュリティ</a>・<a href="quality.html#gaps">品質と検証</a>）。</li>

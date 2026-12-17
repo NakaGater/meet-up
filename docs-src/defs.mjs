@@ -8,7 +8,7 @@ const txt = (x, y, s, anchor = 'middle', cls = 'sub') => `<text class="${cls}" x
 /* ---------------- context ---------------- */
 {
   const p = 'ctx';
-  D.context = svgDoc(p, 1000, 330, 'システムコンテキスト図', '参加者は Notion で AI ミーティングノートを録音する。meet-up は Notion から文字起こしを取得して Claude で議論の地図に構造化し、リンクを知っている参加者のブラウザへリアルタイムに配信する。Chrome 拡張は文字起こしを直接送る任意の経路。', [
+  D.context = svgDoc(p, 1000, 400, 'システムコンテキスト図', '参加者は Notion で AI ミーティングノートを録音する。meet-up は Notion から文字起こしを取得して Claude で議論の地図に構造化し、リンクを知っている参加者のブラウザへリアルタイムに配信する。Chrome 拡張は文字起こしを直接送る任意の経路。Slack のハドルは、既定で無効の第 2 の入力元で、署名つきのイベントで会議を検知し、Web API で文字起こしを読み、リンクをハドルのスレッドに返信する。', [
     box(20, 120, 180, 76, '会議の参加者', 'Notion で録音し、\nボードをブラウザで開く', 'ext'),
     box(300, 20, 210, 70, 'Notion', 'AI ミーティングノート\n（録音・文字起こし）', 'ext'),
     box(400, 150, 230, 100, 'meet-up', '検知 → 取得 → 構造化 →\n配信・編集・再生\n（リンクの持ち主だけが入れる）', 'core'),
@@ -22,6 +22,8 @@ const txt = (x, y, s, anchor = 'middle', cls = 'sub') => `<text class="${cls}" x
     arrow(p, [[200, 170], [400, 200]], '⑥ 見る・直す・確認する', { both: true, lx: 295, ly: 205 }),
     arrow(p, [[200, 280], [400, 235]], 'push トークンで送信', { dash: true, lx: 290, ly: 275 }),
     arrow(p, [[500, 150], [470, 92]], 'リンクを\nページに書き込む', { dash: true, lx: 580, ly: 118, seg: 0 }),
+    box(400, 320, 230, 64, 'Slack ハドル（任意）', '署名つきイベントで検知\nWeb API で文字起こしを読む', 'ext'),
+    arrow(p, [[515, 320], [515, 250]], '検知・文字起こし\nリンクをスレッドに返信', { dash: true, both: true, lx: 640, ly: 290 }),
   ]);
 }
 
@@ -40,7 +42,7 @@ const txt = (x, y, s, anchor = 'middle', cls = 'sub') => `<text class="${cls}" x
     zone(260, 10, 250, 480, 'src/app（ユースケース）'),
     box(275, 40, 220, 56, 'http.ts / ws.ts', '経路表 route() ・ フレーム検証', ''),
     top(275, 110, 220, 370, 'app.ts  createApp(deps, config)', 'ユースケース'),
-    list(288, 170, ['handleWebhook / armWebhook', 'detectPage / sweep（鎖の復旧）', 'createMeetingManually', 'tick（取得→差分→予約→要約→終了）', 'getSnapshot / getTranscript / getEvents', 'applyOp（人の編集） / clearHistory', 'ingestSegments / endMeeting', 'rotateKeys / deleteMeeting', 'wsMessage（auth・presence）', 'push トークン・setupInfo', '', '共通: tryTransact()', '  楽観ロック・AI リース・書込み制限', '  reserveCall()（LLM 予約）']),
+    list(288, 170, ['handleWebhook / armWebhook', 'handleSlackEvent（Slack ハドル）', 'detectPage / sweep（鎖の復旧）', 'createMeetingManually', 'tick（取得→差分→予約→要約→終了）', 'getSnapshot / getTranscript / getEvents', 'applyOp（人の編集） / clearHistory', 'ingestSegments / endMeeting', 'rotateKeys / deleteMeeting', 'wsMessage（auth・presence）', 'push トークン・setupInfo', '', '共通: tryTransact()', '  楽観ロック・AI リース・書込み制限', '  reserveCall()（LLM 予約）']),
     zone(540, 10, 230, 480, 'src/core（純粋・I/O なし）'),
     box(555, 36, 200, 44, 'types.ts / ports.ts', 'データ型・I/O の契約', 'why'),
     box(555, 88, 200, 44, 'board.ts / text.ts', '編集ルール・文字の衛生', 'ok'),
@@ -49,9 +51,10 @@ const txt = (x, y, s, anchor = 'middle', cls = 'sub') => `<text class="${cls}" x
     box(555, 244, 200, 44, 'transcript.ts', '差分・要約と終了の判断', 'ok'),
     box(555, 296, 200, 44, 'prompt.ts', 'プロンプト・ツール・解析', 'ok'),
     box(555, 348, 200, 44, 'notion.ts / auth.ts', 'Webhook 解析・鍵の照合', 'ok'),
+    box(555, 400, 200, 44, 'slack.ts', 'Slack の署名・ペイロード解析', 'ok'),
     zone(800, 10, 250, 480, 'ports の実装（被駆動側）'),
     top(815, 40, 220, 250, 'src/adapters', '本番用'),
-    list(828, 104, ['dynamo.ts   DynamoDB（1 テーブル）', 'apigw.ts    WebSocket 配信', 'sqs.ts      tick の予約', 'ssm.ts      秘密情報（関数ごと）', 'notion-http.ts  Notion API', 'claude.ts   Claude（Bedrock/直販）', 'system.ts   時計・乱数・ログ']),
+    list(828, 104, ['dynamo.ts   DynamoDB（1 テーブル）', 'apigw.ts    WebSocket 配信', 'sqs.ts      tick の予約', 'ssm.ts      秘密情報（関数ごと）', 'notion-http.ts  Notion API', 'slack-http.ts   Slack Web API', 'claude.ts   Claude（Bedrock/直販）', 'system.ts   時計・乱数・ログ']),
     top(815, 310, 220, 160, 'src/local', 'オフライン用'),
     list(828, 372, ['memory.ts  インメモリ実装', '  + FakeNotion（模擬 Notion）', 'demo-summarizer.ts', '  （LLM なしの規則ベース）']),
     arrow(p, [[215, 70], [275, 70]], ''),
@@ -66,12 +69,14 @@ const txt = (x, y, s, anchor = 'middle', cls = 'sub') => `<text class="${cls}" x
 /* ---------------- deployment ---------------- */
 {
   const p = 'dep';
-  D.deploy = svgDoc(p, 1100, 640, 'AWS デプロイ構成図', 'ブラウザ・Notion の Webhook・Chrome 拡張はすべて CloudFront の 1 つのドメインに入る（AWS WAF が前段）。静的ファイルは S3、/api と /webhooks は HTTP API、/ws は WebSocket API に転送され、CloudFront が秘密ヘッダーを付ける。SQS の遅延キューが tick Lambda を繰り返し起動し、EventBridge が sweep Lambda を 1 分ごとに起動する。状態は DynamoDB の 1 テーブル。', [
+  D.deploy = svgDoc(p, 1100, 700, 'AWS デプロイ構成図', 'ブラウザ・Notion の Webhook・Chrome 拡張はすべて CloudFront の 1 つのドメインに入る（AWS WAF が前段）。静的ファイルは S3、/api と /webhooks は HTTP API、/ws は WebSocket API に転送され、CloudFront が秘密ヘッダーを付ける。SQS の遅延キューが tick Lambda を繰り返し起動し、EventBridge が sweep Lambda を 1 分ごとに起動する。状態は DynamoDB の 1 テーブル。', [
     zone(200, 10, 890, 620, 'AWS アカウント（MeetUpStack: ap-northeast-1 ほか ／ MeetUpWafStack: us-east-1）'),
     box(20, 40, 150, 56, 'Notion', 'Webhook 送信元\n（秘密のパスへ POST）', 'ext'),
     box(20, 130, 150, 60, 'ブラウザ', 'https:// と wss://\n同じドメイン', 'ext'),
     box(20, 215, 150, 60, 'Chrome 拡張', '任意・実験的\npush トークンで送信', 'ext'),
     box(20, 540, 150, 60, 'Notion API', 'api.notion.com', 'ext'),
+    box(20, 300, 150, 56, 'Slack（任意）', 'Events API の送信元\n（署名つき POST）', 'ext'),
+    box(20, 620, 150, 56, 'Slack Web API', 'slack.com/api', 'ext'),
     box(225, 36, 160, 46, 'AWS WAF', 'Web ACL（既定で有効）', 'warn'),
     box(225, 105, 160, 170, 'CloudFront', 'PriceClass_200\nセキュリティヘッダー\n/api/* /webhooks/* /ws\n→ 秘密ヘッダー\nx-origin-verify を付与', ''),
     box(440, 36, 160, 50, 'S3 バケット', 'SPA（非公開・OAC）', ''),
@@ -108,6 +113,8 @@ const txt = (x, y, s, anchor = 'middle', cls = 'sub') => `<text class="${cls}" x
     arrow(p, [[800, 425], [850, 425], [850, 250], [880, 250]], ''),
     arrow(p, [[800, 120], [840, 120], [840, 66], [880, 66]], '', { dash: true }),
     arrow(p, [[725, 471], [725, 500], [95, 500], [95, 540]], 'Notion API（http・tick・sweep）', { seg: 1, lx: 400, ly: 494 }),
+    arrow(p, [[170, 328], [225, 262]], '/webhooks/slack/events'),
+    arrow(p, [[760, 471], [760, 650], [170, 650]], 'Slack Web API（http・tick。Slack 有効時のみ）', { seg: 1, lx: 470, ly: 644 }),
   ]);
 }
 
@@ -142,15 +149,15 @@ const txt = (x, y, s, anchor = 'middle', cls = 'sub') => `<text class="${cls}" x
       rows.map((r, i) => `<text class="sub" x="${x + 12}" y="${y + 46 + i * 17}">${esc(r)}</text>`).join('');
   };
   D.datamodel = svgDoc(p, 1080, 640, 'データモデル図（DynamoDB 1 テーブル）', '1 つの会議（M#<id>）のパーティションに、META・ITEM・SEG・EVT・CONN・SRC の行が入る。ソースキー・接続・設定・稼働中の索引は別のパーティションにある。', [
-    entity(20, 20, 320, 'M#<id> / META  ＝ Meeting', ['id, title, status: live | ended', 'source: notion{pageId, blockId} | push', 'editKeyHash（SHA-256。鍵は 1 つ）', 'summary, summaryLocked, nextUp', 'revision（画面に見える変更で +1）', 'writeCount（保存のたびに +1 ＝ 楽観ロック）', 'llmCalls（LLM 呼び出しの予約数）', 'aiLockUntil（AI の書込みリース）', 'opWindowStart / opWindowCount', 'eventCount, historyClearedAt', 'tickSeq, tickClaimedAt, endRequested', 'lastSeq, summarizedSeq, itemCounter', 'summarizeFailures, sourceEndedAt', 'calloutBlockIds（Notion に書いた囲み）'], 'core'),
+    entity(20, 20, 320, 'M#<id> / META  ＝ Meeting', ['id, title, status: live | ended', 'source: notion{…} | slack{…} | push', 'editKeyHash（SHA-256。鍵は 1 つ）', 'summary, summaryLocked, nextUp', 'revision（画面に見える変更で +1）', 'writeCount（保存のたびに +1 ＝ 楽観ロック）', 'llmCalls（LLM 呼び出しの予約数）', 'aiLockUntil（AI の書込みリース）', 'opWindowStart / opWindowCount', 'eventCount, historyClearedAt', 'tickSeq, tickClaimedAt, endRequested', 'lastSeq, summarizedSeq, itemCounter', 'summarizeFailures, sourceEndedAt', 'calloutBlockIds（Notion の囲み／Slack の返信の ts）', 'linkPendingSince, rotatedAt（リンクの書き込み）', 'transcriptFileId, threadSearchedTs（Slack）'], 'core'),
     entity(380, 20, 320, 'M#<id> / ITEM#<itemId>  ＝ BoardItem', ['id（i1, i2, …）, order, kind, text, detail', 'status, owner, due, parentId', 'optionMode, axis, chosen[], rationale', 'rejectedReason, speaker, plannedMinutes', 'from, to, linkType（関係の線）', 'evidence[≤5], confidence, confirmedBy', 'rejectedEvidence[≤20], reconsider, revisits', 'activeSeconds, activeSince, pos, reactions', 'origin: ai | human, lockedFields[]', 'deleted（墓標）, version, updatedBy'], 'ok'),
     entity(740, 20, 320, 'M#<id> / SEG#<seq 8桁>  ＝ 発話', ['seq（保存順）, sourceId', 'speaker, text', '同じ sourceId の文面が変わると', '新しい seq で追記（最新が有効）'], ''),
     entity(740, 160, 320, 'M#<id> / EVT#<revision 8桁>', ['再生用の変更記録（BoardEvent）', '変更項目・meeting 差分・removed[]', '同じトランザクションで保存', '動かす・スタンプだけの変更は保存しない'], 'why'),
     entity(380, 250, 320, 'M#<id> / CONN#<c> ・ SRC#<key>', ['接続の一覧（配信先）。TTL 24 時間', '会議が作った Notion ブロックへの', '戻り印（削除時にまとめて消す）'], ''),
     entity(20, 360, 320, 'CONN#<c> / META ・ UNAUTH#<c> / META', ['接続 → 会議の逆引き（peer, name）', '認証前のメッセージ回数（最大 3）', 'どちらも TTL で自動削除'], ''),
-    entity(380, 370, 320, 'SRC#<sourceKey> / META', ['sourceKey = notion:<blockId>', 'meetingId（1 つのブロックから', '会議が二重に作られない保証）'], 'why'),
+    entity(380, 370, 320, 'SRC#<sourceKey> / META', ['sourceKey = notion:<blockId> ・ slack:<ch>-<ts>', 'meetingId（1 つのブロックから', '会議が二重に作られない保証。Slack も同じ）'], 'why'),
     entity(740, 300, 320, 'LIVE / <meetingId>', ['稼働中の会議の索引', '鎖の復旧（sweep）が読む', 'ended で行を削除'], ''),
-    entity(380, 480, 680, 'CFG / <key>  ＝ 設定ストア（値または原子的カウンター）', ['notion.verificationToken ・ notion.handshakeArmedUntil ・ notion.webhookPathHash（秘密パスのハッシュ）', 'whk:<eventId>（Webhook の重複排除 48h） ・ push:<id>（push トークン: ハッシュ・ラベル）', 'pushuse:<id> ・ pushcount:<id>:<日>（1 日の作成数）', 'deleted-source:<key>（削除した会議のブロックを再検知しない墓標。内容は持たない）'], 'warn'),
+    entity(380, 480, 680, 'CFG / <key>  ＝ 設定ストア（値または原子的カウンター）', ['notion.verificationToken ・ notion.handshakeArmedUntil ・ notion.webhookPathHash（秘密パスのハッシュ）', 'whk:<eventId>（Webhook の重複排除 48h） ・ push:<id>（push トークン: ハッシュ・ラベル）', 'pushuse:<id> ・ pushcount:<id>:<日>（1 日の作成数）', 'deleted-source:<key>（削除した会議のブロック／ハドルを再検知しない墓標。内容は持たない）', 'slk:<eventId>（Slack の配信の重複排除 1 時間。Slack 有効時のみ）'], 'warn'),
     arrow(p, [[340, 80], [380, 80]], '1 : 多'),
     arrow(p, [[700, 70], [740, 70]], '1 : 多'),
     arrow(p, [[160, 20], [160, 6], [900, 6], [900, 20]], '', { dash: true }),
@@ -166,14 +173,14 @@ const txt = (x, y, s, anchor = 'middle', cls = 'sub') => `<text class="${cls}" x
     box(760, 120, 200, 100, 'ended（終了）', '終端。tick は停止\n編集・復元・削除は可能\n文字起こしの push は 409', 'ok'),
     arrow(p, [[200, 170], [330, 170]], '', {}),
     txt(265, 60, '作成の条件（いずれか）'),
-    txt(265, 78, '・ブロックが録音中'),
+    txt(265, 78, '・ブロック／ハドルが進行中'),
     txt(265, 94, '・終了から 30 分以内'),
     txt(265, 110, '・管理者の手動／push'),
     arrow(p, [[550, 170], [760, 170]], '', { acc: true }),
     txt(655, 14, '終了の条件（いずれか）'),
-    txt(655, 32, 'a. Notion の録音終了後、文字起こしが落ち着いた'),
-    txt(655, 48, '   （60 秒以上、新着なし）'),
-    txt(655, 64, 'b. Notion の録音終了から 15 分'),
+    txt(655, 32, 'a. Notion の録音／Slack のハドルの終了後、'),
+    txt(655, 48, '   文字起こしが落ち着いた（60 秒以上、新着なし）'),
+    txt(655, 64, 'b. 録音／ハドルの終了から 15 分'),
     txt(655, 80, 'c. 作成から 4 時間'),
     txt(655, 96, 'd. 30 分、新しい発話なし（録音中を除く）'),
     txt(655, 112, 'e. 参加者が「会議を終了」（POST …/end）'),
@@ -273,6 +280,30 @@ D.seqSweep = seq('sq1b', 'シーケンス図：定期巡回による検知と鎖
   { f: 's', t: 'n', text: '新規の会議にリンクを書き込み' },
   { f: 's', t: 'q', text: '新規の会議の最初の tick を投入', acc: true },
 ], { colW: 190 });
+
+D.seqSlack = seq('sq1c', 'シーケンス図：Slack ハドルの検知と文字起こしの取得', 'Slack を有効にしたときだけ。ハドルが始まると Slack が署名つきのイベントを http Lambda に送る。署名・ワークスペースとアプリ・重複・上限を確かめてから会議を作り、最初の tick を予約したあとで、ボードのリンクをハドルのスレッドに返信する。以降は既存の tick が Web API でスレッドと文字起こしのファイルを読み、ハドルの終了を見て会議を終える。', [
+  { id: 's', label: 'Slack', sub: 'Events API / Web API', cls: 'ext' },
+  { id: 'h', label: 'http Lambda', sub: 'handleSlackEvent', cls: 'core' },
+  { id: 'd', label: 'DynamoDB', cls: 'ok' },
+  { id: 'q', label: 'SQS tick キュー', cls: 'why' },
+  { id: 't', label: 'tick Lambda', sub: 'app.tick()', cls: 'core' },
+], [
+  { note: 'ハドルが始まる（ボットが入っているチャンネル）', at: 's' },
+  { f: 's', t: 'h', text: 'POST /webhooks/slack/events\nX-Slack-Signature, X-Slack-Request-Timestamp' },
+  { f: 'h', t: 'h', text: '署名（HMAC、5 分以内）→ ワークスペースとアプリ → 重複（slk:<id>）\n→ 同時に動くハドルの上限（全体 20、チャンネルごと 3）' },
+  { f: 'h', t: 'd', text: 'SRC#slack:<ch>-<ts> を確認 → なければ会議（source: slack）を\n条件付きトランザクションで作成。linkPendingSince を記録' },
+  { f: 'h', t: 'q', text: '最初の tick を投入（リンクの返信より先）', acc: true },
+  { f: 'h', t: 's', text: 'chat.postMessage（thread_ts = ハドル）\nボードのリンクを 1 回だけ試す（5 秒で打ち切り）' },
+  { f: 'h', t: 'd', text: '返信の ts を calloutBlockIds に保存、linkPendingSince を空に', dash: true },
+  { frag: '以降の tick（ハドルの最中と、終了後の猶予のあいだ）' },
+  { gap: 6 },
+  { f: 't', t: 'd', text: 'まだリンクが未投稿・書き換え待ちなら、先にリンクを書く（linkPendingSince）' },
+  { f: 't', t: 's', text: 'conversations.replies（ハドルの状態とスレッド）' },
+  { f: 't', t: 's', text: 'files.info（固定した文字起こしのファイル）、users.info（話者名）' },
+  { f: 't', t: 'd', text: '差分のセグメントを保存 → 要約（Notion と同じ）' },
+  { endfrag: true },
+  { note: 'ハドルが終わると room の終了が読め、設定どおりの猶予のあとで会議が終了', at: 't', to: 'd' },
+], { colW: 192 });
 
 D.seqTick = seq('sq2', 'シーケンス図：tick と要約のループ', 'SQS のメッセージで起動した tick が、番号で自分の番だと確保してから文字起こしを取得・保存する。要約が必要なら LLM の呼び出しを先に予約（llmCalls+1 を保存）し、呼び出し、結果を AI リースの下で最新の盤面に適用して配信する。', [
   { id: 'q', label: 'SQS tick キュー', cls: 'why' },
@@ -391,12 +422,12 @@ D.seqReconnect = seq('sq4', 'シーケンス図：切断と再接続', 'WebSocke
     box(345, 105, 290, 50, 'WAF', 'IP 別レート制限・既知の悪い入力を遮断', 'warn'),
     box(345, 170, 290, 50, 'セキュリティヘッダー', 'CSP・HSTS・nosniff・no-referrer', ''),
     box(345, 235, 290, 60, '秘密ヘッダー x-origin-verify', '付いていない要求は API が 403\n（execute-api を直接叩いても使えない）', 'why'),
-    box(345, 310, 290, 60, 'API Gateway の流量クラス', 'API 20/s・Webhook 5/s・管理 1/s・WS 20/s', ''),
+    box(345, 310, 290, 60, 'API Gateway の流量クラス', 'API 200/s・Webhook 5/s・管理 1/s・WS 50/s', ''),
     zone(690, 10, 340, 380, 'アプリ（Lambda）と保管庫'),
     box(705, 40, 310, 56, '鍵は SHA-256 ハッシュだけ保存', '定数時間で照合。不明な会議と誤った鍵は同じ 404', 'ok'),
     box(705, 110, 310, 56, '管理者キー（SSM）', '運用者だけ。32 文字以上。拡張機能は持たない', 'ok'),
     box(705, 180, 310, 56, 'push トークン（失効できる）', 'ボードを作るだけ。1 日 20 件まで', 'ok'),
-    box(705, 250, 310, 56, 'Webhook', '秘密のパス（192 ビット）＋署名＋日時＋重複排除', 'ok'),
+    box(705, 250, 310, 56, 'Webhook（Notion・Slack）', 'Notion：秘密のパス＋署名＋日時＋重複排除\nSlack：署名（5 分以内）＋ワークスペースとアプリ', 'ok'),
     box(705, 320, 310, 50, 'DynamoDB・SSM・Bedrock', '関数ごとの最小権限の IAM', 'ok'),
     arrow(p, [[275, 70], [345, 65]], ''),
     arrow(p, [[275, 150], [345, 70]], ''),

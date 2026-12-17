@@ -19,7 +19,7 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#headline">結論</a><ol><li><a href="#waf-split">WAF あり・なし（定価、月額）</a></li></ol></li><li><a href="#scenarios">シナリオ別の月額</a></li><li><a href="#breakdown">内訳</a><ol><li><a href="#by-service">サービス別</a></li><li><a href="#drivers">費用の上位 3 要因</a></li><li><a href="#per-meeting">会議 1 回あたりの内訳</a></li></ol></li><li><a href="#model">計算の考え方</a><ol><li><a href="#assumptions">前提の全一覧</a></li><li><a href="#model-notes">モデル全体の注記（原文）</a></li></ol></li><li><a href="#prices">単価表（検証済み／未検証）</a><ol><li><a href="#unit-prices">単価</a></li><li><a href="#free-tier">常時無料枠</a></li></ol></li><li><a href="#levers">費用を左右する要因と下げ方</a></li><li><a href="#worst-case">最悪の場合の LLM 費用（1 会議）</a></li><li><a href="#guardrail">予算の歯止め</a></li><li><a href="#recompute">再計算の方法</a></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#headline">結論</a><ol><li><a href="#waf-split">WAF あり・なし（定価、月額）</a></li></ol></li><li><a href="#scenarios">シナリオ別の月額</a></li><li><a href="#breakdown">内訳</a><ol><li><a href="#by-service">サービス別</a></li><li><a href="#drivers">費用の上位 3 要因</a></li><li><a href="#per-meeting">会議 1 回あたりの内訳</a></li></ol></li><li><a href="#model">計算の考え方</a><ol><li><a href="#assumptions">前提の全一覧</a></li><li><a href="#model-notes">モデル全体の注記（原文）</a></li></ol></li><li><a href="#prices">単価表（検証済み／未検証）</a><ol><li><a href="#unit-prices">単価</a></li><li><a href="#free-tier">常時無料枠</a></li></ol></li><li><a href="#slack-on">Slack を有効にしたときの費用（任意）</a></li><li><a href="#levers">費用を左右する要因と下げ方</a></li><li><a href="#worst-case">最悪の場合の LLM 費用（1 会議）</a></li><li><a href="#guardrail">予算の歯止め</a></li><li><a href="#recompute">再計算の方法</a></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">コスト試算</li></ol></nav>
@@ -118,6 +118,18 @@
 <div id="c-prices"><p class="unmeasured">未計測</p></div>
 <h3 id="free-tier">常時無料枠<a class="anchor" href="#free-tier" aria-label="この見出しへのリンク">#</a></h3>
 <div id="c-free"><p class="unmeasured">未計測</p></div>
+</section>
+
+<section class="card">
+<h2 id="slack-on">Slack を有効にしたときの費用（任意）<a class="anchor" href="#slack-on" aria-label="この見出しへのリンク">#</a></h2>
+<p>上の試算の合計は、<strong>Slack を無効にした構成</strong>（既定）のものです。Slack は <code>slackTeamId</code> と <code>slackAppId</code> を付けたときだけ有効になり、無効のあいだは、経路も関数の権限も存在せず、費用は増えません。したがって、試算の合計は変わっていません（Slack の分はモデルに入れていません。数値は計算モデル <code>cost.ts</code> のままです）。有効にすると、次が加わります。</p>
+<ul>
+<li><strong>チャンネルのメッセージの受信</strong>：ボットを招待したチャンネルの<strong>すべてのメッセージ</strong>が、1 件ずつ入口に届きます。署名を確かめて捨てる、短い処理が 1 回で、データベースには触りません。WAF を有効にしている場合で、<strong>100 万件あたり約 2 米ドル</strong>（CloudFront・WAF・API Gateway の要求の料金。<code>infra/README.md</code> の見積もり）。ほとんどの構成で、月額への影響は小さい額です。発言の多いワークスペースでは件数が増えるので、招待するチャンネルを選んでください。</li>
+<li><strong>ハドル 1 回の費用</strong>：ボードを作り、文字起こしを読んで要約する部分は、Notion の会議と同じです。<strong>Slack の会議 1 回の費用は、同じ長さ・同じ発言量の Notion の会議と、ほぼ同じ</strong>と見てください（実測はしていません）。LLM の呼び出し上限（1 会議 600 回）も同じです。</li>
+<li><strong>同時に動くボードの上限</strong>：同時に動くハドルのボードは、全体で 20、1 チャンネルで 3 までです（<a href="spec.html#slack-limits">制限値</a>）。メンバーが多数のハドルを始めても、同時に使われる LLM の費用がそれ以上には増えません（第 4 回監査 S7、<a href="security.html#audit4">セキュリティ</a>）。</li>
+<li><strong>Slack 側の費用</strong>：Slack の API の呼び出しは AWS の費用ではありません。ただし、ハドルの AI ノートは Slack の有料プランの機能です（本ページには含みません）。</li>
+</ul>
+<div class="callout unverified"><span class="label">未検証</span><p>上の数字は、<strong>本物の Slack では一度も確かめていません</strong>。特に、文字起こしが終了後にしか現れない場合は、要約が会議のあとにまとめて行われるので、1 回の呼び出しが長く（最大でも上限の 600 回まで）、費用の出方が違います。</p></div>
 </section>
 
 <section class="card">

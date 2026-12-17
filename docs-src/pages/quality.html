@@ -51,7 +51,7 @@
 <tr><th>3. アダプター／ハンドラー</th><td><code>src/adapters/*.test.ts</code>、<code>src/handlers/*.test.ts</code></td><td>ハンドラーは<strong>実物のアプリ＋インメモリの偽物</strong>で、モジュールのモックなしに動かす。DynamoDB は同じ「リポジトリの契約テスト」を<strong>インメモリ実装と本物のアダプター（DynamoDB 互換のエミュレーター上）</strong>で実行。Notion は模擬のサーバー、Claude はクライアントを注入。SDK のモックは、契約テストから見えないこと（1 つのトランザクションで書くこと等）だけに限定</td><td>AWS・Notion・Claude との境界の振る舞い、応答やエラーの解釈、ページング、リトライ。詳細は <a href="#test-quality">テストの質</a></td></tr>
 <tr><th>4. 画面</th><td><code>web/src/**/*.test.ts(x)</code></td><td>jsdom（Node.js 上の仮想ブラウザ）＋偽の fetch／WebSocket／タイマー。要素は役割とアクセシブルな名前で探す</td><td>表示、編集フォーム、競合表示、再接続、Markdown 出力</td></tr>
 <tr><th>5. インフラ</th><td><code>infra/test/*.test.ts</code></td><td>CDK が生成する CloudFormation テンプレートを検査（AWS アカウント不要）</td><td>リソース構成、IAM 最小権限、ルーティング、コスト計算</td></tr>
-<tr><th>6. E2E</th><td><code>e2e/</code></td><td>ローカルサーバー（本番と同じアプリ層・ルーター・画面）＋模擬 Notion ＋規則ベースの要約器を、本物のブラウザ（Chromium）で操作</td><td>19 のシナリオが利用者の操作として通しで成立すること（<a href="#e2e">E2E</a>）</td></tr>
+<tr><th>6. E2E</th><td><code>e2e/</code></td><td>ローカルサーバー（本番と同じアプリ層・ルーター・画面）＋模擬 Notion ＋規則ベースの要約器を、本物のブラウザ（Chromium）で操作</td><td>28 のシナリオが利用者の操作として通しで成立すること（<a href="#e2e">E2E</a>）</td></tr>
 </tbody></table></div>
 <p>加えて、任意機能の Chrome 拡張（<code>extension/src/*.test.ts</code>）も層 1・4 と同じ方針でテストしています。</p>
 </section>
@@ -179,7 +179,7 @@
 <section class="card">
 <h2 id="e2e">E2E（ブラウザ通しテスト）</h2>
 <p>E2E（End-to-End）テストは、利用者と同じようにブラウザを操作してシステム全体を通しで確かめるテストです。<code>npm run e2e</code>（実体は <code>e2e/run.mjs</code>）が、ローカルサーバー（<code>src/local/server.ts</code>）を起動し、Playwright という自動操作ツールで Chromium ブラウザを動かします。</p>
-<p><strong>19 のシナリオ</strong>（G1a・G1b・G2・G3・G4・G4b・G5a・G5b・G6a・G6b・G7・V1〜V7・S1）があり、<strong>連続 3 回、すべて成功</strong>しました（リードによる実行。結果の件数そのものは下の表が <code>data.js</code> から描画します）。CI（<a href="#ci">下記</a>）でも毎回実行します。</p>
+<p><strong>28 のシナリオ</strong>（G1a・G1b・G2・G3・G4・G4b・G5a・G5b・G6a・G6b・G7・V1〜V11・H1〜H4・S1・S2）があります。<strong>最初の 19 のシナリオ（G・V1〜V7・S1）は連続 3 回、すべて成功</strong>しました。後から加えた 9 つ（V8〜V11・H1〜H4・S2）に、同じ「連続 3 回」の確認をしたとは記録していません。成否は下の実行結果の表で確かめてください（リードによる実行。結果の件数そのものは下の表が <code>data.js</code> から描画します）。CI（<a href="#ci">下記</a>）でも毎回実行します。</p>
 <p>ローカルサーバーは、本番と<strong>同じ</strong>アプリケーション層（<code>createApp</code>）、<strong>同じ</strong> HTTP ルーターと WebSocket 処理、<strong>同じ</strong>ビルド済みの画面を使います。本番と違うのは外側だけです。データはメモリ上、Notion は模擬（<code>/dev/*</code> の操作用エンドポイントで録音開始や発話を再現）、要約は LLM ではなく規則ベースの <code>DemoSummarizer</code> です。Webhook は模擬 Notion が本物と同じ形式で署名して、本番と同じ <code>/webhooks/notion</code> に送ります。</p>
 <p>シナリオは受け入れ目標ごとに独立しており（それぞれが自分用の模擬会議を録音します）、<code>node e2e/run.mjs G2 G4</code> のように一部だけ実行することもできます。下の表は <code>e2e/goals.ts</code>・<code>e2e/v2.ts</code>・<code>e2e/shots.ts</code> に定義されているシナリオの説明、その下の表が実行結果です（結果はこのページのデータ <code>MEETUP_DATA</code> から表示しており、本文に件数を書き写してはいません）。</p>
 <div class="table-wrap"><table>
@@ -203,7 +203,16 @@
 <tr><th>V5</th><td>要約の編集（ロック／「AI に任せる」）と、「ここまでの要点」の内容。</td></tr>
 <tr><th>V6</th><td>鍵と削除：リンクの再発行で古いリンクが使えなくなり（Notion も更新）、会議の削除で「見つからない」表示と 404。</td></tr>
 <tr><th>V7</th><td>キーボードとアクセシビリティ：キーボードだけで表示の切り替えとカードの編集ができ、操作できる要素すべてにアクセシブルな名前がある。</td></tr>
+<tr><th>V8</th><td>マップへの追加：選択バーの「＋ 追加」で、選んだ選択肢・論点・トピックの下にカードを足せる。2 人目の参加者にも見える。</td></tr>
+<tr><th>V9</th><td>フォーカスでの追加と編集：表示中の論点と選択肢の下の「＋ 追加」、鉛筆の「…」を編集で編集欄が開く。</td></tr>
+<tr><th>V10</th><td>決定の見直し：確定のあと「決定を見直す」で論点が「収束中」に戻り、2 人の参加者の両方に反映される。</td></tr>
+<tr><th>V11</th><td>文字起こしの自動追従：「更新」を押さなくても、文字起こしのタブに新しい行が現れる。</td></tr>
+<tr><th>H1</th><td>Slack ハドル：開始するとボードが作られ、リンクが返信され、ハドルでの発言がライブでカードになる（模擬の Slack）。</td></tr>
+<tr><th>H2</th><td>Slack ハドル：ハドルが終わると、ボードが終了した会議として表示される。</td></tr>
+<tr><th>H3</th><td>Slack ハドル：終了後にしか現れない文字起こしでもボードが埋まる。AI ノートのないハドルは、空のボードのままでエラーにならない。</td></tr>
+<tr><th>H4</th><td>Slack ハドル：同じハドルのイベントが再び届いても、2 つ目のボードも 2 つ目のリンクも作られない。</td></tr>
 <tr><th>S1</th><td>ドキュメント用のスクリーンショットの撮影（表示、要点パネル、再生、終了の確認、終了後、ダーク、スマートフォン）。</td></tr>
+<tr><th>S2</th><td>ドキュメント用のスクリーンショットの撮影（マップの追加フォーム、「＋ 追加」のあるフォーカス、「決定を見直す」の出た決定済みの論点、Slack のハドルから埋まったボード）。</td></tr>
 </tbody></table></div>
 <p class="small">上の表は本ページ作成時点（各ページ下部のコミット）の <code>e2e/suite.ts</code> に基づきます。シナリオが追加・変更された場合、実行結果の表には自動的に現れますが、上の説明には現れません。</p>
 <div id="q-e2e"><p class="unmeasured">未計測</p></div>
@@ -212,7 +221,7 @@
 <p>E2E の実行中に、ボードが最初の読み込みで「読み込み中…」のまま進まないことがある、という現象が見つかりました。原因はテスト環境ではなく<strong>画面の不具合</strong>でした。<code>v1 の画面（Board.tsx）</code> は、画面を最初に描いた 1 コマ後に状態の変化の通知を受け取り始めていましたが、そのあいだに届いた最初の応答（非常に速い API の応答や WebSocket の接続）を誰も受け取らず、画面が古い状態のまま止まっていました。通知を受け取り始める時点で最新の状態を読み直すように修正しました。</p>
 <p>修正前は、条件をそろえた再現実験で 150 回の読み込みのうち 98 回が止まり、修正後は 60 回のうち 0 回でした。再発を防ぐテストを追加しています：再発防止のテストは、v1 の画面（<code>Board.tsx</code>）に対するものでした。v2 の画面は作り直したため、同じ種類の不具合を E2E（G2、G3）が引き続き見張っています。</p>
 <div class="callout why"><span class="label">この件から分かること</span><p>部品ごとのテストはすべて成功していました。部品を本物のブラウザの上で組み合わせて初めて現れる、タイミングに依存する不具合です。E2E を「不安定なテスト」として再実行で済ませず、原因まで追ったことで見つかりました。</p></div>
-<p class="small">E2E（S1）は画面のスクリーンショット（<code>docs/assets/screenshots/</code> の 13 枚）も生成し、<a href="guide.html#participant">利用の手引き</a>と <a href="ux.html">UX 設計</a> で使用しています。<code>docs:check</code> は、存在しない画像への参照と、どのページからも使われていない画像ファイルを失敗にします。CI では <code>E2E_SHOTS_DIR</code> を一時ディレクトリにして、追跡されているファイルを書き換えません。</p>
+<p class="small">E2E（S1）は画面のスクリーンショット（<code>docs/assets/screenshots/</code> の 17 枚）も生成し、<a href="guide.html#participant">利用の手引き</a>と <a href="ux.html">UX 設計</a> で使用しています。<code>docs:check</code> は、存在しない画像への参照と、どのページからも使われていない画像ファイルを失敗にします。CI では <code>E2E_SHOTS_DIR</code> を一時ディレクトリにして、追跡されているファイルを書き換えません。</p>
 <h3 id="ci">CI（継続的な検証）</h3>
 <p><code>.github/workflows/ci.yml</code> が、push・プルリクエスト・手動実行のたびに次を行います（docs だけの push は除く）。アクションはコミット SHA で固定しています（SEC-10）。</p>
 <ol>
@@ -254,7 +263,7 @@
 
 <section class="card">
 <h2 id="review">独立レビューとその対応</h2>
-<div class="callout"><span class="label">v2 のレビュー</span><p>v2 では、以下の v1 のレビューに加えて、3 回の独立した監査を受けました（すべて修正済み）。指摘と対応は <a href="security.html#audit1">セキュリティのページ</a> に表でまとめています。以下の v1 の表は、経緯の記録として残しています（仕様の ID は v2 で振り直したため、v1 の ID は載せていません）。</p></div>
+<div class="callout"><span class="label">v2 のレビュー</span><p>v2 では、以下の v1 のレビューに加えて、4 回の独立した監査を受けました（すべて修正済み）。指摘と対応は <a href="security.html#audit1">セキュリティのページ</a> に表でまとめています。以下の v1 の表は、経緯の記録として残しています（仕様の ID は v2 で振り直したため、v1 の ID は載せていません）。</p></div>
 <p>実装がひととおり終わった時点で、実装に関わっていないエージェントが、コード全体を「本番で何が壊れるか」という観点で読み直しました。このレビューは 14 件を指摘しました（コードから確認できたもの 11 件：重大度 高 5・中 5・低 1、疑いにとどまるもの 3 件）。指摘はテストが全件成功している状態で見つかったものです。つまり、<strong>テストとミューテーションテストは「書いた仕様どおりに動くこと」は保証しますが、「仕様そのものの抜け」は保証しません</strong>。それを補うのがこのレビューです。</p>
 <p>対応欄の英字（A〜L、Q）は、実装時に対策に付けた記号です。それぞれに振る舞いテストが追加されています。</p>
 <div class="table-wrap"><table>
@@ -308,7 +317,7 @@
 <li><strong>論点・選択肢・決定の抽出の質</strong>（本物の Claude による）は未評価です。デモの要約器は台本どおりに動く代用品です。</li>
 <li><strong>負荷試験</strong>はありません。プレゼンスの洪水に対するブラウザの主スレッドの占有率は Chromium で測りましたが（<a href="security.html#audit3">W2</a>）、サーバー側の洪水の実測はありません（上限は設計値と単体テストで確かめています）。</li>
 
-<li>第 3 回の監査の残るリスクは <a href="security.html#audit3-residual">セキュリティのページ</a> にあります。テスト自体の限界は <a href="#test-limits">下記</a> です。</li>
+<li>第 3 回・第 4 回の監査の残るリスクは <a href="security.html#audit3-residual">第3回</a>・<a href="security.html#audit4-residual">第4回</a>にあります。テスト自体の限界は <a href="#test-limits">下記</a> です。</li>
 </ul></div>
 
 <h3 id="gap-transcript">1. Notion は録音中の文字起こしを API で返すか</h3>
@@ -377,4 +386,17 @@
 <tr><th>負荷</th><td>多数の同時会議・多数の閲覧者での動作は試していません。設計上の上限は <a href="architecture.html#scalability">スケーラビリティの限界</a> を参照。</td><td>必要になった時点で負荷試験</td></tr>
 <tr><th>ブラウザ互換性</th><td>E2E は Chromium のみ。Safari・Firefox は未確認です（標準的な API のみ使用）。</td><td>手で開いて確認</td></tr>
 </tbody></table></div>
+<h3 id="gap-slack">8. Slack ハドル（任意・未検証）</h3>
+<div class="callout unverified"><span class="label">未検証・影響：大（Slack を使う場合）</span>
+<p>Slack の連携は、<strong>本物の Slack に対して一度も実行していません。</strong>模擬の Slack（<code>src/local/slack-sim.ts</code>）に対するテストと E2E（H1〜H4）で確かめたのは、<strong>コードが「こうなるはず」という前提の下で正しく動くこと</strong>だけです。前提は <code>src/adapters/slack-http.ts</code> の冒頭に、未検証のものとして 1 つずつ列挙してあります（A0〜A6、B1〜B8）。中心は次の 3 つです。</p>
+<ul>
+<li><strong>Slack にはハドルの文字起こしをリアルタイムに返す API がありません。</strong>文字起こしがあるのは、Slack の AI ハドルノート（有料プラン）が作ったときだけで、ハドルの最中に現れるか、終了後だけかも分かりません。<strong>最悪の場合、ボードは会議のあとにまとめて埋まります。ノートがなければ、ボードは空のままです。</strong></li>
+<li>ハドルの開始と終了を、チャンネルの<strong>メッセージのイベント</strong>から読む形が、実際の Slack の形（ハドルのメッセージの <code>room</code> の項目、編集のたびのイベント）と合っているか。</li>
+<li>AI ノートを投稿するのが Slack 自身（<code>USLACKBOT</code>）か。違うと、安全のため何も見つからない側に倒れます（第 4 回監査 S1）。</li>
+</ul></div>
+<dl class="defs">
+<dt>組み込んだ対策</dt><dd>Slack は既定で無効で、有効にしたときだけ経路ができる。署名の検証・許可リスト・上限（<a href="security.html#audit4">第4回監査</a>）。リンクの書き込みの再試行。ハドルが終わるまで文字起こしが現れない場合と、AI ノートがない場合の E2E（H3）。開始のイベントを取りこぼしたときの定期巡回による拾い上げは<strong>ありません</strong>（既知の制限）。</dd>
+<dt>確かめる実験</dt><dd><a href="guide.html#slack-setup">手引きの Slack の設定</a>で作った最小の構成で、AI ノートを有効にしたハドルを 1 回行い、<a href="guide.html#slack-smoke">動作確認の表</a>のどの行になるかを見ます。続けて <code>slack-http.ts</code> の前提を 1 つずつ照らし、外れたものは直します。</dd>
+</dl>
+
 </section>

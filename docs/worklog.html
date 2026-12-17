@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>作業記録 | meet-up ドキュメント</title>
-<meta name="description" content="v1 の一晩の作業と、v2 への作り直し、3 回のセキュリティ監査、モデル利用方針の変更、テスト品質の見直し、E2E と CIを、どう進めたか・何を判断したか・何が残ったかとして記録します。">
+<meta name="description" content="v1 の一晩の作業と、v2 への作り直し、4 回のセキュリティ監査、モデル利用方針の変更、テスト品質の見直し、E2E と CIを、どう進めたか・何を判断したか・何が残ったかとして記録します。">
 <link rel="stylesheet" href="assets/docs.css">
 </head>
 <body>
@@ -19,12 +19,12 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#about">この記録について</a></li><li><a href="#v2">v2 の書き直し（議論の地図）</a><ol><li><a href="#v2-audits">独立監査</a></li><li><a href="#v2-late">v2 の後半の記録</a></li><li><a href="#v2-decisions">v2 での主な判断</a></li></ol></li><li><a href="#organisation">作業の進め方</a><ol><li><a href="#team">体制</a></li><li><a href="#rules">全担当に課された規則</a></li><li><a href="#timeline">コミット履歴で見る流れ</a></li></ol></li><li><a href="#research">調査で分かったこと・分からなかったこと</a><ol><li><a href="#research-notion">Notion</a></li><li><a href="#research-claude">Claude</a></li><li><a href="#research-aws">AWS の料金</a></li></ol></li><li><a href="#decisions">自律的に下した判断</a><ol><li><a href="#decisions-product">製品の振る舞いに関する判断</a></li><li><a href="#decisions-fallback">未検証の前提に備えて追加したもの</a></li></ol></li><li><a href="#review">独立レビューと堅牢化</a><ol><li><a href="#gaps-closed">最後に埋めた機能の穴</a></li></ol></li><li><a href="#deviations">当初の計画（設計ブリーフ）からの変更点</a></li><li><a href="#open">オーナーへの確認事項</a></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#about">この記録について</a></li><li><a href="#v2">v2 の書き直し（議論の地図）</a><ol><li><a href="#v2-audits">独立監査</a></li><li><a href="#v2-late">v2 の後半の記録</a></li><li><a href="#late-slack-log">Slack 連携と、その後の記録</a></li><li><a href="#v2-decisions">v2 での主な判断</a></li></ol></li><li><a href="#organisation">作業の進め方</a><ol><li><a href="#team">体制</a></li><li><a href="#rules">全担当に課された規則</a></li><li><a href="#timeline">コミット履歴で見る流れ</a></li></ol></li><li><a href="#research">調査で分かったこと・分からなかったこと</a><ol><li><a href="#research-notion">Notion</a></li><li><a href="#research-claude">Claude</a></li><li><a href="#research-slack">Slack の調査と決定</a></li><li><a href="#research-teams">Teams の調査（着手していません）</a></li><li><a href="#research-aws">AWS の料金</a></li></ol></li><li><a href="#decisions">自律的に下した判断</a><ol><li><a href="#decisions-product">製品の振る舞いに関する判断</a></li><li><a href="#decisions-fallback">未検証の前提に備えて追加したもの</a></li></ol></li><li><a href="#review">独立レビューと堅牢化</a><ol><li><a href="#gaps-closed">最後に埋めた機能の穴</a></li></ol></li><li><a href="#deviations">当初の計画（設計ブリーフ）からの変更点</a></li><li><a href="#open">オーナーへの確認事項</a></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">作業記録</li></ol></nav>
 <h1 class="page-title">作業記録</h1>
-<p class="lead">v1 の一晩の作業と、v2 への作り直し、3 回のセキュリティ監査、モデル利用方針の変更、テスト品質の見直し、E2E と CIを、どう進めたか・何を判断したか・何が残ったかとして記録します。</p>
+<p class="lead">v1 の一晩の作業と、v2 への作り直し、4 回のセキュリティ監査、モデル利用方針の変更、テスト品質の見直し、E2E と CIを、どう進めたか・何を判断したか・何が残ったかとして記録します。</p>
 <section class="card">
 <h2 id="about">この記録について<a class="anchor" href="#about" aria-label="この見出しへのリンク">#</a></h2>
 <p>このページは、オーナーが不在の一晩のあいだに、AI エージェントのチームがこのシステムをどう作ったかの記録です。目的は 2 つあります。(1) 成果物がどういう経緯と判断でこの形になったかを後から追えるようにすること。(2) エージェントが<strong>自分の判断で決めたこと</strong>を一覧にして、オーナーが必要なら覆せるようにすること。</p>
@@ -58,7 +58,7 @@
 <tr><th>16</th><td><code>ci: add verify and e2e workflow …</code>、<code>test(e2e): finalise v2 suite …</code></td><td>CI の追加、E2E v2（19 シナリオ）の確定</td></tr>
 </tbody></table></div>
 <h3 id="v2-audits">独立監査<a class="anchor" href="#v2-audits" aria-label="この見出しへのリンク">#</a></h3>
-<p>v2 は、実装の途中と後に独立した監査を受けました。1 回目は H1〜H3・M1〜M5・L1〜L6、2 回目は N1〜N10、3 回目（バックエンド・インフラ・拡張機能・Web クライアント）は W1・I1・R1・W2・R2〜R4・X1〜X2・I2・Info です。指摘、重大度、対応は <a href="security.html#audit1">セキュリティのページ</a> に表にまとめました。<strong>3 回とも修正済みです。</strong></p>
+<p>v2 は、実装の途中と後に独立した監査を受けました。1 回目は H1〜H3・M1〜M5・L1〜L6、2 回目は N1〜N10、3 回目（バックエンド・インフラ・拡張機能・Web クライアント）は W1・I1・R1・W2・R2〜R4・X1〜X2・I2・Info、4 回目（Slack 連携）は S1〜S8 です。指摘、重大度、対応は <a href="security.html#audit1">セキュリティのページ</a> に表にまとめました。<strong>4 回とも修正済みです。</strong></p>
 <h3 id="v2-late">v2 の後半の記録<a class="anchor" href="#v2-late" aria-label="この見出しへのリンク">#</a></h3>
 <div class="table-wrap"><table>
 <thead><tr><th>出来事</th><th>内容</th></tr></thead>
@@ -66,9 +66,20 @@
 <tr><th>モデル利用の方針</th><td>利用上限に何度も達したため、テストの書き直し・ドキュメント・E2E は小さく安価なモデルへ、セキュリティ監査とセキュリティに関わる修正は最大のモデルのままにしました。小さなモデルへの指示は範囲を絞って書き、ミューテーションの実行は担当ファイルに絞り、最後に全体で 1 回だけ実行します。理由：費用の高いモデルの時間は、見落としが高くつく仕事（脆弱性の発見と修正）に使うため。リスク：小さなモデルの成果は、監査と再実験で確かめる必要があります（次の「テストの品質」を参照）。</td></tr>
 <tr><th>第 3 回セキュリティ監査と修正</th><td>バックエンド・インフラ・拡張機能・Web クライアントの独立監査（W1・I1・R1・W2・R2〜R4・X1・X2・I2・Info の 11 件）。バックエンドの修正（WAF を IP ごとの制限として効かせて 429 を返す、経路の正規化、WebSocket のフレーム予算、tick の飢え、名前の正規化、文字起こしの清掃、拡張機能のトークンの隔離、削除の再開）と、Web クライアントの修正（順序バッファ、取り直しの上限とバックオフ、401/403/429 の一時扱い、プレゼンスの分離とフレーム単位の反映、競合しても入力が消えないエディター、フォーカスの返却、ショートカット G）。確定した内容は <a href="security.html#audit3">セキュリティのページ</a>。</td></tr>
 <tr><th>テスト品質の自己評価と独立監査と書き直し</th><td>オーナーの依頼で、まずテストの自己評価を行い、そのあと実装に関わっていない独立の監査（22 件の整理の実験、15 件の変異）を受けました。結果は、コアと拡張機能は良好、アダプターと画面の部品はリファクタリングに弱い、というものでした。これを受けて、ハンドラーのテストのブラックボックス化（36 → 125 件）、リポジトリの契約テスト（インメモリと DynamoDB 互換エミュレーターの両方で実行し、偽物の食い違いを修正）、画面のテストの役割ベース化、定数の固定の削除、偽の等価除外の削除を行いました。修正後の再実験は修正者自身の報告で、独立の再監査ではありません。詳細は <a href="quality.html#test-quality">品質と検証</a>。</td></tr>
-<tr><th>E2E v2</th><td>E2E を v2 の画面に合わせて書き直し、19 のシナリオ（G1a/b・G2・G3・G4・G4b・G5a/b・G6a/b・G7・V1〜V7・S1）にしました。編集の競合とフォーカスの確認を追加し、v2 のスクリーンショット 13 枚を撮影します。連続 3 回成功を確認しました（<a href="quality.html#e2e">品質と検証</a>）。</td></tr>
+<tr><th>E2E v2</th><td>E2E を v2 の画面に合わせて書き直し、19 のシナリオ（のちに 28 になりました。下の「Slack 連携と、その後の記録」）（G1a/b・G2・G3・G4・G4b・G5a/b・G6a/b・G7・V1〜V7・S1）にしました。編集の競合とフォーカスの確認を追加し、v2 のスクリーンショット 13 枚を撮影します。連続 3 回成功を確認しました（<a href="quality.html#e2e">品質と検証</a>）。</td></tr>
 <tr><th>CI</th><td>型検査、単体テスト、画面のビルド、ドキュメントの検査、インフラのテストと合成、E2E を、push とプルリクエストのたびに実行する GitHub Actions を追加しました（<a href="quality.html#ci">CI</a>）。それまでは、検証は手元で実行したときにしか走りませんでした。ミューテーションテストは CI に入れていません。</td></tr>
 <tr><th>ドキュメントの確定</th><td>作業中に使っていた 2 つの作業用メモの内容を、仕様・API・セキュリティ・品質・UX・設計の各ページに取り込みました。</td></tr>
+</tbody></table></div>
+<h3 id="late-slack-log">Slack 連携と、その後の記録<a class="anchor" href="#late-slack-log" aria-label="この見出しへのリンク">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>出来事</th><th>内容</th></tr></thead>
+<tbody>
+<tr><th>Slack の調査と決定</th><td>Slack のハドルを第 2 の会議の入力元にすると決めました。根拠と、選ばなかった案は <a href="#research-slack">Slack の調査と決定</a>。</td></tr>
+<tr><th>実装の引き継ぎ</th><td>オーナーが誤って <kbd>Esc</kbd> を押して、実装を進めていたサブエージェントが止まりました。止まった時点の作業の状態を、別のエージェントが引き継いで続けました。経緯はコミット履歴（<code>feat(slack)</code>、<code>test(slack)</code>、<code>fix(slack)</code>）。この記録は、止まる前の会話を持たない担当が、リポジトリの状態から再構成したものです。</td></tr>
+<tr><th>オーナーがデモで見つけた UI の穴と修正</th><td>(1) 仮決定を決定にしたあとの直し方が分からない：「決定を見直す」を追加。(2) アウトラインでは論点やアクションを足せるのに、マップはメモしか足せない：マップの選択バーに「＋ 追加」。(3) フォーカスは何も編集できないように見える：「＋ 追加」と鉛筆の編集を追加（<a href="ux.html#view-focus">UX</a>）。(4) 文字起こしが「更新」ボタンを押さないと変わらない：開いているあいだ自動で追従する形に。オーナーの「両方とも進めてください」を受けて、Slack の実装と並行して進めました。</td></tr>
+<tr><th>第 4 回セキュリティ監査と修正</th><td>Slack 連携の独立監査（S1〜S8。中 4・低 4。重大・高なし）。すべて修正し、監査人の攻撃を回帰テストにしました（<code>app.audit4.test.ts</code> ほか）。WAF の経路の制限は変えない、という決定も記録しました（<a href="security.html#audit4">第4回監査</a>）。</td></tr>
+<tr><th>E2E の追加</th><td>E2E を 28 のシナリオにしました：H1〜H4（Slack）、V8〜V11（追加・見直し・自動追従）、S2（スクリーンショット）。新しい画面のスクリーンショットも撮りました（<a href="quality.html#e2e">E2E</a>）。</td></tr>
+<tr><th>ドキュメントの更新</th><td>仕様・設計・API・手引き・セキュリティ・費用・品質・UX・入口を、上の内容に合わせて更新しました（この記録を含む）。ドキュメントの数値（テスト数・ミューテーション）は、この更新では<strong>測り直していません</strong>。</td></tr>
 </tbody></table></div>
 <h3 id="v2-decisions">v2 での主な判断<a class="anchor" href="#v2-decisions" aria-label="この見出しへのリンク">#</a></h3>
 <ul>
@@ -175,6 +186,23 @@
 <p>Bedrock 上での価格、Bedrock でのモデル ID が実際に有効か、Bedrock の Messages API エンドポイントを呼ぶための IAM のアクション名とリソース ARN の書式（<a href="quality.html#gap-bedrock">実験手順</a>）。本物の Claude の呼び出しは一度も行っていません。</p>
 </div>
 
+<h3 id="research-slack">Slack の調査と決定<a class="anchor" href="#research-slack" aria-label="この見出しへのリンク">#</a></h3>
+<div class="callout unverified"><span class="label">出典の範囲</span><p>この節の調査結果は、オーナーの依頼で行った調査（Slack の公開ドキュメントの確認）の報告に基づきます。<strong>リポジトリのコードやテストで確かめたものではなく、本物の Slack では一度も動かしていません。</strong>コードが置いた前提は <code>src/adapters/slack-http.ts</code> の冒頭に列挙してあります。</p></div>
+<table class="wide">
+<thead><tr><th>項目</th><th>分かったこと・決めたこと</th></tr></thead>
+<tbody>
+<tr><th>リアルタイムの API</th><td><strong>ハドルの文字起こしをリアルタイムに返す API はありません。</strong>文字起こしがあるのは、Slack の AI ハドルノート（有料プラン）が作ったときだけで、最中に現れるのか、終了後だけなのかは、公開されている範囲では分かりませんでした。</td></tr>
+<tr><th>採った方式</th><td>ボットをチャンネルに招待し、チャンネルのメッセージのイベント（Events API）からハドルの開始と終了を知り、ハドルのスレッドに付く AI ノートの文字起こしのファイルを読む。ボードのリンクはスレッドへの返信にします（<a href="architecture.html#adr-slack">ADR-14</a>）。</td></tr>
+<tr><th>選ばなかった案</th><td>ハドルにボットが参加して音声を取る方式：調査の見積もりでは、費用が約 10 倍、画面操作の自動化に頼る形は壊れやすく、規約と参加者の同意の問題があり、必要な資格情報も重くなるため見送りました。<strong>この比較の数字は、私たちが測ったものではありません。</strong></td></tr>
+<tr><th>決めたこと</th><td>既定で無効（<code>slackTeamId</code> と <code>slackAppId</code> を付けたときだけ有効）。<strong>ワークスペースは 1 つだけ。</strong>Slack アプリは、お客様が自分で作る。ボードの内容を Slack へ書き戻す機能は作らない。</td></tr>
+</tbody></table>
+<h3 id="research-teams">Teams の調査（着手していません）<a class="anchor" href="#research-teams" aria-label="この見出しへのリンク">#</a></h3>
+<div class="callout unverified"><span class="label">出典の範囲と状態</span><p>オーナーの「Teams も」という依頼を受けて調べただけで、<strong>実装には着手していません。</strong>以下も調査の報告に基づき、リポジトリのコードでは確かめられません。<strong>進めるかどうかは、オーナーの判断待ちです。</strong></p></div>
+<ul>
+<li><strong>Microsoft Graph の文字起こし</strong>：会議の<strong>終了後</strong>にしか取れません（リアルタイムではない）。</li>
+<li><strong>リアルタイムの経路</strong>：より新しい、プレビュー段階の経路がありますが、<strong>利用者の委任のサインイン</strong>が前提で、本番向けとは言えない、という報告でした。</li>
+<li>したがって、Teams は「会議の直後に議事録ができる道具」としてなら成立しうるが、ライブのボードとしては未確定、というのが現在の理解です（確認事項 6）。</li>
+</ul>
 <h3 id="research-aws">AWS の料金<a class="anchor" href="#research-aws" aria-label="この見出しへのリンク">#</a></h3>
 <p>aws.amazon.com の料金ページには到達できませんでしたが、機械可読な AWS Price List Bulk API（<code>pricing.us-east-1.amazonaws.com</code>）には到達できたため、東京リージョンの単価の大半はそこから読み取って「検証済み」としています。確認できなかった項目は <a href="cost.html#prices">コスト試算の単価表</a> に「未検証」と表示しています。</p>
 </section>
@@ -276,6 +304,8 @@
 <li><strong>会議データの保存期間は 90 日でよいですか。</strong>文字起こしには発言内容がそのまま含まれます。</li>
 <li><strong>LLM は Bedrock 経由でよいですか。</strong>データの経路（AWS 内で完結）と請求の一本化を理由に Bedrock を既定にしましたが、価格と利用可否が未検証です。</li>
 <li><strong>要約の間隔（最長 45 秒）と費用のバランスはこれでよいですか。</strong>デプロイ時の設定で変えられます（<a href="cost.html#levers">費用の下げ方</a>）。</li>
+<li><strong>Teams にも対応しますか。</strong>調査の結果（<a href="#research-teams">Teams の調査</a>）、Graph は会議の終了後にしか文字起こしを返さず、リアルタイムの経路はプレビューで委任のサインインが要ります。終了後のみでよいか、プレビューを待つか、見送るかの判断が必要です。<strong>未決で、実装はありません。</strong></li>
+<li><strong>Slack を本物のワークスペースで試せますか。</strong>AI ハドルノートが有効な有料のワークスペースで、最初のハドルを 1 回行い、<a href="quality.html#gap-slack">既知のギャップ 8</a> の前提を確かめる必要があります。</li>
 </ol>
 </section>
 <nav class="pager" aria-label="前後のページ"><a class="prev" href="cost.html"><span>← 前のページ</span>コスト試算</a></nav>
