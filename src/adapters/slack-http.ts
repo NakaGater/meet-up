@@ -38,6 +38,15 @@
  *       that shows up in the `files` of a message of the huddle thread; or another file of the thread
  *       (the notes canvas) carries `huddle_transcript_file_id`, either in the thread or when it is read
  *       with `files.info`.
+ *   B7  (fourth audit, S1) Those files are posted by SLACK ITSELF: they are in the `files` of the huddle
+ *       message, or of a reply whose `user` is `USLACKBOT`. Files in any other message of the thread are
+ *       what members shared and are never looked at. IF THIS IS WRONG (the notes reply has another
+ *       author), no transcript is found at all: it fails closed, and is the first thing to check when a
+ *       real huddle shows no transcript. No member and no app can post as `USLACKBOT`.
+ *   B8  (fourth audit, S5) `conversations.replies` returns the replies in the order of their timestamps,
+ *       and with `oldest=<ts>` only the replies after that timestamp (the huddle message may or may not
+ *       be repeated first: both work). Should Slack ignore `oldest`, a thread is searched from its start
+ *       on every poll, MAX_THREAD_PAGES pages deep, as before the audit.
  *   B3  `files.info` with `include_transcription=true` returns `file.huddle_transcription.lines[]`, each
  *       with `contents` (text) and `user_id`. Lines are only ever appended (a line keeps its position),
  *       so `<file id>:<position>` identifies a line. Whether lines appear while the huddle runs or only
@@ -53,6 +62,10 @@
  * Bot token scopes: `channels:history` (+ `groups:history` for private channels) for the message events
  * and `conversations.replies`, `files:read` for `files.info`, `users:read` for `users.info`, `chat:write`
  * for the board link. Event subscriptions (bot events): `message.channels` (+ `message.groups`).
+ *
+ * Rate limits (fourth audit, S3 / S4): reads (`conversations.replies`, `files.info`, `users.info`) wait out a
+ * 429 up to twice, as they only ever run in the tick. The calls about the board link (`chat.*`) are made
+ * once, with a deadline of LINK_TIMEOUT_MS, and fail on a 429: they also run in the http function.
  *
  * Security: requests go to `https://slack.com/api/<one of the methods named here>` and nowhere else (a
  * redirect is not followed: the call fails). No URL, host or path ever comes from a payload (a file is read by id through `files.info`, never downloaded

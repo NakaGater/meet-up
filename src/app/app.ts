@@ -737,10 +737,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * the meeting's; everyone connected has to come back with it. A write that fails changes nothing: the
    * current key stays valid and the next tick after ROTATE_MIN_INTERVAL_SECONDS tries again.
    */
-  async function settleLink(meeting: Meeting): Promise<void> {
-    const meetingId = meeting.id;
-    // Stryker disable next-line ConditionalExpression,StringLiteral: equivalent - the claim below asks the same of the meeting as it is stored now; this only saves reading it when nothing is owed
-    if (meeting.linkPendingSince === '') return;
+  async function settleLink(meetingId: string): Promise<void> {
     const stamp = clock.now();
     const { value: claimed, meeting: current } = await transact<true | undefined>(
       meetingId,
@@ -1129,7 +1126,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     const meetingId = meeting.id;
 
     // Fourth audit, S3 / S4: first the link, if one is owed. After the end of the meeting it is all a tick is for.
-    await settleLink(meeting);
+    await settleLink(meetingId);
     if (meeting.status === 'ended') {
       const after = await meetings.getMeeting(meetingId);
       return after !== undefined && linkOwed(after);

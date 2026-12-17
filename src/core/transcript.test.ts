@@ -39,6 +39,13 @@ describe('diffTranscript', () => {
     ]);
   });
 
+  it('S2: with the speaker left out of the comparison, only a changed text makes a segment new; a new segment still carries its speaker', () => {
+    const stored = [seg(1, 'a', 'hello', 'A')];
+    expect(diffTranscript(stored, [src('a', 'hello', 'B')], 1, false)).toEqual([]);
+    expect(diffTranscript(stored, [src('a', 'hello!', 'B'), src('b', 'new', 'B')], 1, false)).toEqual([seg(2, 'a', 'hello!', 'B'), seg(3, 'b', 'new', 'B')]);
+    expect(diffTranscript(stored, [src('a', 'hello', 'B')], 1, true)).toEqual([seg(2, 'a', 'hello', 'B')]);
+  });
+
   it('compares against the stored version with the highest seq, regardless of storage order', () => {
     const stored = [seg(5, 'a', 'new'), seg(1, 'a', 'old')];
     expect(diffTranscript(stored, [src('a', 'new')], 5)).toEqual([]);

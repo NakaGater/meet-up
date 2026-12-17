@@ -543,6 +543,20 @@ describe('HttpNotionGateway.updateBoardLink', () => {
     await expect(gateway.updateBoardLink([id('c1')], NEW_LINK)).rejects.toMatchObject({ status });
   });
 
+  it.each([429, 529])('S3: does not wait when Notion answers %d to the rewrite or to the deletion: one request, then it fails with the status', async (status) => {
+    const { api, gateway, sleeps } = setup();
+    api.add(PAGE, { ...(boardLinkBlocks(LINK)[0] as Json), id: id('c1') });
+    api.add(PAGE, { ...(boardLinkBlocks(LINK)[0] as Json), id: id('c2') });
+    api.script('PATCH', `/v1/blocks/${id('c1')}`, { status, headers: { 'Retry-After': '1' } });
+    await expect(gateway.updateBoardLink([id('c1'), id('c2')], NEW_LINK)).rejects.toMatchObject({ name: 'NotionHttpError', status });
+    api.script('DELETE', `/v1/blocks/${id('c2')}`, { status, headers: { 'Retry-After': '1' } });
+    await expect(gateway.updateBoardLink([id('c1'), id('c2')], NEW_LINK)).rejects.toMatchObject({ name: 'NotionHttpError', status });
+    expect(sleeps).toEqual([]);
+    expect(api.seen.map((seen) => `${seen.method} ${seen.path}`)).toEqual([`PATCH /v1/blocks/${id('c1')}`, `PATCH /v1/blocks/${id('c1')}`, `DELETE /v1/blocks/${id('c2')}`]);
+    // The second block was not deleted.
+    expect(api.childrenOf(PAGE)).toEqual([id('c1'), id('c2')]);
+  });
+
   it('skips ids that are not Notion ids but keeps the position of the others', async () => {
     const { api, gateway } = setup();
     api.add(PAGE, { ...(boardLinkBlocks(LINK)[0] as Json), id: id('c2') });
