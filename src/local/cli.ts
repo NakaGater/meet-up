@@ -7,6 +7,7 @@
  * `npm run dev -- --demo`  additionally plays the scripted demo meeting (DEMO_SCRIPT) through the simulator
  * `npm run dev -- --demo-slack`  plays the same meeting as a Slack huddle, through the Slack simulator
  *                          (the server always has Slack huddles on, for its simulated workspace only)
+ * `npm run dev -- --transcript <file> [--speed <n>] [--names <file>]`  replays a real transcript file (see USAGE)
  *
  * Environment:
  *   PORT                 port to listen on (default 8787)
@@ -30,6 +31,21 @@ import { DEMO_SCRIPT } from './demo-script.js';
 import type { DemoScript } from './demo-script.js';
 import { startLocalServer } from './server.js';
 import type { LocalServer } from './server.js';
+import {
+  DEFAULT_SPEED,
+  LONG_GAP_SECONDS,
+  LONG_GAP_WALL_MS,
+  MAX_SPEED,
+  MAX_TRANSCRIPT_BYTES,
+  MIN_SPEED,
+  labelSpeakers,
+  parseNames,
+  parseSpeed,
+  parseTranscript,
+  progressPercent,
+  replayWaits,
+} from './transcript-file.js';
+import type { Utterance } from './transcript-file.js';
 
 export interface CliDeps {
   env: Record<string, string | undefined>;
@@ -41,6 +57,8 @@ export interface CliDeps {
   sleep(ms: number): Promise<void>;
   fetch: typeof fetch;
   exists(file: string): boolean;
+  /** The content of a text file (UTF-8); throws when it cannot be read. */
+  readFile(file: string): string;
   /** Runs the web build script (`node <script>` with this environment); resolves its exit status (null: killed). */
   buildWeb(script: string, env: Record<string, string | undefined>): number | null;
   /** Default: the real server and Claude summarizer; replaced in tests. */
@@ -59,10 +77,89 @@ const OFFLINE_PACING: Partial<AppConfig> = {
   lifecycle: { ...defaultConfig().lifecycle, settleSeconds: 4 },
 };
 
+// Stryker disable StringLiteral: help text; what it must say is pinned by tests
+const USAGE = `Usage: npm run dev -- [--demo | --demo-slack | --transcript <file> [--speed <n>] [--names <file>]]
+
+  --transcript <file>  replay a real transcript through the local board. One utterance per line:
+                         [H:MM:SS] <speaker id> <text>      ([MM:SS] and a missing speaker id are fine;
+                         a line without a timestamp continues the previous utterance)
+                       Speakers are shown as 話者A, 話者B ... in order of first appearance.
+  --speed <n>          replay speed, ${MIN_SPEED} to ${MAX_SPEED} (default ${DEFAULT_SPEED}); 1 = real time, which shows the true live behaviour.
+                       A silence longer than ${LONG_GAP_SECONDS} s of the meeting waits ${LONG_GAP_WALL_MS / 1000} s at most.
+  --names <file>       JSON object of speaker id (or its last U... part) -> display name
+  Without ANTHROPIC_API_KEY (or LLM_PROVIDER=bedrock) the offline summarizer only matches the demo script's patterns
+  and produces little from a real transcript. With Claude the transcript text is sent to the LLM provider.
+  --help               this text`;
+// Stryker restore StringLiteral
+
+/** The value after `flag` in argv: undefined when the flag is absent; '' when it has no value. */
+function flagValue(argv: string[], flag: string): string | undefined {
+  if (!argv.includes(flag)) return undefined;
+  const value = argv[argv.indexOf(flag) + 1];
+  return value === undefined || value.startsWith('--') ? '' : value;
+}
+
+interface Replay {
+  title: string;
+  utterances: Utterance[];
+  speed: number;
+}
+
+/** Reads and checks everything `--transcript` needs; the one-line message to fail with otherwise. Reads nothing when not asked for. */
+function loadReplay(deps: CliDeps): Replay | string | undefined {
+  const { argv, env } = deps;
+  const file = flagValue(argv, '--transcript');
+  const speedArg = flagValue(argv, '--speed');
+  const namesArg = flagValue(argv, '--names');
+  if (file === undefined) {
+    return speedArg !== undefined || namesArg !== undefined ? '--speed and --names need --transcript <file>. See --help.' : undefined;
+  }
+  if (file === '') return '--transcript needs a file. See --help.';
+  if (argv.includes('--demo') || argv.includes('--demo-slack')) return '--transcript cannot be combined with --demo or --demo-slack.';
+  if (env.NOTION_TOKEN) return '--transcript drives the Notion simulator; unset NOTION_TOKEN to use it.';
+  const speed = parseSpeed(speedArg);
+  if (speed === undefined) return `--speed must be a number from ${MIN_SPEED} to ${MAX_SPEED}. See --help.`;
+  if (namesArg === '') return '--names needs a file. See --help.';
+
+  let content: string;
+  try {
+    content = deps.readFile(file);
+  } catch {
+    return `Cannot read the transcript file ${file}.`;
+  }
+  if (Buffer.byteLength(content) > MAX_TRANSCRIPT_BYTES) return `The transcript file is larger than ${MAX_TRANSCRIPT_BYTES / 1024 / 1024} MB.`;
+  const utterances = parseTranscript(content);
+  if (utterances.length === 0) return 'No utterances found in the transcript file (expected lines like "[0:04:13] <speaker id> <text>").';
+
+  let names: ReadonlyMap<string, string> | undefined;
+  if (namesArg !== undefined) {
+    let namesContent: string;
+    try {
+      namesContent = deps.readFile(namesArg);
+    } catch {
+      return `Cannot read the names file ${namesArg}.`;
+    }
+    const parsed = parseNames(namesContent);
+    if ('error' in parsed) return `The names file ${parsed.error}.`;
+    names = parsed;
+  }
+  return { title: path.basename(file, path.extname(file)), utterances: labelSpeakers(utterances, names), speed };
+}
+
 export async function runLocal(deps: CliDeps): Promise<CliResult> {
   const { env } = deps;
+  if (deps.argv.includes('--help')) {
+    deps.print(USAGE);
+    return { exitCode: 0 };
+  }
   if (env.ADMIN_KEY && env.ADMIN_KEY.length < MIN_ADMIN_KEY_LENGTH) {
     deps.printError(`ADMIN_KEY must have at least ${MIN_ADMIN_KEY_LENGTH} characters (unset it to get a random key per run).`);
+    return { exitCode: 1 };
+  }
+
+  const replay = loadReplay(deps);
+  if (typeof replay === 'string') {
+    deps.printError(replay);
     return { exitCode: 1 };
   }
 
@@ -100,6 +197,7 @@ export async function runLocal(deps: CliDeps): Promise<CliResult> {
   }
   // (The Slack side is always the simulator: there is no real Slack to talk to from a loopback server.)
   if (deps.argv.includes('--demo-slack')) await playDemo(server, deps, lineDelayMs, slackStage);
+  if (replay) await playTranscript(server, deps, lineDelayMs, replay, useClaude);
   return { server };
 }
 
@@ -178,17 +276,25 @@ const slackStage: Stage = {
   },
 };
 
-/** Plays the scripted demo meeting on a stage of the simulators: detect it, say every line, end it. */
-async function playDemo(server: LocalServer, deps: CliDeps, lineDelayMs: number, stage: Stage): Promise<void> {
-  const script = deps.script ?? DEMO_SCRIPT;
+type Meeting = Awaited<ReturnType<Stage['open']>>;
+
+/** Detects a meeting on a stage of the simulators and says where its board is; waits for the person to open it. */
+async function openBoard(server: LocalServer, deps: CliDeps, lineDelayMs: number, stage: Stage, title: string): Promise<Meeting> {
   const dev: Dev = async (method, pathname, body) => {
     const response = await deps.fetch(`${server.url}${pathname}`, { method, body: JSON.stringify(body) }); // no body stays no body
     return (await response.json()) as Record<string, unknown>;
   };
-  const meeting = await stage.open(dev, script.title);
+  const meeting = await stage.open(dev, title);
   if (meeting.link === undefined) throw new Error('The demo meeting was not detected: no board link was posted for it');
-  deps.print(`Demo meeting "${script.title}" detected. Open the board:\n\n  ${meeting.link}\n`);
+  deps.print(`Demo meeting "${title}" detected. Open the board:\n\n  ${meeting.link}\n`);
   await deps.sleep(lineDelayMs * 2);
+  return meeting;
+}
+
+/** Plays the scripted demo meeting on a stage of the simulators: detect it, say every line, end it. */
+async function playDemo(server: LocalServer, deps: CliDeps, lineDelayMs: number, stage: Stage): Promise<void> {
+  const script = deps.script ?? DEMO_SCRIPT;
+  const meeting = await openBoard(server, deps, lineDelayMs, stage, script.title);
   for (const line of script.lines) {
     deps.print(`  ${line.speaker}: ${line.text}`);
     await meeting.say(line);
@@ -196,4 +302,24 @@ async function playDemo(server: LocalServer, deps: CliDeps, lineDelayMs: number,
   }
   await meeting.end();
   deps.print('\nDemo meeting ended. The server keeps running (Ctrl-C to stop).');
+}
+
+/** Replays a real transcript through the Notion simulator at its own spacing. Prints counts only, never a word of the file. */
+async function playTranscript(server: LocalServer, deps: CliDeps, lineDelayMs: number, replay: Replay, useClaude: boolean): Promise<void> {
+  const { utterances } = replay;
+  deps.print(
+    useClaude
+      ? 'The transcript text will be sent to the LLM provider (Claude) for summarizing.'
+      : 'The offline summarizer only matches the demo script\'s patterns: expect little on the board from a real transcript (set ANTHROPIC_API_KEY for Claude).',
+  );
+  const meeting = await openBoard(server, deps, lineDelayMs, notionStage, replay.title);
+  const waits = replayWaits(utterances, replay.speed);
+  for (const [index, utterance] of utterances.entries()) {
+    if ((waits[index] as number) > 0) await deps.sleep(waits[index] as number);
+    await meeting.say({ speaker: utterance.speaker, text: utterance.text });
+    const percent = progressPercent(index + 1, utterances.length);
+    if (percent !== undefined) deps.print(`  ${percent}% (${index + 1}/${utterances.length} utterances)`);
+  }
+  await meeting.end();
+  deps.print(`\nReplay finished: ${utterances.length} utterances sent. The server keeps running (Ctrl-C to stop).`);
 }

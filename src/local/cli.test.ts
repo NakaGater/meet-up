@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -71,6 +72,7 @@ async function harness(env: Record<string, string | undefined> = {}, over: Parti
       return realFetch(url, init);
     }) as typeof fetch,
     exists: () => true,
+    readFile: (file) => readFileSync(file, 'utf8'),
     buildWeb: (script, buildEnv) => {
       h.builds.push({ script, env: buildEnv });
       return 0;
@@ -472,3 +474,187 @@ describe('--demo', () => {
     expect(server.world.notion.boardLinks).toEqual([]);
   });
 });
+
+describe('--transcript', () => {
+  const ID_A = 'E01AAAAAAAA-R0BBBBBBBBB-U05CCCCCCCC';
+  const ID_B = 'U07DDDDDDD';
+  const lines = [
+    `[0:00:00] ${ID_A} 最初の発言です。`,
+    `[0:00:10] ${ID_B} 二番目の発言です。`,
+    '続きの文です。',
+    `[0:00:20] ${ID_A} 三番目です。`,
+    '[0:02:20]  誰かの発言です。',
+  ];
+  let counter = 0;
+  async function file(content: string, name = `定例会 ${(counter += 1)}.txt`): Promise<string> {
+    const file = path.join(sandbox, name);
+    await writeFile(file, content);
+    return file;
+  }
+  const withArgs = (...args: string[]) => ({ argv: ['node', 'main.ts', ...args] });
+
+  async function meetingOf(server: LocalServer) {
+    const meetingId = server.world.notion.boardLinks[0]?.url.split('/').at(-2) as string;
+    for (let attempt = 0; attempt < 200 && (await server.world.meetings.getMeeting(meetingId))?.status !== 'ended'; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const meeting = await server.world.meetings.getMeeting(meetingId);
+    const segments = await server.world.meetings.listSegments(meetingId);
+    return { meetingId, meeting, said: segments.map((segment) => [segment.speaker, segment.text]) };
+  }
+
+  async function failsWith(h: Harness, message: RegExp): Promise<void> {
+    expect(await runLocal(h.deps)).toEqual({ exitCode: 1 });
+    expect(h.errors).toHaveLength(1);
+    expect(h.errors[0]).toMatch(message);
+    expect(h.started).toEqual([]);
+    expect(text(h)).toBe('');
+  }
+
+  it('replays the utterances in order under stable labels, titled after the file, then ends the meeting', async () => {
+    const h = await harness({}, withArgs('--transcript', await file(lines.join('\n'), '週次定例.txt')));
+    const server = await run(h);
+    const { meetingId, meeting, said } = await meetingOf(server);
+    expect(meeting?.title).toBe('週次定例');
+    expect(said).toEqual([
+      ['話者A', '最初の発言です。'],
+      ['話者B', '二番目の発言です。 続きの文です。'],
+      ['話者A', '三番目です。'],
+      ['', '誰かの発言です。'],
+    ]);
+    for (let attempt = 0; attempt < 200 && (await server.world.meetings.getMeeting(meetingId))?.status !== 'ended'; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect((await server.world.meetings.getMeeting(meetingId))?.status).toBe('ended');
+  });
+
+  it('prints the board URL as --demo does, progress as counts only, and one line when done; nothing of the file', async () => {
+    const h = await harness({}, withArgs('--transcript', await file(lines.join('\n'))));
+    const server = await run(h);
+    const shown = text(h);
+    expect(shown).toContain(server.world.notion.boardLinks[0]?.url as string);
+    expect(shown).toMatch(/Open the board/);
+    expect(h.out.filter((line) => line.includes('%'))).toEqual([
+      '  25% (1/4 utterances)',
+      '  50% (2/4 utterances)',
+      '  75% (3/4 utterances)',
+      '  100% (4/4 utterances)',
+    ]);
+    expect(h.out.filter((line) => /Replay finished/.test(line))).toHaveLength(1);
+    expect(h.out.at(-1)).toContain('4 utterances');
+    for (const secret of [ID_A, ID_B, 'U05CCCCCCCC', '発言', '話者', '続きの文']) expect(shown).not.toContain(secret);
+    expect(h.errors).toEqual([]);
+  });
+
+  it('reports progress about every tenth of a longer file', async () => {
+    const long = Array.from({ length: 20 }, (_, index) => `[0:00:${String(index).padStart(2, '0')}] ${ID_A} 発言${index}`).join('\n');
+    const h = await harness({}, withArgs('--transcript', await file(long)));
+    await run(h);
+    expect(h.out.filter((line) => line.includes('%')).map((line) => line.trim().split(' ')[0])).toEqual(
+      ['10%', '20%', '30%', '40%', '50%', '60%', '70%', '80%', '90%', '100%'],
+    );
+  });
+
+  it('waits as the file spaces its utterances, divided by 20 unless --speed says otherwise', async () => {
+    const source = await file(lines.join('\n'));
+    const byDefault = await harness({}, withArgs('--transcript', source));
+    await run(byDefault);
+    // the pause before the board is opened, then 10 s, 10 s and 120 s (capped) of the meeting
+    expect(byDefault.sleeps).toEqual([5000, 500, 500, 5000]);
+    const realTime = await harness({}, withArgs('--transcript', source, '--speed', '1'));
+    await run(realTime);
+    expect(realTime.sleeps).toEqual([5000, 10000, 10000, 5000]);
+    const fast = await harness({}, withArgs('--speed', '0.5', '--transcript', source));
+    await run(fast);
+    expect(fast.sleeps).toEqual([5000, 20000, 20000, 5000]);
+  });
+
+  it('names the speakers it is given names for, by whole id or last part, and the others keep their letters', async () => {
+    const names = await file(JSON.stringify({ [ID_B]: '田中', U05CCCCCCCC: '佐藤' }), 'names.json');
+    const h = await harness({}, withArgs('--transcript', await file(lines.join('\n')), '--names', names));
+    const { said } = await meetingOf(await run(h));
+    expect(said.map(([speaker]) => speaker)).toEqual(['佐藤', '田中', '佐藤', '']);
+  });
+
+  it('keeps the letters when the names file knows none of the speakers', async () => {
+    const unmapped = await harness({}, withArgs('--transcript', await file(lines.join('\n')), '--names', await file('{"U99ZZZ":"x"}', 'other.json')));
+    expect((await meetingOf(await run(unmapped))).said.map(([speaker]) => speaker)).toEqual(['話者A', '話者B', '話者A', '']);
+  });
+
+  it('says on the offline summarizer that it only matches the demo script, and with Claude that the text goes to the provider', async () => {
+    const source = await file(lines.join('\n'));
+    const offline = await harness({}, withArgs('--transcript', source));
+    await run(offline);
+    expect(text(offline)).toMatch(/offline summarizer only matches the demo script/);
+    expect(text(offline)).not.toMatch(/sent to the LLM provider/);
+    for (const real of [{ ANTHROPIC_API_KEY: 'sk-test' }, { LLM_PROVIDER: 'bedrock' }]) {
+      const claude = await harness(real, withArgs('--transcript', source));
+      await run(claude);
+      expect(h_lines(claude, /sent to the LLM provider/)).toHaveLength(1);
+      expect(text(claude)).not.toMatch(/only matches the demo script/);
+      // production pacing is kept: only the public URL is configured
+      expect(Object.keys(claude.started[0]?.config ?? {}).sort()).toEqual(['publicBaseUrl']);
+    }
+  });
+
+  it.each([
+    [['--transcript', '/nonexistent/file.txt'], /Cannot read the transcript file/],
+    [['--transcript'], /needs a file/],
+    [['--transcript', '--speed', '5'], /needs a file/],
+    [['--speed', '5'], /need --transcript/],
+    [['--names', 'x.json'], /need --transcript/],
+  ])('refuses %j with one line and exit code 1, before the server starts', async (args, message) => {
+    await failsWith(await harness({}, withArgs(...args)), message);
+  });
+
+  it.each(['0.05', '1001', 'fast', '0', ''])('refuses --speed %j', async (speed) => {
+    await failsWith(await harness({}, withArgs('--transcript', await file(lines.join('\n')), '--speed', speed)), /--speed must be a number from 0\.1 to 1000/);
+  });
+
+  it('refuses --speed without a value', async () => {
+    await failsWith(await harness({}, withArgs('--transcript', await file(lines.join('\n')), '--speed')), /--speed must be a number/);
+  });
+
+  it('refuses a file without utterances, and one larger than 5 MB', async () => {
+    await failsWith(await harness({}, withArgs('--transcript', await file('\n  \nただの文\n'))), /No utterances found/);
+    await failsWith(await harness({}, withArgs('--transcript', await file('[0:00:01] ' + 'x'.repeat(5 * 1024 * 1024)))), /larger than 5 MB/);
+    const justFits = await harness({}, withArgs('--transcript', await file('[0:00:01] ' + 'x'.repeat(5 * 1024 * 1024 - 10))));
+    const ok = await runLocal(justFits.deps);
+    expect(ok.server).toBeDefined();
+    running.push(ok.server as LocalServer);
+  });
+
+  it('refuses a names file that cannot be read or is not an object of names', async () => {
+    const source = await file(lines.join('\n'));
+    await failsWith(await harness({}, withArgs('--transcript', source, '--names', '/nonexistent/names.json')), /Cannot read the names file/);
+    await failsWith(await harness({}, withArgs('--transcript', source, '--names')), /--names needs a file/);
+    await failsWith(await harness({}, withArgs('--transcript', source, '--names', await file('nope'))), /names file is not valid JSON/);
+    await failsWith(await harness({}, withArgs('--transcript', source, '--names', await file('[1]'))), /names file must be a JSON object/);
+  });
+
+  it.each(['--demo', '--demo-slack'])('cannot be combined with %s', async (other) => {
+    await failsWith(await harness({}, withArgs('--transcript', await file(lines.join('\n')), other)), /cannot be combined/);
+  });
+
+  it('cannot be combined with NOTION_TOKEN', async () => {
+    await failsWith(await harness({ NOTION_TOKEN: 'ntn_x' }, withArgs('--transcript', await file(lines.join('\n')))), /NOTION_TOKEN/);
+  });
+
+  it('plays nothing without --transcript, and reads no file', async () => {
+    const h = await harness({}, { readFile: () => { throw new Error('read'); } });
+    await run(h);
+    expect(h.sleeps).toEqual([]);
+  });
+
+  it('prints the usage for --help and starts nothing', async () => {
+    const h = await harness({}, withArgs('--help'));
+    expect(await runLocal(h.deps)).toEqual({ exitCode: 0 });
+    expect(h.started).toEqual([]);
+    for (const part of ['--transcript', '--speed', '--names', '30 s', '5 s', '1 = real time', 'LLM provider', 'offline summarizer']) expect(text(h)).toContain(part);
+    expect(h.errors).toEqual([]);
+  });
+});
+
+function h_lines(h: Harness, pattern: RegExp): string[] {
+  return h.out.filter((line) => pattern.test(line));
+}

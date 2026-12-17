@@ -19,11 +19,25 @@ npm run dev -- --demo
 
 Slack ハドルを会議の入力元として試すには `npm run dev -- --demo-slack` を使います（模擬 Slack が、署名つきのイベント配信と Web API の両方を演じます）。Slack 連携は本番では既定で無効で、`-c slackTeamId=T… -c slackAppId=A…` を付けてデプロイしたときだけ有効になります（手順は `infra/README.md` の「Slack huddles」）。本物の Slack に対しては未検証で、前提にしている仕様は `src/adapters/slack-http.ts` の冒頭に一覧があります。
 
+### 実際の文字起こしで試す
+
+手元の文字起こしファイル（Slack ハドルの書き出しと同じ形式）を、実時間より速く流してボードの見え方を確かめられます。
+
+```sh
+npm run dev -- --transcript 会議.txt [--speed 20] [--names 名前.json]
+```
+
+- 形式は 1 行 1 発言です。`[0:04:13] E01ABCDEFGH-R0ABCDEFGHI-U05ABCDEFG 発言の本文`（`[H:MM:SS]` か `[MM:SS]`、話者 ID は省略可、省略すると話者不明）。タイムスタンプのない行は直前の発言の続きとして扱い、空行・BOM・CRLF は無視します。5 MB まで。
+- 話者は出てきた順に `話者A`、`話者B`… と表示します。`--names` に `{"U05ABCDEFG": "田中"}` のような JSON（話者 ID 全体、またはその末尾の `U…` 部分をキーにする）を渡すと、その名前で表示します。
+- `--speed` は再生倍率です（0.1〜1000、既定 20。`1` で実時間）。30 秒を超える無言は、倍率で割ったあとも最長 5 秒に縮めます。会議名はファイル名（拡張子なし）です。
+- 要約が既定の規則ベースの代用品だと、台本の言い回ししか拾えないので、実際の文字起こしではほとんど何も出ません。`ANTHROPIC_API_KEY`（または `LLM_PROVIDER=bedrock`）を設定すると Claude で要約しますが、**文字起こしの本文が LLM の提供元に送信されます**。機密の会議では使わないでください。Claude を使うときは本番と同じ間隔で要約するため、`--speed 1` が実際の動きに最も近く、倍率を上げると 1 回に処理する量が増えます。
+- 進捗は件数だけを表示し、ファイルの内容（本文・話者 ID）は出力しません。`--demo`・`--demo-slack`・`NOTION_TOKEN` とは併用できません。
+
 ## 主なコマンド
 
 | コマンド | 内容 |
 | --- | --- |
-| `npm run dev [-- --demo | --demo-slack]` | ローカルサーバー（模擬 Notion・模擬 Slack つき） |
+| `npm run dev [-- --demo | --demo-slack | --transcript <file>]` | ローカルサーバー（模擬 Notion・模擬 Slack つき） |
 | `npm test` | テスト（Vitest） |
 | `npm run verify` | 型検査＋テスト（カバレッジ）＋画面のビルド＋ E2E |
 | `npm run mutation` | ミューテーションテスト（Stryker） |

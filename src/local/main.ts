@@ -2,7 +2,7 @@
 // tested and mutation-tested on its own) and ends the process with the status it returns. The e2e suite starts e2e/server.ts, not this file.
 /** `npm run dev` / `npm run dev -- --demo`: see src/local/cli.ts for what it does and which environment it reads. */
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runLocal } from './cli.js';
@@ -18,6 +18,7 @@ const result = await runLocal({
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   fetch,
   exists: existsSync,
+  readFile: (file) => readFileSync(file, 'utf8'),
   buildWeb: (script, env) => spawnSync(process.execPath, [script], { stdio: 'inherit', env }).status,
 });
 if (result.exitCode !== undefined) process.exit(result.exitCode);
