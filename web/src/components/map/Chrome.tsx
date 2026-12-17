@@ -7,6 +7,7 @@ import { useRef } from 'preact/hooks';
 import type { BoardItem, LinkType } from '../../../../src/core/types.js';
 import { useMount } from '../../hooks.js';
 import type { Point } from '../../map/layout.js';
+import { AddForm, CHILD_KINDS } from '../outline/AddForm.js';
 import { CardToolbar, Evidence, Stamps } from '../cards/parts.js';
 import type { Ctx } from '../ctx.js';
 import { LinkIcon, LiveIcon, MinusIcon, NoteIcon, PlusIcon, RedoIcon, TrashIcon, UndoIcon } from '../icons.js';
@@ -145,12 +146,15 @@ export interface SelectionBarProps {
   onConnect: () => void;
   onUnpin: () => void;
   onDelete: () => void;
+  /** Gives the keyboard back to the canvas (after the add form closes). */
+  onRefocus: () => void;
 }
 
 /** Actions on the selection, floating above it so that selecting never changes a card's size. */
-export function SelectionBar({ ctx, items, at, onConnect, onUnpin, onDelete }: SelectionBarProps): JSX.Element {
+export function SelectionBar({ ctx, items, at, onConnect, onUnpin, onDelete, onRefocus }: SelectionBarProps): JSX.Element {
   const editable = !ctx.model.replaying;
   const one = items.length === 1 ? items[0] : undefined;
+  const childKinds = one && CHILD_KINDS[one.kind];
   return (
     <div class={C.bar} role="group" aria-label="選択中のカード" style={pinStyle(at)}>
       {one ? (
@@ -162,6 +166,7 @@ export function SelectionBar({ ctx, items, at, onConnect, onUnpin, onDelete }: S
               {LinkIcon}
             </button>
           )}
+          {childKinds && <AddForm key={one.id} ctx={ctx} parentId={one.id} kinds={childKinds} label={`「${one.text}」に追加`} onClose={onRefocus} />}
           <CardToolbar item={one} ctx={ctx} />
         </>
       ) : (

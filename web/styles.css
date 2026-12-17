@@ -562,6 +562,7 @@ button.tick:hover, button.tick:focus-visible { transform: rotate(45deg) scale(1.
 .map-bar { transform: translate(-50%, -100%); display: flex; align-items: center; gap: 6px; padding: 4px 6px; white-space: nowrap; animation: map-fade .15s both; }
 .map-bar .cardbar { margin: 0; padding: 0; border: 0; flex-wrap: nowrap; }
 .map-bar .btn { min-height: 28px; padding: 0 10px; font-size: 12.5px; } .map-bar .tm { margin-left: 0; } .map-bar .stamps { display: inline-flex; gap: 4px; }
+.map-bar .addbar, .map-bar .addform { margin: 0; } .map-bar .addform { flex-wrap: nowrap; padding: 2px 4px; } .map-bar .addform input { min-width: 120px; width: 160px; }
 .map-count { font-size: 12px; font-weight: 700; padding: 0 6px; color: var(--ink2); }
 .map-pop { z-index: 9; transform: translate(-50%, 12px); padding: 12px; border-radius: 14px; box-shadow: var(--sh3); width: max-content; max-width: min(360px, calc(100% - 16px)); display: flex; flex-direction: column; gap: 2px; font-size: 13px; animation: map-popin .16s cubic-bezier(.2, 1, .3, 1) both; }
 .map-pop p { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; overflow-wrap: anywhere; } .map-pop p:first-child { font-weight: 800; }

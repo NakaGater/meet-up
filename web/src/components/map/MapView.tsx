@@ -683,7 +683,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
       <p class={C.hint} role="status">
         {hint}
       </p>
-      {bar && <SelectionBar ctx={ctx} items={chosen} at={bar} onConnect={() => setTool('connect')} onUnpin={unpinSelected} onDelete={removeSelected} />}
+      {bar && <SelectionBar ctx={ctx} items={chosen} at={bar} onConnect={() => setTool('connect')} onUnpin={unpinSelected} onDelete={removeSelected} onRefocus={refocus} />}
       {picker && <RelationPicker types={availableLinkTypes(view, picker.from, picker.to)} {...popAnchor(picker.at, size)} onChoose={addLink} />}
       {route && <EdgeInfo ctx={ctx} link={view.byId.get(route.id) as BoardItem} {...popAnchor(worldToScreen(vp, route.labelPoint), size)} onRemove={removeEdge} />}
     </div>

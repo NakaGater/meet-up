@@ -15,15 +15,9 @@ import { DecisionFooter, IssueHeader } from '../cards/Issue.js';
 import { TopicHeader } from '../cards/Topic.js';
 import type { Ctx, ViewProps } from '../ctx.js';
 import { CopyIcon } from '../icons.js';
-import { AddForm } from './AddForm.js';
+import { AddForm, CHILD_KINDS } from './AddForm.js';
 import { group, tally } from './groups.js';
 
-/** What can be added under a card of each kind. */
-const CHILD_KINDS: Partial<Record<ItemKind, readonly ItemKind[]>> = {
-  topic: ['issue', 'open_question', 'action_item', 'fact', 'risk', 'parking', 'note'],
-  issue: ['option', 'fact', 'risk', 'open_question', 'action_item'],
-  option: ['pro', 'con'],
-};
 const ROOT_KINDS: readonly ItemKind[] = ['topic', 'issue', 'open_question', 'action_item', 'parking', 'note'];
 
 interface NodeProps {

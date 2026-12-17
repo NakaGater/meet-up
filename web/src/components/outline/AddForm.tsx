@@ -6,6 +6,13 @@ import { KIND_LABEL } from '../../labels.js';
 import type { Ctx } from '../ctx.js';
 import { PlusIcon } from '../icons.js';
 
+/** What can be added under a card of each kind (one rule for the outline and the map). */
+export const CHILD_KINDS: Partial<Record<ItemKind, readonly ItemKind[]>> = {
+  topic: ['issue', 'open_question', 'action_item', 'fact', 'risk', 'parking', 'note'],
+  issue: ['option', 'fact', 'risk', 'open_question', 'action_item'],
+  option: ['pro', 'con'],
+};
+
 export interface AddFormProps {
   ctx: Ctx;
   /** Where the new card goes ('' = not under anything). */
@@ -14,10 +21,12 @@ export interface AddFormProps {
   kinds: readonly ItemKind[];
   /** Accessible name, e.g. 「議題 1 に追加」. */
   label: string;
+  /** Called when the form is closed again (saved or cancelled), e.g. to give the keyboard back to the surrounding view. */
+  onClose?: () => void;
 }
 
 /** A small "add" button that unfolds into kind + text; the new card is selected so its toolbar is at hand. */
-export function AddForm({ ctx, parentId, kinds, label }: AddFormProps): JSX.Element | null {
+export function AddForm({ ctx, parentId, kinds, label, onClose }: AddFormProps): JSX.Element | null {
   const { store, model } = ctx;
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState(kinds[0] as ItemKind);
@@ -33,16 +42,20 @@ export function AddForm({ ctx, parentId, kinds, label }: AddFormProps): JSX.Elem
       </button>
     );
   }
+  const close = (): void => {
+    setOpen(false);
+    onClose?.();
+  };
   const submit = async (event: Event): Promise<void> => {
     event.preventDefault();
     const result = await store.execute({ op: 'add', kind, text: text.trim(), parentId });
     if (result.status !== 'ok') return;
     setText('');
-    setOpen(false);
+    close();
     store.select([(result.item as { id: string }).id]);
   };
   return (
-    <form class="addform" aria-label={label} onSubmit={(event) => void submit(event)} onKeyDown={(event) => event.key === 'Escape' && setOpen(false)}>
+    <form class="addform" aria-label={label} onSubmit={(event) => void submit(event)} onKeyDown={(event) => event.key === 'Escape' && close()}>
       <select aria-label="種類" value={kind} onChange={(event) => setKind((event.target as HTMLSelectElement).value as ItemKind)}>
         {kinds.map((option) => (
           <option key={option} value={option}>
@@ -54,7 +67,7 @@ export function AddForm({ ctx, parentId, kinds, label }: AddFormProps): JSX.Elem
       <button type="submit" class="btn" data-tone="primary" disabled={text.trim() === ''}>
         追加
       </button>
-      <button type="button" class="btn" onClick={() => setOpen(false)}>
+      <button type="button" class="btn" onClick={close}>
         キャンセル
       </button>
     </form>
