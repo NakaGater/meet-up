@@ -19,7 +19,7 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#about">この記録について</a></li><li><a href="#v2">v2 の書き直し（議論の地図）</a><ol><li><a href="#v2-audits">独立監査</a></li><li><a href="#v2-late">v2 の後半の記録</a></li><li><a href="#late-slack-log">Slack 連携と、その後の記録</a></li><li><a href="#v2-decisions">v2 での主な判断</a></li></ol></li><li><a href="#organisation">作業の進め方</a><ol><li><a href="#team">体制</a></li><li><a href="#rules">全担当に課された規則</a></li><li><a href="#timeline">コミット履歴で見る流れ</a></li></ol></li><li><a href="#research">調査で分かったこと・分からなかったこと</a><ol><li><a href="#research-notion">Notion</a></li><li><a href="#research-claude">Claude</a></li><li><a href="#research-slack">Slack の調査と決定</a></li><li><a href="#research-teams">Teams の調査（着手していません）</a></li><li><a href="#research-aws">AWS の料金</a></li></ol></li><li><a href="#decisions">自律的に下した判断</a><ol><li><a href="#decisions-product">製品の振る舞いに関する判断</a></li><li><a href="#decisions-fallback">未検証の前提に備えて追加したもの</a></li></ol></li><li><a href="#review">独立レビューと堅牢化</a><ol><li><a href="#gaps-closed">最後に埋めた機能の穴</a></li></ol></li><li><a href="#deviations">当初の計画（設計ブリーフ）からの変更点</a></li><li><a href="#open">オーナーへの確認事項</a></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#about">この記録について</a></li><li><a href="#v2">v2 の書き直し（議論の地図）</a><ol><li><a href="#v2-audits">独立監査</a></li><li><a href="#v2-late">v2 の後半の記録</a></li><li><a href="#late-slack-log">Slack 連携と、その後の記録</a></li><li><a href="#summarizer-tuning">要約の見直し：カードを減らし、混んだ場所を整える（2026-12-17）</a></li><li><a href="#v2-decisions">v2 での主な判断</a></li></ol></li><li><a href="#organisation">作業の進め方</a><ol><li><a href="#team">体制</a></li><li><a href="#rules">全担当に課された規則</a></li><li><a href="#timeline">コミット履歴で見る流れ</a></li></ol></li><li><a href="#research">調査で分かったこと・分からなかったこと</a><ol><li><a href="#research-notion">Notion</a></li><li><a href="#research-claude">Claude</a></li><li><a href="#research-slack">Slack の調査と決定</a></li><li><a href="#research-teams">Teams の調査（着手していません）</a></li><li><a href="#research-aws">AWS の料金</a></li></ol></li><li><a href="#decisions">自律的に下した判断</a><ol><li><a href="#decisions-product">製品の振る舞いに関する判断</a></li><li><a href="#decisions-fallback">未検証の前提に備えて追加したもの</a></li></ol></li><li><a href="#review">独立レビューと堅牢化</a><ol><li><a href="#gaps-closed">最後に埋めた機能の穴</a></li></ol></li><li><a href="#deviations">当初の計画（設計ブリーフ）からの変更点</a></li><li><a href="#open">オーナーへの確認事項</a></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">作業記録</li></ol></nav>
@@ -81,6 +81,41 @@
 <tr><th>E2E の追加</th><td>E2E を 28 のシナリオにしました：H1〜H4（Slack）、V8〜V11（追加・見直し・自動追従）、S2（スクリーンショット）。新しい画面のスクリーンショットも撮りました（<a href="quality.html#e2e">E2E</a>）。</td></tr>
 <tr><th>ドキュメントの更新</th><td>仕様・設計・API・手引き・セキュリティ・費用・品質・UX・入口を、上の内容に合わせて更新しました（この記録を含む）。ドキュメントの数値（テスト数・ミューテーション）は、この更新では<strong>測り直していません</strong>。</td></tr>
 </tbody></table></div>
+<h3 id="summarizer-tuning">要約の見直し：カードを減らし、混んだ場所を整える（2026-12-17）<a class="anchor" href="#summarizer-tuning" aria-label="この見出しへのリンク">#</a></h3>
+<p>実際の会議の流れを再生して見ると、AI が作るカードが多すぎ、「要確認」の印がほとんどのカードに付いていました。ボードは会議室の壁であって議事録ではない、という考え方に立ち、要約の仕組みを次のように変えました（コミット <code>d2959ee</code>）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>変えたこと</th><th>内容</th><th>理由</th></tr></thead>
+<tbody>
+<tr><th>要約の既定</th><td>400 文字または 45 秒 → <strong>600 文字または 60 秒</strong>。失敗時の待ち時間は 60 秒 × 2<sup>失敗回数</sup>（最長 600 秒）</td><td>1 回に渡す発話をまとめ、1 文ごとの反応でカードが増えるのを抑える。呼び出しの回数も減る</td></tr>
+<tr><th>文脈</th><td>直前の 3 発話（<code>contextSegments</code>）→ 要約済みの文字起こしの末尾 1,500 文字まで（<code>contextChars</code>、関数 <code>takeContext</code>）</td><td>短い発話 3 つでは、前の文の続きや話の流れが分からない</td></tr>
+<tr><th>整理が必要な場所の合図</th><td>ユーザーメッセージに <code>&lt;attention&gt;</code> を追加：直下に 7 枚を超える生きたカードがある場所を、多い順に最大 3 つ。モデルには、同じ点のカードをまとめる（1 枚を更新して残りを削除。削除は 1 回 5 件まで）、混んだ論点は小さな論点に分ける、と指示</td><td>一度増えたカードは減らないので、混み合った場所を AI 自身に片づけさせる。人が書いた・編集した・確定したカードは、これまでどおりボード側が拒否するので消えない</td></tr>
+<tr><th>人が書いたカードの印</th><td>ボードの行に、参加者が書いたカードは <code>human: true</code></td><td>消してよいカードと、いけないカードをモデルに見分けさせる</td></tr>
+<tr><th>プロンプトの方針</th><td>カードにするもの（問いと答えの候補、選択を左右する根拠、決定・未決・やること）、ペース（ほとんどの呼び出しは変更なし、追加は 1〜2 枚が普通）、発表は議題と数枚の事実、日本語の会議でのアクションの言い方、確信度 <code>low</code> は具体的な疑いにだけ、最終回で残った重複をまとめる</td><td>印は珍しいときにだけ意味を持つ。ほとんどのカードに付くと、だれも確認しない</td></tr>
+</tbody></table></div>
+<p><strong>試験：</strong>実在の Slack ハドルの文字起こし 1 件（66 分、541 発話）を、本番と同じ区切り方で再生しました。モデルの呼び出しは、小さなモデルのサブエージェントが答えました。<strong>文字起こしは機密なので、ここには集計値だけを載せます。</strong></p>
+<div class="table-wrap"><table>
+<thead><tr><th>項目</th><th>改訂前（400／45、文脈 3 発話、旧プロンプト）</th><th>改訂後</th></tr></thead>
+<tbody>
+<tr><th>呼び出しの回数</th><td>88</td><td>67</td></tr>
+<tr><th>何も変えなかった呼び出し</th><td>30</td><td>16</td></tr>
+<tr><th>解析の失敗／飛ばされた操作</th><td>0 ／ 0</td><td>0 ／ 0</td></tr>
+<tr><th>最後のカード数</th><td>85</td><td>65（ほかに 6 枚がまとめられて消えた）</td></tr>
+<tr><th>「要確認」の印が付いたカード</th><td>71（84%）</td><td>8（12%）</td></tr>
+<tr><th>論点の数</th><td>4</td><td>7</td></tr>
+<tr><th>1 枚の直下にいちばん多く並んだカード数</th><td>41（その配下は約 60）</td><td>7</td></tr>
+<tr><th>アクション</th><td>0</td><td>1（期限つき）</td></tr>
+<tr><th>作り話の決定</th><td>0</td><td>0</td></tr>
+</tbody></table></div>
+<p>読み取れること：呼び出しが 88 回から 67 回に減り（1 時間あたり約 80 回から約 61 回。<a href="cost.html">コスト試算</a>はこれに合わせて 60 回にしました）、印が付くカードが 84% から 12% になり、1 枚の下に 41 枚が並ぶ状態がなくなり、論点が 4 から 7 に分かれ、日本語の会議の言い回しからアクションを 1 件拾いました。</p>
+<div class="callout warn"><span class="label">この結果の限界</span>
+<ul>
+<li><strong>会議 1 件だけ</strong>の試験です。別の種類の会議で同じになるとは限りません。</li>
+<li>モデルの呼び出しは<strong>小さなモデルのサブエージェントによる近似</strong>で、本番の API 呼び出し（ツールの厳密な指定つき）と同じではありません。</li>
+<li><strong>内容の正しさは評価していません</strong>。カードが会議の内容を正しく表しているかは、人が見て判断する必要があります。</li>
+<li>66 分で 65 枚は、まだ多めです。</li>
+<li>まとめる操作により、<strong>AI が書いたカードが、参加者が画面を見ているあいだに消えることがあります</strong>（削除済みの一覧に残り、復元できます）。人が書いた・編集した・確定したカードは消えません。</li>
+<li>費用の見積もり（<a href="cost.html#model">コスト試算</a>）は、入力トークンの増加（文脈 +約 1,000 トークン、システムプロンプト +約 700 トークン）を足した一方、カードが減ることによる削減は数えていません。</li>
+</ul></div>
 <h3 id="v2-decisions">v2 での主な判断<a class="anchor" href="#v2-decisions" aria-label="この見出しへのリンク">#</a></h3>
 <ul>
 <li><strong>決定は種類ではなく論点の状態にした。</strong>AI は仮決定まで、確定は人。</li>
@@ -303,7 +338,7 @@
 <li><strong>Notion のページに編集用のリンクを 1 つ書いてよいですか。</strong>（v2 では閲覧専用リンクを廃止しました。）ページを見られる人は全員が編集できることになります。</li>
 <li><strong>会議データの保存期間は 90 日でよいですか。</strong>文字起こしには発言内容がそのまま含まれます。</li>
 <li><strong>LLM は Bedrock 経由でよいですか。</strong>データの経路（AWS 内で完結）と請求の一本化を理由に Bedrock を既定にしましたが、価格と利用可否が未検証です。</li>
-<li><strong>要約の間隔（最長 45 秒）と費用のバランスはこれでよいですか。</strong>デプロイ時の設定で変えられます（<a href="cost.html#levers">費用の下げ方</a>）。</li>
+<li><strong>要約の間隔（最長 60 秒）と費用のバランスはこれでよいですか。</strong>デプロイ時の設定で変えられます（<a href="cost.html#levers">費用の下げ方</a>）。</li>
 <li><strong>Teams にも対応しますか。</strong>調査の結果（<a href="#research-teams">Teams の調査</a>）、Graph は会議の終了後にしか文字起こしを返さず、リアルタイムの経路はプレビューで委任のサインインが要ります。終了後のみでよいか、プレビューを待つか、見送るかの判断が必要です。<strong>未決で、実装はありません。</strong></li>
 <li><strong>Slack を本物のワークスペースで試せますか。</strong>AI ハドルノートが有効な有料のワークスペースで、最初のハドルを 1 回行い、<a href="quality.html#gap-slack">既知のギャップ 8</a> の前提を確かめる必要があります。</li>
 </ol>

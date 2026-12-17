@@ -93,7 +93,7 @@ export interface StackConfig {
   retentionDays: number;
   /**
    * App pacing, passed to the Lambdas as POLL_INTERVAL_SECONDS / SUMMARIZE_MIN_CHARS /
-   * SUMMARIZE_MAX_WAIT_SECONDS. Unset = the app's own default (15 s / 400 chars / 45 s).
+   * SUMMARIZE_MAX_WAIT_SECONDS. Unset = the app's own default (15 s / 600 chars / 60 s).
    */
   pollIntervalSeconds?: number;
   summarizeMinChars?: number;

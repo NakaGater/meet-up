@@ -11,7 +11,8 @@
     "Notion API calls are free. AWS Budgets (a plain cost budget with e-mail alerts) and SSM standard parameters are free.",
     "LLM cost uses the Anthropic first-party Claude Haiku 5.5 price as a proxy for Bedrock (see prices.llm*). Bedrock regional / JP-geo endpoints carry a 10% premium over the global endpoint according to Anthropic's Bedrock documentation: set assumptions.llm.endpointPriceMultiplier to 1.1 to model that.",
     "v2 (2026-12-16): the WebSocket API is an origin of the CloudFront distribution (frames to browsers are CloudFront data transfer, each connection is one CloudFront request); presence relay, replay-event storage, larger LLM prompts (docs/ux.html), point-in-time recovery and CloudWatch alarms are part of the model. Reserved Lambda concurrency, API Gateway throttling, DynamoDB deletion protection and the response-headers policy cost nothing.",
-    "v2.1 (2026-12-16, second security audit): AWS WAF (web ACL + 6 rules + per-request fee) and API Gateway access logs are on by default and part of the model (assumptions.waf, assumptions.accessLog). WAF adds a fixed 11 USD/month: it is now the largest part of the idle cost and can be turned off with -c wafEnabled=false."
+    "v2.1 (2026-12-16, second security audit): AWS WAF (web ACL + 6 rules + per-request fee) and API Gateway access logs are on by default and part of the model (assumptions.waf, assumptions.accessLog). WAF adds a fixed 11 USD/month: it is now the largest part of the idle cost and can be turned off with -c wafEnabled=false.",
+    "v2.2 (2026-12-17): the summarizer defaults are 600 characters / 60 s (was 400 / 45), so 60 calls per meeting hour instead of 80; each call carries more input (context up to 1,500 characters, +1,000 uncached tokens; system prompt +700 cached tokens). asOf of the prices is unchanged."
   ],
   "prices": {
     "lambdaArmGbSecond": {
@@ -323,16 +324,16 @@
       "$comment": "One tick = one SQS message (SendMessage + ReceiveMessage + DeleteMessage = 3 requests) = one 512 MB Lambda invocation of ~1.5 s (Notion transcript fetch dominates). ~3 RRU (meeting row, segments, connections) and ~3 WRU (new segment rows + bookkeeping) per tick. 60 min at 15 s = 240 ticks."
     },
     "summarize": {
-      "intervalSeconds": 45,
-      "cachedPrefixTokens": 2500,
-      "inputTokens": 5500,
+      "intervalSeconds": 60,
+      "cachedPrefixTokens": 3200,
+      "inputTokens": 6600,
       "outputTokens": 900,
       "cacheWritesPerMeeting": 1,
       "extraLambdaSeconds": 4,
       "ddbReadUnits": 3,
       "ddbWriteUnits": 14,
       "patchKb": 4,
-      "$comment": "One LLM call every ~45 s of live meeting (maxWaitSeconds=45): 80 calls per hour. Per call, for the v2 discussion map (docs/ux.html, estimates - not measured): 2,500 cached tokens (system prompt + tool schema; first call of a meeting writes the cache, later calls read it - the 45 s cadence keeps the 5-minute cache warm), 5,500 uncached input tokens (the board as an indented tree with relations and evidence numbers, 2-3x the items of v1, finished topics collapsed, + context + ~225 new transcript tokens: Japanese speech ~300 chars/min, ~1 token per char, 45 s of speech), 900 output tokens INCLUDING any adaptive-thinking tokens (Haiku 5.5 thinks by default and bills thinking as output). The call adds ~4 s to that tick's Lambda duration. Applying the result is one transaction: the meeting row, ~3 items and the replay event that repeats them (~7 KB, 2 WRU per KB = 14 WRU). Each call produces one board patch of ~4 KB pushed to every viewer. The per-meeting budget of 600 calls (SEC-1) is not reached by a 60-minute meeting (80 calls)."
+      "$comment": "One LLM call every ~60 s of live meeting (maxWaitSeconds=60, minChars=600; at ~300 chars/min the 60 s wait decides): 60 calls per hour (v2.2, 2026-12-17: was 45 s / 80 calls; a replay of one real 66-minute meeting made 88 calls before and 67 after, i.e. 80 and 61 per hour). Per call, for the v2 discussion map (docs/ux.html, estimates - not measured): 3,200 cached tokens (system prompt + tool schema, which grew by ~700 tokens with the card-selection, pacing and tidy-up rules; first call of a meeting writes the cache, later calls read it - the 60 s cadence keeps the 5-minute cache warm), 6,600 uncached input tokens (the board as an indented tree with relations and evidence numbers, 2-3x the items of v1, finished topics collapsed, + context + ~300 new transcript tokens: Japanese speech ~300 chars/min, ~1 token per char, 60 s of speech; the context is now the last 1,500 characters of already summarized transcript instead of 3 short segments, about +1,000 tokens per call, and the board is expected to be smaller because fewer cards are written, which this figure does not credit), 900 output tokens INCLUDING any adaptive-thinking tokens (Haiku 5.5 thinks by default and bills thinking as output; kept unchanged although calls now add fewer cards). The call adds ~4 s to that tick's Lambda duration. Applying the result is one transaction: the meeting row, ~3 items and the replay event that repeats them (~7 KB, 2 WRU per KB = 14 WRU; conservative, the replay showed about one added card per call). Each call produces one board patch of ~4 KB pushed to every viewer. The per-meeting budget of 600 calls (SEC-1) is not reached by a 60-minute meeting (60 calls)."
     },
     "llm": {
       "endpointPriceMultiplier": 1.0,

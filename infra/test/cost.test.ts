@@ -105,7 +105,9 @@ describe('meeting cadence', () => {
     expect(ticksPerMeeting(a, 30)).toBe(120);
   });
 
-  it('summarizing every 45 s gives 80 LLM calls per hour', () => {
+  it('summarizing every 60 s gives 60 LLM calls per hour (every 45 s gave 80)', () => {
+    const every60 = withAssumptions(unitModel(), { summarize: { intervalSeconds: 60 } }).assumptions;
+    expect(llmCallsPerMeeting(every60, 60)).toBe(60);
     const every45 = withAssumptions(unitModel(), { summarize: { intervalSeconds: 45 } }).assumptions;
     expect(llmCallsPerMeeting(every45, 60)).toBe(80);
     expect(llmCallsPerMeeting(a, 60)).toBe(60);
@@ -522,22 +524,24 @@ describe('computeScenario', () => {
 });
 
 describe('pacing settings (pollIntervalSeconds / summarizeMinChars / summarizeMaxWaitSeconds)', () => {
-  it('the app defaults give the modelled cadence: a summarizer call every 45 s, a poll every 15 s', () => {
-    expect(DEFAULT_TUNING).toEqual({ pollIntervalSeconds: 15, summarizeMinChars: 400, summarizeMaxWaitSeconds: 45 });
-    expect(summarizeIntervalSeconds({})).toBe(45);
+  it('the app defaults give the modelled cadence: a summarizer call every 60 s, a poll every 15 s', () => {
+    expect(DEFAULT_TUNING).toEqual({ pollIntervalSeconds: 15, summarizeMinChars: 600, summarizeMaxWaitSeconds: 60 });
+    expect(summarizeIntervalSeconds({})).toBe(60);
     const model = loadRealModel();
     expect(withTuning(model, {}).assumptions).toEqual(model.assumptions);
   });
 
   it('a call is due at the character threshold or the maximum wait, whichever comes first, on the next poll', () => {
-    // 300 chars/min = 5 chars/s: 400 chars take 80 s, so the 45 s wait decides.
-    expect(summarizeIntervalSeconds({ summarizeMaxWaitSeconds: 90 })).toBe(90); // 80 s of speech -> next poll at 90 s
-    expect(summarizeIntervalSeconds({ summarizeMaxWaitSeconds: 600 })).toBe(90);
+    // 300 chars/min = 5 chars/s: 600 chars take 120 s, so the 60 s wait decides.
+    expect(summarizeIntervalSeconds({ summarizeMaxWaitSeconds: 150 })).toBe(120); // 600 chars after 120 s
+    expect(summarizeIntervalSeconds({ summarizeMaxWaitSeconds: 600 })).toBe(120);
+    expect(summarizeIntervalSeconds({ summarizeMinChars: 400, summarizeMaxWaitSeconds: 45 })).toBe(45); // the previous defaults
+    expect(summarizeIntervalSeconds({ summarizeMinChars: 400, summarizeMaxWaitSeconds: 600 })).toBe(90); // 80 s of speech -> next poll at 90 s
     expect(summarizeIntervalSeconds({ summarizeMinChars: 150 })).toBe(30); // 150 chars after 30 s
     expect(summarizeIntervalSeconds({ summarizeMinChars: 100 })).toBe(30); // 20 s -> next poll at 30 s
     expect(summarizeIntervalSeconds({ pollIntervalSeconds: 60 })).toBe(60);
     expect(summarizeIntervalSeconds({ pollIntervalSeconds: 5, summarizeMaxWaitSeconds: 42 })).toBe(45);
-    expect(summarizeIntervalSeconds({ summarizeMinChars: 400, summarizeMaxWaitSeconds: 600 }, 600)).toBe(45); // faster speech
+    expect(summarizeIntervalSeconds({ summarizeMinChars: 600, summarizeMaxWaitSeconds: 600 }, 600)).toBe(60); // faster speech: 600 chars after 60 s
   });
 
   it('applies the settings to the model without touching anything else', () => {
@@ -548,7 +552,7 @@ describe('pacing settings (pollIntervalSeconds / summarizeMinChars / summarizeMa
     expect(ticksPerMeeting(tuned.assumptions, 60)).toBe(120);
     expect(llmCallsPerMeeting(tuned.assumptions, 60)).toBe(30);
     expect(model.assumptions.tick.pollIntervalSeconds).toBe(15);
-    expect(withTuning(model, { summarizeMinChars: 400, summarizeMaxWaitSeconds: 600 }, 600).assumptions.summarize.intervalSeconds).toBe(45);
+    expect(withTuning(model, { summarizeMinChars: 600, summarizeMaxWaitSeconds: 600 }, 600).assumptions.summarize.intervalSeconds).toBe(60);
   });
 
   it('slower pacing is cheaper', () => {
@@ -580,14 +584,18 @@ describe('withAssumptions / costLevers', () => {
 
     const noSweep = computeScenario(withAssumptions(model, { sweep: { rateMinutes: 0 } }), medium).monthlyWithoutFreeTier;
     expect(byName['Disable the sweep (webhook-only detection)']).toBeCloseTo(base - noSweep, 9);
-    // Halving 900 output tokens over 8,000 calls at $0.50/MTok saves exactly $1.80.
-    expect(byName['Halve LLM output tokens (effort low / terser ops)']).toBeCloseTo(1.8, 9);
+    // Halving 900 output tokens over 6,000 calls at $0.50/MTok saves exactly $1.35.
+    expect(byName['Halve LLM output tokens (effort low / terser ops)']).toBeCloseTo(1.35, 9);
     const noPresence = computeScenario(withAssumptions(model, { presence: { activeShare: 0 } }), medium).monthlyWithoutFreeTier;
     expect(byName['Turn presence off (no shared cursors)']).toBeCloseTo(base - noPresence, 9);
     // 100 meetings x 3 months x 600 KB of table at $0.228 per GB-month.
     expect(byName['Turn point-in-time recovery off']).toBeCloseTo(((100 * 3 * 600) / (1024 * 1024)) * 0.228, 9);
-    // 1,000 fewer input tokens over 8,000 calls at $0.10/MTok saves exactly $0.80.
-    expect(byName['Cap board state sent to the model (-1,000 input tokens)']).toBeCloseTo(0.8, 9);
+    // 1,000 fewer input tokens over 6,000 calls at $0.10/MTok saves exactly $0.60.
+    expect(byName['Cap board state sent to the model (-1,000 input tokens)']).toBeCloseTo(0.6, 9);
+
+    // Doubling the 60 s cadence halves the 6,000 calls: the lever is named after the modelled cadence.
+    const halved = computeScenario(withAssumptions(model, { summarize: { intervalSeconds: 120 } }), medium).monthlyWithoutFreeTier;
+    expect(byName['Summarize every 120 s instead of 60 s']).toBeCloseTo(base - halved, 9);
 
     const savings = levers.map((l) => l.monthlySaving);
     expect(savings).toEqual([...savings].sort((x, y) => y - x));
@@ -653,7 +661,7 @@ describe('formatting', () => {
     for (const text of ['idle', 'small', 'medium', 'large', 'Top cost drivers', 'Cost-reduction levers', 'not verified', 'prices.llmInputPerMTok']) {
       expect(report).toContain(text);
     }
-    expect(report).toMatch(/^medium\s+100\s+60\s+8\s+\$0\.1259\s+\$25\.19\s+\$22\.81\s+\$0\.2519$/m);
+    expect(report).toMatch(/^medium\s+100\s+60\s+8\s+\$0\.1115\s+\$23\.75\s+\$21\.43\s+\$0\.2375$/m);
     expect(report).toMatch(/^idle\s+0\s+-\s+-\s+-\s+\$12\.51\s+\$11\.06\s+-$/m);
   });
 });
@@ -671,24 +679,24 @@ describe('docs/cost-model.json (the published model)', () => {
     ]);
   });
 
-  it('follows the per-meeting model: 240 ticks, 80 LLM calls, 43,200 sweeps', () => {
+  it('follows the per-meeting model: 240 ticks, 60 LLM calls, 43,200 sweeps', () => {
     expect(ticksPerMeeting(model.assumptions, 60)).toBe(240);
-    expect(llmCallsPerMeeting(model.assumptions, 60)).toBe(80);
+    expect(llmCallsPerMeeting(model.assumptions, 60)).toBe(60);
     expect(sweepInvocationsPerMonth(model.assumptions)).toBe(43_200);
     const u = meetingUsage(model.assumptions, { durationMinutes: 60, viewers: 8 });
     expect(u.sqsRequests).toBe(720);
-    // patches (80 AI + 30 human) x 8, auth exchanges 16 connects x 2, presence 2,880 in + 2,880 x 7 out
-    expect(u.wsMessages).toBe((80 + 30) * 8 + 32 + 2_880 + 20_160);
-    expect(u.llmInputTokens).toBe(440_000);
-    expect(u.llmOutputTokens).toBe(72_000);
-    expect(u.llmCacheReadTokens).toBe(79 * 2_500);
-    expect(u.llmCacheWriteTokens).toBe(2_500);
+    // patches (60 AI + 30 human) x 8, auth exchanges 16 connects x 2, presence 2,880 in + 2,880 x 7 out
+    expect(u.wsMessages).toBe((60 + 30) * 8 + 32 + 2_880 + 20_160);
+    expect(u.llmInputTokens).toBe(396_000);
+    expect(u.llmOutputTokens).toBe(54_000);
+    expect(u.llmCacheReadTokens).toBe(59 * 3_200);
+    expect(u.llmCacheWriteTokens).toBe(3_200);
     expect(u.dataTransferOutGb).toBe(0); // everything leaves through CloudFront
   });
 
-  it('prices one meeting of LLM usage at $0.0823 (Haiku 5.5: $0.10 in / $0.50 out / $0.01 cache read / $0.125 cache write)', () => {
-    // 440,000 x 0.10 + 72,000 x 0.50 + 197,500 x 0.01 + 2,500 x 0.125, per million
-    expect(cost(scenario('medium').perMeetingLines, 'LLM (Claude Haiku 5.5)')).toBeCloseTo(0.0822875, 9);
+  it('prices one meeting of LLM usage at $0.0689 (Haiku 5.5: $0.10 in / $0.50 out / $0.01 cache read / $0.125 cache write)', () => {
+    // 396,000 x 0.10 + 54,000 x 0.50 + 188,800 x 0.01 + 3,200 x 0.125, per million
+    expect(cost(scenario('medium').perMeetingLines, 'LLM (Claude Haiku 5.5)')).toBeCloseTo(0.068888, 9);
   });
 
   it('prices one meeting of presence (8 participants) at about three cents, almost all of it WebSocket messages', () => {
@@ -717,9 +725,9 @@ describe('docs/cost-model.json (the published model)', () => {
 
     const expected = {
       // Third audit, R1: every presence frame is now a write (the frame counter) instead of a read.
-      small: { perMeeting: 0.1113, list: 14.7521, free: 13.1373 },
-      medium: { perMeeting: 0.1259, list: 25.1905, free: 22.8082 },
-      large: { perMeeting: 0.1443, list: 85.0845, free: 78.6641 },
+      small: { perMeeting: 0.097, list: 14.4652, free: 12.8621 },
+      medium: { perMeeting: 0.1115, list: 23.7492, free: 21.4272 },
+      large: { perMeeting: 0.1298, list: 77.8442, free: 71.7340 },
     };
     for (const [name, e] of Object.entries(expected)) {
       const r = scenario(name);
@@ -749,8 +757,8 @@ describe('docs/cost-model.json (the published model)', () => {
     const before = withAssumptions(model, { waf: { enabled: false }, accessLog: { enabled: false } });
     expect(computeIdle(before).monthlyWithoutFreeTier).toBeCloseTo(1.5085, 4);
     const medium = computeScenario(before, model.scenarios.find((s) => s.name === 'medium')!);
-    expect(medium.perMeeting).toBeCloseTo(0.1255, 4);
-    expect(medium.monthlyWithoutFreeTier).toBeCloseTo(14.146, 4);
+    expect(medium.perMeeting).toBeCloseTo(0.1111, 4);
+    expect(medium.monthlyWithoutFreeTier).toBeCloseTo(12.7048, 4);
   });
 
   it('WAF costs 11 USD a month plus 0.60 USD per million requests; access logs well under a cent per meeting', () => {

@@ -127,8 +127,8 @@ variable); expect 403s during the few minutes in between.
 | `bedrockRegion` | unset | `BEDROCK_REGION` (app default: the Lambda's region) |
 | `sweepEnabled` / `sweepRateMinutes` | `true` / `1` | periodic sweep: Notion detection **and tick-chain recovery** (see below) |
 | `pollIntervalSeconds` | unset (app default `15`) | `POLL_INTERVAL_SECONDS`: seconds between two polls of a live meeting. Whole number, 5–900 (900 s is the longest SQS delay) |
-| `summarizeMinChars` | unset (app default `400`) | `SUMMARIZE_MIN_CHARS`: new transcript characters that trigger a summarizer call at once. Whole number, 1–3600 |
-| `summarizeMaxWaitSeconds` | unset (app default `45`) | `SUMMARIZE_MAX_WAIT_SECONDS`: longest wait before a smaller backlog is summarized. Whole number, 1–3600 |
+| `summarizeMinChars` | unset (app default `600`) | `SUMMARIZE_MIN_CHARS`: new transcript characters that trigger a summarizer call at once. Whole number, 1–3600 |
+| `summarizeMaxWaitSeconds` | unset (app default `60`) | `SUMMARIZE_MAX_WAIT_SECONDS`: longest wait before a smaller backlog is summarized. Whole number, 1–3600 |
 | `maxLiveHuddles` / `maxLiveHuddlesPerChannel` | unset (app default `20` / `3`) | `MAX_LIVE_HUDDLES` / `MAX_LIVE_HUDDLES_PER_CHANNEL`: boards of Slack huddles that may be live at once, in the deployment / in one channel. A huddle above either gets no board (one log line). Whole number, 1–1000 |
 | `pointInTimeRecovery` | `true` | DynamoDB PITR (billed on table size; `false` to switch off) |
 | `presenceEnabled` | `true` | `PRESENCE_ENABLED`: relay of cursors / selections between participants |
@@ -190,7 +190,7 @@ webhook secret cannot end up there. Notes:
 These three tune latency against cost without a code change, e.g.
 
 ```sh
-npx cdk deploy -c pollIntervalSeconds=30 -c summarizeMinChars=800 -c summarizeMaxWaitSeconds=90
+npx cdk deploy -c pollIntervalSeconds=30 -c summarizeMinChars=800 -c summarizeMaxWaitSeconds=120
 ```
 
 - A flag that is not given sets no environment variable: the app's default applies.

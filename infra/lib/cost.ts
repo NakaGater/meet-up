@@ -525,7 +525,7 @@ export interface Tuning {
 }
 
 /** The app's defaults for `Tuning` (src/app/config.ts). */
-export const DEFAULT_TUNING: Required<Tuning> = { pollIntervalSeconds: 15, summarizeMinChars: 400, summarizeMaxWaitSeconds: 45 };
+export const DEFAULT_TUNING: Required<Tuning> = { pollIntervalSeconds: 15, summarizeMinChars: 600, summarizeMaxWaitSeconds: 60 };
 
 /** Japanese speech as transcribed: ~300 characters per minute (the same figure the model's token estimates use). */
 export const SPEECH_CHARS_PER_MINUTE = 300;
@@ -558,9 +558,9 @@ export function costLevers(model: CostModel, scenario: Scenario): Lever[] {
   const s = model.assumptions.summarize;
   const levers: Lever[] = [
     {
-      name: 'Summarize every 90 s instead of 45 s',
+      name: `Summarize every ${s.intervalSeconds * 2} s instead of ${s.intervalSeconds} s`,
       monthlySaving: saving({ summarize: { intervalSeconds: s.intervalSeconds * 2 } }),
-      note: 'summarize.maxWaitSeconds=90: halves LLM calls and broadcasts; board lags up to 90 s.',
+      note: `summarize.maxWaitSeconds=${s.intervalSeconds * 2}: halves LLM calls and broadcasts; board lags up to ${s.intervalSeconds * 2} s.`,
     },
     {
       name: 'Halve LLM output tokens (effort low / terser ops)',

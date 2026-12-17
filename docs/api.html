@@ -341,8 +341,8 @@
 <tr><th><code>sweepEnabled</code></th><td><code>true</code></td><td>定期巡回の有無</td></tr>
 <tr><th><code>sweepRateMinutes</code></th><td><code>1</code></td><td>定期巡回の間隔（分）</td></tr>
 <tr><th><code>pollIntervalSeconds</code></th><td><code>15</code></td><td>tick の間隔（秒）。5〜900 の整数</td></tr>
-<tr><th><code>summarizeMinChars</code></th><td><code>400</code></td><td>この文字数の未要約分がたまったら要約する。1〜3,600 の整数</td></tr>
-<tr><th><code>summarizeMaxWaitSeconds</code></th><td><code>45</code></td><td>未要約分があるとき、前回の要約からこの秒数で要約する。1〜3,600 の整数</td></tr>
+<tr><th><code>summarizeMinChars</code></th><td><code>600</code></td><td>この文字数の未要約分がたまったら要約する。1〜3,600 の整数</td></tr>
+<tr><th><code>summarizeMaxWaitSeconds</code></th><td><code>60</code></td><td>未要約分があるとき、前回の要約からこの秒数で要約する。1〜3,600 の整数</td></tr>
 <tr><th><code>retentionDays</code></th><td><code>90</code></td><td>会議データの保存日数。<code>0</code> で無期限</td></tr>
 <tr><th><code>pointInTimeRecovery</code></th><td><code>true</code></td><td>DynamoDB の時点復旧（<code>false</code> で無効）</td></tr>
 <tr><th><code>budgetEmail</code></th><td>（なし）</td><td>指定すると予算アラートを作成</td></tr>
@@ -402,10 +402,10 @@
 <thead><tr><th>名前</th><th>既定値</th><th>意味</th></tr></thead>
 <tbody>
 <tr><th><code>pollIntervalSeconds</code></th><td>15</td><td>tick の間隔</td></tr>
-<tr><th><code>summarize.minChars</code>／<code>maxWaitSeconds</code></th><td>400／45</td><td>要約の条件</td></tr>
+<tr><th><code>summarize.minChars</code>／<code>maxWaitSeconds</code></th><td>600／60</td><td>要約の条件（文字数と秒数のどちらかを満たしたとき）</td></tr>
 <tr><th><code>maxCharsPerSummarize</code></th><td>12,000</td><td>1 回の要約に渡す文字数</td></tr>
 <tr><th><code>maxSummarizeFailures</code></th><td>3</td><td>連続失敗で区間を飛ばす回数</td></tr>
-<tr><th><code>contextSegments</code></th><td>3</td><td>文脈として渡す要約済みの発話数</td></tr>
+<tr><th><code>contextChars</code></th><td>1,500</td><td>文脈として渡す、要約済みの文字起こしの末尾の文字数（発話単位で数え、途中で切らない）。以前の <code>contextSegments</code>（3 発話）の代わり</td></tr>
 <tr><th><code>lifecycle.maxDurationSeconds</code></th><td>14,400（4 時間）</td><td>会議の最長時間</td></tr>
 <tr><th><code>lifecycle.idleTimeoutSeconds</code></th><td>1,800（30 分）</td><td>無発話での終了（録音中を除く）</td></tr>
 <tr><th><code>lifecycle.settleSeconds</code>／<code>endGraceSeconds</code></th><td>60／900</td><td>録音終了後の待ち時間（最短／最長）</td></tr>

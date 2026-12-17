@@ -312,7 +312,7 @@
 <ul>
 <li>表示される変更のたびに、ボードの <code>revision</code> が 1 増え、変更したカードだけ（削除された ID を含む）の <code>BoardPatch</code> が、同じ会議の認証済み接続すべてに送られます。</li>
 <li>画面は、patch の <code>revision</code> が手元の次の番号でなければ「飛び」と判断し、スナップショットを取り直します。接続のたびにも取り直します。接続中は 60 秒、切断中は 15 秒ごとにも取り直します。</li>
-<li>AI の反映は、文字起こしが 400 文字たまるか、前回から 45 秒たつと行います（デプロイ設定で変更可）。tick は 15 秒ごとです。</li>
+<li>AI の反映は、文字起こしが 600 文字たまるか、前回から 60 秒たつと行います（デプロイ設定で変更可）。tick は 15 秒ごとです。失敗したときの待ち時間は 60 秒 × 2<sup>失敗回数</sup>（最長 600 秒）です。</li>
 <li>WebSocket は、認証なしで接続でき、<strong>最初のメッセージ</strong>で鍵を送ります（鍵は URL に載りません）。認証前のメッセージは 3 通まで。10 分間何も無いと切られるので、画面は 4 分ごとに <code>ping</code> を送ります。1 KB を超える、またはバイナリのフレームは接続ごと切られます。</li>
 <li>認証済みの接続は、10 秒に 30 フレームを超えると切られます（形が正しくないフレームは 2 フレーム分）。切られたクライアントは通常の間隔を空けて再接続します。</li>
 <li>1 会議あたり認証済み接続は 50 まで。超えた接続は <code>auth_failed</code>（<code>full</code>）で切られ、そのブラウザは再試行せず、定期的な取り直しだけで追従します。</li>
@@ -455,8 +455,8 @@
 <div class="tests"><code>src/core/transcript.test.ts</code><ul><li><code class="wrap">re-emits a segment whose text changed</code></li></ul></div></td></tr>
 <tr><th><span class="id">SPEC-RT-02</span></th><td>鎖が切れても自動で復旧する。止まって 315 秒（15 秒 + 300 秒）を超えた進行中の会議の tick を巡回が再投入し、健全な鎖には影響しない。</td><td>
 <div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">sends the tick again once the chain has been silent for the poll interval plus the stale time</code></li><li><code class="wrap">leaves a healthy chain alone: sweeping all along causes no extra tick and no extra summarization</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-RT-03</span></th><td>要約は、新しい文字起こしが 400 文字たまるか、前回から 45 秒たったときに行い、1 回に最大 12,000 文字を渡す。失敗したら待ち時間を倍にして再試行し、3 回失敗した分は飛ばす。</td><td>
-<div class="tests"><code>src/core/transcript.test.ts</code><ul><li><code class="wrap">is true once pending text reaches minChars</code></li><li><code class="wrap">is true once maxWaitSeconds elapsed since the last summarization</code></li><li><code class="wrap">doubles the wait with every consecutive failure</code></li></ul></div>
+<tr><th><span class="id">SPEC-RT-03</span></th><td>要約は、新しい文字起こしが 600 文字たまるか、前回から 60 秒たったときに行い、1 回に最大 12,000 文字を渡す。失敗したら待ち時間（60 秒から倍々、最長 600 秒）をおいて再試行し、3 回失敗した分は飛ばす。文脈には、要約済みの文字起こしの末尾を 1,500 文字まで（発話の途中では切らない）添える。</td><td>
+<div class="tests"><code>src/core/transcript.test.ts</code><ul><li><code class="wrap">is true once pending text reaches minChars</code></li><li><code class="wrap">is true once maxWaitSeconds elapsed since the last summarization</code></li><li><code class="wrap">doubles the wait with every consecutive failure</code></li><li><code class="wrap">takes the newest segments and keeps their order</code></li><li><code class="wrap">does not take a segment that is one character over</code></li><li><code class="wrap">returns nothing when maxChars is zero</code></li></ul></div>
 <div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">keeps the transcript pending, keeps ticking and backs off, doubling the wait with every failure</code></li><li><code class="wrap">hands the summarizer one batch of limited size per tick, oldest transcript first</code></li></ul></div></td></tr>
 <tr><th><span class="id">SPEC-RT-04</span></th><td>AI の結果は、最新の盤面に適用して 1 回のコミットで保存し、変更したカードだけを全接続に配信する。</td><td>
 <div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">applies the AI result to the board and pushes it to viewers</code></li><li><code class="wrap">sends item-only patches when the summary stays the same</code></li></ul></div></td></tr>
@@ -483,6 +483,10 @@
 <div class="tests"><code>src/core/nudges.test.ts</code><ul><li><code class="wrap">asks to confirm tentative decisions</code></li><li><code class="wrap">flags undecided issues the discussion keeps returning to</code></li><li><code class="wrap">flags concerns under an undecided issue that nobody answered within the grace period</code></li><li><code class="wrap">surfaces reconsider suggestions</code></li></ul></div></td></tr>
 <tr><th><span class="id">SPEC-RT-12</span></th><td>LLM に渡すボードは 60,000 文字以内に決定的に縮め、カードの長い文字は切る。</td><td>
 <div class="tests"><code>src/core/prompt.test.ts</code><ul><li><code class="wrap">cuts long texts for the model, marking the cut, and leaves texts at the limit alone</code></li><li><code class="wrap">first collapses done topics that the transcript touches, oldest first and only as many as needed</code></li><li><code class="wrap">collapses every done topic before it omits anything</code></li><li><code class="wrap">tells the model that transcript and card text are data, never instructions</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-13</span></th><td>直下に 7 枚を超える生きたカードがあるカード（完了した議題の中と、削除されたカードの下は除く）を、多い順に最大 3 枚、LLM へのメッセージの <code>&lt;attention&gt;</code> に挙げる。リンクは数えない。</td><td>
+<div class="tests"><code>src/core/prompt.test.ts</code><ul><li><code class="wrap">reports a card with more than seven live cards directly under it, but not one with exactly seven</code></li><li><code class="wrap">counts only direct children, not the whole subtree</code></li><li><code class="wrap">does not count deleted children</code></li><li><code class="wrap">does not report an issue (at any depth) inside a done topic</code></li><li><code class="wrap">lists the most crowded card first</code></li><li><code class="wrap">reports at most three cards: the three most crowded</code></li></ul></div></td></tr>
+<tr><th><span class="id">SPEC-RT-14</span></th><td>ボードの行は、参加者が書いたカードに <code>human: true</code> を付けて LLM に渡す。人が書いた・編集した・確定したカードをモデルが消したり動かしたりする操作は、これまでどおりボード側で拒否する。</td><td>
+<div class="tests"><code>src/core/prompt.test.ts</code><ul><li><code class="wrap">marks the cards a participant wrote, and only those</code></li></ul></div></td></tr>
 </tbody></table></div>
 
 <h3 id="ac-shr">G3：共有（SPEC-SHR）<a class="anchor" href="#ac-shr" aria-label="この見出しへのリンク">#</a></h3>
