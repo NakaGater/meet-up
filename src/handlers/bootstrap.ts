@@ -31,7 +31,7 @@ export const log = jsonLogger((line) => console.log(line));
  *  SECRET_NAMES          comma-separated secrets THIS function loads (SEC-8): http `admin-key,notion-token,origin-secret`,
  *                        ws `origin-secret`, tick `notion-token[,anthropic-api-key]`, sweep `notion-token`;
  *                        with Slack huddles on, http also `slack-signing-secret,slack-bot-token` and tick `slack-bot-token`
- *  SLACK_TEAM_ID, SLACK_APP_ID   the Slack workspace / app whose events are acted on (http; unset = not checked)
+ *  SLACK_TEAM_ID, SLACK_APP_ID   the one Slack workspace / app whose events are acted on (http; without both the events route answers 404)
  *  PRESENCE_ENABLED      `false` turns the relay of cursors/selections off (default on)
  *  RETENTION_DAYS, LLM_PROVIDER, LLM_MODEL, BEDROCK_REGION, POLL_INTERVAL_SECONDS, SUMMARIZE_MIN_CHARS,
  *  SUMMARIZE_MAX_WAIT_SECONDS   as before
@@ -48,7 +48,7 @@ export interface Runtime {
  * SUMMARIZE_MIN_CHARS, SUMMARIZE_MAX_WAIT_SECONDS; a bad value is ignored with a warning). `adminKey` is
  * '' (admin endpoints off) in every function but http. `slackSigningSecret` is '' (the Slack events route is
  * off) unless the function was given the secret; SLACK_TEAM_ID / SLACK_APP_ID name the workspace and the app
- * whose events are acted on.
+ * whose events are acted on (the route is off as well while either is missing).
  */
 export function appConfigFromEnv(
   env: NodeJS.ProcessEnv,

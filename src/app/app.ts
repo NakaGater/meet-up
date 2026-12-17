@@ -182,8 +182,8 @@ export interface App {
    */
   handleWebhook(pathToken: string, rawBody: string, signatureHeader: string | undefined): Promise<WebhookResult>;
   /**
-   * Slack Events API. `not_found` while Slack is off (no signing secret configured), before anything is
-   * looked at. Otherwise the request must be signed with the signing secret over the raw body and be at
+   * Slack Events API. `not_found` while Slack is off (it is on only when the signing secret, the workspace
+   * and the app are all configured), before anything is looked at. Otherwise the request must be signed with the signing secret over the raw body and be at
    * most 5 minutes old (`unauthorized` otherwise): nothing is parsed, stored or sent before that holds.
    * A URL verification is answered with its challenge. A huddle thread message (new or edited) of the
    * configured workspace and app gets its meeting, like a Notion meeting block: once per huddle, only
@@ -1174,8 +1174,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
     async handleSlackEvent(rawBody, timestampHeader, signatureHeader) {
       const { slackSigningSecret, slackTeamId, slackAppId } = config;
-      // Off unless configured: without a signing secret this is not an endpoint.
-      if (slackSigningSecret === '') throw new AppError('not_found');
+      // Off unless configured completely: without the signing secret, or without the workspace and the app
+      // whose events count (there is no "any workspace"), this is not an endpoint.
+      if (slackSigningSecret === '' || slackTeamId === '' || slackAppId === '') throw new AppError('not_found');
       // Whoever cannot sign causes no work: nothing is parsed, read, stored or sent before this holds.
       if (!verifySlackSignature(rawBody, timestampHeader, signatureHeader, slackSigningSecret, nowMs())) throw new AppError('unauthorized');
       let body: unknown;
@@ -1189,7 +1190,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       if (action.kind === 'ignore') return { result: 'ignore' };
       const { huddle } = action;
       // Our app in somebody else's workspace, or another app that knows the secret: not ours to act on.
-      if ((slackTeamId !== '' && huddle.teamId !== slackTeamId) || (slackAppId !== '' && action.appId !== slackAppId)) {
+      if (huddle.teamId !== slackTeamId || action.appId !== slackAppId) {
         // Stryker disable next-line StringLiteral: log text
         log.warn('slack event of another workspace or app ignored');
         return { result: 'ignore' };

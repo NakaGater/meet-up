@@ -185,23 +185,21 @@ describe('Slack events: who may cause work', () => {
     await expectNoWork(w);
   });
 
-  it('takes any workspace and any app when neither is configured (the opt-out)', async () => {
-    const w = setup({ slackTeamId: '', slackAppId: '' });
-    const ref = w.slackSim.startHuddle();
-    expect(await announce(w, ref)).toEqual({ result: 'huddle' });
-    expect(await w.meetings.findMeetingIdBySource(sourceKey(ref))).toBeDefined();
-    expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([]);
+  it('is not an endpoint while the workspace or the app is not configured: there is no "any workspace"', async () => {
+    for (const missing of [{ slackTeamId: '' }, { slackAppId: '' }]) {
+      const w = setup(missing);
+      await expectAppError(announce(w, w.slackSim.startHuddle()), 'not_found');
+      await expectAppError(deliver(w, JSON.stringify({ type: 'url_verification', challenge: 'abc123' })), 'not_found');
+      await expectNoWork(w);
+      expect(w.log.entries).toEqual([]);
+    }
   });
 
-  it('checks each of the two on its own', async () => {
-    const onlyTeam = setup({ slackAppId: '' });
-    expect(await announce(onlyTeam, onlyTeam.slackSim.startHuddle())).toEqual({ result: 'huddle' });
-    const onlyApp = setup({ slackTeamId: '' });
-    expect(await announce(onlyApp, onlyApp.slackSim.startHuddle())).toEqual({ result: 'huddle' });
-    const wrongTeam = setup({ slackTeamId: 'T0OTHER', slackAppId: '' });
-    expect(await announce(wrongTeam, wrongTeam.slackSim.startHuddle())).toEqual({ result: 'ignore' });
-    const wrongApp = setup({ slackTeamId: '', slackAppId: 'A0OTHER' });
-    expect(await announce(wrongApp, wrongApp.slackSim.startHuddle())).toEqual({ result: 'ignore' });
+  it('ignores an event that names no workspace or app at all', async () => {
+    const w = setup();
+    const { team_id: _team, ...withoutTeam } = w.slackSim.event(w.slackSim.startHuddle());
+    expect(await deliver(w, JSON.stringify(withoutTeam))).toEqual({ result: 'ignore' });
+    await expectNoWork(w);
   });
 });
 

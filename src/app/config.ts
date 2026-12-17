@@ -56,13 +56,14 @@ export interface AppConfig {
    */
   deleteRowsPerCall: number;
   /**
-   * Slack huddles as a meeting source. The signing secret of the Slack app: every request of the Events API
-   * must be signed with it. '' (the default) turns Slack off: the events route answers 404.
+   * Slack huddles as a meeting source: on only when all three of these are set; otherwise (the default) the
+   * events route answers 404 and nothing of Slack is ever read.
+   * The signing secret of the Slack app: every request of the Events API must be signed with it.
    */
   slackSigningSecret: string;
-  /** The one Slack workspace (`team_id`) whose events are acted on. '' = any workspace the app is installed in. */
+  /** The one Slack workspace (`team_id`) whose events are acted on (there is no "any workspace"). */
   slackTeamId: string;
-  /** The Slack app (`api_app_id`) whose events are acted on. '' = not checked. */
+  /** The one Slack app (`api_app_id`) whose events are acted on. */
   slackAppId: string;
 }
 
