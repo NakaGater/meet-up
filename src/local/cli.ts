@@ -5,6 +5,8 @@
  *
  * `npm run dev`            local server on 127.0.0.1:PORT (default 8787) with the Notion simulator
  * `npm run dev -- --demo`  additionally plays the scripted demo meeting (DEMO_SCRIPT) through the simulator
+ * `npm run dev -- --demo-slack`  plays the same meeting as a Slack huddle, through the Slack simulator
+ *                          (the server always has Slack huddles on, for its simulated workspace only)
  *
  * Environment:
  *   PORT                 port to listen on (default 8787)
@@ -91,10 +93,13 @@ export async function runLocal(deps: CliDeps): Promise<CliResult> {
 
   deps.print(banner({ base, adminKey: server.adminKey, randomKey: !env.ADMIN_KEY, useClaude, realNotion: notion !== undefined }));
 
+  const lineDelayMs = Number(env.DEMO_LINE_MS || 2500);
   if (deps.argv.includes('--demo')) {
     if (notion) deps.print('--demo drives the Notion simulator; unset NOTION_TOKEN to use it.');
-    else await playDemo(server, deps, Number(env.DEMO_LINE_MS || 2500));
+    else await playDemo(server, deps, lineDelayMs, notionStage);
   }
+  // (The Slack side is always the simulator: there is no real Slack to talk to from a loopback server.)
+  if (deps.argv.includes('--demo-slack')) await playDemo(server, deps, lineDelayMs, slackStage);
   return { server };
 }
 
@@ -113,6 +118,7 @@ export function banner(facts: BannerFacts): string {
 meet-up local server: ${base}   (loopback only)
   summarizer: ${facts.useClaude ? 'Claude' : 'offline rule-based demo summarizer'}
   Notion:     ${facts.realNotion ? 'real API (NOTION_TOKEN); the /dev simulator endpoints are not connected' : 'simulator (/dev/*)'}
+  Slack:      simulator (/dev/slack/*); huddles are on for its workspace only
   admin key:  ${facts.adminKey}${facts.randomKey ? '   (random for this run)' : ''}
 ${examples(base)}`;
 }
@@ -127,31 +133,67 @@ Try it (each command prints JSON; copy pageId/blockId from the first one):
   curl -s -X POST ${base}/dev/transcript -d '{"blockId":"<blockId>","speaker":"田中","text":"次の議題は、リリース時期です。"}'
   curl -s -X POST ${base}/dev/transcript/edit -d '{"blockId":"<blockId>","sourceId":"<sourceId>","text":"..."}'
   curl -s -X POST ${base}/dev/end -d '{"blockId":"<blockId>"}'
+  curl -s -X POST ${base}/dev/slack/huddles -d '{"name":"設計レビュー"}'     # a Slack huddle starts; the signed event -> meeting detected (copy channelId/messageTs)
+  curl -s -X POST ${base}/dev/slack/transcript -d '{"channelId":"<channelId>","messageTs":"<messageTs>","speaker":"田中","text":"次の議題は、リリース時期です。"}'
+  curl -s -X POST ${base}/dev/slack/end -d '{"channelId":"<channelId>","messageTs":"<messageTs>"}'   # the huddle ends; the meeting ends after the settle time
   curl -s -X POST ${base}/dev/disconnect                                   # drop all WebSockets (reconnect test)
   curl -s -X POST ${base}/dev/chain/kill -d '{"meetingId":"<meetingId>"}'  # lose the meeting's queued tick (its polling stops)
   curl -s -X POST ${base}/dev/sweep                                        # the periodic sweep: detects missed meetings, repairs dead tick chains
   curl -s -X POST ${base}/api/meetings -H 'authorization: Bearer <admin key>' -d '{"title":"手動の会議"}'   # push-source meeting
 `;
 
-/** Plays the scripted demo meeting through the simulator: detect it, say every line, end it. */
-async function playDemo(server: LocalServer, deps: CliDeps, lineDelayMs: number): Promise<void> {
+type Dev = (method: string, pathname: string, body?: unknown) => Promise<Record<string, unknown>>;
+
+/** Where the demo meeting is played: how it starts there, where its board link shows up, how a line is said and how it ends. */
+interface Stage {
+  /** Starts the meeting and has it detected. Returns the board link that was posted for it (undefined: none was). */
+  open(dev: Dev, title: string): Promise<{ link: string | undefined; say(line: DemoScript['lines'][number]): Promise<unknown>; end(): Promise<unknown> }>;
+}
+
+/** A Notion page with a meeting-notes block, detected through a signed webhook. */
+const notionStage: Stage = {
+  async open(dev, title) {
+    const { pageId, blockId } = await dev('POST', '/dev/meetings', { title });
+    await dev('POST', '/dev/webhook', { pageId });
+    const { boardLinks } = (await dev('GET', '/dev/state')) as { boardLinks: Array<{ blockId: string; url: string }> };
+    return {
+      link: boardLinks.find((posted) => posted.blockId === blockId)?.url,
+      say: (line) => dev('POST', '/dev/transcript', { blockId, ...line }),
+      end: () => dev('POST', '/dev/end', { blockId }),
+    };
+  },
+};
+
+/** A Slack huddle, detected through a signed event; the link is what the bot replied in the huddle thread. */
+const slackStage: Stage = {
+  async open(dev, title) {
+    const { channelId, messageTs } = await dev('POST', '/dev/slack/huddles', { name: title });
+    const { slackLinks } = (await dev('GET', '/dev/state')) as { slackLinks: Array<{ channelId: string; messageTs: string; text: string }> };
+    const reply = slackLinks.find((posted) => posted.channelId === channelId && posted.messageTs === messageTs);
+    return {
+      link: reply && /https?:\/\/\S+/.exec(reply.text)?.[0],
+      say: (line) => dev('POST', '/dev/slack/transcript', { channelId, messageTs, ...line }),
+      end: () => dev('POST', '/dev/slack/end', { channelId, messageTs }),
+    };
+  },
+};
+
+/** Plays the scripted demo meeting on a stage of the simulators: detect it, say every line, end it. */
+async function playDemo(server: LocalServer, deps: CliDeps, lineDelayMs: number, stage: Stage): Promise<void> {
   const script = deps.script ?? DEMO_SCRIPT;
-  async function dev(method: string, pathname: string, body?: unknown): Promise<Record<string, unknown>> {
+  const dev: Dev = async (method, pathname, body) => {
     const response = await deps.fetch(`${server.url}${pathname}`, { method, body: JSON.stringify(body) }); // no body stays no body
     return (await response.json()) as Record<string, unknown>;
-  }
-  const { pageId, blockId } = await dev('POST', '/dev/meetings', { title: script.title });
-  await dev('POST', '/dev/webhook', { pageId });
-  const { boardLinks } = (await dev('GET', '/dev/state')) as { boardLinks: Array<{ blockId: string; url: string }> };
-  const link = boardLinks.find((posted) => posted.blockId === blockId);
-  if (link === undefined) throw new Error('The demo meeting was not detected: no board link was posted for it');
-  deps.print(`Demo meeting "${script.title}" detected. Open the board:\n\n  ${link.url}\n`);
+  };
+  const meeting = await stage.open(dev, script.title);
+  if (meeting.link === undefined) throw new Error('The demo meeting was not detected: no board link was posted for it');
+  deps.print(`Demo meeting "${script.title}" detected. Open the board:\n\n  ${meeting.link}\n`);
   await deps.sleep(lineDelayMs * 2);
   for (const line of script.lines) {
     deps.print(`  ${line.speaker}: ${line.text}`);
-    await dev('POST', '/dev/transcript', { blockId, ...line });
+    await meeting.say(line);
     await deps.sleep(lineDelayMs);
   }
-  await dev('POST', '/dev/end', { blockId });
+  await meeting.end();
   deps.print('\nDemo meeting ended. The server keeps running (Ctrl-C to stop).');
 }

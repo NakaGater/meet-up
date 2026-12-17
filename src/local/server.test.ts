@@ -703,6 +703,161 @@ describe('local server: Notion simulator controls (/dev)', () => {
   });
 });
 
+describe('local server: Slack simulator controls (/dev/slack)', () => {
+  const TS = /^\d+\.\d{6}$/;
+  interface Huddle {
+    channelId: string;
+    messageTs: string;
+    meetingId: string;
+    key: string;
+  }
+
+  /** A simulated huddle that the app has detected through a signed event. */
+  async function detectedHuddle(server: LocalServer, body: Record<string, unknown> = {}): Promise<Huddle> {
+    const { channelId, messageTs } = (await call(server, 'POST', '/dev/slack/huddles', body)).json as Record<string, string>;
+    const reply = server.world.slack.replies.find((r) => r.channelId === channelId && r.messageTs === messageTs);
+    return { channelId: channelId as string, messageTs: messageTs as string, ...linkParts(reply?.text) };
+  }
+  const ref = ({ channelId, messageTs }: Huddle) => ({ channelId, messageTs });
+
+  it('starts a huddle and delivers its signed event through the real events route: the board link is replied into the huddle thread', async () => {
+    const server = await start();
+    const answer = await call(server, 'POST', '/dev/slack/huddles', { name: '設計レビュー' });
+    expect(answer).toMatchObject({ status: 200, type: 'application/json; charset=utf-8' });
+    expect(answer.json).toEqual({ channelId: 'C0GENERAL', messageTs: expect.stringMatching(TS), status: 200, response: { ok: true, result: 'huddle' } });
+    const { channelId, messageTs } = answer.json as Record<string, string>;
+    const state = (await call(server, 'GET', '/dev/state')).json;
+    expect(state).toEqual({
+      boardLinks: [],
+      slackLinks: [{ channelId, messageTs, ts: expect.stringMatching(TS), text: expect.stringMatching(new RegExp(`${server.url}/#/m/[\\w-]+/[\\w-]+$`)) }],
+    });
+    const live = linkParts(state.slackLinks[0].text);
+    expect((await snapshot(server, live)).meeting).toMatchObject({ title: '設計レビュー', status: 'live' });
+    expect((await server.world.meetings.getMeeting(live.meetingId))?.source).toEqual({ type: 'slack', teamId: server.world.slack.teamId, channelId, messageTs });
+    expect(server.log.entries.filter((entry) => entry.level !== 'info')).toEqual([]);
+  });
+
+  it('signs with a secret, and talks to Slack with a bot token, that are made up per server', async () => {
+    const [a, b] = [await start(), await start()];
+    for (const server of [a, b]) {
+      expect(server.world.slack.signingSecret).toMatch(/^slk_[\w-]{22,}$/);
+      expect(server.world.slack.botToken).toMatch(/^xoxb-[\w-]{22,}$/);
+    }
+    expect(a.world.slack.signingSecret).not.toBe(b.world.slack.signingSecret);
+    expect(a.world.slack.botToken).not.toBe(b.world.slack.botToken);
+    // An event signed by the simulator of one server means nothing to the other.
+    const body = JSON.stringify(a.world.slack.event(a.world.slack.startHuddle()));
+    expect((await send(b, 'POST', '/webhooks/slack/events', { body, headers: a.world.slack.sign(body) })).status).toBe(401);
+    expect((await send(a, 'POST', '/webhooks/slack/events', { body, headers: a.world.slack.sign(body) })).json).toEqual({ ok: true, result: 'huddle' });
+    await detectedHuddle(a);
+    expect(a.world.slack.requests.every((request) => request.headers.Authorization === `Bearer ${a.world.slack.botToken}`)).toBe(true);
+  });
+
+  it('takes events of its simulated workspace and app only, and a caller may configure it otherwise', async () => {
+    const server = await start({ config: { slackTeamId: 'T0OTHER' } });
+    const answer = await call(server, 'POST', '/dev/slack/huddles', {});
+    expect(answer.json).toMatchObject({ status: 200, response: { ok: true, result: 'ignore' } });
+    expect(server.world.slack.replies).toEqual([]);
+    const off = await start({ config: { slackSigningSecret: '' } });
+    expect((await call(off, 'POST', '/dev/slack/huddles', {})).json).toMatchObject({ status: 404, response: { error: 'not_found' } });
+  });
+
+  it('reads the transcript lines said in the huddle, summarizes them and pushes the result', async () => {
+    const server = await start();
+    const huddle = await detectedHuddle(server);
+    const client = await joined(server, huddle);
+    expect((await call(server, 'POST', '/dev/slack/transcript', { ...ref(huddle), speaker: '田中', text: TOPIC_LINE })).json).toEqual({ index: 0 });
+    expect((await call(server, 'POST', '/dev/slack/transcript', { ...ref(huddle), text: 'それでは始めます。' })).json).toEqual({ index: 1 });
+    await vi.waitFor(() => expect(client.messages.flatMap((m) => (m.type === 'patch' ? m.items : []))).toMatchObject([{ kind: 'topic', origin: 'ai' }]));
+    const fileId = server.world.slack.transcriptFileId(huddle);
+    await vi.waitFor(async () =>
+      expect((await call(server, 'GET', `/api/meetings/${huddle.meetingId}/transcript`, undefined, huddle.key)).json.segments).toEqual([
+        { seq: 1, sourceId: `${fileId}:0`, speaker: '田中', text: TOPIC_LINE },
+        { seq: 2, sourceId: `${fileId}:1`, speaker: '', text: 'それでは始めます。' },
+      ]),
+    );
+    expect((await snapshot(server, huddle)).items).toMatchObject([{ kind: 'topic', origin: 'ai', evidence: [`${fileId}:0`] }]);
+  });
+
+  it('ends the huddle, delivers the edit of its message, and the meeting ends', async () => {
+    const server = await start();
+    const huddle = await detectedHuddle(server);
+    await call(server, 'POST', '/dev/slack/transcript', { ...ref(huddle), text: '以上です。' });
+    const answer = await call(server, 'POST', '/dev/slack/end', ref(huddle));
+    expect(answer.json).toEqual({ ...ref(huddle), status: 200, response: { ok: true, result: 'huddle' } });
+    await vi.waitFor(async () => expect((await snapshot(server, huddle)).meeting.status).toBe('ended'));
+    // One board per huddle, whatever was delivered about it.
+    expect(server.world.slack.replies).toHaveLength(1);
+  });
+
+  it.each([
+    ['in the thread (the default)', {}, 'file'],
+    ['in the thread', { notes: 'file' }, 'file'],
+    ['through the notes canvas of the thread', { notes: 'canvas' }, 'canvas'],
+    ['through the notes canvas, once that is read', { notes: 'canvas_info' }, 'canvas_info'],
+  ])('finds the transcript %s', async (_case, body, _mode) => {
+    const server = await start();
+    const huddle = await detectedHuddle(server, body);
+    await call(server, 'POST', '/dev/slack/transcript', { ...ref(huddle), text: 'hello' });
+    await vi.waitFor(async () => expect(await server.world.meetings.listSegments(huddle.meetingId)).toHaveLength(1));
+  });
+
+  it('plays a huddle without AI notes: nothing is ever transcribed, and it still ends', async () => {
+    const server = await start({ config: { lifecycle: { ...defaultConfig().lifecycle, settleSeconds: 0, endGraceSeconds: 0 } } });
+    const huddle = await detectedHuddle(server, { notes: 'off' });
+    await call(server, 'POST', '/dev/slack/transcript', { ...ref(huddle), text: 'hello' });
+    await call(server, 'POST', '/dev/slack/end', ref(huddle));
+    await vi.waitFor(async () => expect((await snapshot(server, huddle)).meeting.status).toBe('ended'));
+    expect(await server.world.meetings.listSegments(huddle.meetingId)).toEqual([]);
+  });
+
+  it('plays a huddle whose notes only show up after it ended (late: true), and only then', async () => {
+    const server = await start({ config: { lifecycle: { ...defaultConfig().lifecycle, settleSeconds: 3600 } } });
+    const huddle = await detectedHuddle(server, { late: true });
+    const prompt = await detectedHuddle(server, { late: 'true' });
+    await call(server, 'POST', '/dev/slack/transcript', { ...ref(huddle), text: 'hello' });
+    await call(server, 'POST', '/dev/slack/transcript', { ...ref(prompt), text: 'hello' });
+    // The huddle whose `late` was not the JSON value true shows its lines while it runs.
+    await vi.waitFor(async () => expect(await server.world.meetings.listSegments(prompt.meetingId)).toHaveLength(1));
+    expect(await server.world.meetings.listSegments(huddle.meetingId)).toEqual([]);
+    await call(server, 'POST', '/dev/slack/end', ref(huddle));
+    await vi.waitFor(async () => expect(await server.world.meetings.listSegments(huddle.meetingId)).toHaveLength(1));
+  });
+
+  it('rewrites the reply on key rotation and removes it on deletion', async () => {
+    const server = await start();
+    const huddle = await detectedHuddle(server);
+    const rotated = (await call(server, 'POST', `/api/meetings/${huddle.meetingId}/rotate-keys`, undefined, huddle.key)).json as { url: string };
+    expect(rotated.url).toMatch(/#\/m\//);
+    expect((await call(server, 'GET', '/dev/state')).json.slackLinks).toMatchObject([{ ...ref(huddle), text: expect.stringContaining(rotated.url) }]);
+    expect((await call(server, 'DELETE', `/api/meetings/${huddle.meetingId}`, undefined, linkParts(rotated.url).key)).status).toBe(204);
+    expect((await call(server, 'GET', '/dev/state')).json.slackLinks).toEqual([]);
+  });
+
+  it('answers 400 to a request it cannot read, 404 for a huddle it does not know', async () => {
+    const server = await start();
+    const huddle = await detectedHuddle(server);
+    const bad: Array<[string, unknown, string]> = [
+      ['/dev/slack/huddles', { notes: 'sometimes' }, 'notes must be one of file, canvas, canvas_info, off'],
+      ['/dev/slack/huddles', { name: 7 }, 'name must be a string'],
+      ['/dev/slack/huddles', { notes: 7 }, 'notes must be a string'],
+      ['/dev/slack/transcript', { messageTs: huddle.messageTs, text: 'x' }, 'channelId is required'],
+      ['/dev/slack/transcript', { channelId: huddle.channelId, text: 'x' }, 'messageTs is required'],
+      ['/dev/slack/transcript', ref(huddle), 'text is required'],
+      ['/dev/slack/transcript', { ...ref(huddle), text: 'x', speaker: 7 }, 'speaker must be a string'],
+      ['/dev/slack/end', { channelId: huddle.channelId }, 'messageTs is required'],
+    ];
+    for (const [pathname, body, error] of bad) {
+      expect([pathname, await call(server, 'POST', pathname, body)]).toMatchObject([pathname, { status: 400, json: { error } }]);
+    }
+    const unknown = { channelId: huddle.channelId, messageTs: '1.000001' };
+    expect(await call(server, 'POST', '/dev/slack/transcript', { ...unknown, text: 'x' })).toMatchObject({ status: 404, json: { error: `unknown huddle ${unknown.channelId}/1.000001` } });
+    expect(await call(server, 'POST', '/dev/slack/end', unknown)).toMatchObject({ status: 404 });
+    expect(await call(server, 'POST', '/dev/slack/end', { ...ref(huddle), channelId: 'C0OTHER' })).toMatchObject({ status: 404 });
+    expect(server.world.slack.replies).toHaveLength(1);
+  });
+});
+
 describe('local server: who may use /dev (SEC-7)', () => {
   const devCalls: Array<[string, string]> = [['POST', '/dev/meetings'], ['GET', '/dev/state'], ['POST', '/dev/sweep'], ['POST', '/dev/nothing']];
 

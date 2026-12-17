@@ -266,7 +266,7 @@ describe('the start-up banner', () => {
     const suggested = text(h)
       .split('\n')
       .filter((line) => line.includes('curl') && line.includes('/dev/'));
-    expect(suggested.length).toBeGreaterThanOrEqual(8);
+    expect(suggested.length).toBeGreaterThanOrEqual(11);
     for (const line of suggested) {
       const method = line.includes('-X POST') ? 'POST' : 'GET';
       const pathname = /\/dev\/[a-z/]+/.exec(line)?.[0] as string;
@@ -283,17 +283,117 @@ describe('the start-up banner', () => {
     expect(banner({ ...facts, randomKey: false })).not.toMatch(/random/);
     expect(banner({ ...facts, randomKey: false })).toMatch(/admin key:\s+ADMIN-KEY-1\s*$/m);
     expect(banner(facts)).toMatch(/admin key:\s+ADMIN-KEY-1\s+\(random/);
+    expect(banner(facts)).toMatch(/^\s+Slack:\s+simulator \(\/dev\/slack\/\*\)/m);
+    for (const endpoint of ['/dev/slack/huddles', '/dev/slack/transcript', '/dev/slack/end']) expect(banner(facts)).toContain(`http://localhost:1${endpoint}`);
+  });
+});
+
+const script: DemoScript = {
+  title: 'Demo title',
+  lines: [
+    { speaker: '佐藤', text: 'Let us begin' },
+    { speaker: '鈴木', text: 'Agreed' },
+  ],
+};
+
+async function waitUntilEnded(server: LocalServer, meetingId: string): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const stored = await server.world.meetings.getMeeting(meetingId);
+    if (stored?.status === 'ended') break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  expect((await server.world.meetings.getMeeting(meetingId))?.status).toBe('ended');
+}
+
+describe('--demo-slack', () => {
+  const argv = ['node', 'main.ts', '--demo-slack'];
+
+  it('plays the script as a Slack huddle: detected from the signed event, every line said at the pace asked for, then it ends', async () => {
+    const h = await harness({ DEMO_LINE_MS: '40' }, { script, argv });
+    const server = await run(h);
+    const shown = text(h);
+    const { replies } = server.world.slack;
+    expect(replies).toHaveLength(1);
+    const url = /http:\S+/.exec(replies[0]?.text as string)?.[0] as string;
+    expect(url).toMatch(new RegExp(`^${h.started[0]?.config?.publicBaseUrl}/#/m/[\\w-]+/[\\w-]+$`));
+    // The board link is shown on a line of its own, without the words of the Slack reply around it.
+    expect(shown.split('\n')).toContain(`  ${url}`);
+    expect(shown).toContain('Demo title');
+    expect(shown.indexOf('鈴木: Agreed')).toBeGreaterThan(shown.indexOf('佐藤: Let us begin'));
+    expect(h.sleeps).toEqual([80, 40, 40]);
+    const meetingId = url.split('/').at(-2) as string;
+    await waitUntilEnded(server, meetingId);
+    const meeting = await server.world.meetings.getMeeting(meetingId);
+    expect(meeting).toMatchObject({ title: 'Demo title', source: { type: 'slack', channelId: replies[0]?.channelId, messageTs: replies[0]?.messageTs } });
+    expect((await server.world.meetings.listSegments(meetingId)).map((segment) => [segment.speaker, segment.text])).toEqual([
+      ['佐藤', 'Let us begin'],
+      ['鈴木', 'Agreed'],
+    ]);
+    expect(shown).toMatch(/Demo meeting ended/);
+    // Nothing of it went through the Notion simulator.
+    expect(server.world.notion.boardLinks).toEqual([]);
+  });
+
+  it('opens the link of its own huddle, whatever else the Slack simulator holds', async () => {
+    const h = await harness({}, { script, argv });
+    const realFetch = h.deps.fetch;
+    h.deps.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const response = await realFetch(url, init);
+      if (!String(url).endsWith('/dev/state')) return response;
+      const state = (await response.json()) as { slackLinks: Array<{ channelId: string; messageTs: string; text: string }> };
+      const [own] = state.slackLinks;
+      const others = [
+        { channelId: 'C0OTHER', messageTs: own?.messageTs, text: 'https://other-channel.example/board' },
+        { channelId: own?.channelId, messageTs: '1.000001', text: 'https://other-huddle.example/board' },
+      ];
+      return Response.json({ boardLinks: [], slackLinks: [...others, ...state.slackLinks] });
+    }) as typeof fetch;
+    const server = await run(h);
+    expect(text(h)).not.toContain('other-');
+    expect(text(h)).toContain(/http:\S+/.exec(server.world.slack.replies[0]?.text as string)?.[0] as string);
+  });
+
+  it.each([
+    ['no reply at all', () => []],
+    ['a reply that holds no link', (own: Record<string, unknown>) => [{ ...own, text: 'no link here' }]],
+  ])('stops with an error when the huddle thread shows %s', async (_case, replies) => {
+    const h = await harness({}, { script, argv });
+    const realFetch = h.deps.fetch;
+    const start = h.deps.startServer as NonNullable<CliDeps['startServer']>;
+    h.deps.startServer = async (options) => {
+      const server = await start(options);
+      running.push(server);
+      return server;
+    };
+    h.deps.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const response = await realFetch(url, init);
+      if (!String(url).endsWith('/dev/state')) return response;
+      const state = (await response.json()) as { slackLinks: Array<Record<string, unknown>> };
+      return Response.json({ boardLinks: [], slackLinks: replies(state.slackLinks[0] as Record<string, unknown>) });
+    }) as typeof fetch;
+    await expect(runLocal(h.deps)).rejects.toThrow(/not detected/);
+    expect(h.sleeps).toEqual([]);
+  });
+
+  it('is played by --demo-slack only, and --demo plays no huddle', async () => {
+    const demo = await harness({ DEMO_LINE_MS: '1' }, { script, argv: ['node', 'main.ts', '--demo'] });
+    expect((await run(demo)).world.slack.replies).toEqual([]);
+    const both = await harness({ DEMO_LINE_MS: '1' }, { script, argv: ['node', 'main.ts', '--demo', '--demo-slack'] });
+    const server = await run(both);
+    expect(server.world.slack.replies).toHaveLength(1);
+    expect(server.world.notion.boardLinks).toHaveLength(1);
+    expect(both.sleeps).toEqual([2, 1, 1, 2, 1, 1]);
+  });
+
+  it('plays the huddle also while Notion is the real one (the Slack side is always the simulator)', async () => {
+    const h = await harness({ NOTION_TOKEN: 'ntn_x', DEMO_LINE_MS: '1' }, { script, argv });
+    const server = await run(h);
+    expect(server.world.slack.replies).toHaveLength(1);
+    expect(h.sleeps).toEqual([2, 1, 1]);
   });
 });
 
 describe('--demo', () => {
-  const script: DemoScript = {
-    title: 'Demo title',
-    lines: [
-      { speaker: '佐藤', text: 'Let us begin' },
-      { speaker: '鈴木', text: 'Agreed' },
-    ],
-  };
 
   it('does not play unless asked', async () => {
     const h = await harness({}, { script });
