@@ -97,6 +97,15 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
     async (app, token, _key, request) =>
       ok({ ok: true, result: await app.handleWebhook(token, request.body, request.headers['x-notion-signature']) }),
   ],
+  [
+    'POST',
+    // Slack Events API: no secret in the path, every request is signed (and refused unless it is).
+    '/webhooks/slack/events',
+    async (app, _id, _key, request) => {
+      const answer = await app.handleSlackEvent(request.body, request.headers['x-slack-request-timestamp'], request.headers['x-slack-signature']);
+      return ok('challenge' in answer ? answer : { ok: true, ...answer });
+    },
+  ],
   ['GET', '/api/meetings/:id', async (app, id, key) => ok(await app.getSnapshot(id, key))],
   [
     'GET',

@@ -142,7 +142,10 @@ export interface Meeting {
   nextUp: string;
   /** Number of summarizer (LLM) calls made for this meeting; capped by config (SEC-1). */
   llmCalls: number;
-  /** Notion block ids of the board-link callout we posted (for rewrite on key rotation / removal on delete). */
+  /**
+   * What we posted the board link as, for rewriting it on key rotation and removing it on deletion:
+   * the Notion block ids of the callout, or (Slack huddle) the timestamp of our reply in the huddle thread.
+   */
   calloutBlockIds: string[];
   /** Board revision: +1 on every change visible to clients. */
   revision: number;
@@ -198,6 +201,8 @@ export interface Meeting {
 
 export type MeetingSource =
   | { type: 'notion'; pageId: string; blockId: string }
+  /** A Slack huddle: the huddle thread message `messageTs` in channel `channelId` of workspace `teamId`. */
+  | { type: 'slack'; teamId: string; channelId: string; messageTs: string }
   | { type: 'push' };
 
 /** One unit of transcript. `sourceId` is stable in the source (e.g. Notion block id). */
@@ -236,6 +241,19 @@ export interface DetectedMeetingBlock {
   /** Block id whose children hold the transcript ('' if unknown yet). */
   transcriptBlockId: string;
   /** ISO time of last activity: recording.end_time, else block last_edited_time, else ''. */
+  lastActivityAt: string;
+}
+
+/** A Slack huddle, as its huddle thread message describes it (src/core/slack.ts). */
+export interface DetectedHuddle {
+  teamId: string;
+  channelId: string;
+  /** Timestamp of the huddle thread message: with the channel, the identity of the huddle. */
+  messageTs: string;
+  /** The name the huddle was given ('' when none). */
+  title: string;
+  state: 'in_progress' | 'ended';
+  /** ISO time the huddle ended ('' while it runs, or when unknown). */
   lastActivityAt: string;
 }
 

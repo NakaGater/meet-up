@@ -1,7 +1,11 @@
 import { GetParametersCommand, type SSMClient } from '@aws-sdk/client-ssm';
 
 /** The secrets of the deployment: SecureString parameters `<prefix><name>` (e.g. `/meet-up/admin-key`). */
-export const SECRET_NAMES = ['notion-token', 'admin-key', 'anthropic-api-key', 'origin-secret'] as const;
+/**
+ * `slack-signing-secret` (the Slack app's signing secret) and `slack-bot-token` (its bot token, `xoxb-…`) exist only
+ * in a deployment with Slack huddles turned on; no function names them otherwise.
+ */
+export const SECRET_NAMES = ['notion-token', 'admin-key', 'anthropic-api-key', 'origin-secret', 'slack-signing-secret', 'slack-bot-token'] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 export type Secrets = Partial<Record<SecretName, string>>;
 

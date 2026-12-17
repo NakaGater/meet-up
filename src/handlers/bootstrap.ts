@@ -12,6 +12,7 @@ import {
   retentionSeconds,
 } from '../adapters/dynamo.js';
 import { HttpNotionGateway } from '../adapters/notion-http.js';
+import { HttpSlackGateway } from '../adapters/slack-http.js';
 import { SqsTickScheduler } from '../adapters/sqs.js';
 import { loadSecrets, parseSecretNames } from '../adapters/ssm.js';
 import type { Secrets } from '../adapters/ssm.js';
@@ -28,7 +29,9 @@ export const log = jsonLogger((line) => console.log(line));
  *  TABLE_NAME, TICK_QUEUE_URL, WS_ENDPOINT, PUBLIC_BASE_URL   wiring (required)
  *  SSM_PREFIX            prefix of the SecureString parameters (default `/meet-up/`)
  *  SECRET_NAMES          comma-separated secrets THIS function loads (SEC-8): http `admin-key,notion-token,origin-secret`,
- *                        ws `origin-secret`, tick `notion-token[,anthropic-api-key]`, sweep `notion-token`
+ *                        ws `origin-secret`, tick `notion-token[,anthropic-api-key]`, sweep `notion-token`;
+ *                        with Slack huddles on, http also `slack-signing-secret,slack-bot-token` and tick `slack-bot-token`
+ *  SLACK_TEAM_ID, SLACK_APP_ID   the Slack workspace / app whose events are acted on (http; unset = not checked)
  *  PRESENCE_ENABLED      `false` turns the relay of cursors/selections off (default on)
  *  RETENTION_DAYS, LLM_PROVIDER, LLM_MODEL, BEDROCK_REGION, POLL_INTERVAL_SECONDS, SUMMARIZE_MIN_CHARS,
  *  SUMMARIZE_MAX_WAIT_SECONDS   as before
@@ -43,12 +46,22 @@ export interface Runtime {
  * The application's settings from the function's environment: PUBLIC_BASE_URL (required), PRESENCE_ENABLED
  * (`false` turns the relay of cursors off) and the deploy-time tuning (POLL_INTERVAL_SECONDS,
  * SUMMARIZE_MIN_CHARS, SUMMARIZE_MAX_WAIT_SECONDS; a bad value is ignored with a warning). `adminKey` is
- * '' (admin endpoints off) in every function but http.
+ * '' (admin endpoints off) in every function but http. `slackSigningSecret` is '' (the Slack events route is
+ * off) unless the function was given the secret; SLACK_TEAM_ID / SLACK_APP_ID name the workspace and the app
+ * whose events are acted on.
  */
-export function appConfigFromEnv(env: NodeJS.ProcessEnv, adminKey: string, logger: Pick<Logger, 'warn'> = log): AppConfig {
+export function appConfigFromEnv(
+  env: NodeJS.ProcessEnv,
+  adminKey: string,
+  logger: Pick<Logger, 'warn'> = log,
+  slackSigningSecret = '',
+): AppConfig {
   return defaultConfig({
     publicBaseUrl: requireEnv(env, 'PUBLIC_BASE_URL'),
     adminKey,
+    slackSigningSecret,
+    slackTeamId: env.SLACK_TEAM_ID ?? '',
+    slackAppId: env.SLACK_APP_ID ?? '',
     presenceEnabled: env.PRESENCE_ENABLED !== 'false',
     ...tuningFromEnv(env, logger),
   });
@@ -94,6 +107,8 @@ export async function build(env: NodeJS.ProcessEnv): Promise<Runtime> {
         fetch,
         sleep,
       }),
+      // '' wherever Slack is off or never called (ws, sweep): the gateway then refuses to send anything.
+      slack: new HttpSlackGateway({ token: secrets['slack-bot-token'] ?? '', fetch, sleep }),
       summarizer: summarizerFromEnv(env, secrets),
       clock: systemClock,
       ids: randomIds,
@@ -101,7 +116,7 @@ export async function build(env: NodeJS.ProcessEnv): Promise<Runtime> {
       sleep,
       random: Math.random,
     },
-    appConfigFromEnv(env, secrets['admin-key'] ?? ''),
+    appConfigFromEnv(env, secrets['admin-key'] ?? '', log, secrets['slack-signing-secret'] ?? ''),
   );
   return { app, originSecret: secrets['origin-secret'] ?? '' };
 }

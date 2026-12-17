@@ -32,6 +32,7 @@ import { applyAiResult, applyHumanOp } from '../core/board.js';
 import type { BoardState } from '../core/board.js';
 import { stripInvisible } from '../core/text.js';
 import { parseNotionPageId, parseWebhook, verifySignature } from '../core/notion.js';
+import { parseSlackEvent, verifySlackSignature } from '../core/slack.js';
 import type {
   Broadcaster,
   Clock,
@@ -42,6 +43,7 @@ import type {
   Logger,
   MeetingRepository,
   NotionGateway,
+  SlackGateway,
   Summarizer,
   TickScheduler,
 } from '../core/ports.js';
@@ -62,6 +64,7 @@ import type {
   BoardEvent,
   BoardItem,
   BoardSnapshot,
+  DetectedHuddle,
   DetectedMeetingBlock,
   HumanOp,
   Meeting,
@@ -107,6 +110,9 @@ import {
   PRESENCE_TRACKED_CONNECTIONS,
   PUSH_TOKEN_PREFIX,
   PUSH_USAGE_PREFIX,
+  SLACK_HUDDLE_TITLE,
+  SLACK_SEEN_PREFIX,
+  SLACK_SEEN_SECONDS,
   SWEEP_LIMIT,
   TRANSCRIPT_MAX_PAGE_SIZE,
   TRANSCRIPT_PAGE_CHARS,
@@ -130,6 +136,7 @@ export interface Deps {
   broadcaster: Broadcaster;
   scheduler: TickScheduler;
   notion: NotionGateway;
+  slack: SlackGateway;
   summarizer: Summarizer;
   config: ConfigStore;
   clock: Clock;
@@ -158,6 +165,8 @@ export interface PushTokenInfo {
 export type IngestSegment = SourceTranscript['segments'][number];
 export type OpOutcome = ApplyOutcome | { ok: true; summary: true };
 export type WebhookResult = 'verification' | 'page_changed' | 'ignore';
+/** What the Slack events route answers: the challenge of a URL verification, or what became of the event. */
+export type SlackEventResult = { challenge: string } | { result: 'huddle' | 'ignore' };
 
 export interface App {
   /**
@@ -172,6 +181,18 @@ export interface App {
    * Throws `invalid` for a body that is not JSON.
    */
   handleWebhook(pathToken: string, rawBody: string, signatureHeader: string | undefined): Promise<WebhookResult>;
+  /**
+   * Slack Events API. `not_found` while Slack is off (no signing secret configured), before anything is
+   * looked at. Otherwise the request must be signed with the signing secret over the raw body and be at
+   * most 5 minutes old (`unauthorized` otherwise): nothing is parsed, stored or sent before that holds.
+   * A URL verification is answered with its challenge. A huddle thread message (new or edited) of the
+   * configured workspace and app gets its meeting, like a Notion meeting block: once per huddle, only
+   * while it runs or shortly after it ended, never again after its board was deleted; the board link is
+   * posted into the huddle thread. Everything else, events of another workspace or app, and a delivery
+   * that was seen before (Slack retries) are acknowledged and ignored. Throws `invalid` for a signed
+   * body that is not JSON.
+   */
+  handleSlackEvent(rawBody: string, timestampHeader: string | undefined, signatureHeader: string | undefined): Promise<SlackEventResult>;
   /**
    * Returns the meetings created for the page's live (or just-ended) meeting blocks.
    * `blockIds` are hints (from a webhook) to blocks that may be nested inside the page.
@@ -360,7 +381,7 @@ function isIngestSegment(value: unknown): value is IngestSegment {
 }
 
 export function createApp(deps: Deps, config: AppConfig): App {
-  const { meetings, connections, broadcaster, scheduler, notion, summarizer, clock, ids, log } = deps;
+  const { meetings, connections, broadcaster, scheduler, notion, slack, summarizer, clock, ids, log } = deps;
   /** The tick's commit attempts and the longest pause between two of them (see the file header, N2). */
   const aiAttempts = 3 * config.maxOpsPerSecond + 5;
   const aiBackoffMs = 250 / (config.maxOpsPerSecond + 5);
@@ -618,11 +639,13 @@ export function createApp(deps: Deps, config: AppConfig): App {
     };
     if (!(await meetings.createMeeting(meeting, sourceKey))) return undefined;
     const created: CreatedMeeting = { meetingId, url: boardUrl(meetingId, key) };
-    if (source.type === 'notion') {
+    if (source.type !== 'push') {
       try {
-        const posted = await notion.postBoardLink(linkParentId, source.blockId, created.url);
-        // Remembered so that the callout can be rewritten on rotation and removed on deletion.
-        const calloutBlockIds = posted.slice(0, MAX_CALLOUT_BLOCKS);
+        // Remembered so that the link can be rewritten on rotation and removed on deletion.
+        const calloutBlockIds =
+          source.type === 'notion'
+            ? (await notion.postBoardLink(linkParentId, source.blockId, created.url)).slice(0, MAX_CALLOUT_BLOCKS)
+            : [await slack.postBoardLink(source, created.url)];
         await transact(meetingId, async () => ({ value: undefined, change: quietly({ calloutBlockIds }) }), 'ai');
       } catch (error) {
         // Stryker disable next-line StringLiteral: log text
@@ -636,6 +659,14 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
   const notionSourceKey = (blockId: string): string => `notion:${blockId}`;
   const sourceKeyOf = (block: DetectedMeetingBlock): string => notionSourceKey(block.blockId);
+  /** The huddle thread message is the identity of a huddle (a timestamp's dot is not a character of a source key). */
+  const slackSourceKey = (huddle: { channelId: string; messageTs: string }): string =>
+    `slack:${huddle.channelId}-${huddle.messageTs.replace('.', '-')}`;
+  /** The source key a meeting was bound to when it was detected (push meetings have none). */
+  function boundSourceKey(source: MeetingSource): string | undefined {
+    if (source.type === 'notion') return notionSourceKey(source.blockId);
+    return source.type === 'slack' ? slackSourceKey(source) : undefined;
+  }
 
   async function createForBlock(block: DetectedMeetingBlock, title: string): Promise<CreatedMeeting | undefined> {
     const { pageId, blockId } = block;
@@ -645,20 +676,45 @@ export function createApp(deps: Deps, config: AppConfig): App {
     return createMeeting({ type: 'notion', pageId, blockId }, title, sourceKeyOf(block), linkParentId);
   }
 
-  function isWorthTracking(block: DetectedMeetingBlock): boolean {
+  function isWorthTracking(block: Pick<DetectedMeetingBlock, 'state' | 'lastActivityAt'>): boolean {
     if (block.state === 'in_progress') return true;
     const endedForMs = Date.parse(clock.now()) - Date.parse(block.lastActivityAt);
     return block.state === 'ended' && endedForMs <= config.recentlyEndedWindowSeconds * 1000;
   }
 
-  async function ensureMeetingForBlock(block: DetectedMeetingBlock): Promise<CreatedMeeting | undefined> {
-    if (!isWorthTracking(block)) return undefined;
-    const sourceKey = sourceKeyOf(block);
+  /** The meeting of a detected source (`create` makes it), unless it has, or had, one or is not worth one. */
+  async function ensureMeeting(
+    found: Pick<DetectedMeetingBlock, 'state' | 'lastActivityAt'>,
+    sourceKey: string,
+    create: () => Promise<CreatedMeeting | undefined>,
+  ): Promise<CreatedMeeting | undefined> {
+    if (!isWorthTracking(found)) return undefined;
     // Stryker disable next-line ConditionalExpression: equivalent for the outcome - createMeeting refuses a source that is already bound; this only saves the failed write (the mutant that always returns is killed by the detection tests, but Stryker cannot disable one replacement)
     if ((await meetings.findMeetingIdBySource(sourceKey)) !== undefined) return undefined;
-    // The board of this block was deleted: detection leaves it alone (only an admin brings it back).
+    // The board of this block / huddle was deleted: detection leaves it alone (only an admin brings a block's back).
     if ((await deps.config.get(DELETED_SOURCE_PREFIX + sourceKey)) !== undefined) return undefined;
-    return createForBlock(block, block.title);
+    return create();
+  }
+
+  async function ensureMeetingForBlock(block: DetectedMeetingBlock): Promise<CreatedMeeting | undefined> {
+    return ensureMeeting(block, sourceKeyOf(block), () => createForBlock(block, block.title));
+  }
+
+  async function ensureMeetingForHuddle(huddle: DetectedHuddle): Promise<CreatedMeeting | undefined> {
+    const { teamId, channelId, messageTs } = huddle;
+    return ensureMeeting(huddle, slackSourceKey(huddle), () =>
+      createMeeting({ type: 'slack', teamId, channelId, messageTs }, huddle.title || SLACK_HUDDLE_TITLE, slackSourceKey(huddle), ''),
+    );
+  }
+
+  /**
+   * What the meeting's source has for it now. Speakers of a Slack transcript are display names people
+   * chose for themselves: they go through `displayName`, so that nobody speaks as "AI" (N7, R3).
+   */
+  async function fetchSource(source: Exclude<MeetingSource, { type: 'push' }>): Promise<SourceTranscript> {
+    if (source.type === 'notion') return notion.fetchTranscript(source.blockId);
+    const huddle = await slack.fetchHuddle(source);
+    return { ...huddle, segments: huddle.segments.map((segment) => ({ ...segment, speaker: displayName(segment.speaker) })) };
   }
 
   async function ensureAll(blocks: DetectedMeetingBlock[]): Promise<CreatedMeeting[]> {
@@ -924,10 +980,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
     // Stryker disable next-line StringLiteral: equivalent, lifecycleDecision only tests sourceState for 'ended' and 'in_progress'
     let sourceState: LifecycleArgs['sourceState'] = 'unknown';
     let stored = 0;
-    if (meeting.source.type === 'notion') {
+    if (meeting.source.type !== 'push') {
       let source: SourceTranscript | undefined;
       try {
-        source = await notion.fetchTranscript(meeting.source.blockId);
+        source = await fetchSource(meeting.source);
       } catch (error) {
         // Carry on with what is stored, so that a permanently unreadable source still times out.
         // Stryker disable next-line StringLiteral: log text
@@ -1114,6 +1170,41 @@ export function createApp(deps: Deps, config: AppConfig): App {
         throw error;
       }
       return action.kind;
+    },
+
+    async handleSlackEvent(rawBody, timestampHeader, signatureHeader) {
+      const { slackSigningSecret, slackTeamId, slackAppId } = config;
+      // Off unless configured: without a signing secret this is not an endpoint.
+      if (slackSigningSecret === '') throw new AppError('not_found');
+      // Whoever cannot sign causes no work: nothing is parsed, read, stored or sent before this holds.
+      if (!verifySlackSignature(rawBody, timestampHeader, signatureHeader, slackSigningSecret, nowMs())) throw new AppError('unauthorized');
+      let body: unknown;
+      try {
+        body = JSON.parse(rawBody);
+      } catch {
+        throw new AppError('invalid');
+      }
+      const action = parseSlackEvent(body);
+      if (action.kind === 'challenge') return { challenge: action.challenge };
+      if (action.kind === 'ignore') return { result: 'ignore' };
+      const { huddle } = action;
+      // Our app in somebody else's workspace, or another app that knows the secret: not ours to act on.
+      if ((slackTeamId !== '' && huddle.teamId !== slackTeamId) || (slackAppId !== '' && action.appId !== slackAppId)) {
+        // Stryker disable next-line StringLiteral: log text
+        log.warn('slack event of another workspace or app ignored');
+        return { result: 'ignore' };
+      }
+      // Slack delivers an event again when the answer took too long: one delivery is acted on once.
+      const seenKey = SLACK_SEEN_PREFIX + action.eventId;
+      if (!(await deps.config.setIfAbsent(seenKey, clock.now(), SLACK_SEEN_SECONDS))) return { result: 'ignore' };
+      try {
+        await ensureMeetingForHuddle(huddle);
+      } catch (error) {
+        // Not processed: Slack's retry of this delivery must not be taken for a duplicate.
+        await deps.config.delete(seenKey);
+        throw error;
+      }
+      return { result: 'huddle' };
     },
 
     detectPage,
@@ -1305,9 +1396,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
       const url = boardUrl(meetingId, key);
       // Everyone connected got in with the old key: they have to come back with the new one.
       await drop(await connections.listConnections(meetingId));
-      if (meeting.calloutBlockIds.length > 0) {
+      const { source, calloutBlockIds } = meeting;
+      if (calloutBlockIds.length > 0) {
         try {
-          await notion.updateBoardLink(meeting.calloutBlockIds, url);
+          if (source.type === 'slack') await slack.updateBoardLink(source.channelId, calloutBlockIds[0] as string, url);
+          else await notion.updateBoardLink(calloutBlockIds, url);
         } catch (error) {
           // Stryker disable next-line StringLiteral: log text
           log.warn('rewriting the board link failed', { meetingId, error: errorName(error) });
@@ -1322,20 +1415,23 @@ export function createApp(deps: Deps, config: AppConfig): App {
       const meeting = await authorizeOwner(meetingId, credential);
       if (!meeting) return;
       const connected = await connections.listConnections(meetingId);
-      if (meeting.source.type === 'notion') {
-        // A block that is still recording (or ended a moment ago) would be detected again and get a
-        // new board. The tombstone outlives the longest time the block can stay worth tracking; it
+      const { source, calloutBlockIds } = meeting;
+      const sourceKey = boundSourceKey(source);
+      if (sourceKey !== undefined) {
+        // A block or huddle that is still running (or ended a moment ago) would be detected again and get a
+        // new board. The tombstone outlives the longest time it can stay worth tracking; it
         // is written first, so that no detection can slip in between. It holds no meeting content.
         const ttlSeconds = config.recentlyEndedWindowSeconds + config.lifecycle.maxDurationSeconds;
-        await deps.config.set(DELETED_SOURCE_PREFIX + notionSourceKey(meeting.source.blockId), clock.now(), ttlSeconds);
+        await deps.config.set(DELETED_SOURCE_PREFIX + sourceKey, clock.now(), ttlSeconds);
       }
       // Third audit: the record goes first (nobody gets at the meeting any more); what one call cannot
       // remove in time is left to the sweep.
       await meetings.deleteMeeting(meetingId, config.deleteRowsPerCall);
       await drop(connected);
-      if (meeting.calloutBlockIds.length > 0) {
+      if (calloutBlockIds.length > 0) {
         try {
-          await notion.removeBoardLink(meeting.calloutBlockIds);
+          if (source.type === 'slack') await slack.removeBoardLink(source.channelId, calloutBlockIds[0] as string);
+          else await notion.removeBoardLink(calloutBlockIds);
         } catch (error) {
           // Stryker disable next-line StringLiteral: log text
           log.warn('removing the board link failed', { meetingId, error: errorName(error) });

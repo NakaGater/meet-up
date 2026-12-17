@@ -145,6 +145,28 @@ export interface NotionGateway {
   removeBoardLink(calloutBlockIds: string[]): Promise<void>;
 }
 
+/** A huddle thread: the channel and the timestamp of the huddle thread message. */
+export interface SlackHuddleRef {
+  channelId: string;
+  messageTs: string;
+}
+
+/** Slack workspace access (Web API with the bot token). Every method rejects when an id is not a Slack id / timestamp. */
+export interface SlackGateway {
+  /**
+   * Reads the huddle thread: whether the huddle still runs, its name, and the transcript Slack has for it
+   * so far (none while Slack offers none, e.g. without AI huddle notes). Speakers are display names.
+   * Rejects when the thread cannot be read or is not a huddle thread.
+   */
+  fetchHuddle(huddle: SlackHuddleRef): Promise<SourceTranscript>;
+  /** Posts the board link as a reply in the huddle thread. Returns the timestamp of the reply. */
+  postBoardLink(huddle: SlackHuddleRef, url: string): Promise<string>;
+  /** Rewrites a previously posted reply to carry a new link (after key rotation). A reply that is gone is ignored. */
+  updateBoardLink(channelId: string, replyTs: string, url: string): Promise<void>;
+  /** Removes a previously posted reply (after meeting deletion). A reply that is gone is ignored. */
+  removeBoardLink(channelId: string, replyTs: string): Promise<void>;
+}
+
 export interface SummarizerInput {
   meetingTitle: string;
   summary: string;

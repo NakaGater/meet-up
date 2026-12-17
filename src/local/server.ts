@@ -5,7 +5,7 @@
  *   *    /api/*        the production HTTP router (`route`)
  *   POST /webhooks/*   the production HTTP router (`route`)
  *   WS   /ws           WebSocket protocol v2: every frame goes to `app.wsMessage`, a closed socket to `app.disconnect`
- *   *    /dev/*        dev-only controls driving the Notion simulator, the tick queue and the sweep (see `devRoutes`)
+ *   *    /dev/*        dev-only controls driving the Notion and Slack simulators, the tick queue and the sweep (see `devRoutes`)
  *
  * Ticks run on real timers (`msPerSecond` scales the delays; a failed tick is redelivered like a
  * queue message would be), time and ids are the system's.
@@ -27,6 +27,7 @@ import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { NOTION_VERSION } from '../adapters/notion-http.js';
+import { HttpSlackGateway } from '../adapters/slack-http.js';
 import { randomIds, sleep, systemClock } from '../adapters/system.js';
 import { createApp } from '../app/app.js';
 import type { App } from '../app/app.js';
@@ -37,6 +38,8 @@ import { parseNotionPageId } from '../core/notion.js';
 import type { Logger, NotionGateway, Summarizer } from '../core/ports.js';
 import { DemoSummarizer } from './demo-summarizer.js';
 import { FakeNotion, MemoryConfigStore, MemoryConnectionRepository, MemoryMeetingRepository, silentLogger } from './memory.js';
+import { SlackSimulator } from './slack-sim.js';
+import type { NotesMode } from './slack-sim.js';
 
 export interface LocalServerOptions {
   /** TCP port; 0 (default) picks a free one. */
@@ -77,6 +80,8 @@ export interface LocalWorld {
   connections: MemoryConnectionRepository;
   /** The Notion simulator (always present; unused by the app when a real gateway was given). */
   notion: FakeNotion;
+  /** The Slack simulator: a workspace with huddles, driven through `/dev/slack/*`; the real Slack gateway talks to it. */
+  slack: SlackSimulator;
   config: MemoryConfigStore;
   log: Logger;
 }
@@ -139,6 +144,8 @@ const json = (status: number, data: unknown): Reply => ({
 export function isLoopback(address: string | undefined): boolean {
   return address === '::1' || /^(::ffff:)?127\./.test(String(address));
 }
+
+const NOTES_MODES: readonly string[] = ['file', 'canvas', 'canvas_info', 'off'];
 
 /** A dev request the caller got wrong (400). */
 class DevError extends Error {}
@@ -220,10 +227,13 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     meetings: new MemoryMeetingRepository(),
     connections: new MemoryConnectionRepository(),
     notion: new FakeNotion(),
+    // Signing secret and bot token are random per run, like the admin key.
+    slack: new SlackSimulator(() => Date.now(), `slk_${randomIds.randomId()}`, `xoxb-${randomIds.randomId()}`),
     config: new MemoryConfigStore(),
     log,
   };
   const simulator = world.notion;
+  const slackSim = world.slack;
   const sockets = new Map<string, WebSocket>();
   /** The secret the simulated Notion signs its webhooks with. */
   const webhookSecret = `secret_${randomIds.randomId()}`;
@@ -250,7 +260,9 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
   const hosts = new Set([`${address}:${port}`, `localhost:${port}`, `[::1]:${port}`]);
 
   // A key per run: nothing a web page or another local user could know in advance.
-  const config = defaultConfig({ publicBaseUrl: url, adminKey: randomIds.randomId(), ...options.config });
+  // Slack huddles are on, for the simulated workspace and app only.
+  const slackConfig = { slackSigningSecret: slackSim.signingSecret, slackTeamId: slackSim.teamId, slackAppId: slackSim.appId };
+  const config = defaultConfig({ publicBaseUrl: url, adminKey: randomIds.randomId(), ...slackConfig, ...options.config });
 
   /** The tick messages waiting in the queue. */
   const queued = new Set<{ meetingId: string; timer: ReturnType<typeof setTimeout> }>();
@@ -280,6 +292,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
         connections: world.connections,
         config: world.config,
         notion: options.notion ?? simulator,
+        slack: new HttpSlackGateway({ token: slackSim.botToken, fetch: slackSim.fetch, sleep }),
         summarizer: options.summarizer ?? new DemoSummarizer(),
         clock: systemClock,
         ids: randomIds,
@@ -320,6 +333,19 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     log.error('route failed', { error: String(error) });
   };
 
+  const post = (pathname: string, headers: Record<string, string>, body: string) =>
+    route(app, { method: 'POST', path: pathname, query: {}, headers, body }, onRouteError);
+
+  /** Plays Slack: the signed event the Events API delivers for the huddle as it is now, through the real events route. */
+  async function deliverSlackEvent(huddle: { channelId: string; messageTs: string }): Promise<Record<string, unknown>> {
+    const body = JSON.stringify(slackSim.event(huddle));
+    const delivered = await post('/webhooks/slack/events', slackSim.sign(body), body);
+    return { ...huddle, status: delivered.status, response: JSON.parse(delivered.body) as unknown };
+  }
+
+  /** The huddle a dev request names. */
+  const huddleOf = (body: Record<string, unknown>) => ({ channelId: required(body, 'channelId'), messageTs: required(body, 'messageTs') });
+
   /**
    * Plays Notion: a signed `page.content_updated` event through the real webhook route. While the
    * app trusts no webhook secret yet, the handshake comes first; as in production (SEC-5, N4) that
@@ -327,8 +353,6 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
    * webhook that someone else set up is left alone (the event is then refused, and reported as such).
    */
   async function deliverWebhook(pageId: string): Promise<unknown> {
-    const post = (pathname: string, headers: Record<string, string>, body: string) =>
-      route(app, { method: 'POST', path: pathname, query: {}, headers, body }, onRouteError);
     if ((await world.config.get(VERIFICATION_TOKEN_KEY)) === undefined) {
       // Stryker disable next-line StringLiteral: equivalent, the arm route does not read its body
       const armed = await post('/api/admin/webhook-arm', { authorization: `Bearer ${config.adminKey}` }, '');
@@ -395,6 +419,32 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     ],
     /** Notion notifies the app that the page changed (through the real webhook route). */
     ['POST /dev/webhook', (body) => deliverWebhook(required(body, 'pageId'))],
+    /**
+     * Somebody starts a Slack huddle (optionally named; `notes`: how its transcript is found, 'off' = no AI
+     * notes; `late`: the notes only show up after the end), and Slack delivers the event: the meeting is detected.
+     */
+    [
+      'POST /dev/slack/huddles',
+      (body) => {
+        const notes = field(body, 'notes') ?? 'file';
+        if (!NOTES_MODES.includes(notes)) throw new DevError(`notes must be one of ${NOTES_MODES.join(', ')}`);
+        return deliverSlackEvent(slackSim.startHuddle({ name: field(body, 'name'), notes: notes as NotesMode, late: body.late === true }));
+      },
+    ],
+    /** One more line of the huddle's transcript. */
+    [
+      'POST /dev/slack/transcript',
+      (body) => ({ index: slackSim.say(huddleOf(body), required(body, 'text'), field(body, 'speaker')) }),
+    ],
+    /** The huddle ends, and Slack delivers the edit of the huddle message. */
+    [
+      'POST /dev/slack/end',
+      (body) => {
+        const huddle = huddleOf(body);
+        slackSim.endHuddle(huddle);
+        return deliverSlackEvent(huddle);
+      },
+    ],
     /** Drops every live WebSocket, as a network blip would. */
     [
       'POST /dev/disconnect',
@@ -419,8 +469,8 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     ],
     /** Runs the periodic sweep once (production: every minute): repairs tick chains, detects missed meetings. */
     ['POST /dev/sweep', async () => ({ created: (await app.sweep()).length })],
-    /** The board-link callouts the simulated Notion pages hold right now. */
-    ['GET /dev/state', () => ({ boardLinks: simulator.boardLinks })],
+    /** The board links out there right now: the callouts of the simulated Notion pages, the replies in the simulated Slack huddle threads. */
+    ['GET /dev/state', () => ({ boardLinks: simulator.boardLinks, slackLinks: slackSim.replies })],
   ]);
 
   async function dev(method: string, pathname: string, raw: string): Promise<Reply> {

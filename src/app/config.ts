@@ -55,6 +55,15 @@ export interface AppConfig {
    * sweep, this many rows per meeting and run.
    */
   deleteRowsPerCall: number;
+  /**
+   * Slack huddles as a meeting source. The signing secret of the Slack app: every request of the Events API
+   * must be signed with it. '' (the default) turns Slack off: the events route answers 404.
+   */
+  slackSigningSecret: string;
+  /** The one Slack workspace (`team_id`) whose events are acted on. '' = any workspace the app is installed in. */
+  slackTeamId: string;
+  /** The Slack app (`api_app_id`) whose events are acted on. '' = not checked. */
+  slackAppId: string;
 }
 
 export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -79,6 +88,9 @@ export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     maxOpsPerSecond: 20,
     maxEventsPerMeeting: 3000,
     deleteRowsPerCall: 4000,
+    slackSigningSecret: '',
+    slackTeamId: '',
+    slackAppId: '',
     ...overrides,
   };
 }
@@ -159,6 +171,11 @@ export const VERIFICATION_TOKEN_KEY = 'notion.verificationToken';
 export const HANDSHAKE_ARMED_KEY = 'notion.handshakeArmedUntil';
 /** Config-store key of the SHA-256 of the secret path token of the webhook URL (second audit, N4). */
 export const WEBHOOK_PATH_HASH_KEY = 'notion.webhookPathHash';
+/** Config-store key prefix of the Slack event deliveries seen, and how long one is remembered (Slack retries for minutes). */
+export const SLACK_SEEN_PREFIX = 'slk:';
+export const SLACK_SEEN_SECONDS = 3600;
+/** Title of a meeting detected from a Slack huddle that has no name. */
+export const SLACK_HUDDLE_TITLE = 'Slack ハドル';
 /** Webhook events dated further ahead than this are ignored (second audit, N10a). */
 export const WEBHOOK_FUTURE_SECONDS = 600;
 /** How long `webhook-arm` keeps the handshake window open. */

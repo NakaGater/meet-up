@@ -1,0 +1,290 @@
+/**
+ * Slack Web API gateway (bot token). Together with the pure parsers of src/core/slack.ts this is the ONLY
+ * place that knows what Slack's payloads look like.
+ *
+ * UNVERIFIED ASSUMPTIONS. Nobody has run this against the real Slack. Each point below is implemented from
+ * Slack's public documentation or from third-party reports, parsed defensively (a payload of another
+ * shape reads as "not a huddle" / "no transcript", never as a crash), and has to be checked on the
+ * first real deployment:
+ *
+ *  Events API (src/core/slack.ts `parseSlackEvent`, `verifySlackSignature`)
+ *   A1  Requests are signed `X-Slack-Signature: v0=<hex HMAC-SHA256(signing secret, "v0:<X-Slack-Request-Timestamp>:<raw body>")>`
+ *       and the body reaches the function byte for byte (CloudFront and API Gateway do not re-encode it).
+ *   A2  A huddle started in a channel arrives as an `event_callback` whose `event` is a `message` with
+ *       `subtype: "huddle_thread"`, `channel`, `ts` and a `room` object; it is delivered through the
+ *       `message.channels` / `message.groups` subscriptions to a bot that is a member of the channel.
+ *   A3  While the huddle runs `room.has_ended` is not true and `room.date_end` is 0 or absent. When it
+ *       ends the message is edited: `room.has_ended: true` and/or `room.date_end` (seconds since the epoch).
+ *       The edit arrives as `subtype: "message_changed"` with the message as it reads now in `event.message`
+ *       (and the channel still in `event.channel`).
+ *   A4  `room.name` is the huddle's name when it has one (optional; used as the meeting title).
+ *   A5  The envelope carries `team_id`, `api_app_id` and a unique `event_id` (the same for every retry of a delivery).
+ *
+ *  Web API (this file)
+ *   B1  `conversations.replies` (channel, ts = the huddle message) returns that message first, with the
+ *       same `subtype` and `room` as in the event, followed by the replies of the thread, and works for
+ *       an internal (not Marketplace-distributed) app at the pace of one call per poll (default 15 s).
+ *   B2  When Slack AI huddle notes are on, the transcript is a file with `filetype: "huddle_transcript"`
+ *       that shows up in the `files` of a message of the huddle thread; or another file of the thread
+ *       (the notes canvas) carries `huddle_transcript_file_id`, either in the thread or when it is read
+ *       with `files.info`.
+ *   B3  `files.info` with `include_transcription=true` returns `file.huddle_transcription.lines[]`, each
+ *       with `contents` (text) and `user_id`. Lines are only ever appended (a line keeps its position),
+ *       so `<file id>:<position>` identifies a line. Whether lines appear while the huddle runs or only
+ *       after it ended is unknown: both work (the meeting keeps polling after the end, see `lifecycleDecision`).
+ *   B4  `users.info` returns `user.profile.display_name`, `user.real_name`, `user.name`.
+ *   B5  `chat.postMessage` with `thread_ts` = the huddle message replies in the huddle thread and returns
+ *       the reply's `ts`; `chat.update` / `chat.delete` on that `ts` rewrite / remove it, and answer
+ *       `message_not_found` when it is gone.
+ *   B6  Every method accepts `application/x-www-form-urlencoded` arguments with the token in the
+ *       `Authorization: Bearer` header, answers HTTP 200 with `{ok: false, error}` for a refused call,
+ *       and HTTP 429 with `Retry-After` (seconds) when rate limited.
+ *
+ * Bot token scopes: `channels:history` (+ `groups:history` for private channels) for the message events
+ * and `conversations.replies`, `files:read` for `files.info`, `users:read` for `users.info`, `chat:write`
+ * for the board link. Event subscriptions (bot events): `message.channels` (+ `message.groups`).
+ *
+ * Security: requests go to `https://slack.com/api/<one of the methods named here>` and nowhere else. No URL,
+ * host or path ever comes from a payload (a file is read by id through `files.info`, never downloaded
+ * from its `url_private`), and every id is checked against the form of a Slack id / timestamp before it is
+ * sent. Errors carry the method and Slack's error code, never a payload or the token.
+ */
+import {
+  SLACK_ID,
+  SLACK_TS,
+  boardLinkText,
+  parseHuddleThread,
+  parseTranscriptLines,
+  parseUserName,
+  transcriptFileId,
+} from '../core/slack.js';
+import type { SlackGateway, SlackHuddleRef } from '../core/ports.js';
+import type { SourceTranscript } from '../core/types.js';
+
+const MAX_ATTEMPTS = 3;
+const DEFAULT_RETRY_MS = 1000;
+/** Longest honoured Retry-After: callers (the events route, the tick) have their own deadlines. */
+const MAX_RETRY_MS = 5000;
+/** Deadline of a single HTTP request. */
+const REQUEST_TIMEOUT_MS = 10_000;
+/** Messages per page of a thread, and the most pages read of one (the transcript file is posted early in it). */
+const THREAD_PAGE_SIZE = 100;
+export const MAX_THREAD_PAGES = 3;
+/** Speakers whose names are looked up per read of a transcript; further ones get the neutral label. */
+export const MAX_SPEAKER_LOOKUPS = 50;
+/** Names remembered per gateway (i.e. per process); beyond that everything is forgotten and looked up again. */
+export const SPEAKER_CACHE_SIZE = 1000;
+
+type Method = 'conversations.replies' | 'files.info' | 'users.info' | 'chat.postMessage' | 'chat.update' | 'chat.delete';
+
+/** Slack did not answer with HTTP 2xx (after the retries of a 429). */
+export class SlackHttpError extends Error {
+  constructor(
+    readonly status: number,
+    method: string,
+  ) {
+    // Stryker disable next-line StringLiteral: diagnostic text for logs; callers act on `status`
+    super(`Slack API ${method} failed with HTTP ${status}`);
+    this.name = 'SlackHttpError';
+  }
+}
+
+const ERROR_CODE = /^[a-z0-9_]{1,60}$/;
+
+/** Slack refused the call: `{ok: false, error: <code>}`. `code` is Slack's error code ('unknown' when it has no usable one). */
+export class SlackApiError extends Error {
+  readonly code: string;
+
+  constructor(method: string, error: unknown) {
+    const code = typeof error === 'string' && ERROR_CODE.test(error) ? error : 'unknown';
+    // Stryker disable next-line StringLiteral: diagnostic text for logs; callers act on `code`
+    super(`Slack API ${method} answered ${code}`);
+    this.name = 'SlackApiError';
+    this.code = code;
+  }
+}
+
+/** A value that is not a Slack id / timestamp and therefore is not sent to Slack. The value is not repeated. */
+export class InvalidSlackIdError extends Error {
+  constructor() {
+    // Stryker disable next-line StringLiteral: diagnostic text for logs; callers match on the class
+    super('Not a Slack id or timestamp: refusing to send it');
+    this.name = 'InvalidSlackIdError';
+  }
+}
+
+/** No bot token is configured: Slack is off, nothing is sent. */
+export class SlackNotConfiguredError extends Error {
+  constructor() {
+    // Stryker disable next-line StringLiteral: diagnostic text for logs; callers match on the class
+    super('Slack is not configured (no bot token)');
+    this.name = 'SlackNotConfiguredError';
+  }
+}
+
+/** The huddle thread could be read, but its first message is not a huddle thread message. */
+export class NotAHuddleError extends Error {
+  constructor() {
+    // Stryker disable next-line StringLiteral: diagnostic text for logs; callers match on the class
+    super('The Slack thread is not a huddle thread');
+    this.name = 'NotAHuddleError';
+  }
+}
+
+export interface HttpSlackGatewayOptions {
+  /** Bot token (`xoxb-…`). '' = Slack is off: every call rejects without a request. */
+  token: string;
+  fetch: typeof fetch;
+  /** Waits the given number of milliseconds (rate-limit backoff). */
+  sleep: (ms: number) => Promise<void>;
+  /** Default `https://slack.com`; tests and the local simulator may name another one. Never taken from a payload. */
+  baseUrl?: string;
+  /** Makes the signal that aborts a request after `ms` milliseconds. Default: `AbortSignal.timeout`. */
+  abortAfter?: (ms: number) => AbortSignal;
+}
+
+function requireMatch(pattern: RegExp, value: unknown): string {
+  if (typeof value !== 'string' || !pattern.test(value)) throw new InvalidSlackIdError();
+  return value;
+}
+
+/** Slack refused the call (as opposed to: it could not be reached, or was rate limited to the end). */
+const isRefusal = (error: unknown): error is SlackApiError => error instanceof SlackApiError;
+
+/** The neutral label of a speaker whose name Slack does not tell: the n-th distinct speaker of the transcript. */
+export const speakerLabel = (ordinal: number): string => `参加者${ordinal}`;
+
+export class HttpSlackGateway implements SlackGateway {
+  private readonly baseUrl: string;
+  /** user id -> display name ('' = Slack does not tell). */
+  private readonly names = new Map<string, string>();
+
+  constructor(private readonly options: HttpSlackGatewayOptions) {
+    this.baseUrl = options.baseUrl ?? 'https://slack.com';
+  }
+
+  /**
+   * State and name come from the huddle message; the transcript from the transcript file the thread
+   * names (directly, or through another of its files). A transcript file that Slack refuses to hand out
+   * (deleted, no access, missing scope) reads as no transcript: the state of the huddle is still reported.
+   * Failing to reach Slack at all rejects.
+   */
+  async fetchHuddle(huddle: SlackHuddleRef): Promise<SourceTranscript> {
+    const thread = parseHuddleThread(await this.thread(requireMatch(SLACK_ID, huddle.channelId), requireMatch(SLACK_TS, huddle.messageTs)));
+    if (!thread) throw new NotAHuddleError();
+    let fileId = thread.transcriptFileId;
+    for (const other of thread.otherFileIds) {
+      if (fileId !== '') break;
+      fileId = transcriptFileId(await this.file(other));
+    }
+    const lines = fileId === '' ? [] : parseTranscriptLines(await this.file(fileId));
+    const speakers = [...new Set(lines.map((line) => line.userId).filter((userId) => userId !== ''))];
+    const segments: SourceTranscript['segments'] = [];
+    for (const line of lines) {
+      const ordinal = speakers.indexOf(line.userId) + 1;
+      segments.push({ sourceId: `${fileId}:${line.index}`, speaker: ordinal === 0 ? '' : await this.speaker(line.userId, ordinal), text: line.text });
+    }
+    return { state: thread.state, title: thread.title, segments };
+  }
+
+  async postBoardLink(huddle: SlackHuddleRef, url: string): Promise<string> {
+    const posted = (await this.call('chat.postMessage', {
+      channel: requireMatch(SLACK_ID, huddle.channelId),
+      thread_ts: requireMatch(SLACK_TS, huddle.messageTs),
+      text: boardLinkText(url),
+      // The link is a capability: Slack is not asked to fetch a preview of it.
+      unfurl_links: 'false',
+      unfurl_media: 'false',
+    })) as { ts?: unknown };
+    return requireMatch(SLACK_TS, posted.ts);
+  }
+
+  async updateBoardLink(channelId: string, replyTs: string, url: string): Promise<void> {
+    await this.unlessGone('chat.update', { channel: requireMatch(SLACK_ID, channelId), ts: requireMatch(SLACK_TS, replyTs), text: boardLinkText(url) });
+  }
+
+  async removeBoardLink(channelId: string, replyTs: string): Promise<void> {
+    await this.unlessGone('chat.delete', { channel: requireMatch(SLACK_ID, channelId), ts: requireMatch(SLACK_TS, replyTs) });
+  }
+
+  /** Runs a call, treating "the message is gone" as done. */
+  private async unlessGone(method: Method, args: Record<string, string>): Promise<void> {
+    try {
+      await this.call(method, args);
+    } catch (error) {
+      if (!isRefusal(error) || error.code !== 'message_not_found') throw error;
+    }
+  }
+
+  /** The messages of the thread, the parent first: at most MAX_THREAD_PAGES pages. */
+  private async thread(channel: string, ts: string): Promise<unknown[]> {
+    const messages: unknown[] = [];
+    let cursor = '';
+    for (let page = 0; page < MAX_THREAD_PAGES; page += 1) {
+      const out = (await this.call('conversations.replies', { channel, ts, limit: String(THREAD_PAGE_SIZE), ...(cursor === '' ? {} : { cursor }) })) as {
+        messages?: unknown;
+        response_metadata?: { next_cursor?: unknown } | null;
+      };
+      if (Array.isArray(out.messages)) messages.push(...(out.messages as unknown[]));
+      const next = out.response_metadata?.next_cursor;
+      if (typeof next !== 'string' || next === '') break;
+      cursor = next;
+    }
+    return messages;
+  }
+
+  /** The file object of `files.info`, with its transcription; undefined when Slack refuses to hand it out. */
+  private async file(fileId: string): Promise<unknown> {
+    try {
+      return ((await this.call('files.info', { file: fileId, include_transcription: 'true' })) as { file?: unknown }).file;
+    } catch (error) {
+      if (!isRefusal(error)) throw error;
+      return undefined;
+    }
+  }
+
+  /**
+   * The display name of a speaker, looked up once per process. What Slack refuses to tell (no scope, no
+   * such user) is remembered as unknown and shown as a neutral label; so is every speaker beyond
+   * MAX_SPEAKER_LOOKUPS of one transcript. Failing to reach Slack rejects: a name must not flip between
+   * a label and the real one from poll to poll (every flip would read as a changed transcript line).
+   */
+  private async speaker(userId: string, ordinal: number): Promise<string> {
+    let name = this.names.get(userId);
+    if (name === undefined && ordinal <= MAX_SPEAKER_LOOKUPS) {
+      try {
+        name = parseUserName(((await this.call('users.info', { user: userId })) as { user?: unknown }).user);
+      } catch (error) {
+        if (!isRefusal(error)) throw error;
+        name = '';
+      }
+      if (this.names.size >= SPEAKER_CACHE_SIZE) this.names.clear();
+      this.names.set(userId, name);
+    }
+    return name || speakerLabel(ordinal);
+  }
+
+  private async call(method: Method, args: Record<string, string>): Promise<unknown> {
+    if (this.options.token === '') throw new SlackNotConfiguredError();
+    for (let attempt = 1; ; attempt++) {
+      const response = await this.options.fetch(`${this.baseUrl}/api/${method}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.options.token}`,
+          'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8',
+        },
+        body: new URLSearchParams(args).toString(),
+        signal: (this.options.abortAfter ?? AbortSignal.timeout)(REQUEST_TIMEOUT_MS),
+      });
+      if (response.status === 429 && attempt < MAX_ATTEMPTS) {
+        const seconds = Number(response.headers.get('retry-after'));
+        await this.options.sleep(seconds > 0 ? Math.min(seconds * 1000, MAX_RETRY_MS) : DEFAULT_RETRY_MS);
+        continue;
+      }
+      if (!response.ok) throw new SlackHttpError(response.status, method);
+      const body = (await response.json()) as { ok?: unknown; error?: unknown } | null;
+      if (body?.ok !== true) throw new SlackApiError(method, body?.error);
+      return body;
+    }
+  }
+}

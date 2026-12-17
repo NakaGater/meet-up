@@ -16,6 +16,8 @@ import type {
   SummarizerInput,
   TickScheduler,
 } from '../core/ports.js';
+import { HttpSlackGateway } from '../adapters/slack-http.js';
+import { SlackSimulator } from './slack-sim.js';
 import type {
   AiResult,
   BoardEvent,
@@ -549,13 +551,18 @@ export function createMemoryWorld() {
   const clock = new FixedClock();
   /** Every pause the app asked for, in ms. */
   const sleeps: number[] = [];
+  /** Sleeping takes no real time: it moves the clock. */
+  const sleep = async (ms: number): Promise<void> => {
+    sleeps.push(ms);
+    clock.advanceMs(ms);
+  };
+  /** The simulated Slack workspace; `slack` is the real gateway talking to it. */
+  const slackSim = new SlackSimulator(() => Date.parse(clock.now()));
   return {
     sleeps,
-    /** Sleeping takes no real time: it moves the clock. */
-    async sleep(ms: number): Promise<void> {
-      sleeps.push(ms);
-      clock.advanceMs(ms);
-    },
+    sleep,
+    slackSim,
+    slack: new HttpSlackGateway({ token: slackSim.botToken, fetch: slackSim.fetch, sleep }),
     /** No jitter: always the longest pause. */
     random: (): number => 0.999,
     meetings: new MemoryMeetingRepository(connections),
