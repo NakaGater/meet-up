@@ -938,3 +938,104 @@ describe('second audit: what a client has to handle', () => {
     expect((await w.call('GET', `/api/meetings/${m.id}`, { key: m.key })).status).toBe(200);
   });
 });
+
+describe('POST /webhooks/slack/events', () => {
+  function slackSetup(configured = true) {
+    const world = createMemoryWorld();
+    const { slackSim } = world;
+    const config = defaultConfig({
+      publicBaseUrl: 'https://board.example',
+      adminKey: ADMIN,
+      slackSigningSecret: configured ? slackSim.signingSecret : '',
+      slackTeamId: slackSim.teamId,
+      slackAppId: slackSim.appId,
+    });
+    const app = createApp(world, config);
+    const errors: unknown[] = [];
+    const post = (body: string, headers: Record<string, string | undefined> = slackSim.sign(body), path = '/webhooks/slack/events', method = 'POST'): Promise<HttpResponse> =>
+      route(app, { method, path, query: {}, headers, body }, (error) => errors.push(error));
+    return { ...world, post, errors };
+  }
+
+  it('echoes the challenge of a signed URL verification', async () => {
+    const w = slackSetup();
+    const response = await w.post(JSON.stringify({ type: 'url_verification', challenge: 'c-123' }));
+    expect(response.status).toBe(200);
+    expect(json(response)).toEqual({ challenge: 'c-123' });
+  });
+
+  it('acknowledges a signed huddle event and creates its meeting', async () => {
+    const w = slackSetup();
+    const ref = w.slackSim.startHuddle();
+    const response = await w.post(JSON.stringify(w.slackSim.event(ref)));
+    expect(response.status).toBe(200);
+    expect(json(response)).toEqual({ ok: true, result: 'huddle' });
+    expect(await w.meetings.listLiveMeetingIds()).toHaveLength(1);
+    expect(w.slackSim.replies).toHaveLength(1);
+  });
+
+  it('acknowledges what it ignores, so that Slack does not retry it', async () => {
+    const w = slackSetup();
+    const response = await w.post(JSON.stringify({ type: 'event_callback', event: { type: 'reaction_added' } }));
+    expect(response.status).toBe(200);
+    expect(json(response)).toEqual({ ok: true, result: 'ignore' });
+  });
+
+  it('answers 401 without a valid signature, and does nothing', async () => {
+    const w = slackSetup();
+    const body = JSON.stringify(w.slackSim.event(w.slackSim.startHuddle()));
+    const signed = w.slackSim.sign(body);
+    const attempts: Array<Record<string, string | undefined>> = [
+      {},
+      { 'x-slack-request-timestamp': signed['x-slack-request-timestamp'] },
+      { 'x-slack-signature': signed['x-slack-signature'] },
+      { ...signed, 'x-slack-signature': `${signed['x-slack-signature']}0` },
+      { ...signed, 'x-slack-request-timestamp': String(Number(signed['x-slack-request-timestamp']) + 1) },
+    ];
+    for (const headers of attempts) {
+      const response = await w.post(body, headers);
+      expect(response.status).toBe(401);
+      expect(json(response)).toEqual({ error: 'unauthorized', message: 'unauthorized' });
+    }
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+    expect(w.slackSim.requests).toEqual([]);
+    expect(await w.config.list('')).toEqual([]);
+  });
+
+  it('answers 400 for a signed body that is not JSON', async () => {
+    const w = slackSetup();
+    expect((await w.post('{oops')).status).toBe(400);
+  });
+
+  it('answers 404 while Slack is not configured, whatever is sent', async () => {
+    const w = slackSetup(false);
+    const body = JSON.stringify(w.slackSim.event(w.slackSim.startHuddle()));
+    for (const response of [await w.post(body), await w.post(body, {}), await w.post('{oops')]) {
+      expect(response.status).toBe(404);
+      expect(json(response)).toEqual({ error: 'not_found', message: 'not_found' });
+    }
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+  });
+
+  it('exists at exactly that path and method', async () => {
+    const w = slackSetup();
+    const body = JSON.stringify({ type: 'url_verification', challenge: 'c-123' });
+    for (const [method, path] of [
+      ['GET', '/webhooks/slack/events'],
+      ['POST', '/webhooks/slack'],
+      ['POST', '/webhooks/slack/events/'],
+      ['POST', '/webhooks/slack/events/more'],
+      ['POST', '/api/webhooks/slack/events'],
+    ] as const) {
+      const response = await w.post(body, w.slackSim.sign(body), path, method);
+      expect([method, path, response.status]).toEqual([method, path, 404]);
+    }
+  });
+
+  it('reports nothing as an unexpected error for any of these', async () => {
+    const w = slackSetup();
+    await w.post('{oops');
+    await w.post('{}', {});
+    expect(w.errors).toEqual([]);
+  });
+});
