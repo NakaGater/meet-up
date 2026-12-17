@@ -1,15 +1,18 @@
 /**
  * S1: the screenshots of the documentation (device scale factor 2), taken from the full demo meeting:
- * the three views, the catch-up panel, the timeline replay, the end confirmation, the ended board,
+ * (S2: map add form, focus add form, decided issue, Slack board)  the three views, the catch-up panel, the timeline replay, the end confirmation, the ended board,
  * the dark scheme and the phone layout. Directory: docs/assets/screenshots/ (E2E_SHOTS_DIR overrides).
  */
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEMO_SCRIPT } from '../src/local/demo-script.js';
-import { absent, check, visible } from './harness.js';
+import { absent, check, eventually, visible } from './harness.js';
 import type { Page } from './harness.js';
-import { PHONE, boardWhere, cardOf, detectedMeeting, issueFrame, lines, settled, sim, speak, viewButton, viewLabel, card, cardText, LINE, type Scenario } from './world.js';
+import { PHONE, boardWhere, byText, endHuddle, huddleSay, snapshot, startHuddle, cardOf, detectedMeeting, issueBlock, issueFrame, lines, settled, sim, speak, viewButton, viewLabel, card, cardText, LINE, type Scenario } from './world.js';
+
+/** The add form is focused a moment after it opens. */
+const formFocused = (page: Page): Promise<unknown> => eventually('the focus to move into the form', () => page.evaluate(() => Boolean(document.activeElement?.closest('form'))), (inside) => inside === true);
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const SHOTS = process.env.E2E_SHOTS_DIR ?? path.join(root, 'docs/assets/screenshots');
@@ -111,6 +114,57 @@ export const shots: Scenario[] = [
       await visible(page.getByText('この会議は終了しました。AI による更新は止まっています。'), 'the ended banner');
       await shoot(page, 'board-ended');
       check(true, 'done');
+    },
+  },
+  {
+    id: 'S2',
+    title: 'documentation screenshots: map add form, focus view with ＋ 追加, decided issue with 決定を見直す, a board filled from a Slack huddle',
+    async run(env) {
+      const meeting = await detectedMeeting(DEMO_SCRIPT.title);
+      await speak(meeting, lines(1, LINE.decideA), (board) => board.items.some((item) => item.kind === 'issue' && item.status === 'tentative'));
+      const optionA = cardText(LINE.optionA);
+
+      const page = await env.open(meeting, { name: '佐藤', view: 'map' });
+      await visible(viewLabel(page, 'map'), 'the map');
+      await page.getByRole('group', { name: 'ズーム' }).getByRole('button', { name: '全体を表示' }).click();
+      await settled(card(page, '選択肢', optionA), 'the map camera');
+      await card(page, '選択肢', optionA).click({ position: { x: 20, y: 12 } });
+      const bar = page.getByRole('group', { name: '選択中のカード' });
+      await bar.getByRole('button', { name: `「${optionA}」に追加` }).click();
+      await visible(bar.getByRole('form', { name: `「${optionA}」に追加` }), 'the add form in the selection bar');
+      await formFocused(page);
+      await bar.getByRole('textbox', { name: '内容' }).fill('広告と時期が合う');
+      await shoot(page, 'ux-map-add');
+      await page.keyboard.press('Escape');
+
+      await viewButton(page, 'focus').click();
+      await visible(viewLabel(page, 'focus'), 'the focus view');
+      const issue = cardText(LINE.issue1);
+      await viewLabel(page, 'focus').getByRole('button', { name: `「${issue}」に追加` }).click();
+      await visible(page.getByRole('form', { name: `「${issue}」に追加` }), 'the add form under the issue');
+      await formFocused(page);
+      await page.getByRole('form', { name: `「${issue}」に追加` }).getByRole('textbox', { name: '内容' }).fill('テスト状況を確認する');
+      await shoot(page, 'ux-focus-add');
+      await page.keyboard.press('Escape');
+
+      await viewButton(page, 'outline').click();
+      const block = issueBlock(page, issue);
+      await block.getByRole('group', { name: '決定の確認' }).getByRole('button', { name: '確定' }).click();
+      await visible(block.getByRole('button', { name: '決定を見直す' }), '決定を見直す on the decided issue');
+      await visible(block.getByText('佐藤が確定'), 'the confirmation');
+      await shoot(page, 'board-decided');
+
+      // A board that a Slack huddle created.
+      const huddle = await startHuddle({ name: DEMO_SCRIPT.title });
+      await huddleSay(huddle, ...lines(1, 14));
+      await boardWhere(huddle, 'the huddle lines digested', (board) => board.items.some((item) => item.kind === 'issue' && item.status === 'tentative'));
+      byText(await snapshot(huddle), issue);
+      const slackPage = await env.open(huddle, { name: '佐藤', view: 'map' });
+      await visible(viewLabel(slackPage, 'map'), 'the Slack board');
+      await slackPage.getByRole('group', { name: 'ズーム' }).getByRole('button', { name: '全体を表示' }).click();
+      await settled(card(slackPage, '選択肢', optionA), 'the map camera');
+      await shoot(slackPage, 'board-slack');
+      await endHuddle(huddle);
     },
   },
 ];

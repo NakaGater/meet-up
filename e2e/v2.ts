@@ -1,6 +1,6 @@
 /**
  * v2 features: V1 map, V2 decision flow, V3 replay, V4 presence, V5 summary + catch-up, V6 keys + deletion,
- * V7 keyboard + accessibility.
+ * V7 keyboard + accessibility, V8 map add, V9 focus add, V10 reopen a decision, V11 transcript follows.
  */
 import { DEMO_SCRIPT } from '../src/local/demo-script.js';
 import { absent, check, equal, eventually, http, visible } from './harness.js';
@@ -18,6 +18,7 @@ async function focusInEditor(page: Page): Promise<void> {
 
 const TITLE = DEMO_SCRIPT.title;
 const ISSUE1 = cardText(LINE.issue1);
+const TOPIC1 = 'リリース時期';
 const ISSUE2 = cardText(LINE.issue2);
 const refusal = (status: number): boolean => [401, 403, 404].includes(status);
 
@@ -576,6 +577,132 @@ export const v2: Scenario[] = [
       // The check itself works: an unnamed button is found.
       await page.evaluate(() => document.body.append(document.createElement('button')));
       check((await unnamedInteractive(page)).length === 1, 'the probe flags an unnamed button (negative control)');
+    },
+  },
+  {
+    id: 'V8',
+    title: 'map: ＋ 追加 in the selection bar adds a card under a selected option, issue or topic; the second participant sees it',
+    async run(env) {
+      const meeting = await detectedMeeting(TITLE);
+      await speak(meeting, lines(1, 11), cardOf(11));
+      const a = await env.open(meeting, { name: '佐藤', view: 'map' });
+      const b = await env.open(meeting, { name: '鈴木', view: 'map' });
+      for (const page of [a, b]) await steadyMap(page);
+      const bar = a.getByRole('group', { name: '選択中のカード' });
+      const addTo = async (text: string, kind: string, body: string): Promise<void> => {
+        await bar.getByRole('button', { name: `「${text}」に追加` }).click();
+        const form = bar.getByRole('form', { name: `「${text}」に追加` });
+        await visible(form, `the add form under 「${text}」`);
+        await focusInEditor(a);
+        await form.getByRole('combobox', { name: '種類' }).selectOption({ label: kind });
+        await form.getByRole('textbox', { name: '内容' }).fill(body);
+        await a.keyboard.press('Enter');
+        await absent(a.getByRole('form'), 'the add form after saving');
+      };
+
+      // A card: a reason under an option.
+      const textA = cardText(LINE.optionA);
+      await card(a, '選択肢', textA).click({ position: { x: 20, y: 12 } });
+      await addTo(textA, '懸念・反対', '追加の費用がかかる');
+      for (const page of [a, b]) await visible(card(page, '懸念・反対', '追加の費用がかかる'), 'the new concern under option A');
+      const added = byText(await snapshot(meeting), '追加の費用がかかる');
+      equal([added.kind, added.parentId], ['con', byText(await snapshot(meeting), textA).id], 'it is stored under option A');
+      await eventually('the new card is selected', async () => card(a, '懸念・反対', '追加の費用がかかる').getAttribute('data-selected'), (selected) => selected === 'true');
+
+      // An issue frame.
+      await a.getByRole('heading', { name: ISSUE1, exact: true }).click();
+      await addTo(ISSUE1, 'パーキングロット', '価格改定は別の機会に');
+      for (const page of [a, b]) await visible(card(page, 'パーキングロット', '価格改定は別の機会に'), 'the new parking-lot card under the issue');
+      equal(byText(await snapshot(meeting), '価格改定は別の機会に').parentId, byText(await snapshot(meeting), ISSUE1).id, 'it is stored under the issue');
+
+      // A topic frame.
+      await a.getByRole('heading', { name: TOPIC1, exact: true }).click();
+      await addTo(TOPIC1, 'メモ', '議事録は佐藤さんが書く');
+      for (const page of [a, b]) await visible(card(page, 'メモ', '議事録は佐藤さんが書く'), 'the new note under the topic');
+    },
+  },
+  {
+    id: 'V9',
+    title: 'focus: ＋ 追加 under the shown issue and under an option; the pencil hint 「…」を編集 opens the editor',
+    async run(env) {
+      const meeting = await detectedMeeting(TITLE);
+      await speak(meeting, lines(1, 11), cardOf(11));
+      const a = await env.open(meeting, { name: '佐藤', view: 'focus' });
+      const b = await env.open(meeting, { name: '鈴木', view: 'outline' });
+      await visible(viewLabel(a, 'focus'), 'the focus view');
+      const main = viewLabel(a, 'focus');
+      const textA = cardText(LINE.optionA);
+
+      // Under the shown issue.
+      await main.getByRole('button', { name: `「${ISSUE1}」に追加` }).click();
+      const issueForm = a.getByRole('form', { name: `「${ISSUE1}」に追加` });
+      await visible(issueForm, 'the add form under the issue');
+      await focusInEditor(a);
+      await issueForm.getByRole('combobox', { name: '種類' }).selectOption({ label: 'リスク' });
+      await issueForm.getByRole('textbox', { name: '内容' }).fill('在庫が足りなくなる');
+      await a.keyboard.press('Enter');
+      await absent(a.getByRole('form'), 'the add form after saving');
+      await visible(card(a, 'リスク', '在庫が足りなくなる'), 'the new risk in the focus view');
+      await visible(card(b, 'リスク', '在庫が足りなくなる'), 'the new risk for the second participant');
+
+      // Under an option.
+      await main.getByRole('button', { name: `「${textA}」に追加` }).click();
+      const optionForm = a.getByRole('form', { name: `「${textA}」に追加` });
+      await visible(optionForm, 'the add form under option A');
+      await focusInEditor(a);
+      await optionForm.getByRole('combobox', { name: '種類' }).selectOption({ label: '賛成の根拠' });
+      await optionForm.getByRole('textbox', { name: '内容' }).fill('広告と時期が合う');
+      await a.keyboard.press('Enter');
+      await absent(a.getByRole('form'), 'the add form after saving');
+      await visible(card(a, '賛成の根拠', '広告と時期が合う'), 'the new reason under option A');
+      equal(byText(await snapshot(meeting), '広告と時期が合う').parentId, byText(await snapshot(meeting), textA).id, 'it is stored under option A');
+
+      // The pencil on a card opens the editor.
+      const proText = cardText(LINE.proA);
+      await main.getByRole('button', { name: `「${proText}」を編集` }).click();
+      const editor = a.getByRole('form', { name: '賛成の根拠を編集' });
+      await visible(editor, 'the editor opened by the pencil');
+      await focusInEditor(a);
+      await editor.getByRole('textbox', { name: '内容' }).fill(`${proText}（確認済み）`);
+      await editor.getByRole('button', { name: '保存' }).click();
+      await visible(card(b, '賛成の根拠', `${proText}（確認済み）`), 'the edit reached the second participant');
+    },
+  },
+  {
+    id: 'V10',
+    title: 'decision flow: after 確定, 決定を見直す puts the issue back to 収束中 for both participants',
+    async run(env) {
+      const meeting = await detectedMeeting(TITLE);
+      await speak(meeting, lines(1, LINE.decideA), (board) => live(board, 'issue').some((issue) => issue.status === 'tentative'));
+      const a = await env.open(meeting, { name: '佐藤', view: 'outline' });
+      const b = await env.open(meeting, { name: '鈴木', view: 'outline' });
+      await issueBlock(a, ISSUE1).getByRole('group', { name: '決定の確認' }).getByRole('button', { name: '確定' }).click();
+      await boardWhere(meeting, 'the decision is confirmed', (board) => byText(board, ISSUE1).status === 'decided');
+      await visible(issueBlock(b, ISSUE1).getByText('佐藤が確定'), 'the other participant sees the confirmation');
+
+      await issueBlock(a, ISSUE1).getByRole('button', { name: '決定を見直す' }).click();
+      const reopened = await boardWhere(meeting, 'the issue is back in discussion', (board) => byText(board, ISSUE1).status === 'converging');
+      equal(byText(reopened, ISSUE1).status, 'converging', 'the issue is converging again');
+      for (const page of [a, b]) {
+        await visible(issueBlock(page, ISSUE1).getByText('収束中', { exact: true }).first(), 'the issue reads 収束中');
+        await absent(issueBlock(page, ISSUE1).getByRole('button', { name: '決定を見直す' }), '決定を見直す on a reopened issue');
+      }
+    },
+  },
+  {
+    id: 'V11',
+    title: 'transcript tab follows the meeting: a new line appears without pressing 更新',
+    async run(env) {
+      const meeting = await detectedMeeting(TITLE);
+      await speak(meeting, lines(1, 2), cardOf(2));
+      const page = await env.open(meeting, { name: '佐藤', view: 'outline' });
+      await page.getByRole('button', { name: '文字起こし' }).click();
+      const panel = page.getByRole('tabpanel', { name: '文字起こし' });
+      await visible(panel.getByText(lines(2)[0]!.text), 'the transcript so far');
+      const fresh = lines(4)[0]!;
+      await sim.say(meeting.blockId, fresh);
+      // The client fetches when the board revision moves (at least 10 s after its last request): no 更新, no reload.
+      await eventually('the new line in the open transcript', () => panel.getByText(fresh.text).count() as Promise<number>, (count) => count > 0, 25_000);
     },
   },
 ];

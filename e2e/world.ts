@@ -68,6 +68,48 @@ export async function detectedMeeting(title: string): Promise<Meeting> {
   return { pageId, blockId, url, ...parseBoardUrl(url) };
 }
 
+/** A Slack huddle whose board link the app replied with in the huddle thread. */
+export interface Huddle {
+  channelId: string;
+  messageTs: string;
+  meetingId: string;
+  key: string;
+  url: string;
+}
+
+async function slackDev(pathname: string, body: unknown): Promise<Json['body']> {
+  const answer = await http('POST', `${BASE}${pathname}`, body);
+  check(answer.status === 200, `POST ${pathname} answered ${answer.status}: ${JSON.stringify(answer.body)}`);
+  return answer.body;
+}
+
+/** The board links the app replied with, per huddle thread, as the Slack simulator holds them. */
+export async function slackLinks(huddle: { channelId: string; messageTs: string }): Promise<string[]> {
+  const { body } = await http('GET', `${BASE}/dev/state`);
+  return (body.slackLinks as Array<{ channelId: string; messageTs: string; text: string }>)
+    .filter((reply) => reply.channelId === huddle.channelId && reply.messageTs === huddle.messageTs)
+    .map((reply) => /https?:\/\/\S+/.exec(reply.text)?.[0] ?? '');
+}
+
+/** Starts a Slack huddle; the app detects it from the signed event and replies with the board link in the thread. */
+export async function startHuddle(options: { name?: string; notes?: 'file' | 'canvas' | 'canvas_info' | 'off'; late?: boolean } = {}): Promise<Huddle> {
+  const started = (await slackDev('/dev/slack/huddles', options)) as { channelId: string; messageTs: string; status: number };
+  equal(started.status, 200, 'the signed Slack event was accepted');
+  const links = await eventually('the board link replied in the huddle thread', () => slackLinks(started), (found) => found.length > 0);
+  equal(links.length, 1, 'exactly one board link replied in the huddle thread');
+  const url = links[0] as string;
+  return { channelId: started.channelId, messageTs: started.messageTs, url, ...parseBoardUrl(url) };
+}
+
+/** Lines said in the huddle. */
+export async function huddleSay(huddle: Huddle, ...spoken: Line[]): Promise<void> {
+  for (const line of spoken) await slackDev('/dev/slack/transcript', { channelId: huddle.channelId, messageTs: huddle.messageTs, ...line });
+}
+
+export async function endHuddle(huddle: Huddle): Promise<void> {
+  await slackDev('/dev/slack/end', { channelId: huddle.channelId, messageTs: huddle.messageTs });
+}
+
 export const authHeader = (key: string): Record<string, string> => ({ authorization: `Bearer ${key}` });
 
 export async function snapshot(meeting: { meetingId: string; key: string }): Promise<BoardSnapshot> {
@@ -77,7 +119,7 @@ export async function snapshot(meeting: { meetingId: string; key: string }): Pro
 }
 
 /** Waits until the stored board satisfies `accept` (what the AI has digested so far). */
-export async function boardWhere(meeting: Meeting, what: string, accept: (board: BoardSnapshot) => boolean): Promise<BoardSnapshot> {
+export async function boardWhere(meeting: { meetingId: string; key: string }, what: string, accept: (board: BoardSnapshot) => boolean): Promise<BoardSnapshot> {
   return eventually(what, () => snapshot(meeting), accept);
 }
 
@@ -182,7 +224,7 @@ export class Env {
   }
 
   /** Opens a board link in a (new) browser context; joins with `name` when given. */
-  async open(target: Meeting | string, options: OpenOptions = {}): Promise<Page> {
+  async open(target: { url: string } | string, options: OpenOptions = {}): Promise<Page> {
     const context = options.context ?? (await this.context(options));
     const page: Page = await context.newPage();
     this.pages.push(page);

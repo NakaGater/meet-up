@@ -26,7 +26,8 @@ const server = await startLocalServer({
     pollIntervalSeconds: 1,
     summarize: { minChars: 1, maxWaitSeconds: 0 },
     // Once the recording stopped, the meeting ends with the first poll that finds no new transcript.
-    lifecycle: { ...defaultConfig().lifecycle, settleSeconds: 0 },
+    // A huddle without notes has no transcript to settle on: it ends once the grace period after its end is over.
+    lifecycle: { ...defaultConfig().lifecycle, settleSeconds: 0, endGraceSeconds: 3 },
     // Real seconds (the clock is not scaled): a poll chain silent for 1 + 1 s counts as dead.
     chainStaleSeconds: 1,
     tickLeaseSeconds: 1,
