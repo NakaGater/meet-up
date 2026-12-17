@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { screen, within } from '@testing-library/preact';
+import { fireEvent, screen, within } from '@testing-library/preact';
 import { describe, expect, it } from 'vitest';
+import { TRANSCRIPT_MIN_MS, TRANSCRIPT_POLL_MS } from '../../store.js';
 import type { BoardItem, TranscriptSegment } from '../../../../src/core/types.js';
 import { fakeUi, makeItem, makeSnapshot, renderBoard, revealed, T0_MS, type BoardOptions } from '../../harness.test.kit.js';
 import type { PanelName } from '../../state.js';
@@ -178,5 +179,63 @@ describe('Transcript', () => {
     expect(h.store.getState().selection).toEqual(['i602']);
     await h.user.click(line(/始めます/));
     expect(h.store.getState().selection).toEqual([]);
+  });
+});
+
+describe('Transcript, following the meeting', () => {
+  const said = (seq: number, text: string): TranscriptSegment => ({ seq, sourceId: `s${seq}`, speaker: '田中', text });
+  const open = (options: BoardOptions = {}) =>
+    show('transcript', [], { before: (backend) => void (backend.transcript = [said(1, '始めます')]), prepare: (store) => store.setPanel('transcript'), ...options });
+  const texts = (): string[] => within(screen.getByRole('list')).getAllByRole('listitem').map((entry) => entry.textContent ?? '');
+
+  it('says that new utterances are added by themselves, and still offers 更新', async () => {
+    await open();
+    expect(screen.getByText(/新しい発話は自動で追加されます。/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '更新' })).toBeTruthy();
+    expect(screen.queryByText(/更新.*押/)).toBeNull();
+  });
+  it('shows what was said as soon as the board moves on', async () => {
+    const h = await open();
+    await h.advance(TRANSCRIPT_MIN_MS);
+    h.backend.transcript = [said(1, '始めます'), said(2, '次です')];
+    h.backend.change([makeItem({ id: 'i1', kind: 'note', text: 'x' })]);
+    await h.settle();
+    expect(texts()).toEqual(['田田中始めます', '田田中次です']);
+    expect(h.backend.requests.filter((request) => request.startsWith('GET /transcript'))).toEqual(['GET /transcript?after=0', 'GET /transcript?after=1']);
+  });
+  it('shows what was said while the board stays as it is, within the poll interval', async () => {
+    const h = await open();
+    h.backend.transcript = [said(1, '始めます'), said(2, '次です')];
+    await h.advance(TRANSCRIPT_POLL_MS);
+    expect(texts()).toEqual(['田田中始めます', '田田中次です']);
+  });
+  it('shows nothing about a failed automatic fetch, and the note stays for the manual one', async () => {
+    const h = await open();
+    h.backend.fail.transcript = 500;
+    await h.advance(TRANSCRIPT_POLL_MS);
+    expect(screen.getByRole('status').textContent).toBe('');
+    expect(texts()).toEqual(['田田中始めます']);
+  });
+  it('keeps the reader at the end when they were there, and where they are when they scrolled up', async () => {
+    const h = await open();
+    const box = screen.getByRole('tabpanel');
+    const metrics = { scrollHeight: 1000, clientHeight: 300, scrollTop: 0 };
+    for (const key of ['scrollHeight', 'clientHeight', 'scrollTop'] as const) {
+      Object.defineProperty(box, key, { configurable: true, get: () => metrics[key], set: (value: number) => void (metrics[key] = value) });
+    }
+    const grow = async (seq: number, height: number): Promise<void> => {
+      h.backend.transcript = [...h.backend.transcript, said(seq, `発話 ${seq}`)];
+      metrics.scrollHeight = height;
+      await h.advance(TRANSCRIPT_POLL_MS);
+    };
+    metrics.scrollTop = 700;
+    fireEvent.scroll(box);
+    await grow(2, 1100);
+    expect(metrics.scrollTop).toBe(1100);
+    metrics.scrollTop = 200;
+    fireEvent.scroll(box);
+    await grow(3, 1200);
+    expect(metrics.scrollTop).toBe(200);
+    expect(texts()).toHaveLength(3);
   });
 });

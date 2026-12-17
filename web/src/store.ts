@@ -104,6 +104,10 @@ export const ALERT_MS = 10000;
 export const MAX_EVENT_PAGES = 50;
 /** Transcript pages fetched per `loadTranscript` call at most (each call continues where the last one stopped). */
 export const MAX_TRANSCRIPT_PAGES = 50;
+/** While the transcript is open, new lines are fetched on their own: at least this long between two requests (a manual one counts too). */
+export const TRANSCRIPT_MIN_MS = 10000;
+/** ... and at least this often, for stretches in which people talk but the board does not change. */
+export const TRANSCRIPT_POLL_MS = 30000;
 
 export const TEXT = {
   readonly: '過去の時点を表示中です。ライブに戻ると編集できます',
@@ -163,7 +167,9 @@ export function createStore(deps: StoreDeps): Store {
   const commit = (actions: Action[]): void => {
     const next = actions.reduce(reduce, state);
     if (next === state) return;
+    const before = state;
     state = next;
+    followTranscript(before);
     listeners.forEach((listener) => listener());
   };
   const dispatch = (action: Action): void => commit([action]);
@@ -441,6 +447,7 @@ export function createStore(deps: StoreDeps): Store {
     timers.clearTimeout(presenceTimer);
     timers.clearTimeout(gapTimer);
     timers.clearTimeout(pumpTimer);
+    stopFollowing();
     // Whoever waits for a snapshot is released: there will be none.
     waiters.forEach((resolve) => resolve());
     waiters = [];
@@ -480,7 +487,8 @@ export function createStore(deps: StoreDeps): Store {
     if (eventsWanted && state.board && state.board.meeting.revision > Math.max(lastEventRevision(state), state.eventsThrough)) void loadEvents();
   };
 
-  const fetchTranscript = async (): Promise<void> => {
+  /** True when every page was read. */
+  const fetchTranscript = async (): Promise<boolean> => {
     if (state.transcriptStatus === 'idle') dispatch({ type: 'transcript_status', status: 'loading' });
     try {
       for (let page = 0; page < MAX_TRANSCRIPT_PAGES; page++) {
@@ -488,9 +496,76 @@ export function createStore(deps: StoreDeps): Store {
         dispatch({ type: 'transcript', segments });
         if (!more || segments.length === 0) break;
       }
+      return true;
     } catch {
       if (state.transcriptStatus === 'loading') dispatch({ type: 'transcript_status', status: 'error' });
+      return false;
     }
+  };
+
+  /* Automatic transcript reading: while the live meeting's transcript is open, a new board revision (the server
+     patches the board after it has processed what was said) and a slow poll fetch the lines since the last one.
+     One request at a time, TRANSCRIPT_MIN_MS between starts, failures silent and backed off. */
+  // Stryker disable next-line BooleanLiteral: equivalent — every path that starts a request (or reads this flag) sets it first.
+  let transcriptWanted = false;
+  let transcriptTimer: unknown;
+  let transcriptPoll: unknown;
+  let transcriptNotBefore = -Infinity;
+  let transcriptFailures = 0;
+  const following = (s: AppState): boolean => !stopped && s.panel === 'transcript' && s.replayAt === null && s.board?.meeting.status === 'live';
+  /** Starts the wanted request when the spacing allows, otherwise at the right moment. */
+  const pumpTranscript = (): void => {
+    if (!transcriptWanted) return;
+    const wait = transcriptNotBefore - now();
+    if (wait > 0) {
+      transcriptTimer ??= timers.setTimeout(() => {
+        transcriptTimer = undefined;
+        pumpTranscript();
+      }, wait);
+      return;
+    }
+    void loadTranscript();
+  };
+  const wantTranscript = (): void => {
+    transcriptWanted = true;
+    pumpTranscript();
+  };
+  const armTranscriptPoll = (): void => {
+    timers.clearTimeout(transcriptPoll);
+    transcriptPoll = timers.setTimeout(wantTranscript, TRANSCRIPT_POLL_MS);
+  };
+  const stopFollowing = (): void => {
+    transcriptWanted = false;
+    timers.clearTimeout(transcriptTimer);
+    transcriptTimer = undefined;
+    timers.clearTimeout(transcriptPoll);
+  };
+  /** Called after every state change. */
+  const followTranscript = (before: AppState): void => {
+    const was = following(before);
+    if (following(state)) {
+      if (!was) armTranscriptPoll();
+      else if ((state.board as BoardSnapshot).meeting.revision > (before.board as BoardSnapshot).meeting.revision) wantTranscript();
+      return;
+    }
+    const shown = !stopped && state.panel === 'transcript' && state.replayAt === null;
+    // The meeting just ended while its transcript is on show: what was said last is fetched once (no poll follows).
+    if (was && shown) wantTranscript();
+    else if (!shown) stopFollowing();
+  };
+  const loadTranscript = (): Promise<void> => {
+    transcriptLoading ??= (async () => {
+      const started = now();
+      transcriptWanted = false;
+      timers.clearTimeout(transcriptPoll);
+      const ok = await fetchTranscript();
+      transcriptFailures = ok ? 0 : transcriptFailures + 1;
+      transcriptNotBefore = started + Math.max(TRANSCRIPT_MIN_MS, ok ? 0 : refreshBackoffMs(transcriptFailures - 1, random));
+      transcriptLoading = undefined;
+      if (following(state)) armTranscriptPoll();
+      pumpTranscript();
+    })();
+    return transcriptLoading;
   };
 
   /* ---------- ops ---------- */
@@ -585,12 +660,7 @@ export function createStore(deps: StoreDeps): Store {
       queuePresence(false);
     },
     loadEvents,
-    loadTranscript() {
-      transcriptLoading ??= fetchTranscript().finally(() => {
-        transcriptLoading = undefined;
-      });
-      return transcriptLoading;
-    },
+    loadTranscript,
     replayTo: (revision) => dispatch({ type: 'replay', revision }),
     dismissNudge: (nudgeId) => dispatch({ type: 'dismissed', ids: deps.onDismiss(nudgeId) }),
     notify,

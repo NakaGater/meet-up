@@ -18,6 +18,8 @@ import {
   POLL_MS,
   PRESENCE_MIN_INTERVAL_MS,
   TEXT,
+  TRANSCRIPT_MIN_MS,
+  TRANSCRIPT_POLL_MS,
 } from './store.js';
 
 const settle = async (): Promise<void> => {
@@ -30,7 +32,7 @@ function setup(snapshot: BoardSnapshot = makeSnapshot([action('i1')]), dismissed
   const backend = createFakeBackend(snapshot, timers.now);
   const dismissedLog: string[] = [];
   const store = createStore({
-    api: createApi(backend.fetch, '', 'm1', 'k1', async () => {}),
+    api: createApi((url, init) => backend.fetch(url, init), '', 'm1', 'k1', async () => {}),
     timers,
     now: timers.now,
     name: '田中',
@@ -1141,5 +1143,377 @@ describe('meeting actions', () => {
     expect(store.getState().phase).toBe('ready');
     expect(backend.socket().closed).toBe(false);
     expect(notices()).toEqual([`alert:${TEXT.failed}`]);
+  });
+});
+
+describe('following the transcript', () => {
+  const said = (seq: number) => ({ seq, sourceId: `s${seq}`, speaker: '', text: `発話 ${seq}` });
+  const fetches = (backend: ReturnType<typeof createFakeBackend>): string[] => backend.requests.filter((request) => request.startsWith('GET /transcript'));
+  /** A started store with the transcript open and loaded (utterance 1 is there). */
+  async function opened() {
+    const h = setup();
+    h.backend.transcript = [said(1)];
+    await h.start();
+    h.store.setPanel('transcript');
+    await h.store.loadTranscript();
+    return h;
+  }
+  /** What was said grows by one utterance; the board moves on. */
+  const talk = (h: Awaited<ReturnType<typeof opened>>, seq: number): void => {
+    h.backend.transcript = [...h.backend.transcript, said(seq)];
+    h.backend.change([action('i1', { text: `v${seq}` })]);
+  };
+  const seqs = (h: Awaited<ReturnType<typeof opened>>): number[] => h.store.getState().transcript.map((segment) => segment.seq);
+  /** Seconds (since now) at which requests were received, probing every second. */
+  async function requestTimes(h: Awaited<ReturnType<typeof opened>>, seconds: number): Promise<number[]> {
+    const times: number[] = [];
+    let seen = fetches(h.backend).length;
+    for (let second = 1; second <= seconds; second++) {
+      await h.advance(1000);
+      const now = fetches(h.backend).length;
+      for (; seen < now; seen++) times.push(second);
+    }
+    return times;
+  }
+
+  it('fetches the new lines when the board moves on, once the spacing since the last request has passed', async () => {
+    const h = await opened();
+    await h.advance(TRANSCRIPT_MIN_MS);
+    talk(h, 2);
+    await settle();
+    expect(fetches(h.backend)).toEqual(['GET /transcript?after=0', 'GET /transcript?after=1']);
+    expect(seqs(h)).toEqual([1, 2]);
+    await h.advance(TRANSCRIPT_POLL_MS - 1);
+    expect(fetches(h.backend)).toHaveLength(2);
+  });
+
+  it('fetches at once on a board change when the transcript was opened but its first load has not happened yet', async () => {
+    const h = setup();
+    h.backend.transcript = [said(1)];
+    await h.start();
+    h.store.setPanel('transcript');
+    h.backend.change([action('i1', { text: 'x' })]);
+    await settle();
+    expect(fetches(h.backend)).toEqual(['GET /transcript?after=0']);
+    expect(seqs(h)).toEqual([1]);
+  });
+
+  it('copes with the panel being opened before the board has loaded', async () => {
+    const h = setup();
+    h.backend.transcript = [said(1)];
+    h.store.setPanel('transcript');
+    await h.start();
+    await h.advance(TRANSCRIPT_POLL_MS);
+    expect(fetches(h.backend)).toEqual(['GET /transcript?after=0']);
+  });
+
+  it('leaves no timer behind when the panel is closed, whether it was polling or waiting for its turn', async () => {
+    const h = setup();
+    await h.start();
+    await h.advance(1000);
+    const baseline = h.timers.pending;
+    h.store.setPanel('transcript');
+    await h.store.loadTranscript();
+    expect(h.timers.pending).toBeGreaterThan(baseline);
+    h.store.setPanel('');
+    expect(h.timers.pending).toBe(baseline);
+    h.store.setPanel('transcript');
+    await h.store.loadTranscript();
+    await h.advance(1000);
+    talk(h, 2);
+    await settle();
+    expect(h.timers.pending).toBeGreaterThan(baseline + 1);
+    h.store.setPanel('');
+    expect(h.timers.pending).toBe(baseline);
+  });
+
+  it('waits out the spacing: several board changes within it make one request, at the earliest 10 s after the last one began', async () => {
+    const h = await opened();
+    await h.advance(3000);
+    talk(h, 2);
+    await h.advance(2000);
+    talk(h, 3);
+    await settle();
+    expect(fetches(h.backend)).toHaveLength(1);
+    await h.advance(TRANSCRIPT_MIN_MS - 5000 - 1);
+    expect(fetches(h.backend)).toHaveLength(1);
+    await h.advance(1);
+    expect(fetches(h.backend)).toEqual(['GET /transcript?after=0', 'GET /transcript?after=1']);
+    expect(seqs(h)).toEqual([1, 2, 3]);
+  });
+
+  it('counts a manual fetch for the spacing too', async () => {
+    const h = await opened();
+    await h.advance(TRANSCRIPT_MIN_MS - 1000);
+    await h.store.loadTranscript();
+    talk(h, 2);
+    await h.advance(TRANSCRIPT_MIN_MS - 1);
+    expect(fetches(h.backend)).toHaveLength(2);
+    await h.advance(1);
+    expect(fetches(h.backend)).toHaveLength(3);
+  });
+
+  it('does not react to the board while the transcript is closed, and does not poll', async () => {
+    const h = await opened();
+    h.store.setPanel('inbox');
+    await h.advance(TRANSCRIPT_MIN_MS);
+    talk(h, 2);
+    await h.advance(TRANSCRIPT_POLL_MS * 3);
+    expect(fetches(h.backend)).toHaveLength(1);
+    expect(seqs(h)).toEqual([1]);
+  });
+
+  it('polls slowly while open: 30 s after the last request, again and again', async () => {
+    const h = await opened();
+    h.backend.transcript = [said(1), said(2)];
+    await h.advance(TRANSCRIPT_POLL_MS - 1);
+    expect(fetches(h.backend)).toHaveLength(1);
+    await h.advance(1);
+    expect(fetches(h.backend)).toHaveLength(2);
+    expect(seqs(h)).toEqual([1, 2]);
+    await h.advance(TRANSCRIPT_POLL_MS - 1);
+    expect(fetches(h.backend)).toHaveLength(2);
+    await h.advance(1);
+    expect(fetches(h.backend)).toHaveLength(3);
+  });
+
+  it('a request caused by the board restarts the poll', async () => {
+    const h = await opened();
+    await h.advance(TRANSCRIPT_POLL_MS - 1000);
+    talk(h, 2);
+    await settle();
+    expect(fetches(h.backend)).toHaveLength(2);
+    await h.advance(TRANSCRIPT_POLL_MS - 1);
+    expect(fetches(h.backend)).toHaveLength(2);
+    await h.advance(1);
+    expect(fetches(h.backend)).toHaveLength(3);
+  });
+
+  it('starts polling again when the transcript is reopened, but not before', async () => {
+    const h = await opened();
+    h.store.setPanel('');
+    await h.advance(TRANSCRIPT_POLL_MS * 2);
+    h.store.setPanel('transcript');
+    await h.advance(TRANSCRIPT_POLL_MS - 1);
+    expect(fetches(h.backend)).toHaveLength(1);
+    await h.advance(1);
+    expect(fetches(h.backend)).toHaveLength(2);
+  });
+
+  it('is quiet while the past is replayed, and goes on afterwards', async () => {
+    const h = await opened();
+    h.store.replayTo(1);
+    await h.advance(TRANSCRIPT_MIN_MS);
+    talk(h, 2);
+    await h.advance(TRANSCRIPT_POLL_MS * 2);
+    expect(fetches(h.backend)).toHaveLength(1);
+    h.store.replayTo(null);
+    await h.advance(TRANSCRIPT_POLL_MS);
+    expect(fetches(h.backend)).toHaveLength(2);
+    expect(seqs(h)).toEqual([1, 2]);
+  });
+
+  it('does not start a request when the replay began while one was waiting for its turn', async () => {
+    const h = await opened();
+    await h.advance(1000);
+    talk(h, 2);
+    h.store.replayTo(1);
+    await h.advance(TRANSCRIPT_MIN_MS * 2);
+    expect(fetches(h.backend)).toHaveLength(1);
+  });
+
+  it('never has two requests under way, and shares one with the 更新 button', async () => {
+    const h = await opened();
+    await h.advance(TRANSCRIPT_MIN_MS);
+    let release = (): void => undefined;
+    let underWay = 0;
+    let started = 0;
+    const real = h.backend.fetch;
+    h.backend.fetch = async (url, init) => {
+      if (url.includes('/transcript')) {
+        underWay++;
+        started++;
+        await new Promise<void>((resolve) => (release = resolve));
+        underWay--;
+      }
+      return real(url, init);
+    };
+    talk(h, 2);
+    await settle();
+    void h.store.loadTranscript();
+    talk(h, 3);
+    await h.advance(TRANSCRIPT_MIN_MS * 2);
+    expect([underWay, started]).toEqual([1, 1]);
+    release();
+    await settle();
+    expect(seqs(h)).toEqual([1, 2, 3]);
+    // The change that came meanwhile gets its own request, after the first one ended.
+    expect([underWay, started]).toEqual([1, 2]);
+  });
+
+  it('drops a request that was wanted while another was under way when the panel is closed before that one ends', async () => {
+    const h = await opened();
+    await h.advance(TRANSCRIPT_MIN_MS);
+    let release = (): void => undefined;
+    let started = 0;
+    const real = h.backend.fetch;
+    h.backend.fetch = async (url, init) => {
+      if (url.includes('/transcript')) {
+        started++;
+        await new Promise<void>((resolve) => (release = resolve));
+      }
+      return real(url, init);
+    };
+    talk(h, 2);
+    await settle();
+    talk(h, 3);
+    await settle();
+    h.store.setPanel('inbox');
+    release();
+    await h.advance(TRANSCRIPT_POLL_MS * 2);
+    expect(started).toBe(1);
+  });
+
+  it('does not duplicate or reorder lines when a manual and an automatic fetch overlap', async () => {
+    const h = await opened();
+    await h.advance(TRANSCRIPT_MIN_MS);
+    h.backend.transcript = [said(1), said(2), said(3)];
+    const manual = h.store.loadTranscript();
+    h.backend.change([action('i1', { text: 'x' })]);
+    await manual;
+    await h.advance(TRANSCRIPT_MIN_MS);
+    h.backend.transcript = [said(1), said(2), said(3), said(4)];
+    await h.store.loadTranscript();
+    expect(seqs(h)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('fetches once more after the meeting ended, and then stops', async () => {
+    const h = await opened();
+    await h.advance(TRANSCRIPT_MIN_MS);
+    h.backend.transcript = [said(1), said(2)];
+    h.backend.change([], { status: 'ended', endedAt: new Date(h.timers.now()).toISOString() });
+    await settle();
+    expect(seqs(h)).toEqual([1, 2]);
+    expect(fetches(h.backend)).toHaveLength(2);
+    h.backend.transcript = [said(1), said(2), said(3)];
+    h.backend.change([action('i1', { text: 'later' })]);
+    await h.advance(TRANSCRIPT_POLL_MS * 3);
+    expect(fetches(h.backend)).toHaveLength(2);
+  });
+
+  it('waits for the spacing before the final fetch, unless the panel was closed meanwhile', async () => {
+    const h = await opened();
+    h.backend.change([], { status: 'ended', endedAt: new Date(h.timers.now()).toISOString() });
+    await h.advance(TRANSCRIPT_MIN_MS - 1);
+    expect(fetches(h.backend)).toHaveLength(1);
+    await h.advance(1);
+    expect(fetches(h.backend)).toHaveLength(2);
+    const other = await opened();
+    other.backend.change([], { status: 'ended', endedAt: new Date(other.timers.now()).toISOString() });
+    other.store.setPanel('inbox');
+    await other.advance(TRANSCRIPT_POLL_MS * 2);
+    expect(fetches(other.backend)).toHaveLength(1);
+  });
+
+  it('does not wait for the final fetch when the replay began meanwhile', async () => {
+    const h = await opened();
+    h.backend.change([], { status: 'ended', endedAt: new Date(h.timers.now()).toISOString() });
+    h.store.replayTo(1);
+    await h.advance(TRANSCRIPT_POLL_MS * 2);
+    expect(fetches(h.backend)).toHaveLength(1);
+  });
+
+  it('does nothing automatic for a meeting that is over when opened', async () => {
+    const h = setup(makeSnapshot([action('i1')], { status: 'ended' }));
+    h.backend.transcript = [said(1)];
+    await h.start();
+    h.store.setPanel('transcript');
+    await h.store.loadTranscript();
+    await h.advance(TRANSCRIPT_POLL_MS * 3);
+    expect(fetches(h.backend)).toHaveLength(1);
+  });
+
+  it('stays out of the way once stopped', async () => {
+    const h = await opened();
+    await h.advance(1000);
+    talk(h, 2);
+    h.store.stop();
+    expect(h.timers.pending).toBe(0);
+    await h.advance(TRANSCRIPT_POLL_MS * 3);
+    expect(fetches(h.backend)).toHaveLength(1);
+  });
+
+  it('is silent when an automatic fetch fails, keeps what it has, and backs off: five times 10 s, then 16 s, then 30 s', async () => {
+    const h = await opened();
+    h.backend.fail.transcript = 500;
+    const times: number[] = [];
+    let seen = fetches(h.backend).length;
+    for (let second = 1; second <= 120; second++) {
+      h.backend.change([action('i1', { text: `v${second}` })]);
+      await h.advance(1000);
+      for (; seen < fetches(h.backend).length; seen++) times.push(second);
+    }
+    expect(times.slice(0, 7)).toEqual([10, 20, 30, 40, 50, 66, 96]);
+    expect(h.store.getState().transcriptStatus).toBe('ready');
+    expect(h.store.getState().phase).toBe('ready');
+    expect(h.notices()).toEqual([]);
+    expect(seqs(h)).toEqual([1]);
+  });
+
+  it('recovers by itself once the server answers again, and the backoff starts over', async () => {
+    const h = await opened();
+    h.backend.fail.transcript = 500;
+    await h.advance(TRANSCRIPT_POLL_MS);
+    await h.advance(TRANSCRIPT_POLL_MS);
+    delete h.backend.fail.transcript;
+    h.backend.transcript = [said(1), said(2)];
+    await h.advance(TRANSCRIPT_POLL_MS);
+    expect(seqs(h)).toEqual([1, 2]);
+    h.backend.fail.transcript = 500;
+    talk(h, 3);
+    await h.advance(TRANSCRIPT_MIN_MS);
+    delete h.backend.fail.transcript;
+    const before = fetches(h.backend).length;
+    expect(await requestTimes(h, 12)).toEqual([]);
+    h.backend.change([action('i1', { text: 'again' })]);
+    await settle();
+    expect(fetches(h.backend)).toHaveLength(before + 1);
+  });
+
+  it('a first load that failed is retried automatically, silently apart from the existing note', async () => {
+    const h = setup();
+    h.backend.transcript = [said(1)];
+    h.backend.fail.transcript = 500;
+    await h.start();
+    h.store.setPanel('transcript');
+    await h.store.loadTranscript();
+    expect(h.store.getState().transcriptStatus).toBe('error');
+    delete h.backend.fail.transcript;
+    await h.advance(TRANSCRIPT_POLL_MS);
+    expect(h.store.getState().transcriptStatus).toBe('ready');
+    expect(seqs(h)).toEqual([1]);
+  });
+
+  it.each([401, 403, 404, 410, 0])('treats a %s answer like any other failure: no new behaviour, the board stays', async (status) => {
+    const h = await opened();
+    h.backend.fail.transcript = status;
+    await h.advance(TRANSCRIPT_POLL_MS);
+    expect(fetches(h.backend)).toHaveLength(2);
+    expect(h.store.getState().phase).toBe('ready');
+    expect(h.store.getState().access).toBe('ok');
+    expect(h.store.getState().transcriptStatus).toBe('ready');
+  });
+
+  it('never retries a read in a tight loop: requests are at least 10 s apart over a long outage', async () => {
+    const h = await opened();
+    h.backend.fail.transcript = 500;
+    const all: number[] = [];
+    let seen = 0;
+    for (let second = 1; second <= 300; second++) {
+      h.backend.change([action('i1', { text: `v${second}` })]);
+      await h.advance(1000);
+      for (; seen < fetches(h.backend).length - 1; seen++) all.push(second);
+    }
+    expect(all.length).toBeLessThanOrEqual(15);
   });
 });

@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useMount, useReveal } from '../../hooks.js';
+import { useKeepAtEnd, useMount, useReveal } from '../../hooks.js';
 import { PANEL_LABEL } from '../../labels.js';
 import type { PanelName } from '../../state.js';
 import { Avatar } from '../cards/parts.js';
@@ -33,6 +33,7 @@ function Segments({ ctx }: Pick<ViewProps, 'ctx'>): JSX.Element {
   const evidence = selectedEvidence(model);
   const cited = citedSegments(model);
   const list = useReveal<HTMLOListElement>(segments.find((segment) => evidence.has(segment.sourceId))?.sourceId);
+  useKeepAtEnd(list, '.pbody', segments.length);
   return (
     <>
       <p class="tl-note">{segments.length === 0 ? 'まだ発話がありません。' : null}</p>
@@ -54,7 +55,7 @@ function Segments({ ctx }: Pick<ViewProps, 'ctx'>): JSX.Element {
   );
 }
 
-/** 文字起こし: loaded when the panel opens; 「更新」 fetches what was said since. */
+/** 文字起こし: loaded when the panel opens and followed by the store while it is open; 「更新」 fetches what was said since at once. */
 export function Transcript({ ctx }: ViewProps): JSX.Element {
   const { store } = ctx;
   const status = store.getState().transcriptStatus;
@@ -62,7 +63,7 @@ export function Transcript({ ctx }: ViewProps): JSX.Element {
   return (
     <>
       <p class="plead">
-        発話を選ぶと、そこから作られたカードが選択されます。カードの時刻ボタンからは、根拠の発話に移動できます。
+        発話を選ぶと、そこから作られたカードが選択されます。カードの時刻ボタンからは、根拠の発話に移動できます。新しい発話は自動で追加されます。
         <button type="button" class="btn" onClick={() => void store.loadTranscript()}>
           更新
         </button>

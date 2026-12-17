@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import type { JSX } from 'preact';
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FakeTimers } from './fakeBackend.kit.js';
-import { useKeyDown, useMount, useNow, useReveal, useRestoreFocus, useStoreState, type Readable } from './hooks.js';
+import { END_SLACK_PX, useKeepAtEnd, useKeyDown, useMount, useNow, useReveal, useRestoreFocus, useStoreState, type Readable } from './hooks.js';
 
 afterEach(cleanup);
 
@@ -251,5 +251,102 @@ describe('useRestoreFocus', () => {
     screen.getByLabelText('editor').focus();
     view.rerender(<Host open={false} />);
     expect(document.activeElement).toBe(opener());
+  });
+});
+
+/** A scrolling box whose layout jsdom cannot compute: heights and the scroll position are plain numbers. */
+function layout(box: HTMLElement, scrollHeight: number, clientHeight = 300) {
+  const state = { scrollHeight, clientHeight, scrollTop: 0 };
+  for (const key of ['scrollHeight', 'clientHeight', 'scrollTop'] as const) {
+    Object.defineProperty(box, key, { configurable: true, get: () => state[key], set: (value: number) => void (state[key] = value) });
+  }
+  return state;
+}
+
+describe('useKeepAtEnd', () => {
+  function Feed({ count, shape }: { count: number; shape?: (box: HTMLElement) => void }): JSX.Element {
+    const ref = useRef<HTMLUListElement>(null);
+    useKeepAtEnd(ref, '.box', count);
+    return (
+      <div class="box" data-testid="box" ref={(box) => void (box && shape?.(box))}>
+        <ul ref={ref}>{Array.from({ length: count }, (_, index) => <li key={index}>line {index}</li>)}</ul>
+      </div>
+    );
+  }
+  const scrollTo = (box: HTMLElement, top: number): void => {
+    (box as HTMLElement & { scrollTop: number }).scrollTop = top;
+    fireEvent.scroll(box);
+  };
+
+  it('stays at the end when it was at the end and the list grows', () => {
+    const view = render(<Feed count={3} />);
+    const box = screen.getByTestId('box');
+    const state = layout(box, 1000);
+    scrollTo(box, 700);
+    state.scrollHeight = 1100;
+    view.rerender(<Feed count={4} />);
+    expect(state.scrollTop).toBe(1100);
+  });
+  it('counts a position a little short of the end as the end, and no further than that', () => {
+    const view = render(<Feed count={3} />);
+    const box = screen.getByTestId('box');
+    const state = layout(box, 1000);
+    scrollTo(box, 700 - END_SLACK_PX);
+    state.scrollHeight = 1100;
+    view.rerender(<Feed count={4} />);
+    expect(state.scrollTop).toBe(1100);
+    scrollTo(box, 800 - END_SLACK_PX - 1);
+    state.scrollHeight = 1200;
+    view.rerender(<Feed count={5} />);
+    expect(state.scrollTop).toBe(800 - END_SLACK_PX - 1);
+  });
+  it('leaves a reader who scrolled up where they are', () => {
+    const view = render(<Feed count={3} />);
+    const box = screen.getByTestId('box');
+    const state = layout(box, 1000);
+    scrollTo(box, 100);
+    state.scrollHeight = 1100;
+    view.rerender(<Feed count={4} />);
+    expect(state.scrollTop).toBe(100);
+  });
+  it('follows again once the reader is back at the end', () => {
+    const view = render(<Feed count={3} />);
+    const box = screen.getByTestId('box');
+    const state = layout(box, 1000);
+    scrollTo(box, 100);
+    scrollTo(box, 700);
+    state.scrollHeight = 1100;
+    view.rerender(<Feed count={4} />);
+    expect(state.scrollTop).toBe(1100);
+  });
+  it('starts out knowing that the reader is not at the end when the list is longer than the box', () => {
+    let state = { scrollTop: 0 };
+    const shape = (box: HTMLElement): void => void (state = layout(box, 1000));
+    const view = render(<Feed count={3} shape={shape} />);
+    expect(state.scrollTop).toBe(0);
+    view.rerender(<Feed count={4} shape={shape} />);
+    expect(state.scrollTop).toBe(0);
+  });
+  it('does not move anything when the list does not change, or on the first render', () => {
+    const view = render(<Feed count={3} />);
+    const box = screen.getByTestId('box');
+    const state = layout(box, 1000);
+    expect(state.scrollTop).toBe(0);
+    scrollTo(box, 700);
+    state.scrollHeight = 1100;
+    view.rerender(<Feed count={3} />);
+    expect(state.scrollTop).toBe(700);
+  });
+  it('stops listening to the box when unmounted', () => {
+    const view = render(<Feed count={3} />);
+    const box = screen.getByTestId('box');
+    const removed: string[] = [];
+    const real = box.removeEventListener.bind(box);
+    box.removeEventListener = ((type: string, listener: EventListener) => {
+      removed.push(type);
+      real(type, listener);
+    }) as typeof box.removeEventListener;
+    act(() => view.unmount());
+    expect(removed).toEqual(['scroll']);
   });
 });

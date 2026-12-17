@@ -65,6 +65,34 @@ export function useReveal<T extends HTMLElement>(id: string | undefined): RefObj
   return ref;
 }
 
+/** Closer than this many px to the end of a scrolling container counts as being at its end. */
+export const END_SLACK_PX = 24;
+
+/**
+ * Keeps the end of a list in view as it grows: when `count` changes and the reader had scrolled to the end of
+ * `scroller` (the nearest ancestor matching that selector), it stays at the end; a reader who scrolled up is left where they are.
+ */
+export function useKeepAtEnd(list: RefObject<HTMLElement | null>, scroller: string, count: number): void {
+  // Stryker disable next-line BooleanLiteral: equivalent — measured right after mounting, and nothing scrolls before that.
+  const atEnd = useRef(true);
+  const shown = useRef(count);
+  const scrolled = (): HTMLElement => (list.current as HTMLElement).closest(scroller) as HTMLElement;
+  useMount(() => {
+    const box = scrolled();
+    const measure = (): void => {
+      atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight <= END_SLACK_PX;
+    };
+    measure();
+    box.addEventListener('scroll', measure);
+    return () => box.removeEventListener('scroll', measure);
+  });
+  useLayoutEffect(() => {
+    if (count === shown.current) return;
+    shown.current = count;
+    if (atEnd.current) scrolled().scrollTop = scrolled().scrollHeight;
+  }, [count]);
+}
+
 /** Listens to key presses anywhere on the page for as long as the component is mounted (always with the latest handler). */
 export function useKeyDown(handler: (event: KeyboardEvent) => void): void {
   const latest = useRef(handler);
