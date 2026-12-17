@@ -594,12 +594,15 @@ export function createApp(deps: Deps, config: AppConfig): App {
     return entry.startsWith('{') ? String((JSON.parse(entry) as { lastUsedAt?: unknown }).lastUsedAt) : entry;
   }
 
-  /** `linkParentId`: where the board link goes in Notion (see `NotionGateway.postBoardLink`). */
+  /**
+   * `postLink` posts the board link where the participants of the source will find it, and returns what
+   * it posted it as (kept for rewriting / removing it later). Absent for a meeting without a source.
+   */
   async function createMeeting(
     source: MeetingSource,
     title: string,
     sourceKey: string | undefined,
-    linkParentId: string,
+    postLink?: (url: string) => Promise<string[]>,
   ): Promise<CreatedMeeting | undefined> {
     const meetingId = ids.randomId();
     const key = ids.randomId();
@@ -639,13 +642,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
     };
     if (!(await meetings.createMeeting(meeting, sourceKey))) return undefined;
     const created: CreatedMeeting = { meetingId, url: boardUrl(meetingId, key) };
-    if (source.type !== 'push') {
+    if (postLink) {
       try {
         // Remembered so that the link can be rewritten on rotation and removed on deletion.
-        const calloutBlockIds =
-          source.type === 'notion'
-            ? (await notion.postBoardLink(linkParentId, source.blockId, created.url)).slice(0, MAX_CALLOUT_BLOCKS)
-            : [await slack.postBoardLink(source, created.url)];
+        const calloutBlockIds = await postLink(created.url);
         await transact(meetingId, async () => ({ value: undefined, change: quietly({ calloutBlockIds }) }), 'ai');
       } catch (error) {
         // Stryker disable next-line StringLiteral: log text
@@ -673,7 +673,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
     // A full-page meeting note is its own page: the link goes into it. Otherwise next to
     // the block, falling back to the top level of the page when the parent is unknown.
     const linkParentId = blockId === pageId ? blockId : block.parentId || pageId;
-    return createMeeting({ type: 'notion', pageId, blockId }, title, sourceKeyOf(block), linkParentId);
+    return createMeeting({ type: 'notion', pageId, blockId }, title, sourceKeyOf(block), async (url) =>
+      (await notion.postBoardLink(linkParentId, blockId, url)).slice(0, MAX_CALLOUT_BLOCKS),
+    );
   }
 
   function isWorthTracking(block: Pick<DetectedMeetingBlock, 'state' | 'lastActivityAt'>): boolean {
@@ -702,8 +704,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
   async function ensureMeetingForHuddle(huddle: DetectedHuddle): Promise<CreatedMeeting | undefined> {
     const { teamId, channelId, messageTs } = huddle;
+    // The link goes into the huddle thread, as a reply (its timestamp is what is remembered of it).
     return ensureMeeting(huddle, slackSourceKey(huddle), () =>
-      createMeeting({ type: 'slack', teamId, channelId, messageTs }, huddle.title || SLACK_HUDDLE_TITLE, slackSourceKey(huddle), ''),
+      createMeeting({ type: 'slack', teamId, channelId, messageTs }, huddle.title || SLACK_HUDDLE_TITLE, slackSourceKey(huddle), async (url) => [
+        await slack.postBoardLink(huddle, url),
+      ]),
     );
   }
 
@@ -1230,7 +1235,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       }
       if (input.notionPage === undefined) {
         // A push meeting has no source key, so creation cannot lose a race.
-        return (await createMeeting({ type: 'push' }, title, undefined, '')) as CreatedMeeting;
+        return (await createMeeting({ type: 'push' }, title, undefined)) as CreatedMeeting;
       }
       const pageId = parseNotionPageId(input.notionPage);
       if (pageId === undefined) throw new AppError('invalid');

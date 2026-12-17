@@ -44,8 +44,8 @@
  * and `conversations.replies`, `files:read` for `files.info`, `users:read` for `users.info`, `chat:write`
  * for the board link. Event subscriptions (bot events): `message.channels` (+ `message.groups`).
  *
- * Security: requests go to `https://slack.com/api/<one of the methods named here>` and nowhere else. No URL,
- * host or path ever comes from a payload (a file is read by id through `files.info`, never downloaded
+ * Security: requests go to `https://slack.com/api/<one of the methods named here>` and nowhere else (a
+ * redirect is not followed: the call fails). No URL, host or path ever comes from a payload (a file is read by id through `files.info`, never downloaded
  * from its `url_private`), and every id is checked against the form of a Slack id / timestamp before it is
  * sent. Errors carry the method and Slack's error code, never a payload or the token.
  */
@@ -274,6 +274,8 @@ export class HttpSlackGateway implements SlackGateway {
           'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8',
         },
         body: new URLSearchParams(args).toString(),
+        // The token goes to slack.com and nowhere else: a redirect is an error, not a place to go.
+        redirect: 'error',
         signal: (this.options.abortAfter ?? AbortSignal.timeout)(REQUEST_TIMEOUT_MS),
       });
       if (response.status === 429 && attempt < MAX_ATTEMPTS) {

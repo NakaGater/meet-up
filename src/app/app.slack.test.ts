@@ -238,8 +238,11 @@ describe('Slack events: a huddle gets its board', () => {
   it('acts on a delivery once: the retry Slack sends is acknowledged and changes nothing', async () => {
     const w = setup();
     const ref = w.slackSim.startHuddle();
-    const body = JSON.stringify(w.slackSim.event(ref));
+    const event = w.slackSim.event(ref);
+    const body = JSON.stringify(event);
     expect(await deliver(w, body)).toEqual({ result: 'huddle' });
+    // What is remembered is the id of the delivery, among the Slack deliveries, and nothing of its content.
+    expect(await w.config.list('slk:')).toEqual([{ key: `slk:${String(event.event_id)}`, value: w.clock.now() }]);
     const requests = w.slackSim.requests.length;
     expect(await deliver(w, body)).toEqual({ result: 'ignore' });
     expect(await w.meetings.listLiveMeetingIds()).toHaveLength(1);

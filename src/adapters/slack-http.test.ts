@@ -599,6 +599,18 @@ describe('HttpSlackGateway error handling', () => {
     expect(signals[0]).not.toBe(signals[1]);
   });
 
+  it('follows no redirect: the call fails, and neither the request nor the token goes anywhere but slack.com', async () => {
+    const { sim, gateway } = setup();
+    const huddle = sim.startHuddle();
+    const elsewhere = { status: 302, headers: { location: 'https://slack.example/api/elsewhere' } };
+    sim.script('chat.postMessage', elsewhere);
+    sim.script('conversations.replies', elsewhere);
+    expect(await failure(gateway.postBoardLink(huddle, LINK))).toBeInstanceOf(TypeError);
+    expect(await failure(gateway.fetchHuddle(huddle))).toBeInstanceOf(TypeError);
+    expect(sim.requests.map((request) => request.url)).toEqual(['https://slack.com/api/chat.postMessage', 'https://slack.com/api/conversations.replies']);
+    expect(sim.replies).toEqual([]);
+  });
+
   it('uses a real timeout signal unless told otherwise', async () => {
     const { sim, gateway } = setup();
     await gateway.postBoardLink(sim.startHuddle(), LINK);
