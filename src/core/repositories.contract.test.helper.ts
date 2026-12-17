@@ -74,6 +74,23 @@ export function repositoryContract(label: string, make: () => Promise<ContractWo
         expect(await w.meetings.findMeetingIdBySource('notion:b1')).toBe('m1');
       });
 
+      it('binds a meeting to a Slack huddle (the keys the application makes for one) and reads its source back', async () => {
+        const source = { type: 'slack' as const, teamId: 'T0123ABCD', channelId: 'C0123456789ABCDEFGHJ', messageTs: '176722560000.000001' };
+        const sourceKey = 'slack:C0123456789ABCDEFGHJ-176722560000-000001';
+        const m = newMeeting('m1', { source, calloutBlockIds: ['176722560001.000002'] });
+        expect(await w.meetings.createMeeting(m, sourceKey)).toBe(true);
+        expect(await w.meetings.getMeeting('m1')).toEqual(m);
+        expect(await w.meetings.findMeetingIdBySource(sourceKey)).toBe('m1');
+        expect(await w.meetings.createMeeting(newMeeting('m2', { source }), sourceKey)).toBe(false);
+        // What the application remembers of a delivery and of a deleted huddle board.
+        expect(await w.config.setIfAbsent('slk:Ev0123456789ABCDEFGHJ', 'seen', 3600)).toBe(true);
+        expect(await w.config.setIfAbsent('slk:Ev0123456789ABCDEFGHJ', 'again', 3600)).toBe(false);
+        await w.config.set(`deleted-source:${sourceKey}`, 'deleted', 3600);
+        expect(await w.config.get(`deleted-source:${sourceKey}`)).toBe('deleted');
+        expect(await w.meetings.deleteMeeting('m1')).toBe(true);
+        expect(await w.meetings.findMeetingIdBySource(sourceKey)).toBeUndefined();
+      });
+
       it('creates a meeting without a source', async () => {
         const m = newMeeting('m1', { source: { type: 'push' } });
         expect(await w.meetings.createMeeting(m, undefined)).toBe(true);

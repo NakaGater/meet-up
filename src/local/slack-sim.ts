@@ -64,6 +64,8 @@ interface Huddle {
   /** Seconds since the epoch; 0 while it runs. */
   endedAt: number;
   lines: Array<{ userId: string; text: string; startMs: number }>;
+  /** Other people's chat in the huddle thread (the gateway has to look past it). */
+  chat: Array<{ ts: string; text: string }>;
   /** Whether its start has been delivered as an event already (later events are edits). */
   announced: boolean;
 }
@@ -80,8 +82,6 @@ export class SlackSimulator {
   private counter = 0;
   /** The replies the bot posted and has not deleted, in order. */
   replies: ThreadReply[] = [];
-  /** Other people's chat in the huddle threads (the gateway has to look past it). */
-  private readonly chatter: ThreadReply[] = [];
   /** Every request that reached the Web API, in order. */
   readonly requests: SlackRequest[] = [];
   /** The most messages one page of a thread holds, whatever the client asks for. */
@@ -123,6 +123,7 @@ export class SlackSimulator {
       startedAt: Math.floor(this.nowMs() / 1000),
       endedAt: 0,
       lines: [],
+      chat: [],
       announced: false,
     };
     this.huddles.set(key(huddle), huddle);
@@ -138,8 +139,7 @@ export class SlackSimulator {
 
   /** Somebody (not the bot) writes in the huddle thread. */
   chat(ref: SlackHuddleRef, text: string): void {
-    const huddle = this.mustGet(ref);
-    this.chatter.push({ channelId: huddle.channelId, messageTs: huddle.messageTs, ts: this.nextTs(), text });
+    this.mustGet(ref).chat.push({ ts: this.nextTs(), text });
   }
 
   endHuddle(ref: SlackHuddleRef): void {
@@ -246,8 +246,8 @@ export class SlackSimulator {
     const huddle = this.huddles.get(`${args.channel}/${args.thread_ts ?? args.ts}`);
     if (method === 'conversations.replies') {
       if (!huddle) return refused('thread_not_found');
-      const inThread = (reply: ThreadReply): boolean => reply.channelId === huddle.channelId && reply.messageTs === huddle.messageTs;
-      const replies = [...this.chatter, ...this.replies].filter(inThread).map(({ ts, text }) => ({ type: 'message', ts, text }));
+      const posted = this.replies.filter((reply) => key(reply) === key(huddle));
+      const replies = [...huddle.chat, ...posted].map(({ ts, text }) => ({ type: 'message', ts, text }));
       const all = [this.message(huddle), ...replies, ...this.notesMessage(huddle)];
       const start = Number(args.cursor ?? 0);
       const end = start + Math.min(Number(args.limit), this.maxPageSize);
@@ -278,7 +278,7 @@ export class SlackSimulator {
       return { ok: true, channel: reply.channelId, ts: reply.ts };
     }
     if (method !== 'chat.update' && method !== 'chat.delete') return refused('unknown_method');
-    const posted = this.replies.find((reply) => reply.channelId === args.channel && reply.ts === args.ts);
+    const posted = this.replies.find((reply) => `${reply.channelId}/${reply.ts}` === `${args.channel}/${args.ts}`);
     if (!posted) return refused('message_not_found');
     if (method === 'chat.update') posted.text = String(args.text);
     else this.replies = this.replies.filter((reply) => reply !== posted);

@@ -9,14 +9,24 @@
  *
  *  Events API (src/core/slack.ts `parseSlackEvent`, `verifySlackSignature`)
  *   A1  Requests are signed `X-Slack-Signature: v0=<hex HMAC-SHA256(signing secret, "v0:<X-Slack-Request-Timestamp>:<raw body>")>`
- *       and the body reaches the function byte for byte (CloudFront and API Gateway do not re-encode it).
+ *       and the body reaches the function byte for byte: it is JSON in UTF-8 (`Content-Type: application/json`),
+ *       CloudFront and API Gateway do not re-encode it, and API Gateway hands it over as text or, flagged, as
+ *       base64 of those bytes (src/handlers/http.ts decodes that). The signature is checked over exactly that
+ *       text; a body that is not valid UTF-8 can therefore never verify (it is refused, not guessed at).
+ *       The timestamp header is seconds since the epoch; Slack's own rule of 5 minutes of tolerance is applied.
+ *   A0  A URL verification (`{type: "url_verification", challenge}`) is signed like every other request,
+ *       and is answered with HTTP 200 and the JSON body `{"challenge": <the same string>}`.
+ *   A6  A delivery that is not answered with 2xx within 3 seconds is sent again (up to three times, with
+ *       `X-Slack-Retry-Num`), with the same `event_id`: the retry is recognised by that id, the headers are not read.
  *   A2  A huddle started in a channel arrives as an `event_callback` whose `event` is a `message` with
  *       `subtype: "huddle_thread"`, `channel`, `ts` and a `room` object; it is delivered through the
  *       `message.channels` / `message.groups` subscriptions to a bot that is a member of the channel.
  *   A3  While the huddle runs `room.has_ended` is not true and `room.date_end` is 0 or absent. When it
  *       ends the message is edited: `room.has_ended: true` and/or `room.date_end` (seconds since the epoch).
  *       The edit arrives as `subtype: "message_changed"` with the message as it reads now in `event.message`
- *       (and the channel still in `event.channel`).
+ *       (and the channel still in `event.channel`). The end of a meeting does NOT depend on that event: the
+ *       tick reads the huddle message itself (B1) on every poll; the event only matters for a huddle whose
+ *       start was missed (it then still gets its board, while it runs or shortly after).
  *   A4  `room.name` is the huddle's name when it has one (optional; used as the meeting title).
  *   A5  The envelope carries `team_id`, `api_app_id` and a unique `event_id` (the same for every retry of a delivery).
  *

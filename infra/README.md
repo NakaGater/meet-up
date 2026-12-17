@@ -349,7 +349,10 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
      transcript is read from the huddle's AI notes while it runs and for a grace period after it ends;
      without AI notes the board simply has no AI content.
    - Load: Slack delivers EVERY message of the channels the bot is in. Each is verified and dropped (one
-     short http invocation, no DynamoDB access); `webhookRateLimit` / `wafWebhookRateLimit` bound it.
+     short http invocation, no DynamoDB access); `webhookRateLimit` / `wafWebhookRateLimit` bound it
+     (about 2 USD per million messages with WAF on: CloudFront, WAF and API Gateway requests). A message
+     that trips the blocking WAF rule group (known exploit strings) is answered 403 and never reaches the
+     function; a throttled or refused delivery is retried by Slack up to three times.
 
 7. **Operate**: tick failures land in the `TickDlq` queue after 3 attempts (alarm `TickDlqNotEmptyAlarm`;
    the sweep then restarts that meeting's tick chain by itself; look for `tick chain silent` in the sweep log);
