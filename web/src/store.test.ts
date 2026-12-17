@@ -1300,6 +1300,28 @@ describe('following the transcript', () => {
     expect(fetches(h.backend)).toHaveLength(2);
   });
 
+  it('counts the poll from the end of a slow request, even when the transcript was closed and reopened meanwhile', async () => {
+    const h = await opened();
+    await h.advance(TRANSCRIPT_MIN_MS);
+    let release = (): void => undefined;
+    const real = h.backend.fetch;
+    h.backend.fetch = async (url, init) => {
+      if (url.includes('/transcript')) await new Promise<void>((resolve) => (release = resolve));
+      return real(url, init);
+    };
+    void h.store.loadTranscript();
+    await settle();
+    h.store.setPanel('');
+    h.store.setPanel('transcript');
+    await h.advance(20_000);
+    h.backend.fetch = real;
+    release();
+    await settle();
+    // 20 s after reopening the request ended: the next one is due 30 s after that, not 30 s after the reopening.
+    expect(await requestTimes(h, 29)).toEqual([]);
+    expect(await requestTimes(h, 1)).toEqual([1]);
+  });
+
   it('is quiet while the past is replayed, and goes on afterwards', async () => {
     const h = await opened();
     h.store.replayTo(1);
