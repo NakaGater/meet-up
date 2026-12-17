@@ -604,3 +604,15 @@ button.tick:hover, button.tick:focus-visible { transform: rotate(45deg) scale(1.
 .cu li button:hover { background: var(--surface2); }
 .cu li button span { font-size: 12px; color: var(--ink2); }
 .cu li button span:empty { display: none; }
+
+/* フォーカス: quiet add / edit controls — visible on hover and keyboard focus, always reachable, calmer on a projected screen */
+.fmain:focus { outline: none; }
+.focus .addbar { margin-top: 10px; opacity: .6; color: var(--ink2); transition: opacity .15s; }
+.focus .addbar:hover, .focus .addbar:focus-visible { opacity: 1; color: var(--ink); }
+.focus .addform { margin-top: 10px; }
+.focus .card .cb { position: relative; }
+.edithint { position: absolute; top: 4px; right: 4px; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; color: var(--ink3); background: var(--surface); border: 1px solid var(--line); opacity: 0; transition: opacity .15s; }
+.card:hover > .cb > .edithint, .card:focus-within > .cb > .edithint, .edithint:focus-visible { opacity: 1; }
+.edithint:hover { color: var(--ink); border-color: var(--ink3); }
+.edithint .ic { width: 16px; height: 16px; }
+@media (hover: none) { .focus .addbar { opacity: .85; } .edithint { display: none; } }

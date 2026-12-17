@@ -6,10 +6,10 @@ import { KIND_LABEL } from '../../labels.js';
 import type { Ctx } from '../ctx.js';
 import { PlusIcon } from '../icons.js';
 
-/** What can be added under a card of each kind (one rule for the outline and the map). */
+/** What can be added under a card of each kind (one rule for the outline, the map and the focus). */
 export const CHILD_KINDS: Partial<Record<ItemKind, readonly ItemKind[]>> = {
   topic: ['issue', 'open_question', 'action_item', 'fact', 'risk', 'parking', 'note'],
-  issue: ['option', 'fact', 'risk', 'open_question', 'action_item'],
+  issue: ['option', 'open_question', 'action_item', 'fact', 'risk', 'parking', 'note'],
   option: ['pro', 'con'],
 };
 

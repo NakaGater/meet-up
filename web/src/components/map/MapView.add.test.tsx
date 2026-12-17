@@ -44,7 +44,7 @@ describe('MapView: adding a card under the selected one', () => {
   it('offers what fits under an issue and under a topic', async () => {
     const h = await full();
     await h.user.click(screen.getByRole('heading', { name: 'いつ出すか' }));
-    expect(offered(await openAdd(h, '「いつ出すか」に追加'))).toEqual(['選択肢', '前提・事実', 'リスク', '未決', 'アクション']);
+    expect(offered(await openAdd(h, '「いつ出すか」に追加'))).toEqual(['選択肢', '未決', 'アクション', '前提・事実', 'リスク', 'パーキングロット', 'メモ']);
     await h.user.click(screen.getByRole('heading', { name: 'リリース日' }));
     const form = await openAdd(h, '「リリース日」に追加');
     expect(offered(form)).toEqual(['論点', '未決', 'アクション', '前提・事実', 'リスク', 'パーキングロット', 'メモ']);

@@ -12,7 +12,7 @@ import type { BoardItem, ItemKind } from '../../../../src/core/types.js';
 import { DONE_TOGGLE, KIND_LABEL } from '../../labels.js';
 import { standing } from '../../model.js';
 import type { Ctx } from '../ctx.js';
-import { ActionIcon, ClockIcon, FactIcon, IssueIcon, LinkIcon, MinusIcon, NoteIcon, OpenIcon, OptionIcon, ParkingIcon, PlusIcon, TextIcon, UserIcon, WarnIcon } from '../icons.js';
+import { ActionIcon, ClockIcon, EditIcon, FactIcon, IssueIcon, LinkIcon, MinusIcon, NoteIcon, OpenIcon, OptionIcon, ParkingIcon, PlusIcon, TextIcon, UserIcon, WarnIcon } from '../icons.js';
 import { EditForm } from './EditForm.js';
 import { Avatar, Badges, CardToolbar, ConfirmChip, Evidence, Stamps, type ItemProps } from './parts.js';
 
@@ -41,6 +41,8 @@ export interface CardProps {
   layout?: 'card' | 'row';
   /** Replaces the default click behaviour (select only this card), e.g. for shift-click multi-selection on the map. */
   onSelect?: (event: MouseEvent) => void;
+  /** Shows a quiet 編集 button on hover / focus, for views that look read-only otherwise (the shared screen). */
+  editHint?: boolean;
 }
 
 /** Owner / due of an action or open question, the gaps called out, and the done checkbox. */
@@ -72,7 +74,7 @@ function Task({ item, ctx, toggle }: ItemProps & { toggle: NonNullable<(typeof D
   );
 }
 
-export function Card({ item, ctx, layout, onSelect }: CardProps): JSX.Element {
+export function Card({ item, ctx, layout, onSelect, editHint }: CardProps): JSX.Element {
   const { model, store } = ctx;
   const select = (): void => store.select([item.id]);
   const toggle = DONE_TOGGLE[item.kind];
@@ -123,6 +125,20 @@ export function Card({ item, ctx, layout, onSelect }: CardProps): JSX.Element {
             <Evidence item={item} ctx={ctx} />
           </footer>
           <CardToolbar item={item} ctx={ctx} />
+          {editHint && !model.replaying && !model.selection.has(item.id) && (
+            <button
+              type="button"
+              class="edithint"
+              aria-label={`「${item.text}」を編集`}
+              title="編集"
+              onClick={(event) => {
+                event.stopPropagation();
+                store.startEdit(item.id);
+              }}
+            >
+              {EditIcon}
+            </button>
+          )}
         </div>
       )}
     </article>

@@ -4,7 +4,8 @@
  * its time-box, what to decide next, and the open checks and hints of this topic.
  */
 import type { JSX } from 'preact';
-import type { BoardItem } from '../../../../src/core/types.js';
+import { useRef } from 'preact/hooks';
+import type { BoardItem, ItemKind } from '../../../../src/core/types.js';
 import type { TreeNode } from '../../../../src/core/view.js';
 import { KIND_LABEL } from '../../labels.js';
 import { standing, visibleCards } from '../../model.js';
@@ -15,29 +16,30 @@ import { TopicTime } from '../cards/Topic.js';
 import { Summary } from '../summary/Summary.js';
 import type { Ctx, ViewProps } from '../ctx.js';
 import { ArrowIcon, ClockIcon, InboxIcon, PinIcon } from '../icons.js';
+import { AddForm, CHILD_KINDS } from '../outline/AddForm.js';
 import { tally } from '../outline/groups.js';
 import { NudgeList } from '../panel/NudgeList.js';
 import { activeTopic, focusIssue, liveIssue, nudgesWithin, topicOf } from './focus.js';
 
-const SIDES = ['pro', 'con'] as const;
+const SIDES = ['pro', 'con'] as const satisfies readonly ItemKind[];
 
 function Rows({ nodes, ctx }: { nodes: TreeNode[]; ctx: Ctx }): JSX.Element {
   return (
     <ul class="orows">
       {nodes.map((node) => (
         <li key={node.item.id}>
-          <Card item={node.item} ctx={ctx} layout="row" />
+          <Card item={node.item} ctx={ctx} layout="row" editHint />
         </li>
       ))}
     </ul>
   );
 }
 
-function Option({ node, ctx }: { node: TreeNode; ctx: Ctx }): JSX.Element {
+function Option({ node, ctx, onClose }: { node: TreeNode; ctx: Ctx; onClose: () => void }): JSX.Element {
   const { item } = node;
   return (
     <section class="fopt" data-standing={standing(ctx.model, item)} data-confidence={item.confidence} aria-label={`選択肢 ${ctx.model.letterOf(item.id)}`}>
-      <Card item={item} ctx={ctx} layout="row" />
+      <Card item={item} ctx={ctx} layout="row" editHint />
       {SIDES.map((side) => {
         const list = node.children.filter((child) => child.item.kind === side);
         return (
@@ -53,11 +55,12 @@ function Option({ node, ctx }: { node: TreeNode; ctx: Ctx }): JSX.Element {
         );
       })}
       <Rows nodes={node.children.filter((child) => !SIDES.includes(child.item.kind as 'pro'))} ctx={ctx} />
+      <AddForm ctx={ctx} parentId={item.id} kinds={SIDES} label={`「${item.text}」に追加`} onClose={onClose} />
     </section>
   );
 }
 
-function IssuePane({ issue, ctx }: { issue: BoardItem; ctx: Ctx }): JSX.Element {
+function IssuePane({ issue, ctx, onClose }: { issue: BoardItem; ctx: Ctx; onClose: () => void }): JSX.Element {
   const children = (ctx.model.node(issue.id) as TreeNode).children;
   return (
     <section class="fissue" aria-label={`論点 ${ctx.model.numberOf(issue.id)}`}>
@@ -67,10 +70,11 @@ function IssuePane({ issue, ctx }: { issue: BoardItem; ctx: Ctx }): JSX.Element 
         {children
           .filter((child) => child.item.kind === 'option')
           .map((child) => (
-            <Option key={child.item.id} node={child} ctx={ctx} />
+            <Option key={child.item.id} node={child} ctx={ctx} onClose={onClose} />
           ))}
       </div>
       <Rows nodes={children.filter((child) => child.item.kind !== 'option')} ctx={ctx} />
+      <AddForm ctx={ctx} parentId={issue.id} kinds={CHILD_KINDS.issue as readonly ItemKind[]} label={`「${issue.text}」に追加`} onClose={onClose} />
     </section>
   );
 }
@@ -83,9 +87,12 @@ export function FocusView({ ctx, ui }: ViewProps): JSX.Element {
   const topic = (issue && topicOf(model, issue.id)) ?? activeTopic(model);
   const counts = tally(model.view);
   const hints = nudgesWithin(model, topic);
+  const main = useRef<HTMLDivElement>(null);
+  /** Keyboard focus stays on the shared screen's main area when an add form goes away. */
+  const refocus = (): void => (main.current as HTMLDivElement).focus({ preventScroll: true });
   return (
     <div class="focus">
-      <div class="fmain">
+      <div class="fmain" ref={main} tabIndex={-1}>
         <nav class="ftabs" aria-label="論点の切り替え">
           {visibleCards(model.view)
             .filter((item) => item.kind === 'issue')
@@ -106,7 +113,7 @@ export function FocusView({ ctx, ui }: ViewProps): JSX.Element {
             議題 {model.numberOf(topic.id)} ・ {topic.text}
           </p>
         )}
-        {issue ? <IssuePane issue={issue} ctx={ctx} /> : <p class="fempty">まだ論点が出ていません。話し始めると、ここに「いま決めようとしていること」が出ます。</p>}
+        {issue ? <IssuePane issue={issue} ctx={ctx} onClose={refocus} /> : <p class="fempty">まだ論点が出ていません。話し始めると、ここに「いま決めようとしていること」が出ます。</p>}
       </div>
       <aside class="frail" aria-label="進行の補助">
         <Summary ctx={ctx} />
