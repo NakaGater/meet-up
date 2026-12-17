@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SummarizerInput } from '../core/ports.js';
 import { appConfigFromEnv, createRuntimeLoader, lazySummarizer, log, summarizerFromEnv } from './bootstrap.js';
 import { ADMIN_KEY, ORIGIN_SECRET, httpEvent, sqsEvent, wsEvent } from '../local/lambda-world.test.helper.js';
+import { SlackSimulator } from '../local/slack-sim.js';
 
 // aws-sdk-client-mock's typings lag behind the installed AWS SDK (its runtime API is compatible),
 // so the mock is used through this minimal structural view. The SDK clients are the true boundary:
@@ -123,6 +124,16 @@ describe('appConfigFromEnv', () => {
       summarize: { minChars: 400, maxWaitSeconds: 45 },
     });
     expect(() => appConfigFromEnv({}, '')).toThrow('Missing required environment variable PUBLIC_BASE_URL');
+  });
+
+  it('leaves Slack off unless it is given the signing secret, and takes the workspace and the app from the environment', () => {
+    const env = { PUBLIC_BASE_URL: 'https://b' };
+    expect(appConfigFromEnv(env, '')).toMatchObject({ slackSigningSecret: '', slackTeamId: '', slackAppId: '' });
+    expect(appConfigFromEnv({ ...env, SLACK_TEAM_ID: 'T012ABCDE', SLACK_APP_ID: 'A0XYZ9' }, '', undefined, 'signing-secret')).toMatchObject({
+      slackSigningSecret: 'signing-secret',
+      slackTeamId: 'T012ABCDE',
+      slackAppId: 'A0XYZ9',
+    });
   });
 
   it('switches presence off only by the word false', () => {
@@ -272,6 +283,108 @@ describe('the Lambda entry points, from environment variables to the AWS SDK', (
     expect(dynamo.commandCalls(TransactWriteCommand).flatMap((call) => call.args[0].input.TransactItems.map((item: any) => item.Put?.TableName))).toContain('meet-up-table');
     const queued = sqs.commandCalls(SendMessageCommand).map((call) => call.args[0].input);
     expect(queued).toMatchObject([{ QueueUrl: WIRING.TICK_QUEUE_URL, MessageBody: JSON.stringify({ meetingId, seq: 0 }) }]);
+  });
+
+  describe('http with Slack huddles on', () => {
+    const SIGNING_SECRET = 'slack-signing-secret-from-ssm-0123456789';
+    const BOT_TOKEN = 'xoxb-bot-token-from-ssm';
+    const SLACK_SECRETS = { ...SECRETS, '/meet-up/slack-signing-secret': SIGNING_SECRET, '/meet-up/slack-bot-token': BOT_TOKEN };
+    const ALL = 'admin-key,notion-token,origin-secret,slack-signing-secret,slack-bot-token';
+    type Answer = { statusCode: number; body: string };
+
+    /** The workspace the deployment is configured for; the functions reach it through the global `fetch`. */
+    function workspace(): SlackSimulator {
+      const sim = new SlackSimulator(() => Date.now(), SIGNING_SECRET, BOT_TOKEN);
+      vi.stubGlobal('fetch', sim.fetch);
+      return sim;
+    }
+    const ids = (sim: SlackSimulator): Record<string, string> => ({ SLACK_TEAM_ID: sim.teamId, SLACK_APP_ID: sim.appId });
+    /** Slack delivers the event of a new huddle, signed, through CloudFront. */
+    function huddleEvent(sim: SlackSimulator) {
+      const body = JSON.stringify(sim.event(sim.startHuddle()));
+      return httpEvent('POST', '/webhooks/slack/events', { body, headers: sim.sign(body) });
+    }
+
+    it('takes a signed huddle event: the meeting is stored, its tick queued, and the link posted to slack.com with the bot token from SSM', async () => {
+      ssmHoldsSecrets(SLACK_SECRETS);
+      const sim = workspace();
+      stub({ ...WIRING, ...ids(sim), SECRET_NAMES: ALL });
+      const { handler } = await import('./http.js');
+      const answer = (await handler(huddleEvent(sim))) as Answer;
+      expect([answer.statusCode, JSON.parse(answer.body)]).toEqual([200, { ok: true, result: 'huddle' }]);
+      expect(ssm.commandCalls(GetParametersCommand)[0]?.args[0].input.Names).toEqual(ALL.split(',').map((name) => `/meet-up/${name}`));
+      expect(sqs.commandCalls(SendMessageCommand)).toHaveLength(1);
+      expect(sim.requests.map((request) => [request.url, request.headers.Authorization])).toEqual([['https://slack.com/api/chat.postMessage', `Bearer ${BOT_TOKEN}`]]);
+      expect(sim.replies).toMatchObject([{ text: expect.stringContaining('https://board.example/#/m/') }]);
+    });
+
+    it('refuses an event signed with any other secret, and one that did not come through CloudFront', async () => {
+      ssmHoldsSecrets(SLACK_SECRETS);
+      const sim = workspace();
+      stub({ ...WIRING, ...ids(sim), SECRET_NAMES: ALL });
+      const { handler } = await import('./http.js');
+      const stranger = new SlackSimulator(() => Date.now(), 'another-signing-secret-0123456789', BOT_TOKEN);
+      expect(((await handler(huddleEvent(stranger))) as Answer).statusCode).toBe(401);
+      const body = JSON.stringify(sim.event(sim.startHuddle()));
+      expect(((await handler(httpEvent('POST', '/webhooks/slack/events', { body, headers: sim.sign(body), direct: true }))) as Answer).statusCode).toBe(403);
+      expect(sim.requests).toEqual([]);
+      expect(dynamo.commandCalls(TransactWriteCommand)).toEqual([]);
+      expect(sqs.commandCalls(SendMessageCommand)).toEqual([]);
+    });
+
+    it.each([
+      ['the signing secret', (sim: SlackSimulator) => ({ ...ids(sim), SECRET_NAMES: 'admin-key,notion-token,origin-secret' })],
+      ['the workspace id', (sim: SlackSimulator) => ({ SLACK_APP_ID: sim.appId, SECRET_NAMES: ALL })],
+      ['the app id', (sim: SlackSimulator) => ({ SLACK_TEAM_ID: sim.teamId, SECRET_NAMES: ALL })],
+    ])('is not an endpoint (404) in a deployment without %s', async (_case, env) => {
+      ssmHoldsSecrets(SLACK_SECRETS);
+      const sim = workspace();
+      stub({ ...WIRING, ...env(sim) });
+      const { handler } = await import('./http.js');
+      expect(((await handler(huddleEvent(sim))) as Answer).statusCode).toBe(404);
+      expect(sim.requests).toEqual([]);
+      expect(dynamo.commandCalls(TransactWriteCommand)).toEqual([]);
+    });
+
+    it('a function without the bot token sends nothing to Slack: the board exists, its link is not posted', async () => {
+      ssmHoldsSecrets(SLACK_SECRETS);
+      const sim = workspace();
+      stub({ ...WIRING, ...ids(sim), SECRET_NAMES: 'origin-secret,slack-signing-secret' });
+      const { handler } = await import('./http.js');
+      expect(((await handler(huddleEvent(sim))) as Answer).statusCode).toBe(200);
+      expect(sim.requests).toEqual([]);
+      expect(sqs.commandCalls(SendMessageCommand)).toHaveLength(1);
+    });
+
+    it('fails to start when a Slack secret the function names is missing, naming the parameter', async () => {
+      const sim = workspace();
+      stub({ ...WIRING, ...ids(sim), SECRET_NAMES: ALL });
+      const { handler } = await import('./http.js');
+      await expect(handler(huddleEvent(sim))).rejects.toThrow('Missing required SSM parameter /meet-up/slack-signing-secret');
+    });
+
+    it('never writes a Slack secret or the board link to the log', async () => {
+      ssmHoldsSecrets(SLACK_SECRETS);
+      const sim = workspace();
+      stub({ ...WIRING, ...ids(sim), SECRET_NAMES: ALL });
+      const lines: string[] = [];
+      const original = console.log;
+      console.log = (line: string) => void lines.push(line);
+      try {
+        const { handler } = await import('./http.js');
+        sim.script('chat.postMessage', { status: 500 });
+        await handler(huddleEvent(sim));
+        await handler(huddleEvent(sim));
+        await handler(huddleEvent(new SlackSimulator(() => Date.now(), 'another-signing-secret-0123456789')));
+      } finally {
+        console.log = original;
+      }
+      const logged = lines.join('\n');
+      expect(lines.length).toBeGreaterThan(0);
+      expect(logged).not.toContain(SIGNING_SECRET);
+      expect(logged).not.toContain(BOT_TOKEN);
+      expect(logged).not.toContain('/m/');
+    });
   });
 
   it('http: a failing start is reported to the caller and retried by the next invocation', async () => {

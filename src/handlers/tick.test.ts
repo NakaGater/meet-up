@@ -23,6 +23,45 @@ async function pushMeeting(w: World) {
   return { ...m, firstTick };
 }
 
+describe('tick handler: a meeting whose source is a Slack huddle', () => {
+  function slackSetup() {
+    const { slackSim } = createWorld();
+    const w = createWorld({ slackSigningSecret: slackSim.signingSecret, slackTeamId: slackSim.teamId, slackAppId: slackSim.appId });
+    const run = makeTickHandler(w.appOf, w.log);
+    return { w, deliver: (...bodies: string[]) => run(sqsEvent(...bodies)) };
+  }
+
+  it('reads the huddle transcript on every tick, puts what the summarizer made of it on the board, and ends after the huddle', async () => {
+    const { w, deliver } = slackSetup();
+    const ref = w.slackSim.startHuddle({ name: 'Design review' });
+    const body = JSON.stringify(w.slackSim.event(ref));
+    const signed = w.slackSim.sign(body);
+    await w.app.handleSlackEvent(body, signed['x-slack-request-timestamp'], signed['x-slack-signature']);
+    const [id] = await w.meetings.listLiveMeetingIds();
+    const [firstTick] = w.scheduler.drain();
+    if (!id || !firstTick) throw new Error('the huddle got no meeting');
+
+    w.slackSim.say(ref, chars(400), 'Ann');
+    w.summarizer.enqueue(fact('金曜にリリース'));
+    expect(await deliver(tickBody(firstTick))).toEqual({ batchItemFailures: [] });
+    expect(w.summarizer.inputs[0]).toMatchObject({ meetingTitle: 'Design review', newSegments: [{ speaker: 'Ann', text: chars(400) }] });
+    expect((await w.meetings.listItems(id)).map((item) => `${item.kind}:${item.text}`)).toEqual(['fact:金曜にリリース']);
+
+    w.slackSim.endHuddle(ref);
+    let rounds = 0;
+    while ((await w.meetings.getMeeting(id))?.status === 'live') {
+      const [next] = w.scheduler.drain();
+      if (!next || (rounds += 1) > 200) throw new Error('the meeting never ended');
+      w.clock.advance(next.delaySeconds);
+      expect(await deliver(tickBody(next))).toEqual({ batchItemFailures: [] });
+    }
+    expect(await w.meetings.getMeeting(id)).toMatchObject({ status: 'ended', sourceEndedAt: expect.stringMatching(/^20/) });
+    expect(w.scheduler.ticks).toEqual([]);
+    expect(w.notion.calls).toEqual([]);
+    expect(w.log.entries.filter((entry) => entry.level !== 'info')).toEqual([]);
+  });
+});
+
 describe('tick handler: a tick for a live meeting', () => {
   it('advances the board with what the summarizer made of the new transcript, and schedules the next tick', async () => {
     const { w, deliver } = setup();

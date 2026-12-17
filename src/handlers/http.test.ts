@@ -402,6 +402,130 @@ describe('http handler: the Notion webhook path (second audit, N4)', () => {
   });
 });
 
+describe('http handler: the Slack events route', () => {
+  const PATH = '/webhooks/slack/events';
+
+  /** Slack is on, for the simulated workspace and app (whose ids and signing secret are the same in every world). */
+  function slackSetup() {
+    const { slackSim } = createWorld();
+    return setup({ slackSigningSecret: slackSim.signingSecret, slackTeamId: slackSim.teamId, slackAppId: slackSim.appId });
+  }
+  /** The headers as Slack sends them: capitalised. */
+  const slackHeaders = (w: World, body: string): Record<string, string> => {
+    const signed = w.slackSim.sign(body);
+    return { 'X-Slack-Request-Timestamp': signed['x-slack-request-timestamp'] as string, 'X-Slack-Signature': signed['x-slack-signature'] as string };
+  };
+
+  it('is a 404 unless Slack is configured, even for a correctly signed event', async () => {
+    const { w, call } = setup();
+    const body = JSON.stringify(w.slackSim.event(w.slackSim.startHuddle()));
+    const result = await call('POST', PATH, { body, headers: slackHeaders(w, body) });
+    expect(result.statusCode).toBe(404);
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+    expect(w.slackSim.requests).toEqual([]);
+  });
+
+  it('verifies the signature over the body exactly as it was sent, and gives the huddle its board', async () => {
+    const { w, call } = slackSetup();
+    // Spacing and key order are Slack's, not a serializer's: only the raw bytes carry the signature.
+    const event = w.slackSim.event(w.slackSim.startHuddle({ name: '週次定例 🎉' }));
+    const body = `{ "token":"legacy",\n  ${JSON.stringify(event).slice(1)}`;
+    const result = await call('POST', PATH, { body, headers: slackHeaders(w, body) });
+    expect(result.statusCode).toBe(200);
+    expect(result.json).toEqual({ ok: true, result: 'huddle' });
+    const [id] = await w.meetings.listLiveMeetingIds();
+    expect((await w.meetings.getMeeting(id as string))?.title).toBe('週次定例 🎉');
+    expect(w.slackSim.replies).toHaveLength(1);
+    expect(w.scheduler.ticks).toHaveLength(1);
+  });
+
+  it('verifies a base64-encoded body against the decoded bytes', async () => {
+    const { w, call } = slackSetup();
+    const body = JSON.stringify(w.slackSim.event(w.slackSim.startHuddle({ name: '設計レビュー' })));
+    const headers = slackHeaders(w, body);
+    const encoded = Buffer.from(body, 'utf8').toString('base64');
+    // A signature over the encoded text is not one over the body; nor is the encoded text the body.
+    expect((await call('POST', PATH, { body: encoded, headers: slackHeaders(w, encoded), base64: true })).statusCode).toBe(401);
+    expect((await call('POST', PATH, { body: encoded, headers })).statusCode).toBe(401);
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+    const result = await call('POST', PATH, { body: encoded, headers, base64: true });
+    expect(result.statusCode).toBe(200);
+    expect(await w.meetings.listLiveMeetingIds()).toHaveLength(1);
+  });
+
+  it('answers the URL verification of Slack with the challenge, as JSON', async () => {
+    const { w, call } = slackSetup();
+    const body = JSON.stringify({ token: 'legacy', challenge: '3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P', type: 'url_verification' });
+    const result = await call('POST', PATH, { body, headers: slackHeaders(w, body) });
+    expect(result.statusCode).toBe(200);
+    expect(result.headers).toMatchObject({ 'content-type': 'application/json; charset=utf-8' });
+    expect(result.json).toEqual({ challenge: '3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P' });
+  });
+
+  it('answers 401 to whatever is not signed by Slack, and does no work for it', async () => {
+    const { w, call } = slackSetup();
+    const body = JSON.stringify(w.slackSim.event(w.slackSim.startHuddle()));
+    const headers = slackHeaders(w, body);
+    const attempts: Array<{ body?: string; headers?: Record<string, string> }> = [
+      { body },
+      { body, headers: { 'X-Slack-Signature': headers['X-Slack-Signature'] as string } },
+      { body: `${body}\n`, headers },
+      { body: body.replace('C0GENERAL', 'C0PRIVATE'), headers },
+      { headers },
+      { body: JSON.stringify({ type: 'url_verification', challenge: 'x' }), headers },
+    ];
+    for (const attempt of attempts) {
+      const result = await call('POST', PATH, attempt);
+      expect(result.statusCode).toBe(401);
+      expect(result.json).toEqual({ error: 'unauthorized', message: 'unauthorized' });
+    }
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+    expect(await w.config.list('')).toEqual([]);
+    expect(w.slackSim.requests).toEqual([]);
+    expect(w.scheduler.ticks).toEqual([]);
+    expect(w.log.entries).toEqual([]);
+  });
+
+  it('is behind the origin check like every route: a signed event that did not come through CloudFront is a 403', async () => {
+    const { w, call } = slackSetup();
+    const body = JSON.stringify(w.slackSim.event(w.slackSim.startHuddle()));
+    expect((await call('POST', PATH, { body, headers: slackHeaders(w, body), direct: true })).statusCode).toBe(403);
+    expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+  });
+
+  it('acknowledges the retry of a delivery without acting twice', async () => {
+    const { w, call } = slackSetup();
+    const body = JSON.stringify(w.slackSim.event(w.slackSim.startHuddle()));
+    const retry = { ...slackHeaders(w, body), 'X-Slack-Retry-Num': '1', 'X-Slack-Retry-Reason': 'http_timeout' };
+    expect((await call('POST', PATH, { body, headers: slackHeaders(w, body) })).json).toEqual({ ok: true, result: 'huddle' });
+    const second = await call('POST', PATH, { body, headers: retry });
+    expect(second.statusCode).toBe(200);
+    expect(second.json).toEqual({ ok: true, result: 'ignore' });
+    expect(await w.meetings.listLiveMeetingIds()).toHaveLength(1);
+    expect(w.slackSim.replies).toHaveLength(1);
+  });
+
+  it('logs neither the board link nor anything of the event, also when the request fails', async () => {
+    const { w, call } = slackSetup();
+    const ref = w.slackSim.startHuddle({ name: 'Secret plans' });
+    const body = JSON.stringify(w.slackSim.event(ref));
+    w.meetings.createMeeting = async () => {
+      throw new Error('store down');
+    };
+    expect((await call('POST', PATH, { body, headers: slackHeaders(w, body) })).statusCode).toBe(500);
+    expect(w.log.entries).toEqual([{ level: 'error', message: 'http request failed', data: { path: '/webhooks/*', error: 'Error: store down' } }]);
+    w.log.entries.length = 0;
+    delete (w.meetings as { createMeeting?: unknown }).createMeeting;
+    // Slack sends the delivery again: this time it is processed.
+    expect((await call('POST', PATH, { body, headers: slackHeaders(w, body) })).statusCode).toBe(200);
+    expect(w.slackSim.replies).toHaveLength(1);
+    const logged = JSON.stringify(w.log.entries);
+    expect(logged).not.toContain('/m/');
+    expect(logged).not.toContain('Secret plans');
+    expect(logged).not.toContain(ref.messageTs);
+  });
+});
+
 describe('http handler: admin auth and its countable refusals', () => {
   const warnings = (w: World) => w.log.entries.filter((entry) => entry.level === 'warn');
 
