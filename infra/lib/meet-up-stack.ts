@@ -343,6 +343,11 @@ export class MeetUpStack extends Stack {
       ...(config.summarizeMaxWaitSeconds !== undefined
         ? { SUMMARIZE_MAX_WAIT_SECONDS: String(config.summarizeMaxWaitSeconds) }
         : {}),
+      // Fourth audit, S7: caps on live boards of Slack huddles, likewise only when given.
+      ...(config.maxLiveHuddles !== undefined ? { MAX_LIVE_HUDDLES: String(config.maxLiveHuddles) } : {}),
+      ...(config.maxLiveHuddlesPerChannel !== undefined
+        ? { MAX_LIVE_HUDDLES_PER_CHANNEL: String(config.maxLiveHuddlesPerChannel) }
+        : {}),
     };
 
     // How the model is asked: only the tick function calls it.

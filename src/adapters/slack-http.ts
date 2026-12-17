@@ -83,6 +83,7 @@ import {
   parseTranscriptLines,
   parseUserName,
   slackId,
+  slackTs,
   speakerLabel,
   speakerName,
   transcriptFileId,
@@ -210,13 +211,15 @@ export class HttpSlackGateway implements SlackGateway {
    * refuses to hand out (deleted, no access, missing scope) reads as no transcript: the state of the
    * huddle is still reported. Failing to reach Slack at all rejects.
    */
-  async fetchHuddle(huddle: SlackHuddleRef, progress: SlackThreadProgress = { transcriptFileId: '', searchedTs: '' }): Promise<SlackHuddleTranscript> {
+  async fetchHuddle(huddle: SlackHuddleRef, progress?: SlackThreadProgress): Promise<SlackHuddleTranscript> {
     const where = { channel: requireMatch(SLACK_ID, huddle.channelId), ts: requireMatch(SLACK_TS, huddle.messageTs) };
     const first = await this.page(where);
     const thread = parseHuddleThread(first.messages);
     if (!thread) throw new NotAHuddleError();
-    const known = slackId(progress.transcriptFileId);
-    const found = known === '' ? await this.search(where, thread, first.next, progress.searchedTs) : { transcriptFileId: known, searchedTs: progress.searchedTs };
+    // (What is not an id or a timestamp, or is not given at all, is nothing that was found before.)
+    const known = slackId(progress?.transcriptFileId);
+    const searchedTs = slackTs(progress?.searchedTs);
+    const found = known === '' ? await this.search(where, thread, first.next, searchedTs) : { transcriptFileId: known, searchedTs };
     const fileId = found.transcriptFileId;
     const lines = fileId === '' ? [] : parseTranscriptLines(await this.file(fileId));
     const speakers = [...new Set(lines.map((line) => line.userId).filter((userId) => userId !== ''))];
@@ -237,7 +240,7 @@ export class HttpSlackGateway implements SlackGateway {
    * transcript yet: then the next search looks at the same stretch again.
    */
   private async search(where: { channel: string; ts: string }, first: ThreadFiles, next: string, searchedTs: string): Promise<SlackThreadProgress> {
-    const resuming = SLACK_TS.test(searchedTs);
+    const resuming = searchedTs !== '';
     const resume: Record<string, string> = resuming ? { oldest: searchedTs } : {};
     let fileId = first.transcriptFileId;
     let lastTs = laterTs(searchedTs, first.lastTs);

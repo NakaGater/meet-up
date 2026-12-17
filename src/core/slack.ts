@@ -45,7 +45,7 @@ export const MAX_TRANSCRIPT_LINES = 20_000;
 
 /** The later of two message timestamps ('' and anything else that is not a timestamp is earlier than every timestamp). */
 export function laterTs(a: string, b: string): string {
-  const parts = (ts: string): number[] => (SLACK_TS.test(ts) ? ts.split('.').map(Number) : [-1, 0]);
+  const parts = (ts: string): number[] => (slackTs(ts) === '' ? [-1, 0] : ts.split('.').map(Number));
   const [aSeconds, aCount] = parts(a) as [number, number];
   const [bSeconds, bCount] = parts(b) as [number, number];
   return aSeconds > bSeconds || (aSeconds === bSeconds && aCount >= bCount) ? a : b;
@@ -54,6 +54,11 @@ export function laterTs(a: string, b: string): string {
 /** `value` when it is a Slack id, else ''. */
 export function slackId(value: unknown): string {
   return typeof value === 'string' && SLACK_ID.test(value) ? value : '';
+}
+
+/** `value` when it is a message timestamp, else ''. */
+export function slackTs(value: unknown): string {
+  return typeof value === 'string' && SLACK_TS.test(value) ? value : '';
 }
 
 function sha256(value: string): Buffer {
@@ -140,7 +145,7 @@ export function parseSlackEvent(body: unknown): SlackEventAction {
   const teamId = slackId(b.team_id);
   const channelId = slackId(event.channel);
   const eventId = typeof b.event_id === 'string' && EVENT_ID.test(b.event_id) ? b.event_id : '';
-  const messageTs = typeof message.ts === 'string' && SLACK_TS.test(message.ts) ? message.ts : '';
+  const messageTs = slackTs(message.ts);
   if (!state || teamId === '' || channelId === '' || eventId === '' || messageTs === '') return IGNORE;
   return { kind: 'huddle', eventId, appId: slackId(b.api_app_id), huddle: { teamId, channelId, messageTs, ...state } };
 }
@@ -176,11 +181,10 @@ function threadFiles(messages: unknown[], huddleFirst: boolean): ThreadFiles {
   const files = own.flatMap((message) => list(record(message).files));
   const pointers = files.map(transcriptFileId).filter((id) => id !== '');
   const others = files.map((file) => slackId(record(file).id)).filter((id) => id !== '');
-  const { ts } = record(messages.at(-1));
   return {
     transcriptFileId: pointers[0] ?? '',
     otherFileIds: [...new Set(others)].slice(0, MAX_THREAD_FILES),
-    lastTs: typeof ts === 'string' && SLACK_TS.test(ts) ? ts : '',
+    lastTs: slackTs(record(messages.at(-1)).ts),
   };
 }
 

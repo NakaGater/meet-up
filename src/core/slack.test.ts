@@ -17,6 +17,7 @@ import {
   SLACK_MAX_SKEW_SECONDS,
   SLACK_TS,
   slackId,
+  slackTs,
   speakerLabel,
   speakerName,
   transcriptFileId,
@@ -375,6 +376,13 @@ describe('parseHuddleThread', () => {
   });
 });
 
+describe('slackTs', () => {
+  it('is the value when it is a message timestamp, else empty', () => {
+    expect(slackTs('1767225600.000100')).toBe('1767225600.000100');
+    for (const value of ['', '1767225600', 'now', 1767225600.0001, undefined, null, ['1.1'], '1.1\n', ' 1.1']) expect(slackTs(value)).toBe('');
+  });
+});
+
 describe('laterTs', () => {
   it('is the later of two message timestamps: by the seconds, then by the counter, as numbers', () => {
     expect(laterTs('1767225600.000100', '1767225601.000001')).toBe('1767225601.000001');
@@ -414,7 +422,7 @@ describe('speakerLabel / speakerName (S8)', () => {
   });
 
   it('shows an ordinary display name as it is', () => {
-    for (const name of ['佐藤', 'Alice', '参加者', '参加者A', '第1参加者', '参加者1号', '1参加者', '']) expect(speakerName(name)).toBe(name);
+    for (const name of ['佐藤', 'Alice', '参加者', '参加者A', '第1参加者', '参加者1号', '1参加者', '元参加者1', '']) expect(speakerName(name)).toBe(name);
   });
 
   it('puts a display name that reads as the label of an unnamed speaker in quotation marks: no name is shown as that label', () => {

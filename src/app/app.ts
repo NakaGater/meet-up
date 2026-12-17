@@ -420,12 +420,12 @@ export function createApp(deps: Deps, config: AppConfig): App {
   /** Fourth audit, S3: whether a write of the link at the source may still be under way (nobody else writes it then). */
   const linkBusy = (meeting: Meeting): boolean => secondsSince(meeting.rotatedAt) < ROTATE_MIN_INTERVAL_SECONDS;
   /**
-   * Whether the tick has a link to settle: always while the meeting is live; after its end only for a
-   * link that was posted (people hold it) and for LINK_RETRY_SECONDS since it became owed.
+   * Whether an ENDED meeting still has ticks, to settle its link (a live one always has them): only for a
+   * link that was posted (people hold it) and for LINK_RETRY_SECONDS since it became owed (never, when
+   * nothing is owed: see `secondsSince`).
    */
   const linkOwed = (meeting: Meeting): boolean =>
-    meeting.linkPendingSince !== '' &&
-    (meeting.status === 'live' || (meeting.calloutBlockIds.length > 0 && secondsSince(meeting.linkPendingSince) < LINK_RETRY_SECONDS));
+    meeting.calloutBlockIds.length > 0 && secondsSince(meeting.linkPendingSince) < LINK_RETRY_SECONDS;
 
   /** Sends to each connection; one that is gone is forgotten, a failing send is logged and skipped. */
   async function deliver(targets: Connection[], message: ServerMessage): Promise<void> {
@@ -706,8 +706,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       async (current) => {
         const mine = current.rotatedAt === stamp && current.editKeyHash === keyHash && secondsSince(stamp) < LINK_CONFIRM_SECONDS;
         if (mine) return { value: true, change: quietly({ ...set, calloutBlockIds, linkPendingSince: '' }) };
-        const known = current.calloutBlockIds.length > 0 ? current.calloutBlockIds : calloutBlockIds;
-        return { value: false, change: quietly({ calloutBlockIds: known, linkPendingSince: current.linkPendingSince || clock.now() }) };
+        return { value: false, change: quietly({ calloutBlockIds, linkPendingSince: current.linkPendingSince || clock.now() }) };
       },
       'ai',
     );

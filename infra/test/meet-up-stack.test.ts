@@ -1228,6 +1228,19 @@ describe('MeetUpStack configuration flags', () => {
     expect(one).not.toHaveProperty('SUMMARIZE_MIN_CHARS');
   });
 
+  it('S7: the caps on live huddle boards are passed to the functions when given, each on its own', () => {
+    for (const { fn } of Object.values(appFunctions(synth({ maxLiveHuddles: 50, maxLiveHuddlesPerChannel: 2 })))) {
+      expect(fn.Properties.Environment.Variables).toMatchObject({ MAX_LIVE_HUDDLES: '50', MAX_LIVE_HUDDLES_PER_CHANNEL: '2' });
+    }
+    const total = appFunctions(synth({ maxLiveHuddles: 7 })).http.fn.Properties.Environment.Variables;
+    expect(total.MAX_LIVE_HUDDLES).toBe('7');
+    expect(total).not.toHaveProperty('MAX_LIVE_HUDDLES_PER_CHANNEL');
+    const channel = appFunctions(synth({ maxLiveHuddlesPerChannel: 1 })).http.fn.Properties.Environment.Variables;
+    expect(channel.MAX_LIVE_HUDDLES_PER_CHANNEL).toBe('1');
+    expect(channel).not.toHaveProperty('MAX_LIVE_HUDDLES');
+    expect(appFunctions(synth()).http.fn.Properties.Environment.Variables).not.toHaveProperty('MAX_LIVE_HUDDLES');
+  });
+
   it('LLM settings are passed to the functions when given', () => {
     const template = synth({ llmProvider: 'anthropic', llmModel: 'claude-haiku-5-5', bedrockRegion: 'us-west-2' });
     for (const { fn } of Object.values(appFunctions(template))) {
@@ -1339,7 +1352,16 @@ describe('configFromContext', () => {
       pollIntervalSeconds: undefined,
       summarizeMinChars: undefined,
       summarizeMaxWaitSeconds: undefined,
+      maxLiveHuddles: undefined,
+      maxLiveHuddlesPerChannel: undefined,
     });
+  });
+
+  it('S7: reads the caps on live huddle boards as whole numbers from 1 to 1000, ends included', () => {
+    expect(from({ maxLiveHuddles: '50', maxLiveHuddlesPerChannel: 2 })).toMatchObject({ maxLiveHuddles: 50, maxLiveHuddlesPerChannel: 2 });
+    expect(from({ maxLiveHuddles: '1', maxLiveHuddlesPerChannel: '1000' })).toMatchObject({ maxLiveHuddles: 1, maxLiveHuddlesPerChannel: 1000 });
+    expect(from({ maxLiveHuddles: '1000', maxLiveHuddlesPerChannel: '1' })).toMatchObject({ maxLiveHuddles: 1000, maxLiveHuddlesPerChannel: 1 });
+    expect(from({ maxLiveHuddles: '' }).maxLiveHuddles).toBeUndefined();
   });
 
   it('reads the pacing settings as whole numbers within their ranges, ends included', () => {
@@ -1483,6 +1505,11 @@ describe('configFromContext', () => {
     ['summarizeMinChars', '3601'],
     ['summarizeMaxWaitSeconds', '0'],
     ['summarizeMaxWaitSeconds', '3601'],
+    ['maxLiveHuddles', '0'],
+    ['maxLiveHuddles', '1001'],
+    ['maxLiveHuddlesPerChannel', '0'],
+    ['maxLiveHuddlesPerChannel', '1001'],
+    ['maxLiveHuddlesPerChannel', '1.5'],
     ['wafEnabled', 'on'],
     ['wafRateLimit', '9'],
     ['wafRateLimit', '2.5'],

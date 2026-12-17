@@ -225,6 +225,8 @@ describe('S1: the transcript of a huddle comes from the file Slack named for it,
     await tick(w, racing.id, app);
     expect((await stored(w, racing.id)).transcriptFileId).toBe('F0WINNER');
     expect(await w.meetings.listSegments(racing.id)).toEqual([]);
+    // (Nothing went wrong on the way: the lines of the other file are simply not this huddle's.)
+    expect(w.log.entries.filter((entry) => entry.level !== 'info')).toEqual([]);
   });
 
   it('stores how far the thread was searched only when that changed: a tick with nothing new writes the meeting once (its claim)', async () => {
@@ -309,6 +311,19 @@ describe('S2: the name of a speaker is not what makes a line new', () => {
     ]);
   });
 
+  it('still stores a pushed line again when its speaker changed', async () => {
+    const w = setup();
+    const created = await w.app.createMeetingManually(ADMIN, { title: 'Standup' });
+    const key = keyOf(created.url);
+    await w.app.ingestSegments(created.meetingId, key, [{ sourceId: 's1', speaker: 'Ann', text: 'こんにちは。' }]);
+    w.clock.advance(5);
+    await w.app.ingestSegments(created.meetingId, key, [{ sourceId: 's1', speaker: 'Bob', text: 'こんにちは。' }]);
+    expect((await w.meetings.listSegments(created.meetingId)).map((segment) => [segment.seq, segment.speaker])).toEqual([
+      [1, 'Ann'],
+      [2, 'Bob'],
+    ]);
+  });
+
   it('still stores a Notion block again when its speaker changed', async () => {
     const w = setup();
     const m = await notionMeeting(w);
@@ -372,6 +387,7 @@ describe('S3: rotating the key never leaves the huddle thread with a dead link f
     expect(w.broadcaster.closed).toEqual(['c1']);
     expect(await w.connections.listConnections(m.id)).toEqual([]);
     expect(JSON.stringify(w.log.entries)).not.toContain(settled);
+    expect(w.log.entries.at(-1)).toEqual({ level: 'info', message: expect.any(String), data: { meetingId: m.id } });
     // Settled: the next ticks write nothing more to the thread.
     w.clock.advance(60);
     await tick(w, m.id);
@@ -801,6 +817,25 @@ describe('S4: a board whose link could not be posted is not left running with no
     const before = await stored(w, id);
     await w.app.tick(id, before.tickSeq);
     expect(await stored(w, id)).toEqual(before);
+  });
+});
+
+describe('the bookkeeping of the fourth audit is the system\'s own writing', () => {
+  it('does not count against the write allowance of the people on the board (N2)', async () => {
+    const w = setup();
+    // The tick claims an owed link (and Slack refuses once more) ...
+    const { ref, id } = await unpostedHuddle(w);
+    w.clock.advance(ROTATE_MIN_INTERVAL_SECONDS);
+    w.slackSim.script('chat.postMessage', LIMITED);
+    await tick(w, id);
+    expect(await stored(w, id)).toMatchObject({ rotatedAt: at(30), calloutBlockIds: [], opWindowStart: '', opWindowCount: 0 });
+    // ... and remembers the transcript file Slack named.
+    w.slackSim.say(ref, '発言', '佐藤');
+    w.clock.advance(5);
+    await tick(w, id);
+    const after = await stored(w, id);
+    expect(after.transcriptFileId).not.toBe('');
+    expect(after).toMatchObject({ opWindowStart: '', opWindowCount: 0 });
   });
 });
 

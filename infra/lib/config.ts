@@ -98,13 +98,22 @@ export interface StackConfig {
   pollIntervalSeconds?: number;
   summarizeMinChars?: number;
   summarizeMaxWaitSeconds?: number;
+  /**
+   * Fourth audit, S7: how many boards of Slack huddles may be live at once, in the whole deployment and in
+   * one channel, passed to the Lambdas as MAX_LIVE_HUDDLES / MAX_LIVE_HUDDLES_PER_CHANNEL. A huddle above
+   * either gets no board (one log line, no call to Slack). Unset = the app's own default (20 / 3).
+   */
+  maxLiveHuddles?: number;
+  maxLiveHuddlesPerChannel?: number;
 }
 
-/** Accepted ranges of the pacing settings (the same ones the app enforces; 900 s is the longest SQS delay). */
+/** Accepted ranges of the pacing settings and huddle caps (the same ones the app enforces; 900 s is the longest SQS delay). */
 export const TUNING_RANGES = {
   pollIntervalSeconds: { min: 5, max: 900 },
   summarizeMinChars: { min: 1, max: 3600 },
   summarizeMaxWaitSeconds: { min: 1, max: 3600 },
+  maxLiveHuddles: { min: 1, max: 1000 },
+  maxLiveHuddlesPerChannel: { min: 1, max: 1000 },
 } as const;
 
 /**
@@ -322,5 +331,7 @@ export function configFromContext(get: Lookup): StackConfig {
     pollIntervalSeconds: optionalTuning(get('pollIntervalSeconds'), 'pollIntervalSeconds'),
     summarizeMinChars: optionalTuning(get('summarizeMinChars'), 'summarizeMinChars'),
     summarizeMaxWaitSeconds: optionalTuning(get('summarizeMaxWaitSeconds'), 'summarizeMaxWaitSeconds'),
+    maxLiveHuddles: optionalTuning(get('maxLiveHuddles'), 'maxLiveHuddles'),
+    maxLiveHuddlesPerChannel: optionalTuning(get('maxLiveHuddlesPerChannel'), 'maxLiveHuddlesPerChannel'),
   };
 }

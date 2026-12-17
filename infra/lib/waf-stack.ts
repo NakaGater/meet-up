@@ -52,6 +52,16 @@ export const WAF_PATH_CLASSES = { admin: '/api/admin/', webhook: '/webhooks/', w
  *       prose and code quoted in a note). In count mode its matches show up as metrics, to judge
  *       which rules could be switched to block for a given deployment.
  *
+ * Decision (fourth audit): the Slack events route (`/webhooks/slack/events`) stays in the webhook class and
+ * gets no higher limit of its own, although Slack delivers from few addresses. The per-IP limit must stay
+ * under what the route's own throttle lets through (5 requests/s = 1,500 per 5 minutes, shared by all
+ * callers), or one address, which need not be Slack's (the path holds no secret, a request is refused only
+ * by the function), could use the route up and keep the real events out (I1). 600 per 5 minutes from ONE
+ * address is 2 messages a second, for minutes, in the channels the bot was invited to; Slack spreads its
+ * deliveries over several addresses and retries a refused event (after about 1 and 5 minutes). What is
+ * lost beyond that is a board that does not appear, never one shown to the wrong people. A workspace that
+ * busy raises `wafWebhookRateLimit` together with `webhookRateLimit`.
+ *
  * Decision: `sampledRequestsEnabled` is off everywhere. Sampled requests keep the full URI for hours,
  * readable with `wafv2:GetSampledRequests`; the path of a webhook request ends in the secret of the
  * webhook URL (N4), which must not be recorded anywhere. For the same reason no WAF logging is set up.
