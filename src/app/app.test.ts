@@ -573,6 +573,11 @@ describe('meeting detection', () => {
       opWindowCount: 0,
       eventCount: 0,
       historyClearedAt: '',
+      // Fourth audit: the callout is posted (no link is owed), the key was never rotated; no huddle, no transcript file.
+      linkPendingSince: '',
+      rotatedAt: '',
+      transcriptFileId: '',
+      threadSearchedTs: '',
     });
   });
 
@@ -3291,8 +3296,9 @@ describe('rotateKeys (SEC-2)', () => {
     await expectAppError(w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: 'x' }), 'not_found');
     await expectAppError(w.app.rotateKeys(m.id, m.key), 'not_found');
     expect((await w.app.getSnapshot(m.id, newKey)).items).toHaveLength(1);
-    // Nothing a client sees changed, and only the hash of the new key is stored.
-    expect(await stored(w, m.id)).toEqual({ ...before, editKeyHash: hashKey(newKey), writeCount: before.writeCount + 1 });
+    // Nothing a client sees changed, and only the hash of the new key is stored (one write for the key, one
+    // for the callout that now carries it).
+    expect(await stored(w, m.id)).toEqual({ ...before, editKeyHash: hashKey(newKey), rotatedAt: w.clock.now(), writeCount: before.writeCount + 2 });
     expect((await w.app.getEvents(m.id, newKey, 0)).events).toHaveLength(1);
     expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { meetingId: m.id } }]);
   });

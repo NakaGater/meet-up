@@ -165,6 +165,10 @@ export class HttpNotionGateway implements NotionGateway {
    * the n-th stored block becomes the n-th block of the callout for `url`. A stored block
    * the new callout has no counterpart for is deleted. Ids that are not Notion ids are
    * skipped; blocks that are gone are ignored.
+   *
+   * Fourth audit, S3: each request is made ONCE. A rate limit (429 / 529) is not waited out: this runs in
+   * the http function when a key is rotated, which must not be held by whoever provokes the limit. The
+   * call rejects instead, and the caller settles the link later.
    */
   async updateBoardLink(calloutBlockIds: string[], url: string): Promise<void> {
     const blocks = boardLinkBlocks(url);
@@ -172,7 +176,7 @@ export class HttpNotionGateway implements NotionGateway {
       const id = canonicalNotionId(raw);
       if (id === undefined) continue;
       const block = blocks[index];
-      await this.unlessGone(block === undefined ? ['DELETE', blockPath(id)] : ['PATCH', blockPath(id), blockUpdate(block)]);
+      await this.unlessGone(block === undefined ? ['DELETE', blockPath(id), undefined, 1] : ['PATCH', blockPath(id), blockUpdate(block), 1]);
     }
   }
 
@@ -184,7 +188,7 @@ export class HttpNotionGateway implements NotionGateway {
   }
 
   /** Runs a request, treating "the block is gone" as done. */
-  private async unlessGone(request: [method: string, path: string, body?: unknown]): Promise<void> {
+  private async unlessGone(request: [method: string, path: string, body?: unknown, attempts?: number]): Promise<void> {
     try {
       await this.request(...request);
     } catch (error) {
@@ -206,7 +210,8 @@ export class HttpNotionGateway implements NotionGateway {
     return next ? blocks.concat(await this.listChildren(blockId, next)) : blocks;
   }
 
-  private async request(method: string, path: string, body?: unknown): Promise<unknown> {
+  /** `attempts`: how often the request is made at most while Notion answers that it is overloaded. */
+  private async request(method: string, path: string, body?: unknown, attempts = MAX_ATTEMPTS): Promise<unknown> {
     for (let attempt = 1; ; attempt++) {
       const response = await this.options.fetch(this.baseUrl + path, {
         method,
@@ -219,7 +224,7 @@ export class HttpNotionGateway implements NotionGateway {
         signal: (this.options.abortAfter ?? AbortSignal.timeout)(REQUEST_TIMEOUT_MS),
       });
       const overloaded = response.status === 429 || response.status === 529;
-      if (overloaded && attempt < MAX_ATTEMPTS) {
+      if (overloaded && attempt < attempts) {
         const seconds = Number(response.headers.get('retry-after'));
         await this.options.sleep(seconds > 0 ? Math.min(seconds * 1000, MAX_RETRY_MS) : DEFAULT_RETRY_MS);
         continue;

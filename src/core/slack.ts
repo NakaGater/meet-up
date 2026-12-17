@@ -43,6 +43,14 @@ export const MAX_THREAD_FILES = 3;
 /** Most transcript lines taken from one transcript file (as many as a meeting stores at all). */
 export const MAX_TRANSCRIPT_LINES = 20_000;
 
+/** The later of two message timestamps ('' and anything else that is not a timestamp is earlier than every timestamp). */
+export function laterTs(a: string, b: string): string {
+  const parts = (ts: string): number[] => (SLACK_TS.test(ts) ? ts.split('.').map(Number) : [-1, 0]);
+  const [aSeconds, aCount] = parts(a) as [number, number];
+  const [bSeconds, bCount] = parts(b) as [number, number];
+  return aSeconds > bSeconds || (aSeconds === bSeconds && aCount >= bCount) ? a : b;
+}
+
 /** `value` when it is a Slack id, else ''. */
 export function slackId(value: unknown): string {
   return typeof value === 'string' && SLACK_ID.test(value) ? value : '';
@@ -143,23 +151,52 @@ export function transcriptFileId(file: unknown): string {
   return f.filetype === 'huddle_transcript' ? slackId(f.id) : slackId(f.huddle_transcript_file_id);
 }
 
-/** What the messages of a huddle thread (the huddle message first, then its replies) say about the huddle. */
-export interface HuddleThread extends HuddleState {
-  /** File that is, or points to, the huddle transcript, as far as the thread itself tells ('' = it does not). */
+/** The user Slack itself writes as (Slackbot). No member and no app can post under this id. */
+export const SLACKBOT_USER_ID = 'USLACKBOT';
+
+/** What a stretch of a huddle thread says about where the huddle's transcript is. */
+export interface ThreadFiles {
+  /** File that is, or points to, the huddle transcript, as far as these messages tell ('' = they do not). */
   transcriptFileId: string;
-  /** The other files posted in the thread (e.g. the notes canvas), at most MAX_THREAD_FILES: they may point to it. */
+  /** The other files of these messages (e.g. the notes canvas), at most MAX_THREAD_FILES: they may point to it. */
   otherFileIds: string[];
+  /** Timestamp of the last of these messages ('' when it has none): where a later search of the thread carries on. */
+  lastTs: string;
 }
+
+/**
+ * Fourth audit, S1 / S5. Anybody in the channel can reply in the huddle thread, and can share any file
+ * there, also the transcript or the notes canvas of ANOTHER huddle. So a file counts only when Slack
+ * itself posted it: in a message of Slackbot (`user: SLACKBOT_USER_ID`) or, with `huddleFirst`, in the first
+ * message (the huddle message, which only Slack writes). Whatever members post is not looked at, wherever
+ * in the thread and however often.
+ */
+function threadFiles(messages: unknown[], huddleFirst: boolean): ThreadFiles {
+  const own = messages.filter((message, index) => (huddleFirst && index === 0) || record(message).user === SLACKBOT_USER_ID);
+  const files = own.flatMap((message) => list(record(message).files));
+  const pointers = files.map(transcriptFileId).filter((id) => id !== '');
+  const others = files.map((file) => slackId(record(file).id)).filter((id) => id !== '');
+  const { ts } = record(messages.at(-1));
+  return {
+    transcriptFileId: pointers[0] ?? '',
+    otherFileIds: [...new Set(others)].slice(0, MAX_THREAD_FILES),
+    lastTs: typeof ts === 'string' && SLACK_TS.test(ts) ? ts : '',
+  };
+}
+
+/** What the first messages of a huddle thread (the huddle message first, then replies) say about the huddle. */
+export interface HuddleThread extends HuddleState, ThreadFiles {}
 
 /** Undefined when `messages` does not start with a huddle thread message. */
 export function parseHuddleThread(messages: unknown): HuddleThread | undefined {
   const all = list(messages);
   const state = parseHuddleMessage(all[0]);
-  if (!state) return undefined;
-  const files = all.flatMap((message) => list(record(message).files));
-  const pointers = files.map(transcriptFileId).filter((id) => id !== '');
-  const others = files.map((file) => slackId(record(file).id)).filter((id) => id !== '');
-  return { ...state, transcriptFileId: pointers[0] ?? '', otherFileIds: [...new Set(others)].slice(0, MAX_THREAD_FILES) };
+  return state && { ...state, ...threadFiles(all, true) };
+}
+
+/** What further messages of a huddle thread (replies only: none of them is taken for the huddle message) say. */
+export function parseThreadReplies(messages: unknown): ThreadFiles {
+  return threadFiles(list(messages), false);
 }
 
 export interface TranscriptLine {
@@ -193,6 +230,24 @@ export function parseUserName(user: unknown): string {
     if (name !== '') return name;
   }
   return '';
+}
+
+/** The neutral label of a speaker whose name Slack does not tell: the n-th distinct speaker of the transcript. */
+export const speakerLabel = (ordinal: number): string => `参加者${ordinal}`;
+
+/** What reads as such a label once compatibility forms are folded (full-width digits ...) and spaces dropped. */
+const READS_AS_LABEL = /^参加者\p{Nd}+$/u;
+const SPACES = /[\s\p{Z}]/gu;
+
+/**
+ * Fourth audit, S8: the name a speaker is shown under. A display name that reads as the neutral label of
+ * an unnamed speaker (`speakerLabel`) is put in quotation marks, so that what is shown without them is
+ * always the system's own label and never a name somebody chose. (The mark comes first: cutting the name
+ * to a maximum length cannot remove it.)
+ */
+export function speakerName(displayName: string): string {
+  const folded = stripInvisible(displayName).normalize('NFKC').replace(SPACES, '');
+  return READS_AS_LABEL.test(folded) ? `「${displayName}」` : displayName;
 }
 
 /** The text of the thread reply that carries the single board link (whoever has it can read and edit the board). */

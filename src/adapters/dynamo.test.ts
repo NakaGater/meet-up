@@ -189,6 +189,24 @@ describe('storage that older versions wrote', () => {
     );
     expect(await repo.getMeeting('m1')).toEqual(current);
   });
+
+  it('reads a meeting stored before the fourth audit as one that owes no link, was never rotated and knows no transcript file; stored values win', async () => {
+    const s = await setup();
+    const repo = s.meetings(0);
+    const { linkPendingSince, rotatedAt, transcriptFileId, threadSearchedTs, ...old } = meeting();
+    expect([linkPendingSince, rotatedAt, transcriptFileId, threadSearchedTs]).toEqual(['', '', '', '']);
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m1', sk: 'META', writeCount: 0, data: old } }));
+    expect(await repo.getMeeting('m1')).toEqual(meeting());
+    const current = {
+      ...meeting(),
+      linkPendingSince: '2026-12-15T10:00:00.000Z',
+      rotatedAt: '2026-12-15T10:00:01.000Z',
+      transcriptFileId: 'F0TRANSCRIPT',
+      threadSearchedTs: '1767225600.000300',
+    };
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m1', sk: 'META', writeCount: 0, data: current } }));
+    expect(await repo.getMeeting('m1')).toEqual(current);
+  });
 });
 
 describe('deleting a meeting only touches what belongs to it', () => {

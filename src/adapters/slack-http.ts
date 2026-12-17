@@ -60,16 +60,25 @@
  * sent. Errors carry the method and Slack's error code, never a payload or the token.
  */
 import {
+  MAX_THREAD_FILES,
   SLACK_ID,
   SLACK_TS,
   boardLinkText,
+  laterTs,
   parseHuddleThread,
+  parseThreadReplies,
   parseTranscriptLines,
   parseUserName,
+  slackId,
+  speakerLabel,
+  speakerName,
   transcriptFileId,
 } from '../core/slack.js';
-import type { SlackGateway, SlackHuddleRef } from '../core/ports.js';
+import type { ThreadFiles } from '../core/slack.js';
+import type { SlackGateway, SlackHuddleRef, SlackHuddleTranscript, SlackThreadProgress } from '../core/ports.js';
 import type { SourceTranscript } from '../core/types.js';
+
+export { speakerLabel };
 
 const MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_MS = 1000;
@@ -77,7 +86,18 @@ const DEFAULT_RETRY_MS = 1000;
 const MAX_RETRY_MS = 5000;
 /** Deadline of a single HTTP request. */
 const REQUEST_TIMEOUT_MS = 10_000;
-/** Messages per page of a thread, and the most pages read of one (the transcript file is posted early in it). */
+/**
+ * Fourth audit, S3 / S4: a call about the board link (`chat.*`) is made once, with this deadline, and is
+ * never repeated after a 429: it also runs in the http function (the events route, a rotation), which
+ * must answer within seconds and must not be held by somebody who provokes a rate limit. What could not be
+ * written is settled by the tick.
+ */
+export const LINK_TIMEOUT_MS = 5000;
+/**
+ * Messages per page of a thread, and the most pages read of one per poll. Fourth audit, S5: a thread
+ * with more replies is searched on, from where the last poll stopped (`SlackThreadProgress.searchedTs`),
+ * until the transcript file is known; from then on one page (the huddle message) is all a poll reads.
+ */
 const THREAD_PAGE_SIZE = 100;
 export const MAX_THREAD_PAGES = 3;
 /** Speakers whose names are looked up per read of a transcript; further ones get the neutral label. */
@@ -161,9 +181,6 @@ function requireMatch(pattern: RegExp, value: unknown): string {
 /** Slack refused the call (as opposed to: it could not be reached, or was rate limited to the end). */
 const isRefusal = (error: unknown): error is SlackApiError => error instanceof SlackApiError;
 
-/** The neutral label of a speaker whose name Slack does not tell: the n-th distinct speaker of the transcript. */
-export const speakerLabel = (ordinal: number): string => `参加者${ordinal}`;
-
 export class HttpSlackGateway implements SlackGateway {
   private readonly baseUrl: string;
   /** user id -> display name ('' = Slack does not tell). */
@@ -174,19 +191,20 @@ export class HttpSlackGateway implements SlackGateway {
   }
 
   /**
-   * State and name come from the huddle message; the transcript from the transcript file the thread
-   * names (directly, or through another of its files). A transcript file that Slack refuses to hand out
-   * (deleted, no access, missing scope) reads as no transcript: the state of the huddle is still reported.
-   * Failing to reach Slack at all rejects.
+   * State and name come from the huddle message; the transcript from the transcript file Slack itself
+   * names in the thread (directly, or through another file it posted there), or from the file
+   * `progress` names: once found it is the only one read (fourth audit, S1). A transcript file that Slack
+   * refuses to hand out (deleted, no access, missing scope) reads as no transcript: the state of the
+   * huddle is still reported. Failing to reach Slack at all rejects.
    */
-  async fetchHuddle(huddle: SlackHuddleRef): Promise<SourceTranscript> {
-    const thread = parseHuddleThread(await this.thread(requireMatch(SLACK_ID, huddle.channelId), requireMatch(SLACK_TS, huddle.messageTs)));
+  async fetchHuddle(huddle: SlackHuddleRef, progress: SlackThreadProgress = { transcriptFileId: '', searchedTs: '' }): Promise<SlackHuddleTranscript> {
+    const where = { channel: requireMatch(SLACK_ID, huddle.channelId), ts: requireMatch(SLACK_TS, huddle.messageTs) };
+    const first = await this.page(where);
+    const thread = parseHuddleThread(first.messages);
     if (!thread) throw new NotAHuddleError();
-    let fileId = thread.transcriptFileId;
-    for (const other of thread.otherFileIds) {
-      if (fileId !== '') break;
-      fileId = transcriptFileId(await this.file(other));
-    }
+    const known = slackId(progress.transcriptFileId);
+    const found = known === '' ? await this.search(where, thread, first.next, progress.searchedTs) : { transcriptFileId: known, searchedTs: progress.searchedTs };
+    const fileId = found.transcriptFileId;
     const lines = fileId === '' ? [] : parseTranscriptLines(await this.file(fileId));
     const speakers = [...new Set(lines.map((line) => line.userId).filter((userId) => userId !== ''))];
     const segments: SourceTranscript['segments'] = [];
@@ -194,18 +212,51 @@ export class HttpSlackGateway implements SlackGateway {
       const ordinal = speakers.indexOf(line.userId) + 1;
       segments.push({ sourceId: `${fileId}:${line.index}`, speaker: ordinal === 0 ? '' : await this.speaker(line.userId, ordinal), text: line.text });
     }
-    return { state: thread.state, title: thread.title, segments };
+    return { state: thread.state, title: thread.title, segments, ...found };
+  }
+
+  /**
+   * Looks for the transcript file: in the first page of the thread (`first`), then in at most
+   * MAX_THREAD_PAGES - 1 further pages, which carry on after `searchedTs` (where the last search stopped)
+   * or, on the first search, after the first page. Files that may point to the transcript (the notes
+   * canvas) are asked with `files.info`, at most MAX_THREAD_FILES of them. The search has come as far as
+   * the last message it saw, unless it saw such a file beyond the first page that did not name the
+   * transcript yet: then the next search looks at the same stretch again.
+   */
+  private async search(where: { channel: string; ts: string }, first: ThreadFiles, next: string, searchedTs: string): Promise<SlackThreadProgress> {
+    const resuming = SLACK_TS.test(searchedTs);
+    const resume: Record<string, string> = resuming ? { oldest: searchedTs } : {};
+    let fileId = first.transcriptFileId;
+    let lastTs = laterTs(searchedTs, first.lastTs);
+    let more = next !== '';
+    let cursor = resuming ? '' : next;
+    const beyond: string[] = [];
+    for (let page = 1; page < MAX_THREAD_PAGES && fileId === '' && more; page += 1) {
+      const out = await this.page({ ...where, ...resume, ...(cursor === '' ? {} : { cursor }) });
+      const files = parseThreadReplies(out.messages);
+      fileId = files.transcriptFileId;
+      beyond.push(...files.otherFileIds);
+      lastTs = laterTs(lastTs, files.lastTs);
+      cursor = out.next;
+      more = cursor !== '';
+    }
+    for (const other of [...new Set([...first.otherFileIds, ...beyond])].slice(0, MAX_THREAD_FILES)) {
+      if (fileId !== '') break;
+      fileId = transcriptFileId(await this.file(other));
+    }
+    return { transcriptFileId: fileId, searchedTs: beyond.length > 0 ? searchedTs : lastTs };
   }
 
   async postBoardLink(huddle: SlackHuddleRef, url: string): Promise<string> {
-    const posted = (await this.call('chat.postMessage', {
+    const args = {
       channel: requireMatch(SLACK_ID, huddle.channelId),
       thread_ts: requireMatch(SLACK_TS, huddle.messageTs),
       text: boardLinkText(url),
       // The link is a capability: Slack is not asked to fetch a preview of it.
       unfurl_links: 'false',
       unfurl_media: 'false',
-    })) as { ts?: unknown };
+    };
+    const posted = (await this.call('chat.postMessage', args, true)) as { ts?: unknown };
     return requireMatch(SLACK_TS, posted.ts);
   }
 
@@ -220,27 +271,20 @@ export class HttpSlackGateway implements SlackGateway {
   /** Runs a call, treating "the message is gone" as done. */
   private async unlessGone(method: Method, args: Record<string, string>): Promise<void> {
     try {
-      await this.call(method, args);
+      await this.call(method, args, true);
     } catch (error) {
       if (!isRefusal(error) || error.code !== 'message_not_found') throw error;
     }
   }
 
-  /** The messages of the thread, the parent first: at most MAX_THREAD_PAGES pages. */
-  private async thread(channel: string, ts: string): Promise<unknown[]> {
-    const messages: unknown[] = [];
-    let cursor = '';
-    for (let page = 0; page < MAX_THREAD_PAGES; page += 1) {
-      const out = (await this.call('conversations.replies', { channel, ts, limit: String(THREAD_PAGE_SIZE), ...(cursor === '' ? {} : { cursor }) })) as {
-        messages?: unknown;
-        response_metadata?: { next_cursor?: unknown } | null;
-      };
-      if (Array.isArray(out.messages)) messages.push(...(out.messages as unknown[]));
-      const next = out.response_metadata?.next_cursor;
-      if (typeof next !== 'string' || next === '') break;
-      cursor = next;
-    }
-    return messages;
+  /** One page of the thread (`args` say which): its messages and the cursor of the next page ('' = this was the last). */
+  private async page(args: Record<string, string>): Promise<{ messages: unknown; next: string }> {
+    const out = (await this.call('conversations.replies', { ...args, limit: String(THREAD_PAGE_SIZE) })) as {
+      messages?: unknown;
+      response_metadata?: { next_cursor?: unknown } | null;
+    };
+    const next = out.response_metadata?.next_cursor;
+    return { messages: out.messages, next: typeof next === 'string' ? next : '' };
   }
 
   /** The file object of `files.info`, with its transcription; undefined when Slack refuses to hand it out. */
@@ -271,11 +315,14 @@ export class HttpSlackGateway implements SlackGateway {
       if (this.names.size >= SPEAKER_CACHE_SIZE) this.names.clear();
       this.names.set(userId, name);
     }
-    return name || speakerLabel(ordinal);
+    // Fourth audit, S8: a name somebody chose never reads as the label of an unnamed speaker.
+    return name ? speakerName(name) : speakerLabel(ordinal);
   }
 
-  private async call(method: Method, args: Record<string, string>): Promise<unknown> {
+  /** `link`: a call about the board link, made once and with the short deadline (see LINK_TIMEOUT_MS). */
+  private async call(method: Method, args: Record<string, string>, link = false): Promise<unknown> {
     if (this.options.token === '') throw new SlackNotConfiguredError();
+    const attempts = link ? 1 : MAX_ATTEMPTS;
     for (let attempt = 1; ; attempt++) {
       const response = await this.options.fetch(`${this.baseUrl}/api/${method}`, {
         method: 'POST',
@@ -286,9 +333,9 @@ export class HttpSlackGateway implements SlackGateway {
         body: new URLSearchParams(args).toString(),
         // The token goes to slack.com and nowhere else: a redirect is an error, not a place to go.
         redirect: 'error',
-        signal: (this.options.abortAfter ?? AbortSignal.timeout)(REQUEST_TIMEOUT_MS),
+        signal: (this.options.abortAfter ?? AbortSignal.timeout)(link ? LINK_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
       });
-      if (response.status === 429 && attempt < MAX_ATTEMPTS) {
+      if (response.status === 429 && attempt < attempts) {
         const seconds = Number(response.headers.get('retry-after'));
         await this.options.sleep(seconds > 0 ? Math.min(seconds * 1000, MAX_RETRY_MS) : DEFAULT_RETRY_MS);
         continue;

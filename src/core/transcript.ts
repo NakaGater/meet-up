@@ -24,6 +24,9 @@ function secondsBetween(from: string, to: string): number {
  *
  * A source segment is new/changed when the latest stored segment (highest seq)
  * with the same sourceId does not have identical text and speaker.
+ * With `speakerCounts` false only the text is compared (fourth audit, S2: the speaker of a Slack line
+ * is a display name looked up at read time, which may read differently from one read to the next
+ * without anything having been said; such a line keeps the speaker it was first stored with).
  *
  * Decisions where the brief is silent:
  *  - "Empty text" means empty after trimming whitespace; such segments are ignored.
@@ -36,13 +39,14 @@ export function diffTranscript(
   stored: TranscriptSegment[],
   source: SourceTranscript['segments'],
   lastSeq: number,
+  speakerCounts = true,
 ): TranscriptSegment[] {
   const latest = latestBySource(stored);
   const result: TranscriptSegment[] = [];
   let seq = lastSeq;
   for (const { sourceId, speaker, text } of source) {
     const known = latest.get(sourceId);
-    if (text.trim() === '' || (known?.text === text && known.speaker === speaker)) continue;
+    if (text.trim() === '' || (known?.text === text && (!speakerCounts || known.speaker === speaker))) continue;
     seq += 1;
     const segment = { seq, sourceId, speaker, text };
     latest.set(sourceId, segment);

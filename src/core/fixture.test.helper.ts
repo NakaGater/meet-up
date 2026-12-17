@@ -78,6 +78,10 @@ export const meeting: Meeting = {
   opWindowCount: 0,
   eventCount: 0,
   historyClearedAt: '',
+  linkPendingSince: '',
+  rotatedAt: '',
+  transcriptFileId: '',
+  threadSearchedTs: '',
 };
 
 export function deepFreeze<T>(value: T): T {

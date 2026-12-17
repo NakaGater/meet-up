@@ -197,6 +197,26 @@ export interface Meeting {
   eventCount: number;
   /** ISO time the replay history was last cleared by a key holder ('' = never) (N6). */
   historyClearedAt: string;
+  /**
+   * Fourth audit, S3 / S4: ISO time since which the board link at the source (the reply in the huddle
+   * thread, the Notion callout) is owed: it was never posted, or it does not carry the current key
+   * ('' = nothing is owed). The tick settles it (see `App.rotateKeys`).
+   */
+  linkPendingSince: string;
+  /**
+   * Fourth audit, S3: ISO time the latest writer of the link at the source began ('' = never): the
+   * creation of the meeting, a rotation of its key, or the tick settling an owed link. For
+   * ROTATE_MIN_INTERVAL_SECONDS from then on nobody else writes the link (two writes cannot land out of
+   * order) and key holders cannot rotate again.
+   */
+  rotatedAt: string;
+  /**
+   * Fourth audit, S1 (Slack huddles): the huddle's transcript file, once Slack named it ('' = not yet, and
+   * for every other source). Never changed afterwards: the transcript is read from this file and no other.
+   */
+  transcriptFileId: string;
+  /** Fourth audit, S5 (Slack huddles): timestamp of the last reply of the huddle thread searched for that file so far ('' = none). */
+  threadSearchedTs: string;
 }
 
 export type MeetingSource =

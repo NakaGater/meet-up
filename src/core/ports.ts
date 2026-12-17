@@ -151,14 +151,32 @@ export interface SlackHuddleRef {
   messageTs: string;
 }
 
+/** How far the search of a huddle thread for the huddle's transcript file has come (fourth audit, S1 / S5). */
+export interface SlackThreadProgress {
+  /** The transcript file, once Slack named it ('' = not found yet). Once known it is the only file ever read. */
+  transcriptFileId: string;
+  /** Timestamp of the last thread reply searched so far ('' = none): the next search carries on after it. */
+  searchedTs: string;
+}
+
+/** What one read of a huddle returns: its transcript, and how far the search for the transcript file has come. */
+export interface SlackHuddleTranscript extends SourceTranscript, SlackThreadProgress {}
+
 /** Slack workspace access (Web API with the bot token). Every method rejects when an id is not a Slack id / timestamp. */
 export interface SlackGateway {
   /**
    * Reads the huddle thread: whether the huddle still runs, its name, and the transcript Slack has for it
    * so far (none while Slack offers none, e.g. without AI huddle notes). Speakers are display names.
+   * `progress` is what the previous read of this huddle returned (absent = the first read): the transcript
+   * is read from `progress.transcriptFileId` when that is set, and from no other file.
    * Rejects when the thread cannot be read or is not a huddle thread.
    */
-  fetchHuddle(huddle: SlackHuddleRef): Promise<SourceTranscript>;
+  fetchHuddle(huddle: SlackHuddleRef, progress?: SlackThreadProgress): Promise<SlackHuddleTranscript>;
+  /*
+   * The three calls about the board link make ONE attempt with a short deadline and never wait out a rate
+   * limit (fourth audit, S3 / S4): they run in the http function too, and a link that could not be
+   * written is settled later by the tick.
+   */
   /** Posts the board link as a reply in the huddle thread. Returns the timestamp of the reply. */
   postBoardLink(huddle: SlackHuddleRef, url: string): Promise<string>;
   /** Rewrites a previously posted reply to carry a new link (after key rotation). A reply that is gone is ignored. */

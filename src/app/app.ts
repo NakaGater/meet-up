@@ -93,6 +93,8 @@ import {
   HANDSHAKE_ARMED_KEY,
   HANDSHAKE_WINDOW_SECONDS,
   ID_FORMAT,
+  LINK_CONFIRM_SECONDS,
+  LINK_RETRY_SECONDS,
   MAX_CALLOUT_BLOCKS,
   MAX_COMMIT_ATTEMPTS,
   MAX_FINAL_SUMMARIZE_CALLS,
@@ -110,6 +112,8 @@ import {
   PRESENCE_TRACKED_CONNECTIONS,
   PUSH_TOKEN_PREFIX,
   PUSH_USAGE_PREFIX,
+  ROTATE_MIN_INTERVAL_SECONDS,
+  SLACK_DELETED_SECONDS,
   SLACK_HUDDLE_TITLE,
   SLACK_SEEN_PREFIX,
   SLACK_SEEN_SECONDS,
@@ -267,8 +271,17 @@ export interface App {
   endMeeting(meetingId: string, key: string | undefined): Promise<void>;
   /**
    * Revocation (SEC-2), with the meeting key or the admin key: a new key replaces the old one at
-   * once, every connection of the meeting is closed and the Notion callout is rewritten (best
-   * effort). The new link is returned this once.
+   * once, every connection of the meeting is closed and the link at the source (the Notion callout, the
+   * reply in the huddle thread) is rewritten. The new link is returned this once.
+   *
+   * Fourth audit, S3. A key holder can rotate once per ROTATE_MIN_INTERVAL_SECONDS and meeting
+   * (`rate_limited` otherwise, before anything is sent anywhere); the admin always can. The link at the
+   * source is written once, without waiting out a rate limit. When that write fails, cannot be made
+   * (another write of the link may still be under way) or is not finished in time, the link stays OWED
+   * (`Meeting.linkPendingSince`) and the tick settles it: it writes a link with yet another new key to
+   * the source and only then makes that key the meeting's. So the source never keeps a dead link for
+   * good, and nobody keeps a board to himself by rotating while the source cannot be written: the link
+   * returned here stops working at that moment, the one at the source is the valid one.
    */
   rotateKeys(meetingId: string, credential: string | undefined): Promise<{ url: string }>;
   /**
@@ -277,6 +290,8 @@ export interface App {
    * Notion meeting a tombstone (`deleted-source:<sourceKey>`, no content) keeps detection from
    * creating a new board for the same block while it could still be picked up
    * (`recentlyEndedWindowSeconds + maxDurationSeconds`); `createMeetingManually` with the page overrides it.
+   * The tombstone of a Slack huddle lasts SLACK_DELETED_SECONDS (fourth audit, S6: a huddle can run on
+   * for longer than any meeting, and each edit of its message would otherwise bring the board back).
    * Idempotent for the admin (an unknown meeting is fine); `not_found` for anyone else.
    */
   deleteMeeting(meetingId: string, credential: string | undefined): Promise<void>;
@@ -400,6 +415,17 @@ export function createApp(deps: Deps, config: AppConfig): App {
   const flagsOf = (meeting: Meeting): ViewFlags => ({ aiPaused: aiPausedOf(meeting), historyTruncated: isTruncated(meeting) });
   /** Whether a tick holds the board right now (an unset or unreadable lease never does). */
   const leaseActive = (meeting: Meeting): boolean => Date.parse(meeting.aiLockUntil) > nowMs();
+  /** Seconds since ISO time `iso` (NaN, which is neither smaller nor larger than anything, for '' and whatever is not a time). */
+  const secondsSince = (iso: string): number => (nowMs() - Date.parse(iso)) / 1000;
+  /** Fourth audit, S3: whether a write of the link at the source may still be under way (nobody else writes it then). */
+  const linkBusy = (meeting: Meeting): boolean => secondsSince(meeting.rotatedAt) < ROTATE_MIN_INTERVAL_SECONDS;
+  /**
+   * Whether the tick has a link to settle: always while the meeting is live; after its end only for a
+   * link that was posted (people hold it) and for LINK_RETRY_SECONDS since it became owed.
+   */
+  const linkOwed = (meeting: Meeting): boolean =>
+    meeting.linkPendingSince !== '' &&
+    (meeting.status === 'live' || (meeting.calloutBlockIds.length > 0 && secondsSince(meeting.linkPendingSince) < LINK_RETRY_SECONDS));
 
   /** Sends to each connection; one that is gone is forgotten, a failing send is logged and skipped. */
   async function deliver(targets: Connection[], message: ServerMessage): Promise<void> {
@@ -639,22 +665,102 @@ export function createApp(deps: Deps, config: AppConfig): App {
       opWindowCount: 0,
       eventCount: 0,
       historyClearedAt: '',
+      // Fourth audit, S4: nobody is handed the link of a huddle's board but the huddle thread. Until it
+      // is posted there it is owed, and the tick posts it should this call not get that far.
+      linkPendingSince: source.type === 'slack' ? now : '',
+      // This call is the first writer of the link (see `confirmLink`).
+      rotatedAt: postLink ? now : '',
+      transcriptFileId: '',
+      threadSearchedTs: '',
     };
     if (!(await meetings.createMeeting(meeting, sourceKey))) return undefined;
     const created: CreatedMeeting = { meetingId, url: boardUrl(meetingId, key) };
+    // The start of the meeting's one tick chain. S4: before the link is posted, so that the chain runs
+    // whatever becomes of that call (and of this function while it waits for it).
+    await scheduler.scheduleTick(meetingId, 0, meeting.tickSeq);
     if (postLink) {
       try {
         // Remembered so that the link can be rewritten on rotation and removed on deletion.
-        const calloutBlockIds = await postLink(created.url);
-        await transact(meetingId, async () => ({ value: undefined, change: quietly({ calloutBlockIds }) }), 'ai');
+        // (Posting the first link is no rotation: once it is done, the key can be rotated at once.)
+        await confirmLink(meetingId, now, meeting.editKeyHash, await postLink(created.url), { rotatedAt: '' });
       } catch (error) {
         // Stryker disable next-line StringLiteral: log text
         log.warn('posting the board link failed', { meetingId, error: errorName(error) });
       }
     }
-    // The start of the meeting's one tick chain.
-    await scheduler.scheduleTick(meetingId, 0, meeting.tickSeq);
     return created;
+  }
+
+  /**
+   * Fourth audit, S3 / S4: the one way a written link becomes the meeting's. `stamp` is the
+   * `Meeting.rotatedAt` the writer stored before it wrote, `keyHash` the key hash the meeting had then.
+   * The write counts only if nobody else began to write since (`rotatedAt` is still the stamp), the key
+   * was not replaced meanwhile, and the writer is within LINK_CONFIRM_SECONDS of its stamp, i.e. certainly
+   * alone (see ROTATE_MIN_INTERVAL_SECONDS): then `calloutBlockIds`, `set` and "nothing is owed" are
+   * stored, and it resolves true. Otherwise the link stays (or becomes) owed and the tick settles it;
+   * what was posted is still remembered, so that it is rewritten later and not posted a second time.
+   */
+  async function confirmLink(meetingId: string, stamp: string, keyHash: string, calloutBlockIds: string[], set: Partial<Meeting> = {}): Promise<boolean> {
+    const done = await tryTransact<boolean>(
+      meetingId,
+      async (current) => {
+        const mine = current.rotatedAt === stamp && current.editKeyHash === keyHash && secondsSince(stamp) < LINK_CONFIRM_SECONDS;
+        if (mine) return { value: true, change: quietly({ ...set, calloutBlockIds, linkPendingSince: '' }) };
+        const known = current.calloutBlockIds.length > 0 ? current.calloutBlockIds : calloutBlockIds;
+        return { value: false, change: quietly({ calloutBlockIds: known, linkPendingSince: current.linkPendingSince || clock.now() }) };
+      },
+      'ai',
+    );
+    return done?.value === true;
+  }
+
+  /**
+   * Writes `url` where the meeting's link is at its source: rewrites what was posted, or (a huddle
+   * whose link was never posted) posts it. Returns what it is posted as. Not for a meeting without a source.
+   */
+  async function writeLink(meeting: Meeting, url: string): Promise<string[]> {
+    const { source, calloutBlockIds } = meeting;
+    if (source.type !== 'slack') {
+      await notion.updateBoardLink(calloutBlockIds, url);
+      return calloutBlockIds;
+    }
+    const [replyTs] = calloutBlockIds;
+    if (replyTs === undefined) return [await slack.postBoardLink(source, url)];
+    await slack.updateBoardLink(source.channelId, replyTs, url);
+    return calloutBlockIds;
+  }
+
+  /**
+   * The tick's part of S3 / S4: settles an owed link, unless another write of it may still be under way.
+   * It becomes the writer (`rotatedAt`), writes a link with a NEW key to the source (only the hash of the
+   * current key is stored: its link cannot be written again) and then, in `confirmLink`, makes that key
+   * the meeting's; everyone connected has to come back with it. A write that fails changes nothing: the
+   * current key stays valid and the next tick after ROTATE_MIN_INTERVAL_SECONDS tries again.
+   */
+  async function settleLink(meeting: Meeting): Promise<void> {
+    const meetingId = meeting.id;
+    // Stryker disable next-line ConditionalExpression,StringLiteral: equivalent - the claim below asks the same of the meeting as it is stored now; this only saves reading it when nothing is owed
+    if (meeting.linkPendingSince === '') return;
+    const stamp = clock.now();
+    const { value: claimed, meeting: current } = await transact<true | undefined>(
+      meetingId,
+      async (fresh) => (fresh.linkPendingSince !== '' && !linkBusy(fresh) ? { value: true, change: quietly({ rotatedAt: stamp }) } : UNCHANGED),
+      'ai',
+    );
+    if (!claimed) return;
+    const key = ids.randomId();
+    let posted: string[];
+    try {
+      posted = await writeLink(current, boardUrl(meetingId, key));
+    } catch (error) {
+      // Stryker disable next-line StringLiteral: log text
+      log.warn('settling the board link failed', { meetingId, error: errorName(error) });
+      return;
+    }
+    if (!(await confirmLink(meetingId, stamp, current.editKeyHash, posted, { editKeyHash: hashKey(key) }))) return;
+    await drop(await connections.listConnections(meetingId));
+    // Stryker disable next-line StringLiteral: log text
+    log.info('board link settled with a new key', { meetingId });
   }
 
   const notionSourceKey = (blockId: string): string => `notion:${blockId}`;
@@ -702,24 +808,59 @@ export function createApp(deps: Deps, config: AppConfig): App {
     return ensureMeeting(block, sourceKeyOf(block), () => createForBlock(block, block.title));
   }
 
+  /** Fourth audit, S7: whether one more huddle of the channel may get a board (see `AppConfig.maxLiveHuddles`). */
+  async function hasRoomForHuddle(channelId: string): Promise<boolean> {
+    let total = 0;
+    let inChannel = 0;
+    for (const meetingId of await meetings.listLiveMeetingIds()) {
+      const source = (await meetings.getMeeting(meetingId))?.source;
+      if (source?.type !== 'slack') continue;
+      total += 1;
+      if (source.channelId === channelId) inChannel += 1;
+    }
+    return total < config.maxLiveHuddles && inChannel < config.maxLiveHuddlesPerChannel;
+  }
+
   async function ensureMeetingForHuddle(huddle: DetectedHuddle): Promise<CreatedMeeting | undefined> {
     const { teamId, channelId, messageTs } = huddle;
-    // The link goes into the huddle thread, as a reply (its timestamp is what is remembered of it).
-    return ensureMeeting(huddle, slackSourceKey(huddle), () =>
-      createMeeting({ type: 'slack', teamId, channelId, messageTs }, huddle.title || SLACK_HUDDLE_TITLE, slackSourceKey(huddle), async (url) => [
+    return ensureMeeting(huddle, slackSourceKey(huddle), async () => {
+      if (!(await hasRoomForHuddle(channelId))) {
+        // Nothing is sent to Slack. A later event of the huddle (every edit of its message is one) gets it its board once there is room.
+        // Stryker disable next-line StringLiteral: log text
+        log.warn('too many live huddle boards: this huddle gets none for now', { channelId });
+        return undefined;
+      }
+      // The link goes into the huddle thread, as a reply (its timestamp is what is remembered of it).
+      return createMeeting({ type: 'slack', teamId, channelId, messageTs }, huddle.title || SLACK_HUDDLE_TITLE, slackSourceKey(huddle), async (url) => [
         await slack.postBoardLink(huddle, url),
-      ]),
-    );
+      ]);
+    });
   }
 
   /**
    * What the meeting's source has for it now. Speakers of a Slack transcript are display names people
    * chose for themselves: they go through `displayName`, so that nobody speaks as "AI" (N7, R3).
    */
-  async function fetchSource(source: Exclude<MeetingSource, { type: 'push' }>): Promise<SourceTranscript> {
+  async function fetchSource(meeting: Meeting, source: Exclude<MeetingSource, { type: 'push' }>): Promise<SourceTranscript> {
     if (source.type === 'notion') return notion.fetchTranscript(source.blockId);
-    const huddle = await slack.fetchHuddle(source);
-    return { ...huddle, segments: huddle.segments.map((segment) => ({ ...segment, speaker: displayName(segment.speaker) })) };
+    const { transcriptFileId, threadSearchedTs: searchedTs } = meeting;
+    const huddle = await slack.fetchHuddle(source, { transcriptFileId, searchedTs });
+    // Fourth audit, S1: the first transcript file Slack names for the huddle is the one, for good. It is
+    // stored before any of its lines; lines of any other file are not this huddle's transcript.
+    let pinned = transcriptFileId;
+    if (huddle.transcriptFileId !== transcriptFileId || huddle.searchedTs !== searchedTs) {
+      const { meeting: after } = await transact(
+        meeting.id,
+        async (current) => ({
+          value: undefined,
+          change: quietly({ transcriptFileId: current.transcriptFileId || huddle.transcriptFileId, threadSearchedTs: huddle.searchedTs }),
+        }),
+        'ai',
+      );
+      pinned = after.transcriptFileId;
+    }
+    const segments = huddle.transcriptFileId === pinned ? huddle.segments : [];
+    return { state: huddle.state, title: huddle.title, segments: segments.map((segment) => ({ ...segment, speaker: displayName(segment.speaker) })) };
   }
 
   async function ensureAll(blocks: DetectedMeetingBlock[]): Promise<CreatedMeeting[]> {
@@ -758,6 +899,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * record and the write, nothing more.
    * R4: speaker and text are stored without invisible / control characters (`stripInvisible`), whatever
    * the path they came in by (Notion, the extension's push, the dev endpoints all end here).
+   *
+   * Fourth audit, S2: with `speakerCounts` false a segment is stored again only when its TEXT changed
+   * (see `diffTranscript`): the speakers of a Slack transcript are names looked up at read time.
    */
   async function recordTranscript(
     meetingId: string,
@@ -765,6 +909,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     title: string,
     writer: Writer,
     sourceState?: SourceTranscript['state'],
+    speakerCounts = true,
   ): Promise<{ meeting: Meeting; stored: number; refused: number }> {
     // R4: what nobody can see never reaches the store, the page or the prompt (a line feed is kept in the text).
     const cleaned = source.map(({ sourceId, speaker, text }) => ({ sourceId, speaker: stripInvisible(speaker), text: stripInvisible(text, true) }));
@@ -774,7 +919,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       const now = clock.now();
       if (read?.lastSeq !== current.lastSeq) read = { lastSeq: current.lastSeq, segments: await meetings.listSegments(meetingId) };
       const existing = read.segments;
-      const fresh = diffTranscript(existing, cleaned, current.lastSeq);
+      const fresh = diffTranscript(existing, cleaned, current.lastSeq, speakerCounts);
       let chars = existing.reduce((sum, segment) => sum + segment.text.length, 0);
       const isFull = (stored: number): boolean => stored >= config.maxSegmentsPerMeeting || chars >= config.maxTranscriptChars;
       const wasFull = isFull(existing.length);
@@ -969,7 +1114,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
         const now = clock.now();
         const { tickSeq, tickClaimedAt } = current;
         const claim = tickClaim({ seq, tickSeq, tickClaimedAt, now }, config.tickLeaseSeconds);
-        if (current.status === 'ended' || claim === 'drop') return UNCHANGED;
+        // (S3: an ended meeting has ticks only for as long as it owes its link.)
+        if ((current.status === 'ended' && !linkOwed(current)) || claim === 'drop') return UNCHANGED;
         return { value: true, change: quietly({ tickSeq: seq + 1, tickClaimedAt: now }) };
       },
       'ai',
@@ -982,13 +1128,20 @@ export function createApp(deps: Deps, config: AppConfig): App {
     let meeting = claimed;
     const meetingId = meeting.id;
 
+    // Fourth audit, S3 / S4: first the link, if one is owed. After the end of the meeting it is all a tick is for.
+    await settleLink(meeting);
+    if (meeting.status === 'ended') {
+      const after = await meetings.getMeeting(meetingId);
+      return after !== undefined && linkOwed(after);
+    }
+
     // Stryker disable next-line StringLiteral: equivalent, lifecycleDecision only tests sourceState for 'ended' and 'in_progress'
     let sourceState: LifecycleArgs['sourceState'] = 'unknown';
     let stored = 0;
     if (meeting.source.type !== 'push') {
       let source: SourceTranscript | undefined;
       try {
-        source = await fetchSource(meeting.source);
+        source = await fetchSource(meeting, meeting.source);
       } catch (error) {
         // Carry on with what is stored, so that a permanently unreadable source still times out.
         // Stryker disable next-line StringLiteral: log text
@@ -1002,7 +1155,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
           speaker: speaker.slice(0, MAX_SPEAKER),
           text: text.slice(0, MAX_SEGMENT_TEXT),
         }));
-        ({ meeting, stored } = await recordTranscript(meetingId, bounded, source.title.slice(0, MAX_TITLE), 'ai', sourceState));
+        // S2: only the text of a Slack line says whether it changed.
+        const speakerCounts = meeting.source.type !== 'slack';
+        ({ meeting, stored } = await recordTranscript(meetingId, bounded, source.title.slice(0, MAX_TITLE), 'ai', sourceState, speakerCounts));
       }
     }
 
@@ -1030,7 +1185,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
         // The final pass is the last chance: it does not wait for the backoff.
         (final || summarizeRetryDue({ failures, lastAttemptAt, now }, config.summarize));
       // SEC-1: once the meeting's LLM budget is used up the AI stops; everything else keeps working.
-      if (!due || !hasBudget(meeting)) break;
+      // S4: nor is the model called for a board nobody can open yet (its link was never posted).
+      const unposted = meeting.linkPendingSince !== '' && meeting.calloutBlockIds.length === 0;
+      if (!due || !hasBudget(meeting) || unposted) break;
       const batch = takeBatch(pending, config.maxCharsPerSummarize);
       const after = await summarizeBatch(meeting, segments, batch, final && batch.length === pending.length);
       // A failure never blocks the end of the meeting; what is left stays unsummarized.
@@ -1044,7 +1201,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     const reserved = digested ? await reserveCall(meetingId, (current) => current.status !== 'ended') : undefined;
     const closing = reserved ? await closingResult(reserved, segments) : NO_OPS;
     await takeLease(meetingId);
-    await transact(
+    const { meeting: ended } = await transact(
       meetingId,
       async (current) => {
         if (current.status === 'ended') return { value: undefined, change: quietly({ aiLockUntil: '' }) };
@@ -1065,7 +1222,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
       },
       'ai',
     );
-    return false;
+    // (S3: the chain goes on while the ended meeting still owes a link that people hold.)
+    return linkOwed(ended);
   }
 
   /** Sends the tick message again for every live meeting whose chain went silent. */
@@ -1395,18 +1553,35 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
     async rotateKeys(meetingId, credential) {
       if (!(await authorizeOwner(meetingId, credential))) throw new AppError('not_found');
+      const admin = isAdmin(credential);
       const key = ids.randomId();
+      const editKeyHash = hashKey(key);
       // Revoking a key must not depend on the good will of whoever holds it: like the system's own writes,
-      // the rotation is neither rate limited nor held up by the lease, and it out-retries a stream of ops.
-      const { meeting } = await transact(meetingId, async () => ({ value: undefined, change: quietly({ editKeyHash: hashKey(key) }) }), 'ai');
+      // the rotation is neither rate limited per second nor held up by the lease, and it out-retries a stream of ops.
+      // S3: `stamp` is set when this rotation is the one writer of the link at the source ('' = another
+      // write of it may still be under way: the admin's key is rotated all the same, a key holder has to wait).
+      const { value: stamp, meeting } = await transact<string>(
+        meetingId,
+        async (current) => {
+          const busy = linkBusy(current);
+          if (busy && !admin) throw new AppError('rate_limited');
+          const now = clock.now();
+          const rotatedAt = busy ? current.rotatedAt : now;
+          // The posted link is dead from this commit on: it is owed until it is rewritten.
+          const linkPendingSince = current.calloutBlockIds.length > 0 ? now : current.linkPendingSince;
+          return { value: busy ? '' : now, change: quietly({ editKeyHash, rotatedAt, linkPendingSince }) };
+        },
+        'ai',
+      );
       const url = boardUrl(meetingId, key);
       // Everyone connected got in with the old key: they have to come back with the new one.
       await drop(await connections.listConnections(meetingId));
-      const { source, calloutBlockIds } = meeting;
-      if (calloutBlockIds.length > 0) {
+      if (meeting.linkPendingSince !== '') {
+        // An ended meeting has no tick chain: one is started for the owed link, before the link is
+        // written, so that it is settled whatever becomes of this call. (It stops at once when nothing is owed.)
+        if (meeting.status === 'ended') await scheduler.scheduleTick(meetingId, ROTATE_MIN_INTERVAL_SECONDS, meeting.tickSeq);
         try {
-          if (source.type === 'slack') await slack.updateBoardLink(source.channelId, calloutBlockIds[0] as string, url);
-          else await notion.updateBoardLink(calloutBlockIds, url);
+          if (stamp !== '') await confirmLink(meetingId, stamp, editKeyHash, await writeLink(meeting, url));
         } catch (error) {
           // Stryker disable next-line StringLiteral: log text
           log.warn('rewriting the board link failed', { meetingId, error: errorName(error) });
@@ -1427,7 +1602,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
         // A block or huddle that is still running (or ended a moment ago) would be detected again and get a
         // new board. The tombstone outlives the longest time it can stay worth tracking; it
         // is written first, so that no detection can slip in between. It holds no meeting content.
-        const ttlSeconds = config.recentlyEndedWindowSeconds + config.lifecycle.maxDurationSeconds;
+        // (S6: a huddle has no longest duration, its memory lasts SLACK_DELETED_SECONDS.)
+        const ttlSeconds = source.type === 'slack' ? SLACK_DELETED_SECONDS : config.recentlyEndedWindowSeconds + config.lifecycle.maxDurationSeconds;
         await deps.config.set(DELETED_SOURCE_PREFIX + sourceKey, clock.now(), ttlSeconds);
       }
       // Third audit: the record goes first (nobody gets at the meeting any more); what one call cannot

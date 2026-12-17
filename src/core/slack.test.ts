@@ -2,18 +2,23 @@ import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   boardLinkText,
+  laterTs,
   MAX_SLACK_CHALLENGE,
   MAX_THREAD_FILES,
   MAX_TRANSCRIPT_LINES,
   parseHuddleMessage,
   parseHuddleThread,
   parseSlackEvent,
+  parseThreadReplies,
   parseTranscriptLines,
   parseUserName,
   SLACK_ID,
+  SLACKBOT_USER_ID,
   SLACK_MAX_SKEW_SECONDS,
   SLACK_TS,
   slackId,
+  speakerLabel,
+  speakerName,
   transcriptFileId,
   verifySlackSignature,
 } from './slack.js';
@@ -277,33 +282,71 @@ describe('transcriptFileId', () => {
 });
 
 describe('parseHuddleThread', () => {
-  const reply = (files?: unknown) => ({ type: 'message', ts: '1767225700.000200', text: 'hi', files });
+  /** A reply Slack itself posted (the notes of the huddle). */
+  const reply = (files?: unknown, ts = '1767225700.000200') => ({ type: 'message', user: SLACKBOT_USER_ID, ts, text: 'Huddle notes', files });
+  /** A reply of a member of the channel. */
+  const member = (files?: unknown) => ({ type: 'message', user: 'U0MALLORY', ts: '1767225650.000100', text: 'fyi', files });
+  const transcript = { id: 'F0TRANSCRIPT', filetype: 'huddle_transcript' };
+  const canvas = { id: 'F0CANVAS', filetype: 'quip', huddle_transcript_file_id: 'F0TRANSCRIPT' };
 
   it('reads the state of the huddle from the first message, and no transcript from a thread without files', () => {
-    expect(parseHuddleThread([HUDDLE, reply(), reply([])])).toEqual({ state: 'in_progress', title: '', lastActivityAt: '', transcriptFileId: '', otherFileIds: [] });
+    expect(SLACKBOT_USER_ID).toBe('USLACKBOT');
+    expect(parseHuddleThread([HUDDLE, reply(), reply([])])).toEqual({
+      state: 'in_progress',
+      title: '',
+      lastActivityAt: '',
+      transcriptFileId: '',
+      otherFileIds: [],
+      lastTs: '1767225700.000200',
+    });
   });
 
-  it('finds the transcript file wherever in the thread it was posted, on the huddle message included', () => {
-    const transcript = { id: 'F0TRANSCRIPT', filetype: 'huddle_transcript' };
+  it('finds the transcript file wherever in the thread Slack posted it, on the huddle message included', () => {
     expect(parseHuddleThread([HUDDLE, reply(), reply([{ id: 'F0PHOTO', filetype: 'png' }, transcript])])).toMatchObject({ transcriptFileId: 'F0TRANSCRIPT' });
-    expect(parseHuddleThread([{ ...HUDDLE, files: [transcript] }])).toMatchObject({ transcriptFileId: 'F0TRANSCRIPT' });
+    // The huddle message is Slack's whoever it names as its user (the person who started the huddle).
+    expect(parseHuddleThread([{ ...HUDDLE, user: 'U0STARTER', files: [transcript] }])).toMatchObject({ transcriptFileId: 'F0TRANSCRIPT' });
   });
 
-  it('follows the pointer of another file of the thread, and prefers the first that is found', () => {
-    const canvas = { id: 'F0CANVAS', filetype: 'quip', huddle_transcript_file_id: 'F0TRANSCRIPT' };
+  it('follows the pointer of another file Slack posted, and prefers the first that is found', () => {
     expect(parseHuddleThread([HUDDLE, reply([canvas])])).toMatchObject({ transcriptFileId: 'F0TRANSCRIPT' });
     expect(parseHuddleThread([HUDDLE, reply([canvas]), reply([{ id: 'F0LATER', filetype: 'huddle_transcript' }])])).toMatchObject({ transcriptFileId: 'F0TRANSCRIPT' });
   });
 
-  it(`lists the files of the thread, each once and at most ${MAX_THREAD_FILES}, for whoever wants to ask them where the transcript is`, () => {
+  it('S1: does not look at what a member of the channel shares in the thread: neither a transcript file nor a canvas that names one', () => {
+    const other = { id: 'F0OTHERHUDDLE', filetype: 'huddle_transcript' };
+    const otherCanvas = { id: 'F0OTHERCANVAS', filetype: 'quip', huddle_transcript_file_id: 'F0OTHERHUDDLE' };
+    expect(parseHuddleThread([HUDDLE, member([other]), member([otherCanvas])])).toMatchObject({ transcriptFileId: '', otherFileIds: [] });
+    // Posted before Slack's own notes: Slack's file is the one.
+    expect(parseHuddleThread([HUDDLE, member([other]), reply([transcript])])).toMatchObject({ transcriptFileId: 'F0TRANSCRIPT', otherFileIds: ['F0TRANSCRIPT'] });
+    // Nor does a message count that names no author, another bot, or something that is not a user id.
+    for (const user of [undefined, 'U0BOT', 'uslackbot', ['USLACKBOT'], 'USLACKBOT2']) {
+      expect(parseHuddleThread([HUDDLE, { ...member([other]), user }])).toMatchObject({ transcriptFileId: '', otherFileIds: [] });
+    }
+  });
+
+  it(`lists the files Slack posted, each once and at most ${MAX_THREAD_FILES}, for whoever wants to ask them where the transcript is`, () => {
     const files = ['F1', 'F2', 'F1', 'not an id', 'F3', 'F4'].map((id) => ({ id, filetype: 'quip' }));
     expect(MAX_THREAD_FILES).toBe(3);
     expect(parseHuddleThread([HUDDLE, reply(files.slice(0, 2)), reply(files.slice(2))])).toMatchObject({ transcriptFileId: '', otherFileIds: ['F1', 'F2', 'F3'] });
   });
 
+  it(`S5: files members post do not use up those ${MAX_THREAD_FILES}`, () => {
+    const spam = ['F1', 'F2', 'F3'].map((id) => ({ id, filetype: 'png' }));
+    const notes = { id: 'F0CANVAS', filetype: 'quip' };
+    expect(parseHuddleThread([HUDDLE, member(spam), reply([notes])])).toMatchObject({ otherFileIds: ['F0CANVAS'] });
+  });
+
   it('skips messages and files of any other shape', () => {
-    const thread = [HUDDLE, null, 'message', { files: 'F0' }, { files: [null, 'F0', 7, { id: 5 }, { id: 'F0OK' }] }];
+    const thread = [HUDDLE, null, 'message', { user: SLACKBOT_USER_ID, files: 'F0' }, { user: SLACKBOT_USER_ID, files: [null, 'F0', 7, { id: 5 }, { id: 'F0OK' }] }];
     expect(parseHuddleThread(thread)).toMatchObject({ transcriptFileId: '', otherFileIds: ['F0OK'] });
+  });
+
+  it('says where the stretch ends: the timestamp of its last message, when that has one', () => {
+    expect(parseHuddleThread([HUDDLE])).toMatchObject({ lastTs: HUDDLE.ts });
+    expect(parseHuddleThread([HUDDLE, reply([], '1767225800.000300'), member()])).toMatchObject({ lastTs: '1767225650.000100' });
+    for (const ts of [undefined, 1767225800.0003, 'soon', '1767225800']) {
+      expect(parseHuddleThread([HUDDLE, { ...member(), ts }])).toMatchObject({ lastTs: '' });
+    }
   });
 
   it('is undefined when the thread does not start with a huddle message', () => {
@@ -313,6 +356,77 @@ describe('parseHuddleThread', () => {
 
   it.each(MALFORMED)('is undefined for %j', (messages) => {
     expect(parseHuddleThread(messages)).toBeUndefined();
+  });
+
+  describe('parseThreadReplies (a further stretch of the thread)', () => {
+    it('finds what Slack posted there, and where the stretch ends', () => {
+      expect(parseThreadReplies([member(), reply([canvas], '1767225900.000400')])).toEqual({ transcriptFileId: 'F0TRANSCRIPT', otherFileIds: ['F0CANVAS'], lastTs: '1767225900.000400' });
+    });
+
+    it('S1: takes no message for the huddle message: the first one counts only when Slack posted it', () => {
+      expect(parseThreadReplies([member([transcript]), member([canvas])])).toEqual({ transcriptFileId: '', otherFileIds: [], lastTs: '1767225650.000100' });
+      // Not even a message that looks like a huddle message (when the huddle message is repeated in a later page, its files were seen in the first).
+      expect(parseThreadReplies([{ ...HUDDLE, user: 'U0STARTER', files: [transcript] }])).toMatchObject({ transcriptFileId: '' });
+    });
+
+    it.each([...MALFORMED, [[]]])('finds nothing in %j', (messages) => {
+      expect(parseThreadReplies(messages)).toEqual({ transcriptFileId: '', otherFileIds: [], lastTs: '' });
+    });
+  });
+});
+
+describe('laterTs', () => {
+  it('is the later of two message timestamps: by the seconds, then by the counter, as numbers', () => {
+    expect(laterTs('1767225600.000100', '1767225601.000001')).toBe('1767225601.000001');
+    expect(laterTs('1767225601.000001', '1767225600.000100')).toBe('1767225601.000001');
+    expect(laterTs('1767225600.000100', '1767225600.000200')).toBe('1767225600.000200');
+    expect(laterTs('1767225600.000200', '1767225600.000100')).toBe('1767225600.000200');
+    // Not as text: 9 seconds are earlier than 10, and counter 9 earlier than counter 10.
+    expect(laterTs('9.000001', '10.000001')).toBe('10.000001');
+    expect(laterTs('10.000001', '9.000001')).toBe('10.000001');
+    expect(laterTs('5.9', '5.10')).toBe('5.10');
+    expect(laterTs('5.10', '5.9')).toBe('5.10');
+    // A later counter does not make up for earlier seconds.
+    expect(laterTs('6.000001', '5.999999')).toBe('6.000001');
+    expect(laterTs('5.999999', '6.000001')).toBe('6.000001');
+  });
+
+  it('is the first of two equal ones', () => {
+    expect(laterTs('5.000001', '5.000001')).toBe('5.000001');
+    expect(laterTs('5.1', '5.01')).toBe('5.1');
+    expect(laterTs('5.01', '5.1')).toBe('5.01');
+  });
+
+  it('takes anything that is not a timestamp for earlier than every timestamp', () => {
+    expect(laterTs('', '0.0')).toBe('0.0');
+    expect(laterTs('0.0', '')).toBe('0.0');
+    expect(laterTs('soon', '0.1')).toBe('0.1');
+    expect(laterTs('0.1', '99999999999999.5')).toBe('0.1');
+    expect(laterTs('', '')).toBe('');
+    expect(laterTs('x', '')).toBe('x');
+  });
+});
+
+describe('speakerLabel / speakerName (S8)', () => {
+  it('labels the n-th speaker Slack does not name', () => {
+    expect(speakerLabel(1)).toBe('参加者1');
+    expect(speakerLabel(12)).toBe('参加者12');
+  });
+
+  it('shows an ordinary display name as it is', () => {
+    for (const name of ['佐藤', 'Alice', '参加者', '参加者A', '第1参加者', '参加者1号', '1参加者', '']) expect(speakerName(name)).toBe(name);
+  });
+
+  it('puts a display name that reads as the label of an unnamed speaker in quotation marks: no name is shown as that label', () => {
+    expect(speakerName('参加者1')).toBe('「参加者1」');
+    expect(speakerName('参加者12')).toBe('「参加者12」');
+    for (const n of [1, 2, 50]) expect(speakerName(speakerLabel(n))).not.toBe(speakerLabel(n));
+  });
+
+  it('is not fooled by full-width or other digits, spaces or invisible characters', () => {
+    for (const name of ['参加者１', '参加者 1', ' 参加者1 ', '参加者　1', '参加者\u200b1', '参加\u202e者1', '参加者١', '参加者\n1', '参加者\u00a01']) {
+      expect(speakerName(name)).toBe(`「${name}」`);
+    }
   });
 });
 

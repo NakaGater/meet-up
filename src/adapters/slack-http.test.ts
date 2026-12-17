@@ -5,6 +5,7 @@ import type { HuddleOptions } from '../local/slack-sim.js';
 import {
   HttpSlackGateway,
   InvalidSlackIdError,
+  LINK_TIMEOUT_MS,
   MAX_SPEAKER_LOOKUPS,
   MAX_THREAD_PAGES,
   NotAHuddleError,
@@ -43,6 +44,15 @@ function huddleWithTalk(sim: SlackSimulator, options: HuddleOptions = {}) {
   return huddle;
 }
 
+/** The timestamp of the notes reply Slack posts in the thread of a huddle that began at the simulator's start time. */
+const NOTES_TS = '1767225600.999999';
+
+/** Pages of a thread written out by hand: the huddle message, a reply of Slack itself, a reply of a member. */
+const huddleMessage = (ts: string, files?: unknown[]) => ({ type: 'message', subtype: 'huddle_thread', ts, room: {}, files });
+const slackReply = (ts: string, files: unknown[]) => ({ type: 'message', user: 'USLACKBOT', ts, text: 'Huddle notes', files });
+const memberReply = (ts: string, files?: unknown[]) => ({ type: 'message', user: 'U0MALLORY', ts, text: 'fyi', files });
+const page = (messages: unknown[], next = '') => ({ json: { ok: true, messages, response_metadata: { next_cursor: next } } });
+
 const TALK = [
   { speaker: '佐藤', text: 'リリース時期を決めましょう。' },
   { speaker: '鈴木', text: '11月24日はどうでしょう。' },
@@ -67,6 +77,8 @@ describe('HttpSlackGateway.fetchHuddle', () => {
       state: 'in_progress',
       title: '設計レビュー',
       segments: TALK.map((line, index) => ({ sourceId: `${fileId}:${index}`, ...line })),
+      transcriptFileId: fileId,
+      searchedTs: NOTES_TS,
     });
   });
 
@@ -96,9 +108,10 @@ describe('HttpSlackGateway.fetchHuddle', () => {
   it('reports a huddle without AI notes with its state and no transcript', async () => {
     const { sim, gateway } = setup();
     const huddle = huddleWithTalk(sim, { notes: 'off' });
-    expect(await gateway.fetchHuddle(huddle)).toEqual({ state: 'in_progress', title: '', segments: [] });
+    const nothing = { title: '', segments: [], transcriptFileId: '', searchedTs: huddle.messageTs };
+    expect(await gateway.fetchHuddle(huddle)).toEqual({ state: 'in_progress', ...nothing });
     sim.endHuddle(huddle);
-    expect(await gateway.fetchHuddle(huddle)).toEqual({ state: 'ended', title: '', segments: [] });
+    expect(await gateway.fetchHuddle(huddle)).toEqual({ state: 'ended', ...nothing });
     // With no file to ask for, no file is asked for.
     expect(sim.requestsFor('files.info')).toEqual([]);
   });
@@ -118,14 +131,128 @@ describe('HttpSlackGateway.fetchHuddle', () => {
     expect((await gateway.fetchHuddle(huddle)).segments).toMatchObject(TALK);
   });
 
-  it(`reads at most ${MAX_THREAD_PAGES} pages of a thread: what lies beyond is not found`, async () => {
+  it(`reads at most ${MAX_THREAD_PAGES} pages of a thread per read: what lies beyond is not found yet, and it says how far it came`, async () => {
     const { sim, gateway } = setup();
     const huddle = huddleWithTalk(sim);
     // The huddle message, 299 chat messages and then the notes: the 301st message of the thread.
     for (let i = 0; i < 299; i += 1) sim.chat(huddle, `message ${i}`);
     expect(MAX_THREAD_PAGES).toBe(3);
-    expect(await gateway.fetchHuddle(huddle)).toEqual({ state: 'in_progress', title: '', segments: [] });
+    // (The huddle message is 000001, the three users of the talk 000002-000003, the chat messages 000004-000302.)
+    expect(await gateway.fetchHuddle(huddle)).toEqual({ state: 'in_progress', title: '', segments: [], transcriptFileId: '', searchedTs: '1767225600.000302' });
     expect(sim.requestsFor('conversations.replies')).toHaveLength(3);
+  });
+
+  it('S5: carries on where the last read stopped, so that no amount of chat in the thread hides the notes for good', async () => {
+    const { sim, gateway } = setup();
+    const huddle = huddleWithTalk(sim);
+    for (let i = 0; i < 500; i += 1) sim.chat(huddle, `message ${i}`);
+    const first = await gateway.fetchHuddle(huddle);
+    expect(first).toMatchObject({ segments: [], transcriptFileId: '', searchedTs: '1767225600.000302' });
+    const second = await gateway.fetchHuddle(huddle, first);
+    expect(second).toMatchObject({ segments: [], transcriptFileId: '', searchedTs: '1767225600.000501' });
+    const third = await gateway.fetchHuddle(huddle, second);
+    expect(third).toMatchObject({ segments: TALK, transcriptFileId: sim.transcriptFileId(huddle) });
+    // Each read: the first page (the huddle message), then the pages after the reply the last read ended with.
+    expect(sim.requestsFor('conversations.replies').map(({ args }) => [args.oldest, args.cursor])).toEqual([
+      [undefined, undefined],
+      [undefined, '100'],
+      [undefined, '200'],
+      [undefined, undefined],
+      ['1767225600.000302', undefined],
+      ['1767225600.000302', '100'],
+      [undefined, undefined],
+      ['1767225600.000501', undefined],
+    ]);
+  });
+
+  it('S5: carries on after the first page when what it is told about the last read is not a timestamp', async () => {
+    const { sim, gateway } = setup();
+    const huddle = huddleWithTalk(sim);
+    for (let i = 0; i < 150; i += 1) sim.chat(huddle, `message ${i}`);
+    expect(await gateway.fetchHuddle(huddle, { transcriptFileId: '', searchedTs: 'somewhere' })).toMatchObject({ segments: TALK });
+    expect(sim.requestsFor('conversations.replies').map(({ args }) => [args.oldest, args.cursor])).toEqual([[undefined, undefined], [undefined, '100']]);
+  });
+
+  it('S5: reads no further page once the transcript file is found, and none when the first page is the whole thread', async () => {
+    const { sim, gateway } = setup();
+    const huddle = huddleWithTalk(sim);
+    const found = slackReply('1767225600.000500', [{ id: sim.transcriptFileId(huddle), filetype: 'huddle_transcript' }]);
+    sim.script('conversations.replies', page([huddleMessage(huddle.messageTs), found], 'more'));
+    expect(await gateway.fetchHuddle(huddle)).toMatchObject({ segments: TALK });
+    sim.script('conversations.replies', page([huddleMessage(huddle.messageTs)], 'more'), page([found], 'even-more'));
+    expect(await gateway.fetchHuddle(huddle)).toMatchObject({ segments: TALK });
+    sim.script('conversations.replies', page([huddleMessage(huddle.messageTs)]));
+    expect(await gateway.fetchHuddle(huddle, { transcriptFileId: '', searchedTs: '1767225600.000400' })).toMatchObject({ segments: [], searchedTs: '1767225600.000400' });
+    expect(sim.requestsFor('conversations.replies')).toHaveLength(4);
+  });
+
+  it('S5: never moves back: a later page that ends earlier than the search had come leaves it where it was', async () => {
+    const { sim, gateway } = setup();
+    const huddle = sim.startHuddle({ notes: 'off' });
+    // Slack repeats the huddle message in a page asked for with `oldest`, and has nothing new.
+    sim.script('conversations.replies', page([huddleMessage(huddle.messageTs), memberReply('1767225600.000100')], 'more'), page([huddleMessage(huddle.messageTs)]));
+    expect(await gateway.fetchHuddle(huddle, { transcriptFileId: '', searchedTs: '1767225600.000700' })).toMatchObject({ searchedTs: '1767225600.000700' });
+    // And moves on to the end of the last page it saw.
+    sim.script(
+      'conversations.replies',
+      page([huddleMessage(huddle.messageTs), memberReply('1767225600.000100')], 'more'),
+      page([memberReply('1767225600.000800')], 'more'),
+      page([memberReply('1767225600.000900')], 'more'),
+    );
+    expect(await gateway.fetchHuddle(huddle, { transcriptFileId: '', searchedTs: '1767225600.000700' })).toMatchObject({ searchedTs: '1767225600.000900' });
+  });
+
+  it('S5: looks at the same stretch again while a file Slack posted beyond the first page does not name the transcript yet', async () => {
+    const { sim, gateway } = setup();
+    const huddle = huddleWithTalk(sim, { notes: 'canvas_info' });
+    const canvas = sim.canvasFile(huddle);
+    const pages = () => [page([huddleMessage(huddle.messageTs), memberReply('1767225600.000100')], 'more'), page([slackReply('1767225600.000800', [canvas]), memberReply('1767225600.000900')])];
+    sim.script('conversations.replies', ...pages());
+    sim.script('files.info', { json: { ok: true, file: canvas } });
+    const before = await gateway.fetchHuddle(huddle, { transcriptFileId: '', searchedTs: '1767225600.000700' });
+    expect(before).toMatchObject({ segments: [], transcriptFileId: '', searchedTs: '1767225600.000700' });
+    sim.script('conversations.replies', ...pages());
+    expect(await gateway.fetchHuddle(huddle, before)).toMatchObject({ segments: TALK, transcriptFileId: sim.transcriptFileId(huddle) });
+  });
+
+  it('S1: does not take the transcript of ANOTHER huddle that a member shares in the thread, as a file or through its canvas', async () => {
+    const { sim, gateway } = setup();
+    const other = sim.startHuddle({ channelId: 'C0BOARD', notes: 'canvas' });
+    sim.say(other, '（別のハドルでの発言）人員整理の件です。', '社長');
+    const huddle = sim.startHuddle({ late: true });
+    sim.say(huddle, 'このハドルの発言です。', '佐藤');
+    // Shared before Slack's own notes exist, and again by canvas.
+    sim.chat(huddle, 'fyi', [{ id: sim.transcriptFileId(other), filetype: 'huddle_transcript' }]);
+    sim.chat(huddle, 'notes', [sim.canvasFile(other)]);
+    expect(await gateway.fetchHuddle(huddle)).toMatchObject({ segments: [], transcriptFileId: '' });
+    // Not even asked for: nothing of the other huddle is read.
+    expect(sim.requestsFor('files.info')).toEqual([]);
+    sim.endHuddle(huddle);
+    expect(await gateway.fetchHuddle(huddle)).toMatchObject({
+      segments: [{ sourceId: `${sim.transcriptFileId(huddle)}:0`, speaker: '佐藤', text: 'このハドルの発言です。' }],
+      transcriptFileId: sim.transcriptFileId(huddle),
+    });
+  });
+
+  it('S1: reads the transcript from the file it is told was found before, and from no other, whatever the thread says now', async () => {
+    const { sim, gateway } = setup();
+    const huddle = huddleWithTalk(sim);
+    const other = sim.startHuddle();
+    sim.say(other, '別のハドル', '社長');
+    const mine = sim.transcriptFileId(huddle);
+    const swapped = slackReply('1767225600.000500', [{ id: sim.transcriptFileId(other), filetype: 'huddle_transcript' }]);
+    sim.script('conversations.replies', page([huddleMessage(huddle.messageTs), swapped], 'more'));
+    expect(await gateway.fetchHuddle(huddle, { transcriptFileId: mine, searchedTs: '1767225600.000300' })).toMatchObject({
+      segments: TALK,
+      transcriptFileId: mine,
+      searchedTs: '1767225600.000300',
+    });
+    // Knowing the file, it reads the first page (the state of the huddle) and that file: no search.
+    expect(sim.requestsFor('conversations.replies')).toHaveLength(1);
+    expect(sim.requestsFor('files.info').map((request) => request.args.file)).toEqual([mine]);
+    // What is not an id is not a file that was found: the thread is searched.
+    sim.script('conversations.replies', page([huddleMessage(huddle.messageTs), swapped]));
+    expect(await gateway.fetchHuddle(huddle, { transcriptFileId: '../F0', searchedTs: '' })).toMatchObject({ transcriptFileId: sim.transcriptFileId(other) });
   });
 
   it('finds the transcript at the very end of the third page', async () => {
@@ -152,7 +279,7 @@ describe('HttpSlackGateway.fetchHuddle', () => {
     const huddle = huddleWithTalk(sim);
     const message = { type: 'message', subtype: 'huddle_thread', ts: huddle.messageTs, room: { has_ended: false } };
     sim.script('conversations.replies', { json: { ok: true, messages: [message], response_metadata: metadata } });
-    expect(await gateway.fetchHuddle(huddle)).toEqual({ state: 'in_progress', title: '', segments: [] });
+    expect(await gateway.fetchHuddle(huddle)).toEqual({ state: 'in_progress', title: '', segments: [], transcriptFileId: '', searchedTs: huddle.messageTs });
     expect(sim.requestsFor('conversations.replies')).toHaveLength(1);
   });
 
@@ -180,7 +307,7 @@ describe('HttpSlackGateway.fetchHuddle', () => {
     const huddle = huddleWithTalk(sim);
     sim.endHuddle(huddle);
     sim.script('files.info', { json: { ok: false, error: 'file_not_found' } });
-    expect(await gateway.fetchHuddle(huddle)).toEqual({ state: 'ended', title: '', segments: [] });
+    expect(await gateway.fetchHuddle(huddle)).toEqual({ state: 'ended', title: '', segments: [], transcriptFileId: sim.transcriptFileId(huddle), searchedTs: NOTES_TS });
     // Next time it is there again.
     expect((await gateway.fetchHuddle(huddle)).segments).toMatchObject(TALK);
   });
@@ -189,7 +316,7 @@ describe('HttpSlackGateway.fetchHuddle', () => {
     const { sim, gateway } = setup();
     const huddle = huddleWithTalk(sim, { notes: 'canvas_info' });
     const ok = { type: 'message', subtype: 'huddle_thread', ts: huddle.messageTs, room: {} };
-    const files = { type: 'message', ts: '1767225600.000900', files: [{ id: 'F0GONE', filetype: 'png' }, { id: 'F0CANVAS', filetype: 'quip' }, { id: 'F0NEVER', filetype: 'quip' }] };
+    const files = slackReply('1767225600.000900', [{ id: 'F0GONE', filetype: 'png' }, { id: 'F0CANVAS', filetype: 'quip' }, { id: 'F0NEVER', filetype: 'quip' }]);
     sim.script('conversations.replies', { json: { ok: true, messages: [ok, files] } });
     sim.script(
       'files.info',
@@ -199,6 +326,19 @@ describe('HttpSlackGateway.fetchHuddle', () => {
     expect((await gateway.fetchHuddle(huddle)).segments).toMatchObject(TALK);
     // Once the transcript is known, the remaining files are not asked.
     expect(sim.requestsFor('files.info').map((request) => request.args.file)).toEqual(['F0GONE', 'F0CANVAS', sim.transcriptFileId(huddle)]);
+  });
+
+  it('asks at most three files where the transcript is, each once, counting those of the first page and of the pages after it together', async () => {
+    const { sim, gateway } = setup();
+    const huddle = sim.startHuddle();
+    const quip = (id: string) => ({ id, filetype: 'quip' });
+    sim.script(
+      'conversations.replies',
+      page([huddleMessage(huddle.messageTs, [quip('F0A')]), slackReply('1767225600.000100', [quip('F0B')])], 'more'),
+      page([slackReply('1767225600.000200', [quip('F0A'), quip('F0C'), quip('F0D')])]),
+    );
+    expect(await gateway.fetchHuddle(huddle)).toMatchObject({ segments: [], transcriptFileId: '' });
+    expect(sim.requestsFor('files.info').map((request) => request.args.file)).toEqual(['F0A', 'F0B', 'F0C']);
   });
 
   it('does not ask the other files of the thread when the thread itself names the transcript', async () => {
@@ -227,6 +367,16 @@ describe('HttpSlackGateway.fetchHuddle', () => {
     sim.script('users.info', { json: { ok: true, user: { id: 'U1', profile: { display_name: '佐藤' } } } }, { json: { ok: false, error: 'user_not_found' } });
     expect((await gateway.fetchHuddle(huddle)).segments.map((segment) => segment.speaker)).toEqual(['', '佐藤', '参加者2', '佐藤']);
     expect(speakerLabel(2)).toBe('参加者2');
+  });
+
+  it('S8: shows a display name that reads as the label of an unnamed speaker in quotation marks, so that it cannot pass for one', async () => {
+    const { sim, gateway } = setup();
+    const huddle = sim.startHuddle();
+    sim.say(huddle, '本物です。', '参加者2');
+    sim.say(huddle, 'こんにちは。', '退職者');
+    sim.say(huddle, 'やあ。', '参加者１');
+    sim.script('users.info', { json: { ok: true, user: { real_name: '参加者2' } } }, { json: { ok: false, error: 'user_not_found' } });
+    expect((await gateway.fetchHuddle(huddle)).segments.map((segment) => segment.speaker)).toEqual(['「参加者2」', '参加者2', '「参加者１」']);
   });
 
   it('labels a speaker whose profile holds no name at all', async () => {
@@ -508,38 +658,56 @@ describe('Slack is off without a bot token', () => {
 });
 
 describe('HttpSlackGateway error handling', () => {
-  it('waits for Retry-After and retries when Slack answers 429', async () => {
+  it('waits for Retry-After and retries when Slack answers 429 to a read', async () => {
     const { sim, gateway, sleeps } = setup();
-    const huddle = sim.startHuddle();
-    sim.script('chat.postMessage', { status: 429, headers: { 'Retry-After': '2' } }, { status: 429, headers: { 'Retry-After': '0.5' } });
-    await gateway.postBoardLink(huddle, LINK);
+    const huddle = huddleWithTalk(sim);
+    sim.script('conversations.replies', { status: 429, headers: { 'Retry-After': '2' } }, { status: 429, headers: { 'Retry-After': '0.5' } });
+    expect((await gateway.fetchHuddle(huddle)).segments).toMatchObject(TALK);
     expect(sleeps).toEqual([2000, 500]);
-    expect(sim.replies).toHaveLength(1);
   });
 
   it('waits one second when Retry-After is missing or unusable', async () => {
     const { sim, gateway, sleeps } = setup();
-    sim.script('chat.postMessage', { status: 429 }, { status: 429, headers: { 'Retry-After': 'soon' } });
-    await gateway.postBoardLink(sim.startHuddle(), LINK);
+    sim.script('files.info', { status: 429 }, { status: 429, headers: { 'Retry-After': 'soon' } });
+    expect((await gateway.fetchHuddle(huddleWithTalk(sim))).segments).toMatchObject(TALK);
     expect(sleeps).toEqual([1000, 1000]);
   });
 
   it('never waits longer than five seconds, whatever Retry-After says', async () => {
     const { sim, gateway, sleeps } = setup();
-    sim.script('chat.postMessage', { status: 429, headers: { 'Retry-After': '5' } }, { status: 429, headers: { 'Retry-After': '3600' } });
-    await gateway.postBoardLink(sim.startHuddle(), LINK);
+    sim.script('users.info', { status: 429, headers: { 'Retry-After': '5' } }, { status: 429, headers: { 'Retry-After': '3600' } });
+    expect((await gateway.fetchHuddle(huddleWithTalk(sim))).segments).toMatchObject(TALK);
     expect(sleeps).toEqual([5000, 5000]);
   });
 
   it('gives up after three attempts and reports the status', async () => {
     const { sim, gateway, sleeps } = setup();
-    sim.script('chat.postMessage', { status: 429 }, { status: 429 }, { status: 429 });
-    const error = await failure(gateway.postBoardLink(sim.startHuddle(), LINK));
+    sim.script('conversations.replies', { status: 429 }, { status: 429 }, { status: 429 });
+    const error = await failure(gateway.fetchHuddle(sim.startHuddle()));
     expect(error).toBeInstanceOf(SlackHttpError);
     expect(error).toMatchObject({ name: 'SlackHttpError', status: 429 });
     expect(sim.requests).toHaveLength(3);
     expect(sleeps).toHaveLength(2);
-    expect(sim.replies).toEqual([]);
+  });
+
+  it('S3 / S4: never waits out a rate limit for the board link: one attempt, then it fails with the status, for posting, rewriting and removing alike', async () => {
+    const { sim, gateway, sleeps } = setup();
+    const huddle = sim.startHuddle();
+    const ts = await gateway.postBoardLink(huddle, LINK);
+    const limited = { status: 429, headers: { 'Retry-After': '1' } };
+    sim.script('chat.postMessage', limited);
+    sim.script('chat.update', limited);
+    sim.script('chat.delete', limited);
+    const before = sim.requests.length;
+    for (const attempt of [gateway.postBoardLink(huddle, LINK), gateway.updateBoardLink(huddle.channelId, ts, 'https://board.example/#/m/meeting-1/key-2'), gateway.removeBoardLink(huddle.channelId, ts)]) {
+      const error = await failure(attempt);
+      expect(error).toBeInstanceOf(SlackHttpError);
+      expect(error).toMatchObject({ status: 429 });
+    }
+    expect(sim.requests).toHaveLength(before + 3);
+    expect(sleeps).toEqual([]);
+    // Nothing was written: the one reply still carries the first link.
+    expect(sim.replies).toEqual([{ ...huddle, ts, text: boardLinkText(LINK) }]);
   });
 
   it.each([400, 401, 404, 500, 503])('fails immediately with the status on HTTP %d, without retrying', async (status) => {
@@ -582,7 +750,7 @@ describe('HttpSlackGateway error handling', () => {
     }
   });
 
-  it('gives every request, retries included, its own 10 second deadline', async () => {
+  it('gives every read, retries included, its own 10 second deadline, and every call about the board link 5 seconds', async () => {
     const asked: number[] = [];
     const signals: AbortSignal[] = [];
     const abortAfter = (ms: number): AbortSignal => {
@@ -592,11 +760,17 @@ describe('HttpSlackGateway error handling', () => {
       return signal;
     };
     const { sim, gateway } = setup({ abortAfter });
-    sim.script('chat.postMessage', { status: 429 });
-    await gateway.postBoardLink(sim.startHuddle(), LINK);
+    const huddle = sim.startHuddle({ notes: 'off' });
+    sim.script('conversations.replies', { status: 429 });
+    await gateway.fetchHuddle(huddle);
     expect(asked).toEqual([10_000, 10_000]);
     expect(sim.requests.map((request) => request.signal)).toEqual(signals);
     expect(signals[0]).not.toBe(signals[1]);
+    const ts = await gateway.postBoardLink(huddle, LINK);
+    await gateway.updateBoardLink(huddle.channelId, ts, LINK);
+    await gateway.removeBoardLink(huddle.channelId, ts);
+    expect(LINK_TIMEOUT_MS).toBe(5000);
+    expect(asked.slice(2)).toEqual([5000, 5000, 5000]);
   });
 
   it('follows no redirect: the call fails, and neither the request nor the token goes anywhere but slack.com', async () => {

@@ -159,14 +159,50 @@ describe('Slack simulator: the Web API', () => {
       ok: true,
       messages: [
         huddleMessage(ref.messageTs),
-        { type: 'message', ts: `${NOW}.000003`, text: 'joining in a minute' },
-        { type: 'message', ts: `${NOW}.000005`, text: 'the link' },
+        { type: 'message', ts: `${NOW}.000003`, user: 'U0MEMBER', text: 'joining in a minute' },
+        { type: 'message', ts: `${NOW}.000005`, user: 'U0BOT', text: 'the link' },
         { type: 'message', ts: `${NOW}.999999`, user: 'USLACKBOT', text: 'Huddle notes', files: [{ id: sim.transcriptFileId(ref), filetype: 'huddle_transcript' }] },
       ],
       has_more: false,
       response_metadata: { next_cursor: '' },
     });
     expect(await api('conversations.replies', { channel: 'C0OTHER', ts: ref.messageTs, limit: '100' })).toEqual({ ok: false, error: 'thread_not_found' });
+  });
+
+  it('conversations.replies: the replies in the order of their timestamps, whoever wrote them; with `oldest` only those after it, the huddle message still first', async () => {
+    const { sim, api, thread, clock } = setup();
+    const ref = sim.startHuddle();
+    sim.chat(ref, 'early');
+    clock.ms += 2000;
+    await api('chat.postMessage', { channel: ref.channelId, thread_ts: ref.messageTs, text: 'the link' });
+    clock.ms += 9000;
+    sim.chat(ref, 'late');
+    const texts = (page: { messages: Array<{ text: string }> }): string[] => page.messages.map((message) => message.text);
+    // The notes were posted when the huddle began (their timestamp says so): they come before what was written seconds later.
+    expect(texts(await thread(ref))).toEqual(['A huddle started', 'early', 'Huddle notes', 'the link', 'late']);
+    expect(texts(await thread(ref, { oldest: `${NOW}.000002` }))).toEqual(['A huddle started', 'Huddle notes', 'the link', 'late']);
+    expect(texts(await thread(ref, { oldest: `${NOW}.999999` }))).toEqual(['A huddle started', 'the link', 'late']);
+    // By the numbers: second 9 lies before second 10, whatever the counters.
+    expect(texts(await thread(ref, { oldest: `${NOW + 9}.999999` }))).toEqual(['A huddle started', 'late']);
+    expect(texts(await thread(ref, { oldest: `${NOW + 11}.000005` }))).toEqual(['A huddle started']);
+    expect(texts(await thread(ref, { oldest: '9.999999' }))).toEqual(['A huddle started', 'early', 'Huddle notes', 'the link', 'late']);
+  });
+
+  it('conversations.replies: a member can share files in the thread, also the transcript or the canvas of another huddle', async () => {
+    const { sim, thread } = setup();
+    const other = sim.startHuddle({ notes: 'canvas' });
+    const plain = sim.startHuddle({ notes: 'canvas_info' });
+    const ref = sim.startHuddle({ notes: 'off' });
+    const transcript = { id: sim.transcriptFileId(other), filetype: 'huddle_transcript' };
+    expect(sim.canvasFile(other)).toEqual({ id: `F${other.messageTs.replace('.', '')}C`, filetype: 'quip', huddle_transcript_file_id: transcript.id });
+    expect(sim.canvasFile(plain)).toEqual({ id: `F${plain.messageTs.replace('.', '')}C`, filetype: 'quip' });
+    sim.chat(ref, 'fyi', [transcript, sim.canvasFile(other)]);
+    sim.chat(ref, 'no files');
+    expect((await thread(ref)).messages.slice(1)).toEqual([
+      { type: 'message', ts: `${NOW}.000004`, user: 'U0MEMBER', text: 'fyi', files: [transcript, sim.canvasFile(other)] },
+      { type: 'message', ts: `${NOW}.000005`, user: 'U0MEMBER', text: 'no files' },
+    ]);
+    expect(() => sim.canvasFile({ channelId: 'C0NONE', messageTs: '1.1' })).toThrow('unknown huddle');
   });
 
   it('conversations.replies: pages of at most `limit` and at most its own page size, with a cursor while there is more', async () => {

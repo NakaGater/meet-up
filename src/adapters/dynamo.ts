@@ -197,12 +197,20 @@ const BACK_POINTER = /^(CONN|SRC)#/;
  * whose changed items exceed that together is rejected by DynamoDB as a whole (nothing is
  * written, the error is rethrown).
  */
-const SECOND_AUDIT_DEFAULTS: Pick<Meeting, 'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt'> = {
+const LATER_FIELD_DEFAULTS: Pick<
+  Meeting,
+  'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt' | 'linkPendingSince' | 'rotatedAt' | 'transcriptFileId' | 'threadSearchedTs'
+> = {
   aiLockUntil: '',
   opWindowStart: '',
   opWindowCount: 0,
   eventCount: 0,
   historyClearedAt: '',
+  // Fourth audit: no link is owed, the key was never rotated, the transcript file of a huddle is not known yet.
+  linkPendingSince: '',
+  rotatedAt: '',
+  transcriptFileId: '',
+  threadSearchedTs: '',
 };
 
 export class DynamoMeetingRepository implements MeetingRepository {
@@ -217,7 +225,8 @@ export class DynamoMeetingRepository implements MeetingRepository {
     const row = await getRow(this.doc, this.table, meetingPk(id));
     // A meeting stored before the second audit lacks the fields added then: it reads as never
     // leased, never rate limited, with an empty event count and a history that was never cleared.
-    return row ? { ...SECOND_AUDIT_DEFAULTS, ...(row.data as Meeting) } : undefined;
+    // Likewise the fields of the fourth audit (see LATER_FIELD_DEFAULTS).
+    return row ? { ...LATER_FIELD_DEFAULTS, ...(row.data as Meeting) } : undefined;
   }
 
   async createMeeting(meeting: Meeting, sourceKey: string | undefined): Promise<boolean> {

@@ -8,7 +8,7 @@ import { createMemoryWorld, MemoryMeetingRepository } from '../local/memory.js';
 import type { HuddleOptions } from '../local/slack-sim.js';
 import { createApp } from './app.js';
 import type { SlackEventResult } from './app.js';
-import { defaultConfig, MAX_SPEAKER, MAX_TITLE, RESERVED_NAME_REPLACEMENT } from './config.js';
+import { defaultConfig, MAX_SPEAKER, MAX_TITLE, RESERVED_NAME_REPLACEMENT, SLACK_DELETED_SECONDS } from './config.js';
 import type { AppConfig } from './config.js';
 import { AppError } from './errors.js';
 
@@ -418,14 +418,19 @@ describe('Slack huddles: the link in the thread follows the board', () => {
     expect(w.slackSim.replies).toEqual([]);
   });
 
-  it('keeps that memory for as long as the huddle could be detected: the longest meeting plus the recently-ended window', async () => {
+  it('S6: keeps that memory for 30 days, far longer than a meeting lasts: a huddle that runs on does not bring the deleted board back', async () => {
     const w = setup({ recentlyEndedWindowSeconds: 600, lifecycle: { ...defaultConfig().lifecycle, maxDurationSeconds: 1000 } });
     const m = await huddleMeeting(w);
     await w.app.deleteMeeting(m.id, ADMIN);
     expect(await w.config.list('deleted-source:')).toEqual([{ key: `deleted-source:${sourceKey(m.ref)}`, value: expect.any(String) }]);
-    w.clock.advance(1599);
+    // The longest meeting plus the recently-ended window is over, the huddle still runs: its message is edited again.
+    w.clock.advance(1600);
+    await announce(w, m.ref);
+    expect(SLACK_DELETED_SECONDS).toBe(30 * 24 * 3600);
+    w.clock.advance(SLACK_DELETED_SECONDS - 1601);
     await announce(w, m.ref);
     expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+    expect(w.slackSim.replies).toEqual([]);
     w.clock.advance(1);
     await announce(w, m.ref);
     expect(await w.meetings.listLiveMeetingIds()).toHaveLength(1);

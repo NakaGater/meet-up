@@ -65,6 +65,14 @@ export interface AppConfig {
   slackTeamId: string;
   /** The one Slack app (`api_app_id`) whose events are acted on. */
   slackAppId: string;
+  /**
+   * Fourth audit, S7: most live boards of Slack huddles in the whole deployment, and in one channel. A
+   * huddle beyond either gets no board (a log line, no call to Slack) until one of the others ended.
+   * The check is made right before the board is created, without a lock: deliveries that arrive at the
+   * very same moment can overshoot it by the few that the http function handles at once.
+   */
+  maxLiveHuddles: number;
+  maxLiveHuddlesPerChannel: number;
 }
 
 export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -92,6 +100,8 @@ export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     slackSigningSecret: '',
     slackTeamId: '',
     slackAppId: '',
+    maxLiveHuddles: 20,
+    maxLiveHuddlesPerChannel: 3,
     ...overrides,
   };
 }
@@ -104,13 +114,16 @@ export const TUNING_LIMITS = {
   POLL_INTERVAL_SECONDS: { min: 5, max: 900 },
   SUMMARIZE_MIN_CHARS: { min: 1, max: 3600 },
   SUMMARIZE_MAX_WAIT_SECONDS: { min: 1, max: 3600 },
+  MAX_LIVE_HUDDLES: { min: 1, max: 1000 },
+  MAX_LIVE_HUDDLES_PER_CHANNEL: { min: 1, max: 1000 },
 } as const;
 
 export type TuningVariable = keyof typeof TUNING_LIMITS;
 
 /**
- * The pacing settings that can be tuned per deployment without a code change, read from
- * `POLL_INTERVAL_SECONDS`, `SUMMARIZE_MIN_CHARS` and `SUMMARIZE_MAX_WAIT_SECONDS`.
+ * The settings that can be tuned per deployment without a code change: the pacing, read from
+ * `POLL_INTERVAL_SECONDS`, `SUMMARIZE_MIN_CHARS` and `SUMMARIZE_MAX_WAIT_SECONDS`, and the caps on live
+ * boards of Slack huddles, from `MAX_LIVE_HUDDLES` and `MAX_LIVE_HUDDLES_PER_CHANNEL` (fourth audit, S7).
  * A variable that is unset or empty means the default. A value that is not a whole number
  * within `TUNING_LIMITS` is ignored with a warning: a typo must not take the service down
  * (or make it poll every millisecond).
@@ -118,7 +131,7 @@ export type TuningVariable = keyof typeof TUNING_LIMITS;
 export function tuningFromEnv(
   env: Partial<Record<TuningVariable, string>>,
   log: Pick<Logger, 'warn'>,
-): Pick<AppConfig, 'pollIntervalSeconds' | 'summarize'> {
+): Pick<AppConfig, 'pollIntervalSeconds' | 'summarize' | 'maxLiveHuddles' | 'maxLiveHuddlesPerChannel'> {
   const defaults = defaultConfig();
   const read = (name: TuningVariable, fallback: number): number => {
     const raw = env[name];
@@ -136,6 +149,8 @@ export function tuningFromEnv(
       minChars: read('SUMMARIZE_MIN_CHARS', defaults.summarize.minChars),
       maxWaitSeconds: read('SUMMARIZE_MAX_WAIT_SECONDS', defaults.summarize.maxWaitSeconds),
     },
+    maxLiveHuddles: read('MAX_LIVE_HUDDLES', defaults.maxLiveHuddles),
+    maxLiveHuddlesPerChannel: read('MAX_LIVE_HUDDLES_PER_CHANNEL', defaults.maxLiveHuddlesPerChannel),
   };
 }
 
@@ -175,6 +190,25 @@ export const WEBHOOK_PATH_HASH_KEY = 'notion.webhookPathHash';
 /** Config-store key prefix of the Slack event deliveries seen, and how long one is remembered (Slack retries for minutes). */
 export const SLACK_SEEN_PREFIX = 'slk:';
 export const SLACK_SEEN_SECONDS = 3600;
+/**
+ * Fourth audit, S6: how long the board of a deleted HUDDLE is not made again. A huddle has no longest
+ * duration (a meeting has: after `maxDurationSeconds` its board ends, the huddle may go on), and every
+ * edit of its message is an event: so the memory lasts far longer than any huddle, not just as long as a
+ * meeting. (It holds the huddle's channel and timestamp, no content.)
+ */
+export const SLACK_DELETED_SECONDS = 30 * 24 * 3600;
+/**
+ * Fourth audit, S3 / S4: the board link at the source (thread reply, callout).
+ * ROTATE_MIN_INTERVAL_SECONDS: after a write of the link began (`Meeting.rotatedAt`), nobody else writes
+ * it for this long, and a key holder (not the admin) cannot rotate the key again (`rate_limited`).
+ * LINK_CONFIRM_SECONDS: a writer that has not finished within this time no longer counts its write as
+ * done (the link stays owed). It is shorter than the interval by more than any request's deadline and any
+ * difference between two clocks, so two writes of the link never overlap.
+ * LINK_RETRY_SECONDS: for how long after the meeting ended the tick chain goes on for an owed link.
+ */
+export const ROTATE_MIN_INTERVAL_SECONDS = 30;
+export const LINK_CONFIRM_SECONDS = 15;
+export const LINK_RETRY_SECONDS = 3600;
 /** Title of a meeting detected from a Slack huddle that has no name. */
 export const SLACK_HUDDLE_TITLE = 'Slack ハドル';
 /** Webhook events dated further ahead than this are ignored (second audit, N10a). */

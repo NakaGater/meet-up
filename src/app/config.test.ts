@@ -29,6 +29,9 @@ describe('defaultConfig', () => {
       slackSigningSecret: '',
       slackTeamId: '',
       slackAppId: '',
+      // Fourth audit, S7: at most this many live boards of huddles, in all and per channel.
+      maxLiveHuddles: 20,
+      maxLiveHuddlesPerChannel: 3,
     });
   });
 
@@ -42,7 +45,7 @@ describe('defaultConfig', () => {
 });
 
 describe('tuningFromEnv', () => {
-  const DEFAULTS = { pollIntervalSeconds: 15, summarize: { minChars: 400, maxWaitSeconds: 45 } };
+  const DEFAULTS = { pollIntervalSeconds: 15, summarize: { minChars: 400, maxWaitSeconds: 45 }, maxLiveHuddles: 20, maxLiveHuddlesPerChannel: 3 };
 
   function tune(env: Parameters<typeof tuningFromEnv>[0]) {
     const log = new RecordingLogger();
@@ -51,7 +54,7 @@ describe('tuningFromEnv', () => {
 
   it('keeps the defaults, silently, when nothing is set', () => {
     expect(tune({})).toEqual({ tuning: DEFAULTS, warnings: [] });
-    expect(tune({ POLL_INTERVAL_SECONDS: '', SUMMARIZE_MIN_CHARS: '', SUMMARIZE_MAX_WAIT_SECONDS: '' })).toEqual({
+    expect(tune({ POLL_INTERVAL_SECONDS: '', SUMMARIZE_MIN_CHARS: '', SUMMARIZE_MAX_WAIT_SECONDS: '', MAX_LIVE_HUDDLES: '', MAX_LIVE_HUDDLES_PER_CHANNEL: '' })).toEqual({
       tuning: DEFAULTS,
       warnings: [],
     });
@@ -59,9 +62,12 @@ describe('tuningFromEnv', () => {
 
   it('reads each setting from its own variable', () => {
     expect(tune({ POLL_INTERVAL_SECONDS: '30', SUMMARIZE_MIN_CHARS: '800', SUMMARIZE_MAX_WAIT_SECONDS: '120' })).toEqual({
-      tuning: { pollIntervalSeconds: 30, summarize: { minChars: 800, maxWaitSeconds: 120 } },
+      tuning: { ...DEFAULTS, pollIntervalSeconds: 30, summarize: { minChars: 800, maxWaitSeconds: 120 } },
       warnings: [],
     });
+    expect(tune({ MAX_LIVE_HUDDLES: '50', MAX_LIVE_HUDDLES_PER_CHANNEL: '5' })).toEqual({ tuning: { ...DEFAULTS, maxLiveHuddles: 50, maxLiveHuddlesPerChannel: 5 }, warnings: [] });
+    expect(tune({ MAX_LIVE_HUDDLES: '7' }).tuning).toEqual({ ...DEFAULTS, maxLiveHuddles: 7 });
+    expect(tune({ MAX_LIVE_HUDDLES_PER_CHANNEL: '1' }).tuning).toEqual({ ...DEFAULTS, maxLiveHuddlesPerChannel: 1 });
     expect(tune({ POLL_INTERVAL_SECONDS: '60' }).tuning).toEqual({ ...DEFAULTS, pollIntervalSeconds: 60 });
     expect(tune({ SUMMARIZE_MIN_CHARS: '1000' }).tuning.summarize).toEqual({ minChars: 1000, maxWaitSeconds: 45 });
     expect(tune({ SUMMARIZE_MAX_WAIT_SECONDS: '90' }).tuning.summarize).toEqual({ minChars: 400, maxWaitSeconds: 90 });
@@ -72,13 +78,15 @@ describe('tuningFromEnv', () => {
       POLL_INTERVAL_SECONDS: { min: 5, max: 900 },
       SUMMARIZE_MIN_CHARS: { min: 1, max: 3600 },
       SUMMARIZE_MAX_WAIT_SECONDS: { min: 1, max: 3600 },
+      MAX_LIVE_HUDDLES: { min: 1, max: 1000 },
+      MAX_LIVE_HUDDLES_PER_CHANNEL: { min: 1, max: 1000 },
     });
-    expect(tune({ POLL_INTERVAL_SECONDS: '5', SUMMARIZE_MIN_CHARS: '1', SUMMARIZE_MAX_WAIT_SECONDS: '1' })).toEqual({
-      tuning: { pollIntervalSeconds: 5, summarize: { minChars: 1, maxWaitSeconds: 1 } },
+    expect(tune({ POLL_INTERVAL_SECONDS: '5', SUMMARIZE_MIN_CHARS: '1', SUMMARIZE_MAX_WAIT_SECONDS: '1', MAX_LIVE_HUDDLES: '1', MAX_LIVE_HUDDLES_PER_CHANNEL: '1' })).toEqual({
+      tuning: { pollIntervalSeconds: 5, summarize: { minChars: 1, maxWaitSeconds: 1 }, maxLiveHuddles: 1, maxLiveHuddlesPerChannel: 1 },
       warnings: [],
     });
-    expect(tune({ POLL_INTERVAL_SECONDS: '900', SUMMARIZE_MIN_CHARS: '3600', SUMMARIZE_MAX_WAIT_SECONDS: '3600' })).toEqual({
-      tuning: { pollIntervalSeconds: 900, summarize: { minChars: 3600, maxWaitSeconds: 3600 } },
+    expect(tune({ POLL_INTERVAL_SECONDS: '900', SUMMARIZE_MIN_CHARS: '3600', SUMMARIZE_MAX_WAIT_SECONDS: '3600', MAX_LIVE_HUDDLES: '1000', MAX_LIVE_HUDDLES_PER_CHANNEL: '1000' })).toEqual({
+      tuning: { pollIntervalSeconds: 900, summarize: { minChars: 3600, maxWaitSeconds: 3600 }, maxLiveHuddles: 1000, maxLiveHuddlesPerChannel: 1000 },
       warnings: [],
     });
   });
@@ -94,6 +102,10 @@ describe('tuningFromEnv', () => {
     ['SUMMARIZE_MAX_WAIT_SECONDS', '0', 1, 3600, 45],
     ['SUMMARIZE_MAX_WAIT_SECONDS', '3601', 1, 3600, 45],
     ['SUMMARIZE_MAX_WAIT_SECONDS', '1.5', 1, 3600, 45],
+    ['MAX_LIVE_HUDDLES', '0', 1, 1000, 20],
+    ['MAX_LIVE_HUDDLES', '1001', 1, 1000, 20],
+    ['MAX_LIVE_HUDDLES_PER_CHANNEL', '0', 1, 1000, 3],
+    ['MAX_LIVE_HUDDLES_PER_CHANNEL', '1001', 1, 1000, 3],
   ] as const)('falls back to the default with a warning for %s=%s', (name, value, min, max, fallback) => {
     const { tuning, warnings } = tune({ [name]: value });
     expect(tuning).toEqual(DEFAULTS);
@@ -102,7 +114,7 @@ describe('tuningFromEnv', () => {
 
   it('judges every variable on its own', () => {
     const { tuning, warnings } = tune({ POLL_INTERVAL_SECONDS: '1', SUMMARIZE_MIN_CHARS: '200', SUMMARIZE_MAX_WAIT_SECONDS: 'soon' });
-    expect(tuning).toEqual({ pollIntervalSeconds: 15, summarize: { minChars: 200, maxWaitSeconds: 45 } });
+    expect(tuning).toEqual({ ...DEFAULTS, summarize: { minChars: 200, maxWaitSeconds: 45 } });
     expect(warnings.map((entry) => entry.data?.name)).toEqual(['POLL_INTERVAL_SECONDS', 'SUMMARIZE_MAX_WAIT_SECONDS']);
   });
 });

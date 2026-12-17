@@ -65,13 +65,24 @@ interface Huddle {
   endedAt: number;
   lines: Array<{ userId: string; text: string; startMs: number }>;
   /** Other people's chat in the huddle thread (the gateway has to look past it). */
-  chat: Array<{ ts: string; text: string }>;
+  chat: Array<{ ts: string; text: string; files: Json[] }>;
   /** Whether its start has been delivered as an event already (later events are edits). */
   announced: boolean;
 }
 
+/** Who writes in a thread besides Slack itself: the members of the channel, and the bot (our app). */
+const MEMBER_USER_ID = 'U0MEMBER';
+const BOT_USER_ID = 'U0BOT';
 const key = (ref: SlackHuddleRef): string => `${ref.channelId}/${ref.messageTs}`;
 const refused = (error: string): Json => ({ ok: false, error });
+/** A message timestamp as a number pair (seconds, counter): timestamps are ordered by it. */
+const tsParts = (ts: string): [number, number] => ts.split('.').map(Number) as [number, number];
+/** Whether message timestamp `a` lies before `b`. */
+const tsBefore = (a: string, b: string): boolean => {
+  const [aSeconds, aCount] = tsParts(a);
+  const [bSeconds, bCount] = tsParts(b);
+  return aSeconds < bSeconds || (aSeconds === bSeconds && aCount < bCount);
+};
 
 export class SlackSimulator {
   readonly teamId = 'T0LOCAL';
@@ -137,9 +148,18 @@ export class SlackSimulator {
     return huddle.lines.length - 1;
   }
 
-  /** Somebody (not the bot) writes in the huddle thread. */
-  chat(ref: SlackHuddleRef, text: string): void {
-    this.mustGet(ref).chat.push({ ts: this.nextTs(), text });
+  /**
+   * A member of the channel (not the bot, not Slack) writes in the huddle thread, and may share files there:
+   * any file object, also the transcript or the notes canvas of another huddle.
+   */
+  chat(ref: SlackHuddleRef, text: string, files: Json[] = []): void {
+    this.mustGet(ref).chat.push({ ts: this.nextTs(), text, files });
+  }
+
+  /** The file object of a huddle's notes canvas as it shows in a thread (it names the transcript when the huddle's notes are of that kind). */
+  canvasFile(ref: SlackHuddleRef): Json {
+    const huddle = this.mustGet(ref);
+    return this.canvas(huddle);
   }
 
   endHuddle(ref: SlackHuddleRef): void {
@@ -185,13 +205,17 @@ export class SlackSimulator {
     };
   }
 
+  private canvas(huddle: Huddle): Json {
+    const canvas: Json = { id: this.canvasFileId(huddle), filetype: 'quip' };
+    if (huddle.notes === 'canvas') canvas.huddle_transcript_file_id = this.transcriptFileId(huddle);
+    return canvas;
+  }
+
   /** The notes reply of the thread: the transcript file itself, or the canvas (which may or may not say where the transcript is). */
   private notesMessage(huddle: Huddle): Json[] {
     if (!this.notesVisible(huddle)) return [];
     const transcript = { id: this.transcriptFileId(huddle), filetype: 'huddle_transcript' };
-    const canvas: Json = { id: this.canvasFileId(huddle), filetype: 'quip' };
-    if (huddle.notes === 'canvas') canvas.huddle_transcript_file_id = transcript.id;
-    return [{ type: 'message', ts: `${huddle.endedAt || huddle.startedAt}.999999`, user: 'USLACKBOT', text: 'Huddle notes', files: [huddle.notes === 'file' ? transcript : canvas] }];
+    return [{ type: 'message', ts: `${huddle.endedAt || huddle.startedAt}.999999`, user: 'USLACKBOT', text: 'Huddle notes', files: [huddle.notes === 'file' ? transcript : this.canvas(huddle)] }];
   }
 
   /**
@@ -246,9 +270,13 @@ export class SlackSimulator {
     const huddle = this.huddles.get(`${args.channel}/${args.thread_ts ?? args.ts}`);
     if (method === 'conversations.replies') {
       if (!huddle) return refused('thread_not_found');
-      const posted = this.replies.filter((reply) => key(reply) === key(huddle));
-      const replies = [...huddle.chat, ...posted].map(({ ts, text }) => ({ type: 'message', ts, text }));
-      const all = [this.message(huddle), ...replies, ...this.notesMessage(huddle)];
+      const posted = this.replies.filter((reply) => key(reply) === key(huddle)).map(({ ts, text }) => ({ type: 'message', ts, user: BOT_USER_ID, text }));
+      const chat = huddle.chat.map(({ ts, text, files }) => ({ type: 'message', ts, user: MEMBER_USER_ID, text, ...(files.length > 0 ? { files } : {}) }));
+      // The huddle message first, then the replies in the order of their timestamps; with `oldest`, only the replies after it.
+      const replies = [...chat, ...posted, ...(this.notesMessage(huddle) as Array<{ ts: string }>)]
+        .sort((a, b) => Number(tsBefore(b.ts, a.ts)) - Number(tsBefore(a.ts, b.ts)))
+        .filter((reply) => args.oldest === undefined || tsBefore(args.oldest, reply.ts));
+      const all = [this.message(huddle), ...replies];
       const start = Number(args.cursor ?? 0);
       const end = start + Math.min(Number(args.limit), this.maxPageSize);
       return { ok: true, messages: all.slice(start, end), has_more: end < all.length, response_metadata: { next_cursor: end < all.length ? String(end) : '' } };
