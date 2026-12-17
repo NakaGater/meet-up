@@ -7,6 +7,7 @@ import {
   shouldSummarize,
   summarizeRetryDue,
   takeBatch,
+  takeContext,
   tickClaim,
   chainRecovery,
 } from './transcript.js';
@@ -354,5 +355,69 @@ describe('lifecycleDecision', () => {
     it('continues on unparseable timestamps', () => {
       expect(lifecycleDecision({ ...draining, sourceEndedAt: 'garbage' }, policy)).toBe('continue');
     });
+  });
+});
+
+describe('takeContext', () => {
+  const texts = (segments: TranscriptSegment[]): string[] => segments.map((s) => s.text);
+  const segments = (...lengths: number[]): TranscriptSegment[] =>
+    lengths.map((length, n) => seg(n + 1, `s${n + 1}`, String(n + 1).repeat(length)));
+
+  it('returns nothing for no transcript', () => {
+    expect(takeContext([], 100)).toEqual([]);
+  });
+
+  it('returns everything, in order, when it all fits', () => {
+    const all = segments(10, 20, 30);
+    expect(takeContext(all, 1000)).toEqual(all);
+  });
+
+  it('takes the newest segments and keeps their order', () => {
+    expect(takeContext(segments(10, 20, 30, 40), 70).map((s) => s.seq)).toEqual([3, 4]);
+  });
+
+  it('fits exactly: the total may equal maxChars', () => {
+    expect(takeContext(segments(10, 20, 30), 50).map((s) => s.seq)).toEqual([2, 3]);
+    expect(takeContext(segments(10, 20, 30), 60).map((s) => s.seq)).toEqual([1, 2, 3]);
+    expect(takeContext(segments(30), 30).map((s) => s.seq)).toEqual([1]);
+  });
+
+  it('does not take a segment that is one character over', () => {
+    expect(takeContext(segments(10, 20, 30), 49).map((s) => s.seq)).toEqual([3]);
+    expect(takeContext(segments(10, 20, 30), 59).map((s) => s.seq)).toEqual([2, 3]);
+    expect(takeContext(segments(30), 29)).toEqual([]);
+  });
+
+  it('measures the text of the segments, not speakers or ids', () => {
+    const all = [seg(1, 'a-long-source-id', 'abc', 'A Long Speaker Name'), seg(2, 'b-long-source-id', 'de', 'Another Speaker')];
+    expect(texts(takeContext(all, 5))).toEqual(['abc', 'de']);
+    expect(texts(takeContext(all, 4))).toEqual(['de']);
+  });
+
+  it('returns nothing when maxChars is zero', () => {
+    expect(takeContext(segments(10, 20), 0)).toEqual([]);
+    expect(takeContext([seg(1, 'a', '')], 0)).toEqual([seg(1, 'a', '')]);
+  });
+
+  it('returns nothing when maxChars is negative', () => {
+    expect(takeContext(segments(10, 20), -1)).toEqual([]);
+    expect(takeContext([seg(1, 'a', '')], -1)).toEqual([]);
+  });
+
+  it('returns nothing when the newest segment alone is too long', () => {
+    expect(takeContext(segments(5, 5, 100), 50)).toEqual([]);
+  });
+
+  it('stops at the first segment that does not fit, even if an older, shorter one would', () => {
+    expect(takeContext(segments(5, 100, 5), 20).map((s) => s.seq)).toEqual([3]);
+    expect(takeContext(segments(5, 5, 100, 5), 20).map((s) => s.seq)).toEqual([4]);
+  });
+
+  it('does not modify its input and returns the segments themselves', () => {
+    const all = segments(10, 20, 30);
+    const copy = structuredClone(all);
+    const taken = takeContext(all, 50);
+    expect(all).toEqual(copy);
+    expect(taken[0]).toBe(all[1]);
   });
 });

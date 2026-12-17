@@ -56,6 +56,7 @@ import {
   summarizeRetryDue,
   takeBatch,
   tickClaim,
+  takeContext,
 } from '../core/transcript.js';
 import type { LifecycleArgs } from '../core/transcript.js';
 import type {
@@ -952,8 +953,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
   }
 
   /** The tail of the already summarized transcript that the summarizer gets as context. */
-  const contextOf = (summarized: TranscriptSegment[]): TranscriptSegment[] =>
-    summarized.slice(summarized.length - Math.min(summarized.length, config.contextSegments));
+  const contextOf = (summarized: TranscriptSegment[]): TranscriptSegment[] => takeContext(summarized, config.contextChars);
 
   /** An AI result that changes nothing. */
   // Stryker disable next-line ObjectLiteral: equivalent, applyAiResult reads a missing `ops` as no ops

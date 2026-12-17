@@ -232,3 +232,20 @@ export function lifecycleDecision(args: LifecycleArgs, policy: LifecyclePolicy):
   const idleFor = secondsBetween(args.lastTranscriptAt || args.createdAt, args.now);
   return idleFor >= policy.idleTimeoutSeconds ? 'end' : 'continue';
 }
+
+/**
+ * The context handed to the summarizer along with a batch: the newest of the already summarized
+ * segments (given oldest first) whose texts together are at most `maxChars` characters long. Whole
+ * segments only, in their original order; a segment that does not fit ends the selection, so the
+ * result is always a gapless tail. `maxChars <= 0` yields nothing.
+ */
+export function takeContext(summarized: TranscriptSegment[], maxChars: number): TranscriptSegment[] {
+  let chars = 0;
+  let from = summarized.length;
+  while (from > 0) {
+    chars += (summarized[from - 1] as TranscriptSegment).text.length;
+    if (chars > maxChars) break;
+    from -= 1;
+  }
+  return summarized.slice(from);
+}

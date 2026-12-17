@@ -121,7 +121,7 @@ describe('appConfigFromEnv', () => {
       adminKey: 'k'.repeat(32),
       presenceEnabled: true,
       pollIntervalSeconds: 15,
-      summarize: { minChars: 400, maxWaitSeconds: 45 },
+      summarize: { minChars: 600, maxWaitSeconds: 60 },
     });
     expect(() => appConfigFromEnv({}, '')).toThrow('Missing required environment variable PUBLIC_BASE_URL');
   });
@@ -148,7 +148,7 @@ describe('appConfigFromEnv', () => {
       '',
       { warn: (_message, data) => warnings.push(data) },
     );
-    expect(config).toMatchObject({ pollIntervalSeconds: 30, summarize: { minChars: 100, maxWaitSeconds: 45 } });
+    expect(config).toMatchObject({ pollIntervalSeconds: 30, summarize: { minChars: 100, maxWaitSeconds: 60 } });
     expect(warnings).toMatchObject([{ name: 'SUMMARIZE_MAX_WAIT_SECONDS', value: 'soon' }]);
   });
 

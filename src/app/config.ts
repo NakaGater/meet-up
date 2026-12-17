@@ -13,8 +13,8 @@ export interface AppConfig {
   lifecycle: LifecyclePolicy;
   /** A meeting that ended at most this long ago is still picked up (final summary). */
   recentlyEndedWindowSeconds: number;
-  /** How many already-summarized segments are handed to the summarizer as context. */
-  contextSegments: number;
+  /** How many characters of already summarized transcript (its tail) the summarizer gets as context. */
+  contextChars: number;
   /**
    * How long a claimed tick is assumed to be running. A redelivered tick message is
    * only acted on after this long. Must be at least the tick worker's timeout and
@@ -81,10 +81,10 @@ export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     apiBaseUrl: '',
     adminKey: '',
     pollIntervalSeconds: 15,
-    summarize: { minChars: 400, maxWaitSeconds: 45 },
+    summarize: { minChars: 600, maxWaitSeconds: 60 },
     lifecycle: { maxDurationSeconds: 14400, idleTimeoutSeconds: 1800, settleSeconds: 60, endGraceSeconds: 900 },
     recentlyEndedWindowSeconds: 1800,
-    contextSegments: 3,
+    contextChars: 1500,
     tickLeaseSeconds: 150,
     maxSummarizeFailures: 3,
     maxCharsPerSummarize: 12000,

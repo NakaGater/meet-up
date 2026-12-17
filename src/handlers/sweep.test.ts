@@ -29,7 +29,7 @@ describe('sweep handler: tick chains', () => {
   it('brings the meeting back to life: the repeated tick, delivered through the tick Lambda, carries on', async () => {
     const { w, run } = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', 'あ'.repeat(400), 'Ann');
+    w.notion.appendTranscript('blk', 'あ'.repeat(600), 'Ann');
     w.summarizer.enqueue({ ops: [{ op: 'add', kind: 'fact', text: 'back again' }] });
     w.clock.advance(315);
     await run();

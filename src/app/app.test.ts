@@ -1224,10 +1224,10 @@ describe('tick: one chain per meeting', () => {
   it('acts on a tick message only once, however often it is delivered', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     await w.app.tick(m.id, 0);
     const after = await stored(w, m.id);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
 
     await w.app.tick(m.id, 0);
     await w.app.tick(m.id, 0);
@@ -1257,7 +1257,7 @@ describe('tick: one chain per meeting', () => {
   it('lets only one of two racing deliveries of the same tick through', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     // The duplicate claims the tick while the first delivery is about to.
     beforeNextCommit(w, () => w.app.tick(m.id, 0));
 
@@ -1389,8 +1389,8 @@ describe('tick: summarization', () => {
   it('waits while little new transcript has arrived', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(399));
-    w.clock.advance(44);
+    w.notion.appendTranscript('blk', chars(599));
+    w.clock.advance(59);
     await tick(w, m.id);
     expect(w.summarizer.inputs).toEqual([]);
     expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 0, lastSummarizedAt: '' });
@@ -1399,8 +1399,8 @@ describe('tick: summarization', () => {
   it('summarizes once enough new text has accumulated across segments', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(200));
-    w.notion.appendTranscript('blk', chars(200));
+    w.notion.appendTranscript('blk', chars(300));
+    w.notion.appendTranscript('blk', chars(300));
     await tick(w, m.id);
     expect(w.summarizer.inputs).toHaveLength(1);
   });
@@ -1417,7 +1417,7 @@ describe('tick: summarization', () => {
     const w = setup();
     const m = await notionMeeting(w);
     w.notion.appendTranscript('blk', 'short');
-    w.clock.advance(45);
+    w.clock.advance(60);
     await tick(w, m.id);
     expect(w.summarizer.inputs).toHaveLength(1);
   });
@@ -1429,7 +1429,7 @@ describe('tick: summarization', () => {
     w.notion.appendTranscript('blk', 'first');
     await tick(w, m.id); // summarized at +100s
     w.notion.appendTranscript('blk', 'second');
-    w.clock.advance(44);
+    w.clock.advance(59);
     await tick(w, m.id);
     expect(w.summarizer.inputs).toHaveLength(1);
     w.clock.advance(1);
@@ -1440,7 +1440,7 @@ describe('tick: summarization', () => {
   it('counts only text that was not summarized yet', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     await tick(w, m.id);
     w.notion.appendTranscript('blk', chars(100));
     await tick(w, m.id);
@@ -1448,14 +1448,14 @@ describe('tick: summarization', () => {
   });
 
   it('gives the summarizer the board, recent context and the new segments', async () => {
-    const w = setup({ contextSegments: 2 });
+    const w = setup({ contextChars: 450 });
     const m = await notionMeeting(w, 'Weekly sync');
     for (const n of [1, 2, 3]) w.notion.appendTranscript('blk', `old ${n} ${chars(200)}`);
     w.summarizer.enqueue({ summary: '進行中', ops: [{ op: 'add', kind: 'topic', text: '予算' }, { op: 'add', kind: 'fact', text: '却下' }] });
     await tick(w, m.id);
     await w.app.applyOp(m.id, m.key, 'Ann', { op: 'delete', id: 'i2', baseVersion: 1 });
-    w.notion.appendTranscript('blk', `new 1 ${chars(200)}`);
-    w.notion.appendTranscript('blk', `new 2 ${chars(200)}`);
+    w.notion.appendTranscript('blk', `new 1 ${chars(300)}`);
+    w.notion.appendTranscript('blk', `new 2 ${chars(300)}`);
 
     await tick(w, m.id);
 
@@ -1465,32 +1465,62 @@ describe('tick: summarization', () => {
       ['i1', '予算', false],
       ['i2', '却下', true],
     ]);
+    // Of the three old segments (206 characters each) only the newest two fit into 450.
     expect(input?.contextSegments.map((s) => s.seq)).toEqual([2, 3]);
     expect(input?.newSegments).toEqual([
-      { seq: 4, sourceId: 'blk-s4', speaker: '', text: `new 1 ${chars(200)}` },
-      { seq: 5, sourceId: 'blk-s5', speaker: '', text: `new 2 ${chars(200)}` },
+      { seq: 4, sourceId: 'blk-s4', speaker: '', text: `new 1 ${chars(300)}` },
+      { seq: 5, sourceId: 'blk-s5', speaker: '', text: `new 2 ${chars(300)}` },
     ]);
     expect(w.summarizer.inputs[0]).toMatchObject({ summary: '', items: [], contextSegments: [] });
     expect(w.summarizer.inputs[0]?.newSegments.map((s) => s.seq)).toEqual([1, 2, 3]);
   });
 
-  it('passes all summarized segments as context when there are fewer than configured', async () => {
-    const w = setup({ contextSegments: 3 });
+  it('passes everything summarized so far as context when it fits into the configured characters', async () => {
+    const w = setup({ contextChars: 1500 });
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     await tick(w, m.id);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     await tick(w, m.id);
     expect(w.summarizer.inputs[1]?.contextSegments.map((s) => s.seq)).toEqual([1]);
   });
 
-  it('passes no context when configured with zero context segments', async () => {
-    const w = setup({ contextSegments: 0 });
+  it('fills the context up to exactly the configured characters, and not one character more', async () => {
+    const fill = async (contextChars: number) => {
+      const w = setup({ contextChars });
+      const m = await notionMeeting(w);
+      w.notion.appendTranscript('blk', chars(300));
+      w.notion.appendTranscript('blk', chars(300));
+      await tick(w, m.id);
+      w.notion.appendTranscript('blk', chars(600));
+      await tick(w, m.id);
+      return w.summarizer.inputs[1]?.contextSegments.map((s) => s.seq);
+    };
+    expect(await fill(600)).toEqual([1, 2]);
+    expect(await fill(599)).toEqual([2]);
+    expect(await fill(300)).toEqual([2]);
+    expect(await fill(299)).toEqual([]);
+  });
+
+  it('passes no context when configured with zero context characters', async () => {
+    const w = setup({ contextChars: 0 });
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     await tick(w, m.id);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     await tick(w, m.id);
+    expect(w.summarizer.inputs[1]?.contextSegments).toEqual([]);
+  });
+
+  it('passes no context at all when the newest summarized segment alone is longer than the budget', async () => {
+    const w = setup({ contextChars: 700 });
+    const m = await notionMeeting(w);
+    w.notion.appendTranscript('blk', chars(300));
+    w.notion.appendTranscript('blk', chars(800));
+    await tick(w, m.id);
+    w.notion.appendTranscript('blk', chars(600));
+    await tick(w, m.id);
+    // The 300 character segment would fit, but it is not adjacent to the new lines any more.
     expect(w.summarizer.inputs[1]?.contextSegments).toEqual([]);
   });
 
@@ -1499,7 +1529,7 @@ describe('tick: summarization', () => {
     const m = await notionMeeting(w);
     await connect(w, m, 'c1');
     w.clock.advance(30);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     w.notion.appendTranscript('blk', chars(5));
     w.summarizer.enqueue({ summary: '金曜リリースで合意', ops: [{ op: 'add', kind: 'fact', text: '金曜にリリース' }] });
 
@@ -1528,7 +1558,7 @@ describe('tick: summarization', () => {
     const w = setup();
     const m = await notionMeeting(w);
     await connect(w, m, 'c1');
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     w.summarizer.enqueue(addDecision('金曜にリリース'));
     await tick(w, m.id);
     expect(w.broadcaster.messagesFor('c1')).toHaveLength(1);
@@ -1539,7 +1569,7 @@ describe('tick: summarization', () => {
     const w = setup();
     const m = await notionMeeting(w);
     await connect(w, m, 'c1');
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
 
     await tick(w, m.id);
 
@@ -1551,7 +1581,7 @@ describe('tick: summarization', () => {
   it('logs AI operations that could not be applied', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     w.summarizer.enqueue({ ops: [{ op: 'remove', id: 'i404' }] });
     await tick(w, m.id);
     expect(w.log.entries).toMatchObject([{ level: 'info', data: { meetingId: m.id, index: 0, reason: 'not_found' } }]);
@@ -1560,10 +1590,10 @@ describe('tick: summarization', () => {
   it('applies the AI result on top of a human edit made while the model was thinking', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     w.summarizer.enqueue(addDecision('金曜にリリース'));
     await tick(w, m.id);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     w.summarizer.enqueue(async () => {
       await w.app.applyOp(m.id, m.key, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: '月曜にリリース' } });
       return { ops: [{ op: 'update', id: 'i1', fields: { text: '火曜にリリース', detail: 'QA後' } }] };
@@ -1580,10 +1610,10 @@ describe('tick: summarization', () => {
     const w = setup();
     const m = await notionMeeting(w);
     await connect(w, m, 'c1');
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     w.summarizer.enqueue(addDecision('金曜にリリース'));
     await tick(w, m.id);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     w.summarizer.enqueue(() => {
       beforeNextCommit(w, () =>
         w.app.applyOp(m.id, m.key, 'Ann', { op: 'update', id: 'i1', baseVersion: 1, fields: { text: '月曜にリリース' } }),
@@ -1603,7 +1633,7 @@ describe('tick: summarization', () => {
   it('discards an AI result for transcript that an overlapping tick digested meanwhile', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(600) }]);
     w.summarizer.enqueue(
       async () => {
         // Another tick digests the same segment while this one is still waiting for the model.
@@ -1623,10 +1653,10 @@ describe('tick: summarization', () => {
   it('never moves the summarized mark backwards', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(600) }]);
     w.summarizer.enqueue(async () => {
       // A newer pass completes while this one is still waiting for the model.
-      await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'b', speaker: '', text: chars(400) }]);
+      await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'b', speaker: '', text: chars(600) }]);
       await tick(w, m.id);
       return addDecision('古い結果');
     });
@@ -1637,7 +1667,7 @@ describe('tick: summarization', () => {
   it('does not count a summarizer failure for transcript that an overlapping tick digested meanwhile', async () => {
     const w = setup({ maxSummarizeFailures: 1 });
     const m = await pushMeeting(w);
-    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(600) }]);
     w.summarizer.enqueue(async () => {
       await tick(w, m.id);
       throw new Error('model overloaded');
@@ -1658,7 +1688,7 @@ describe('tick: summarizer failures', () => {
   it('keeps the transcript pending, keeps ticking and backs off, doubling the wait with every failure', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     w.summarizer.enqueue(failed('model overloaded'), failed('still overloaded'), addDecision('金曜にリリース'));
 
     await tick(w, m.id);
@@ -1675,15 +1705,15 @@ describe('tick: summarizer failures', () => {
     expect(w.scheduler.drain()).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
     expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, error: 'Error' } }]);
 
-    w.clock.advance(89);
+    w.clock.advance(119);
     await tick(w, m.id);
     expect(w.summarizer.inputs).toHaveLength(1);
     w.clock.advance(1);
     await tick(w, m.id);
     expect(w.summarizer.inputs).toHaveLength(2);
-    expect(await stored(w, m.id)).toMatchObject({ summarizeFailures: 2, lastSummarizeAttemptAt: at(90), summarizedSeq: 0 });
+    expect(await stored(w, m.id)).toMatchObject({ summarizeFailures: 2, lastSummarizeAttemptAt: at(120), summarizedSeq: 0 });
 
-    w.clock.advance(179);
+    w.clock.advance(239);
     await tick(w, m.id);
     expect(w.summarizer.inputs).toHaveLength(2);
     w.clock.advance(1);
@@ -1699,28 +1729,28 @@ describe('tick: summarizer failures', () => {
     const w = setup();
     const m = await notionMeeting(w);
     w.summarizer.enqueue(failed('overloaded'), { ops: [] }, failed('overloaded again'));
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     await tick(w, m.id);
-    w.clock.advance(90);
+    w.clock.advance(120);
     await tick(w, m.id);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     await tick(w, m.id);
     expect(w.summarizer.inputs).toHaveLength(3);
-    expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 1, summarizeFailures: 1, lastSummarizeAttemptAt: at(90) });
+    expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 1, summarizeFailures: 1, lastSummarizeAttemptAt: at(120) });
   });
 
   it('skips a stretch of transcript after three failures in a row, so that the board cannot freeze', async () => {
     const w = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400));
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
+    w.notion.appendTranscript('blk', chars(600));
     w.summarizer.enqueue(failed('refused'), failed('refused'), failed('refused'), addDecision('次の話題'));
     await tick(w, m.id);
-    w.clock.advance(90);
+    w.clock.advance(120);
     await tick(w, m.id);
     expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 0, summarizeFailures: 2 });
     expect(w.log.entries).toHaveLength(2);
-    w.clock.advance(180);
+    w.clock.advance(240);
 
     await tick(w, m.id);
 
@@ -1728,7 +1758,7 @@ describe('tick: summarizer failures', () => {
       status: 'live',
       summarizedSeq: 2,
       summarizeFailures: 0,
-      lastSummarizeAttemptAt: at(270),
+      lastSummarizeAttemptAt: at(360),
       lastSummarizedAt: '',
       revision: 0,
     });
@@ -1736,7 +1766,7 @@ describe('tick: summarizer failures', () => {
     expect(w.log.entries[3]).toMatchObject({ level: 'error', data: { meetingId: m.id, fromSeq: 1, toSeq: 2 } });
 
     // The board goes on with what comes next, right away.
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     await tick(w, m.id);
     expect(w.summarizer.inputs[3]?.newSegments.map((s) => s.seq)).toEqual([3]);
     expect(w.summarizer.inputs[3]?.contextSegments.map((s) => s.seq)).toEqual([1, 2]);
@@ -1746,7 +1776,7 @@ describe('tick: summarizer failures', () => {
   it('honours the configured number of failures', async () => {
     const w = setup({ maxSummarizeFailures: 1 });
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     w.summarizer.enqueue(failed('refused'));
     await tick(w, m.id);
     expect(await stored(w, m.id)).toMatchObject({ summarizedSeq: 1, summarizeFailures: 0 });
@@ -1755,7 +1785,7 @@ describe('tick: summarizer failures', () => {
   it('does not wait for the backoff on the final pass', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(600) }]);
     w.summarizer.enqueue(failed('overloaded'), addDecision('解散'));
     await tick(w, m.id);
 
@@ -1771,7 +1801,7 @@ describe('tick: transcript batches', () => {
   const seqsOf = (w: World): number[][] => w.summarizer.inputs.map((input) => input.newSegments.map((s) => s.seq));
 
   it('hands the summarizer one batch of limited size per tick, oldest transcript first', async () => {
-    const w = setup({ maxCharsPerSummarize: 700 });
+    const w = setup({ maxCharsPerSummarize: 700, contextChars: 900 });
     const m = await notionMeeting(w);
     for (let n = 0; n < 5; n += 1) w.notion.appendTranscript('blk', chars(300));
 
@@ -1784,7 +1814,7 @@ describe('tick: transcript batches', () => {
     // What is left is small: it waits like any small backlog.
     await tick(w, m.id);
     expect(seqsOf(w)).toHaveLength(2);
-    w.clock.advance(45);
+    w.clock.advance(60);
     await tick(w, m.id);
     expect(seqsOf(w)).toEqual([[1, 2], [3, 4], [5]]);
     expect(w.summarizer.inputs.map((input) => input.final)).toEqual([false, false, false]);
@@ -1922,13 +1952,13 @@ describe('tick: end of meeting', () => {
   });
 
   describe('closing call', () => {
-    const SEGMENT = { seq: 1, sourceId: 'a', speaker: 'Ann', text: chars(400) };
+    const SEGMENT = { seq: 1, sourceId: 'a', speaker: 'Ann', text: chars(600) };
 
     /** A push meeting whose whole transcript is on the board already: one topic under discussion. */
     async function digestedMeeting(overrides: Partial<AppConfig> = {}) {
       const w = setup(overrides);
       const m = await pushMeeting(w);
-      await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: 'Ann', text: chars(400) }]);
+      await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: 'Ann', text: chars(600) }]);
       w.summarizer.enqueue({ summary: '予算を議論中', ops: [{ op: 'add', kind: 'topic', text: '予算' }] });
       await tick(w, m.id);
       w.scheduler.drain();
@@ -1973,8 +2003,8 @@ describe('tick: end of meeting', () => {
       expect(w.log.entries).toEqual([]);
     });
 
-    it('hands the closing call only the configured tail of the transcript as context', async () => {
-      const { w, m } = await digestedMeeting({ contextSegments: 0 });
+    it('hands the closing call no context when none is configured', async () => {
+      const { w, m } = await digestedMeeting({ contextChars: 0 });
       await endNow(w, m);
       expect(w.summarizer.inputs[1]).toMatchObject({ contextSegments: [], newSegments: [], final: true });
     });
@@ -2103,7 +2133,7 @@ describe('sweep: tick chain recovery', () => {
 
   it('brings the meeting back to life: the repeated tick works and continues the chain', async () => {
     const { w, m } = await brokenChain();
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     w.clock.advance(315);
     await w.app.sweep();
 
@@ -2189,7 +2219,7 @@ describe('sweep: tick chain recovery', () => {
     const m = await notionMeeting(w);
     let delivered = 0;
     for (let round = 0; round < 30; round += 1) {
-      w.notion.appendTranscript('blk', chars(400));
+      w.notion.appendTranscript('blk', chars(600));
       for (const message of w.scheduler.drain()) {
         delivered += 1;
         await w.app.tick(message.meetingId, message.seq);
@@ -2208,7 +2238,7 @@ describe('sweep: tick chain recovery', () => {
 
   it('collapses with the chain when the chain was only slow: whichever message comes second is dropped', async () => {
     const { w, m } = await brokenChain();
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     w.clock.advance(315);
     await w.app.sweep();
     expect(w.scheduler.drain()).toEqual([{ meetingId: m.id, delaySeconds: 0, seq: 0 }]);
@@ -2217,7 +2247,7 @@ describe('sweep: tick chain recovery', () => {
     await w.app.tick(m.id, 1);
     expect(w.scheduler.drain()).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 2 }]);
     const after = await stored(w, m.id);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
 
     await w.app.tick(m.id, 0);
 
@@ -2388,7 +2418,7 @@ describe('tick: push-source meetings', () => {
     const w = setup();
     const m = await pushMeeting(w);
     w.notion.failures.fetchTranscript = new Error('must not be called');
-    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '佐藤', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '佐藤', text: chars(600) }]);
     w.summarizer.enqueue(addDecision('採用'));
 
     await tick(w, m.id);
@@ -2571,7 +2601,7 @@ describe('applyOp', () => {
       { type: 'patch', meetingId: m.id, revision: 1, items: [], meeting: expect.objectContaining({ summary: '人間の要約', summaryLocked: true }) },
     ]);
 
-    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(600) }]);
     w.summarizer.enqueue({ summary: 'AIの要約', ops: [] });
     await tick(w, m.id);
     expect(await stored(w, m.id)).toMatchObject({ summary: '人間の要約', revision: 1, summarizedSeq: 1 });
@@ -2681,7 +2711,7 @@ describe('getEvents', () => {
     w.clock.advance(1);
     await w.app.applyOp(m.id, m.key, 'Bob', { op: 'set_summary', summary: '進行中' });
     w.clock.advance(1);
-    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(600) }]);
     w.summarizer.enqueue({ nextUp: '金額を決める', ops: [{ op: 'add', kind: 'issue', text: 'いくらにするか', parentId: 'i1' }] });
     await tick(w, m.id);
 
@@ -3089,7 +3119,7 @@ describe('tick: next up', () => {
   it('lets the closing call set it as well', async () => {
     const w = setup();
     const m = await pushMeeting(w);
-    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(400) }]);
+    await w.app.ingestSegments(m.id, m.key, [{ sourceId: 'a', speaker: '', text: chars(600) }]);
     await tick(w, m.id);
     w.summarizer.enqueue((input) => ({ nextUp: `${input.nextUp}次回に持ち越し`, ops: [] }));
     await endNow(w, m);
@@ -3406,7 +3436,7 @@ describe('deleteMeeting (SEC-2)', () => {
   /** A Notion meeting with everything a meeting can have stored. */
   async function busyMeeting(w: World): Promise<Handle> {
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400));
+    w.notion.appendTranscript('blk', chars(600));
     w.summarizer.enqueue(addDecision('金曜にリリース'));
     await tick(w, m.id);
     await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'topic', text: '予算' });

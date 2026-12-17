@@ -41,10 +41,10 @@ describe('tick handler: a meeting whose source is a Slack huddle', () => {
     const [firstTick] = w.scheduler.drain();
     if (!id || !firstTick) throw new Error('the huddle got no meeting');
 
-    w.slackSim.say(ref, chars(400), 'Ann');
+    w.slackSim.say(ref, chars(600), 'Ann');
     w.summarizer.enqueue(fact('金曜にリリース'));
     expect(await deliver(tickBody(firstTick))).toEqual({ batchItemFailures: [] });
-    expect(w.summarizer.inputs[0]).toMatchObject({ meetingTitle: 'Design review', newSegments: [{ speaker: 'Ann', text: chars(400) }] });
+    expect(w.summarizer.inputs[0]).toMatchObject({ meetingTitle: 'Design review', newSegments: [{ speaker: 'Ann', text: chars(600) }] });
     expect((await w.meetings.listItems(id)).map((item) => `${item.kind}:${item.text}`)).toEqual(['fact:金曜にリリース']);
 
     w.slackSim.endHuddle(ref);
@@ -66,13 +66,13 @@ describe('tick handler: a tick for a live meeting', () => {
   it('advances the board with what the summarizer made of the new transcript, and schedules the next tick', async () => {
     const { w, deliver } = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400), 'Ann');
+    w.notion.appendTranscript('blk', chars(600), 'Ann');
     w.summarizer.enqueue(fact('金曜にリリース'));
 
     expect(await deliver(tickBody(m.firstTick))).toEqual({ batchItemFailures: [] });
 
     expect(await boardOf(w, m)).toEqual(['fact:金曜にリリース']);
-    expect(w.summarizer.inputs[0]?.newSegments).toMatchObject([{ speaker: 'Ann', text: chars(400) }]);
+    expect(w.summarizer.inputs[0]?.newSegments).toMatchObject([{ speaker: 'Ann', text: chars(600) }]);
     expect((await w.app.getSnapshot(m.id, m.key)).meeting.revision).toBe(1);
     expect(w.scheduler.drain()).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
     expect(w.log.entries).toEqual([]);
@@ -83,7 +83,7 @@ describe('tick handler: a tick for a live meeting', () => {
     const m = await notionMeeting(w);
     w.summarizer.enqueue(fact('one'), fact('two'));
     for (const [round, text] of ['one', 'two'].entries()) {
-      w.notion.appendTranscript('blk', chars(400) + round, 'Ann');
+      w.notion.appendTranscript('blk', chars(600) + round, 'Ann');
       const [next] = round === 0 ? [m.firstTick] : w.scheduler.drain();
       if (!next) throw new Error('chain broke');
       w.clock.advance(15);
@@ -98,7 +98,7 @@ describe('tick handler: a tick for a live meeting', () => {
     const { w, deliver } = setup();
     const m = await notionMeeting(w);
     await w.app.wsMessage('c1', JSON.stringify({ type: 'auth', meetingId: m.id, key: m.key, name: 'Ann' }));
-    w.notion.appendTranscript('blk', chars(400), 'Ann');
+    w.notion.appendTranscript('blk', chars(600), 'Ann');
     w.summarizer.enqueue(fact('decided'));
     await deliver(tickBody(m.firstTick));
     expect(w.broadcaster.messagesFor('c1').filter((message) => message.type === 'patch')).toMatchObject([{ revision: 1, items: [{ text: 'decided' }] }]);
@@ -128,13 +128,13 @@ describe('tick handler: duplicate and stale messages', () => {
   it('acts on a tick message only once, however often SQS delivers it', async () => {
     const { w, deliver } = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400), 'Ann');
+    w.notion.appendTranscript('blk', chars(600), 'Ann');
     w.summarizer.enqueue(fact('once'), fact('twice?'));
 
     await deliver(tickBody(m.firstTick));
     const after = await w.meetings.getMeeting(m.id);
     w.scheduler.drain();
-    w.notion.appendTranscript('blk', chars(400), 'Ann');
+    w.notion.appendTranscript('blk', chars(600), 'Ann');
 
     // The same message, in a later batch and twice in one batch.
     expect(await deliver(tickBody(m.firstTick))).toEqual({ batchItemFailures: [] });
@@ -171,7 +171,7 @@ describe('tick handler: a failing summarizer', () => {
   it('does not lose the batch or the transcript: no message is reported, the chain goes on, the next try succeeds', async () => {
     const { w, deliver } = setup();
     const m = await notionMeeting(w);
-    w.notion.appendTranscript('blk', chars(400), 'Ann');
+    w.notion.appendTranscript('blk', chars(600), 'Ann');
     w.summarizer.enqueue(new Error('model overloaded'), fact('recovered'));
 
     expect(await deliver(tickBody(m.firstTick))).toEqual({ batchItemFailures: [] });
@@ -182,7 +182,7 @@ describe('tick handler: a failing summarizer', () => {
     expect(JSON.stringify(w.log.entries)).not.toContain('overloaded');
 
     // After the back-off the same transcript is summarized.
-    w.clock.advance(90);
+    w.clock.advance(120);
     expect(await deliver(tickBody({ meetingId: m.id, seq: 1 }))).toEqual({ batchItemFailures: [] });
     expect(await boardOf(w, m)).toEqual(['fact:recovered']);
     expect(w.summarizer.inputs.map((input) => input.newSegments.length)).toEqual([1, 1]);
@@ -192,8 +192,8 @@ describe('tick handler: a failing summarizer', () => {
     const { w, deliver } = setup();
     const a = await notionMeeting(w);
     const b = await pushMeeting(w);
-    await w.app.ingestSegments(b.id, b.key, [{ sourceId: 's1', speaker: 'Bob', text: chars(400) }]);
-    w.notion.appendTranscript('blk', chars(400), 'Ann');
+    await w.app.ingestSegments(b.id, b.key, [{ sourceId: 's1', speaker: 'Bob', text: chars(600) }]);
+    w.notion.appendTranscript('blk', chars(600), 'Ann');
     w.summarizer.enqueue(new Error('boom'), fact('for B'));
     expect(await deliver(tickBody(a.firstTick), tickBody(b.firstTick))).toEqual({ batchItemFailures: [] });
     expect(await boardOf(w, a)).toEqual([]);

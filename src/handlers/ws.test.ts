@@ -144,7 +144,7 @@ describe('ws handler: frames the transport must not hand on (second audit, N9)',
   it('closes on a frame of few characters but over 1 KB', async () => {
     const { w, send, connect } = await setup();
     await connect('c1');
-    await send('c1', 'あ'.repeat(400));
+    await send('c1', 'あ'.repeat(600));
     expect(w.broadcaster.closed).toEqual(['c1']);
   });
 
