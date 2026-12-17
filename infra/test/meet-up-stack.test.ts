@@ -1097,6 +1097,114 @@ describe('MeetUpStack configuration flags', () => {
     }
   });
 
+  describe('Slack huddles', () => {
+    const SLACK = { slackTeamId: 'T012ABCDE', slackAppId: 'A0XYZ9' };
+    const SLACK_ROUTE = 'POST /webhooks/slack/events';
+    const parameter = (name: string) => `arn:\${AWS::Partition}:ssm:ap-northeast-1:111111111111:parameter/meet-up/${name}`;
+    const readable = (template: Template, fn: Resource): string[] =>
+      asArray(statementsFor(template, fn).find((s) => asArray(s.Action).includes('ssm:GetParameters'))!.Resource).map(render);
+    const routeKeys = (template: Template): string[] =>
+      Object.values(template.findResources('AWS::ApiGatewayV2::Route') as Record<string, Resource>)
+        .map((r) => r.Properties.RouteKey as string)
+        .filter((key) => !key.startsWith('$'))
+        .sort();
+
+    it('are off by default: no route, no function names or may read a Slack secret, none is told a workspace', () => {
+      const template = synth();
+      const fns = appFunctions(template);
+      expect(routeKeys(template)).toEqual(['ANY /api/admin/{proxy+}', 'ANY /api/{proxy+}', 'POST /webhooks/notion/{token}']);
+      for (const { fn } of Object.values(fns)) {
+        expect(JSON.stringify(fn.Properties.Environment.Variables)).not.toMatch(/slack/i);
+        expect(JSON.stringify(statementsFor(template, fn))).not.toMatch(/slack/i);
+      }
+      expect(JSON.stringify(template.toJSON())).not.toMatch(/slack/i);
+    });
+
+    it('with a workspace and an app: the events route goes to the http Lambda, throttled like the Notion webhook with a bucket of its own', () => {
+      const template = synth({ ...SLACK, webhookRateLimit: 3, webhookBurstLimit: 7 });
+      const fns = appFunctions(template);
+      expect(routeKeys(template)).toEqual(['ANY /api/admin/{proxy+}', 'ANY /api/{proxy+}', 'POST /webhooks/notion/{token}', SLACK_ROUTE]);
+      const routes = template.findResources('AWS::ApiGatewayV2::Route') as Record<string, Resource>;
+      const [routeId, route] = Object.entries(routes).find(([, r]) => r.Properties.RouteKey === SLACK_ROUTE)!;
+      const integrationId = JSON.stringify(route.Properties.Target).match(/"Ref":"([^"]+)"/)![1]!;
+      expect((template.findResources('AWS::ApiGatewayV2::Integration') as Record<string, Resource>)[integrationId]!.Properties).toMatchObject({
+        IntegrationType: 'AWS_PROXY',
+        PayloadFormatVersion: '2.0',
+        IntegrationUri: { 'Fn::GetAtt': [fns.http.id, 'Arn'] },
+      });
+      // No authorizer could check a Slack signature: the function does, before anything else.
+      expect(route.Properties.AuthorizationType).toBe('NONE');
+      const stage = Object.values(template.findResources('AWS::ApiGatewayV2::Stage', { Properties: { StageName: '$default' } }) as Record<string, Resource>)[0]!;
+      expect(stage.Properties.RouteSettings).toEqual({
+        'ANY /api/admin/{proxy+}': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 5 },
+        'POST /webhooks/notion/{token}': { ThrottlingRateLimit: 3, ThrottlingBurstLimit: 7 },
+        [SLACK_ROUTE]: { ThrottlingRateLimit: 3, ThrottlingBurstLimit: 7 },
+      });
+      // Route settings may only name routes that exist.
+      expect(stage.DependsOn).toContain(routeId);
+    });
+
+    it('gives http the signing secret and the bot token, tick the bot token, ws and sweep nothing (SEC-8)', () => {
+      const template = synth(SLACK);
+      const fns = appFunctions(template);
+      const names = (name: keyof typeof fns) => fns[name].fn.Properties.Environment.Variables.SECRET_NAMES;
+      expect(names('http')).toBe('admin-key,notion-token,origin-secret,slack-signing-secret,slack-bot-token');
+      expect(names('tick')).toBe('notion-token,slack-bot-token');
+      expect(names('ws')).toBe('origin-secret');
+      expect(names('sweep')).toBe('notion-token');
+      expect(readable(template, fns.http.fn)).toEqual(
+        ['admin-key', 'notion-token', 'origin-secret', 'slack-signing-secret', 'slack-bot-token'].map(parameter),
+      );
+      expect(readable(template, fns.tick.fn)).toEqual(['notion-token', 'slack-bot-token'].map(parameter));
+      // The secret that makes an event trusted is the http function's alone.
+      expect(JSON.stringify(statementsFor(template, fns.tick.fn))).not.toContain('slack-signing-secret');
+      for (const name of ['ws', 'sweep'] as const) expect(JSON.stringify(statementsFor(template, fns[name].fn))).not.toMatch(/slack/i);
+    });
+
+    it('goes together with the Anthropic API key of the tick function', () => {
+      const fns = appFunctions(synth({ ...SLACK, llmProvider: 'anthropic' }));
+      expect(fns.tick.fn.Properties.Environment.Variables.SECRET_NAMES).toBe('notion-token,anthropic-api-key,slack-bot-token');
+    });
+
+    it('tells only the http function whose events count, and puts no Slack secret into any environment or the template', () => {
+      const template = synth(SLACK);
+      const fns = appFunctions(template);
+      expect(fns.http.fn.Properties.Environment.Variables).toMatchObject({ SLACK_TEAM_ID: 'T012ABCDE', SLACK_APP_ID: 'A0XYZ9' });
+      for (const name of ['ws', 'tick', 'sweep'] as const) {
+        expect(Object.keys(fns[name].fn.Properties.Environment.Variables).filter((key) => key.startsWith('SLACK'))).toEqual([]);
+      }
+      for (const { fn } of Object.values(fns)) {
+        const env = fn.Properties.Environment.Variables as Record<string, unknown>;
+        expect(Object.keys(env).filter((key) => /KEY|TOKEN|PASSWORD|SIGNING/i.test(key))).toEqual([]);
+      }
+      // Parameters are read at run time: the stack neither creates nor resolves them.
+      expect(Object.keys(template.findResources('AWS::SSM::Parameter'))).toEqual([]);
+      expect(JSON.stringify(template.toJSON())).not.toMatch(/resolve:ssm|xoxb-/);
+      expect(Object.keys(template.findParameters('*')).filter((id) => /slack/i.test(id))).toEqual([]);
+    });
+
+    it('keeps the tick function free of what only the http function needs, and the other way round', () => {
+      const fns = appFunctions(synth({ ...SLACK, llmToolChoice: 'auto' }));
+      expect(fns.tick.fn.Properties.Environment.Variables).toMatchObject({ LLM_TOOL_CHOICE: 'auto' });
+      expect(fns.http.fn.Properties.Environment.Variables).not.toHaveProperty('LLM_TOOL_CHOICE');
+    });
+
+    it('cannot be half configured', () => {
+      expect(() => synth({ slackTeamId: 'T012ABCDE' })).toThrow('slackTeamId and slackAppId must be given together');
+      expect(() => synth({ slackAppId: 'A0XYZ9' })).toThrow('slackTeamId and slackAppId must be given together');
+    });
+
+    it('needs no change at the edge: /webhooks/* already reaches the API uncached with every viewer header, in the webhook class of the WAF', () => {
+      const template = synth(SLACK);
+      const distribution = Object.values(template.findResources('AWS::CloudFront::Distribution') as Record<string, Resource>)[0]!;
+      const behavior = (distribution.Properties.DistributionConfig.CacheBehaviors as Array<Record<string, any>>).find((b) => b.PathPattern === '/webhooks/*')!;
+      // CachingDisabled and AllViewerExceptHostHeader (AWS managed policies).
+      expect(behavior.CachePolicyId).toBe('4135ea2d-6df8-44a3-9df3-4b5a84be39ad');
+      expect(behavior.OriginRequestPolicyId).toBe('b689b0a8-53d0-40ab-baf2-68738e2966ac');
+      expect('/webhooks/slack/events'.startsWith(WAF_PATH_CLASSES.webhook)).toBe(true);
+    });
+  });
+
   it('the retention period is passed to the functions, 0 included', () => {
     for (const [retentionDays, expected] of [[30, '30'], [0, '0']] as const) {
       for (const { fn } of Object.values(appFunctions(synth({ retentionDays })))) {
@@ -1224,6 +1332,9 @@ describe('configFromContext', () => {
       certificateArn: undefined,
       alarmEmail: undefined,
       bedrockRegions: undefined,
+      // Slack huddles are off unless a workspace and an app are named.
+      slackTeamId: undefined,
+      slackAppId: undefined,
       retentionDays: 90,
       pollIntervalSeconds: undefined,
       summarizeMinChars: undefined,
@@ -1338,6 +1449,13 @@ describe('configFromContext', () => {
     expect(() => from({ certificateArn })).toThrow('must be given together');
   });
 
+  it('wants slackTeamId and slackAppId together (there is no Slack for "any workspace" or "any app")', () => {
+    expect(from({ slackTeamId: 'T012ABCDE', slackAppId: 'A0XYZ9' })).toMatchObject({ slackTeamId: 'T012ABCDE', slackAppId: 'A0XYZ9' });
+    expect(() => from({ slackTeamId: 'T012ABCDE' })).toThrow('context "slackTeamId" and "slackAppId" must be given together');
+    expect(() => from({ slackAppId: 'A0XYZ9' })).toThrow('must be given together');
+    expect(from({ slackTeamId: '', slackAppId: '' })).toMatchObject({ slackTeamId: undefined, slackAppId: undefined });
+  });
+
   it('accepts real booleans/numbers from cdk.json and treats empty strings as unset', () => {
     expect(from({ sweepEnabled: false, budgetUsd: 3, budgetEmail: '', llmModel: '' })).toMatchObject({
       sweepEnabled: false,
@@ -1391,6 +1509,15 @@ describe('configFromContext', () => {
     ['certificateArn', 'arn:aws:acm:ap-northeast-1:111111111111:certificate/abc'],
     ['bedrockRegion', 'us-west-2; rm -rf'],
     ['bedrockRegions', 'us-west-2,*'],
+    ['slackTeamId', 'A012ABCDE'],
+    ['slackTeamId', 't012abcde'],
+    ['slackTeamId', 'T'],
+    ['slackTeamId', `T${'0'.repeat(20)}`],
+    ['slackTeamId', 'T012,T013'],
+    ['slackTeamId', '*'],
+    ['slackAppId', 'T012ABCDE'],
+    ['slackAppId', 'A0-XYZ'],
+    ['slackAppId', `A${'0'.repeat(20)}`],
   ])('rejects invalid %s=%j with a message naming the key', (key, value) => {
     expect(() => from({ [key]: value })).toThrow(new RegExp(`context "${key}"`));
   });

@@ -21,7 +21,8 @@ export interface StackConfig {
   budgetEmail?: string;
   /**
    * API Gateway throttling (requests/second and burst), one class per kind of route (SEC-6):
-   * `http*` = the board API (`/api/*`), `webhook*` = `POST /webhooks/notion/{token}`, `admin*` = `/api/admin/*`.
+   * `http*` = the board API (`/api/*`), `webhook*` = `POST /webhooks/notion/{token}` and, with Slack huddles on,
+   * `POST /webhooks/slack/events` (each route has its own bucket of that size), `admin*` = `/api/admin/*`.
    * A limit is shared by all callers of the route (API Gateway does not throttle per client).
    * Third audit, I1: for the board API it is therefore only a backstop, sized by what the function's
    * reserved concurrency can serve; what binds a single client is the per-IP WAF limit (see DEFAULT_CONFIG).
@@ -78,6 +79,16 @@ export interface StackConfig {
    * List every destination region when `llmModel` is a cross-region inference profile.
    */
   bedrockRegions?: string[];
+  /**
+   * Slack huddles as a meeting source. OFF unless both are given (`-c slackTeamId=T… -c slackAppId=A…`):
+   * the one Slack workspace (`team_id`) and the one Slack app (`api_app_id`) whose events are acted on.
+   * Only then does the stack get the route `POST /webhooks/slack/events`, and only then do the http function
+   * (`slack-signing-secret`, `slack-bot-token`) and the tick function (`slack-bot-token`) name and may read
+   * the Slack secrets, which must exist as SSM SecureString parameters before the deployment. Neither id
+   * is a secret; the secrets never pass through CDK.
+   */
+  slackTeamId?: string;
+  slackAppId?: string;
   /** Days after which meeting data expires from DynamoDB (TTL). 0 = keep forever. */
   retentionDays: number;
   /**
@@ -213,6 +224,9 @@ const REGION = /^[a-z]{2}(-[a-z]+)+-\d+$/;
 const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const CERTIFICATE_ARN = /^arn:aws[a-z-]*:acm:us-east-1:\d{12}:certificate\/[A-Za-z0-9-]+$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** Slack ids as the app accepts them (src/core/slack.ts `SLACK_ID`), with the letter of their kind. */
+const SLACK_TEAM_ID = /^T[A-Z0-9]{1,19}$/;
+const SLACK_APP_ID = /^A[A-Z0-9]{1,19}$/;
 
 /** Comma-separated regions (or an array from cdk.json). Unset or empty = undefined. */
 function regionList(value: unknown, key: string): string[] | undefined {
@@ -262,6 +276,12 @@ export function configFromContext(get: Lookup): StackConfig {
   if ((domainName === undefined) !== (certificateArn === undefined)) {
     throw new Error('context "domainName" and "certificateArn" must be given together');
   }
+  const slackTeamId = optionalMatching(get('slackTeamId'), SLACK_TEAM_ID, 'a Slack workspace id (T…)', 'slackTeamId');
+  const slackAppId = optionalMatching(get('slackAppId'), SLACK_APP_ID, 'a Slack app id (A…)', 'slackAppId');
+  // No half-configured Slack: an events route that would take any workspace, or any app, does not exist.
+  if ((slackTeamId === undefined) !== (slackAppId === undefined)) {
+    throw new Error('context "slackTeamId" and "slackAppId" must be given together');
+  }
   return {
     pointInTimeRecovery: bool(get('pointInTimeRecovery'), d.pointInTimeRecovery, 'pointInTimeRecovery'),
     sweepEnabled: bool(get('sweepEnabled'), d.sweepEnabled, 'sweepEnabled'),
@@ -296,6 +316,8 @@ export function configFromContext(get: Lookup): StackConfig {
     accessLogs: bool(get('accessLogs'), d.accessLogs, 'accessLogs'),
     domainName,
     certificateArn,
+    slackTeamId,
+    slackAppId,
     retentionDays: nonNegative(get('retentionDays'), d.retentionDays, 'retentionDays'),
     pollIntervalSeconds: optionalTuning(get('pollIntervalSeconds'), 'pollIntervalSeconds'),
     summarizeMinChars: optionalTuning(get('summarizeMinChars'), 'summarizeMinChars'),

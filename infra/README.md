@@ -40,7 +40,7 @@ Design notes
 | Security headers on every behaviour | CSP `default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, HSTS (2 years, subdomains), `nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, a minimal `Permissions-Policy`; API/webhook/WebSocket answers additionally `Cache-Control: no-store` | `sends the security headers...` |
 | Throttling per class of route | board API 200 rps / burst 400, webhook 5 / 20, admin 1 / 5, WebSocket 50 / 100 (all configurable). A limit is shared by all callers of a route: a high backstop that caps cost, it is not per client (the per-IP WAF limits bind one address) | `throttles per class of route` |
 | Bounded concurrency | reserved concurrency http 20, ws 20, tick 10, sweep 1; the SQS mapping never delivers more than tick may run | `Lambda functions` |
-| Least-privilege IAM | every function reads **only its own** SSM parameters by name (`ssm:GetParameters`, no listing by path): http `admin-key`, `notion-token`, `origin-secret`; ws `origin-secret`; tick `notion-token` (+ `anthropic-api-key` with `llmProvider=anthropic`); sweep `notion-token`. Decrypt only through the `aws/ssm` key. `sqs:SendMessage`: http, tick, sweep. `execute-api:ManageConnections`: http, ws, tick. Bedrock: tick only, Anthropic models only, this account, the configured region(s) only | `IAM least privilege` |
+| Least-privilege IAM | every function reads **only its own** SSM parameters by name (`ssm:GetParameters`, no listing by path): http `admin-key`, `notion-token`, `origin-secret`; ws `origin-secret`; tick `notion-token` (+ `anthropic-api-key` with `llmProvider=anthropic`); sweep `notion-token`; with Slack huddles on, additionally http `slack-signing-secret`, `slack-bot-token` and tick `slack-bot-token`. Decrypt only through the `aws/ssm` key. `sqs:SendMessage`: http, tick, sweep. `execute-api:ManageConnections`: http, ws, tick. Bedrock: tick only, Anthropic models only, this account, the configured region(s) only | `IAM least privilege` |
 | Data protection | table: PITR, deletion protection, retained; bucket: private, TLS only; queues: SSE, TLS only | `DynamoDB table`, `tick queue` |
 | No source maps deployed | `*.map` is excluded when the site asset is packaged, whatever the build emitted | `never deploys source maps` |
 | Alarms | see the resource table | `alarms` |
@@ -141,6 +141,7 @@ variable); expect 403s during the few minutes in between.
 | `wafEnabled` | `true` | AWS WAF web ACL on the distribution (see "AWS WAF" below). **11 USD/month** (5 web ACL + 6 rules) plus 0.60 USD per million requests. Deploys `MeetUpWafStack` in us-east-1 (bootstrap that region too). `false` = no web ACL, one stack |
 | `wafRateLimit` / `wafWebhookRateLimit` / `wafWsRateLimit` / `wafAdminRateLimit` | `3000` / `600` / `100` / `50` | requests per 5 minutes from one IP above which WAF answers that IP 429 (`{"error":"rate_limited"}`, `Retry-After: 30`); paths are URL-decoded and normalised before they are classed: everything else (board API, site) / `/webhooks/*` / WebSocket handshakes (`/ws`) / `/api/admin/*`. 10 to 2,000,000,000 |
 | `accessLogs` | `true` | API Gateway access logs of the HTTP API and the WebSocket stage (see "Access logs" below); `false` to switch off |
+| `slackTeamId` + `slackAppId` | unset (Slack huddles **off**) | the one Slack workspace (`T…`) and the one Slack app (`A…`) whose events are acted on. Both or neither. Only with them: the route `POST /webhooks/slack/events` (throttled like the Notion webhook, own bucket), `SLACK_TEAM_ID` / `SLACK_APP_ID` on the http function, and the Slack secrets named for and readable by http (`slack-signing-secret`, `slack-bot-token`) and tick (`slack-bot-token`). See "Slack huddles" in the runbook |
 | `domainName` + `certificateArn` | unset | custom domain with an ACM certificate from us-east-1; minimum TLS 1.2 (`TLSv1.2_2021`). Both or neither |
 | `bedrockRegions` | unset (= `bedrockRegion`, else the stack region) | comma-separated regions the tick role may call Bedrock in |
 | `allowMissingWeb` | `false` | synthesize with a placeholder page when `dist/web` is not built |
@@ -319,7 +320,38 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
      Manual start: `POST $SITE_URL/api/meetings` with the admin key. Only the pages shared with the
      integration are ever processed - that sharing is the opt-in.
 
-6. **Operate**: tick failures land in the `TickDlq` queue after 3 attempts (alarm `TickDlqNotEmptyAlarm`;
+6. **Slack huddles (optional, off by default; UNVERIFIED against the real Slack)**
+   Everything the code assumes about Slack's payloads is listed at the top of `src/adapters/slack-http.ts`
+   (UNVERIFIED ASSUMPTIONS): check that list on the first real huddle.
+   - Create a Slack app (api.slack.com/apps, "From scratch", internal to your workspace). Bot token scopes:
+     `channels:history` (+ `groups:history` for private channels), `files:read`, `users:read`, `chat:write`.
+     Install it to the workspace.
+   - Store its two secrets (Basic Information → *Signing Secret*; OAuth & Permissions → *Bot User OAuth Token*):
+
+     ```sh
+     read -rs V && aws ssm put-parameter --type SecureString --name /meet-up/slack-signing-secret --value "$V"
+     read -rs V && aws ssm put-parameter --type SecureString --name /meet-up/slack-bot-token --value "$V"
+     ```
+
+     | Parameter | Read by | Rule |
+     |---|---|---|
+     | `/meet-up/slack-signing-secret` | http | only with Slack on; every event must be signed with it (HMAC-SHA256 over the raw body, at most 5 minutes old), or it is answered 401 before anything is read, stored or sent |
+     | `/meet-up/slack-bot-token` | http, tick | only with Slack on; used for `https://slack.com/api/` and nothing else |
+
+   - Deploy with the workspace id and the app id (neither is a secret; both are required, there is no
+     "any workspace"): `npx cdk deploy ... -c slackTeamId=T0123ABCD -c slackAppId=A0123ABCD`.
+     Without them the route does not exist (404) and no function may read the Slack parameters.
+   - Event Subscriptions: Request URL `$SITE_URL/webhooks/slack/events` (Slack's URL verification is
+     answered only when it is signed), bot events `message.channels` (+ `message.groups`). Invite the bot to
+     the channels whose huddles should get a board - that invitation is the opt-in.
+   - Start a huddle in such a channel: the board link appears as a reply in the huddle thread (one link:
+     whoever has it can read and edit; it is rewritten on key rotation and removed on deletion). The
+     transcript is read from the huddle's AI notes while it runs and for a grace period after it ends;
+     without AI notes the board simply has no AI content.
+   - Load: Slack delivers EVERY message of the channels the bot is in. Each is verified and dropped (one
+     short http invocation, no DynamoDB access); `webhookRateLimit` / `wafWebhookRateLimit` bound it.
+
+7. **Operate**: tick failures land in the `TickDlq` queue after 3 attempts (alarm `TickDlqNotEmptyAlarm`;
    the sweep then restarts that meeting's tick chain by itself; look for `tick chain silent` in the sweep log);
    each function logs to its own log group created by the stack (`MeetUpStack-HttpLogs...` etc., 2-week
    retention). `AdminRefusedAlarm` fires on 5 admin requests answered 401/403 within 5 minutes (the http
@@ -327,7 +359,7 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
    one. To erase one meeting completely: `DELETE $SITE_URL/api/meetings/<id>` (meeting key or admin key).
    Restoring the table to a point in time (PITR) creates a NEW table: point `TABLE_NAME` at it or copy rows back.
 
-7. **Destroy**
+8. **Destroy**
 
    ```sh
    npx cdk destroy
@@ -339,7 +371,8 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
    ```sh
    aws dynamodb update-table --table-name <TableName output> --no-deletion-protection-enabled
    aws dynamodb delete-table --table-name <TableName output>
-   aws ssm delete-parameters --names /meet-up/notion-token /meet-up/admin-key /meet-up/origin-secret /meet-up/anthropic-api-key
+   aws ssm delete-parameters --names /meet-up/notion-token /meet-up/admin-key /meet-up/origin-secret /meet-up/anthropic-api-key \
+     /meet-up/slack-signing-secret /meet-up/slack-bot-token
    ```
 
    With WAF: `npx cdk destroy --all`.

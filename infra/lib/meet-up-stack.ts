@@ -100,7 +100,8 @@ const FUNCTION_SPECS: Record<FunctionName, { memoryMb: number; timeoutSeconds: n
 
 /**
  * The secrets each function loads (its `SECRET_NAMES`) and may read (its SSM policy): nothing more (SEC-8).
- * `anthropic-api-key` is added to tick when the Anthropic API is the provider.
+ * `anthropic-api-key` is added to tick when the Anthropic API is the provider; with Slack huddles on,
+ * `slack-signing-secret` and `slack-bot-token` to http and `slack-bot-token` to tick.
  */
 const FUNCTION_SECRETS: Record<FunctionName, string[]> = {
   http: ['admin-key', 'notion-token', 'origin-secret'],
@@ -232,7 +233,7 @@ export class MeetUpStack extends Stack {
       customHeaders: originHeaders,
     });
     // Same-origin API for the SPA: never cached, every viewer header except Host forwarded
-    // (Authorization and X-Notion-Signature must reach the Lambda untouched).
+    // (Authorization, X-Notion-Signature, X-Slack-Signature and X-Slack-Request-Timestamp must reach the Lambda untouched).
     const apiBehavior: cloudfront.BehaviorOptions = {
       origin: apiOrigin,
       viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
@@ -350,10 +351,27 @@ export class MeetUpStack extends Stack {
       ...(config.llmFinalModel ? { LLM_FINAL_MODEL: config.llmFinalModel } : {}),
     };
 
+    // Slack huddles (off by default): on only when the workspace AND the app are named (see StackConfig).
+    // Then, and only then, http verifies the events (signing secret) and posts the board link (bot token),
+    // and tick reads the huddle (bot token). ws and sweep never get either.
+    if ((config.slackTeamId === undefined) !== (config.slackAppId === undefined)) {
+      throw new Error('slackTeamId and slackAppId must be given together');
+    }
+    const slack = config.slackTeamId !== undefined && config.slackAppId !== undefined
+      ? { teamId: config.slackTeamId, appId: config.slackAppId }
+      : undefined;
     const secretNames: Record<FunctionName, string[]> = {
       ...FUNCTION_SECRETS,
-      tick: [...FUNCTION_SECRETS.tick, ...(config.llmProvider === 'anthropic' ? ['anthropic-api-key'] : [])],
+      http: [...FUNCTION_SECRETS.http, ...(slack ? ['slack-signing-secret', 'slack-bot-token'] : [])],
+      tick: [
+        ...FUNCTION_SECRETS.tick,
+        ...(config.llmProvider === 'anthropic' ? ['anthropic-api-key'] : []),
+        ...(slack ? ['slack-bot-token'] : []),
+      ],
     };
+    // Whose Slack events count: only the http function receives events. (Ids, not secrets.)
+    const httpEnvironment: Record<string, string> = slack ? { SLACK_TEAM_ID: slack.teamId, SLACK_APP_ID: slack.appId } : {};
+    const functionEnvironment: Record<FunctionName, Record<string, string>> = { http: httpEnvironment, ws: {}, tick: tickEnvironment, sweep: {} };
     const reserved: Record<FunctionName, number> = {
       http: config.httpConcurrency,
       ws: config.wsConcurrency,
@@ -383,7 +401,7 @@ export class MeetUpStack extends Stack {
         logGroup,
         // 0 = no reservation.
         reservedConcurrentExecutions: reserved[name] > 0 ? reserved[name] : undefined,
-        environment: { ...environment, ...(name === 'tick' ? tickEnvironment : {}), SECRET_NAMES: secretNames[name].join(',') },
+        environment: { ...environment, ...functionEnvironment[name], SECRET_NAMES: secretNames[name].join(',') },
         bundling: {
           // Bundle everything (including the AWS SDK) so deployed code matches package-lock.json.
           externalModules: [],
@@ -487,15 +505,22 @@ export class MeetUpStack extends Stack {
     // Second audit, N4: the last path segment is the secret of the webhook URL (made by `POST
     // /api/admin/webhook-arm`). Any other path below /webhooks has no route: API Gateway answers 404 itself.
     const WEBHOOK_ROUTE = '/webhooks/notion/{token}';
+    // Slack Events API (only with Slack huddles on; without the route API Gateway answers 404 itself). The
+    // path holds no secret: every request is signed, and the function refuses what is not (before any work).
+    // It is throttled like the Notion webhook, with a bucket of its own: one cannot starve the other.
+    const SLACK_ROUTE = '/webhooks/slack/events';
+    const webhookRoutes = [WEBHOOK_ROUTE, ...(slack ? [SLACK_ROUTE] : [])];
     const classRoutes = [
       ...httpApi.addRoutes({ path: ADMIN_ROUTE, methods: [apigwv2.HttpMethod.ANY], integration: httpIntegration }),
-      ...httpApi.addRoutes({ path: WEBHOOK_ROUTE, methods: [apigwv2.HttpMethod.POST], integration: httpIntegration }),
+      ...webhookRoutes.flatMap((route) => httpApi.addRoutes({ path: route, methods: [apigwv2.HttpMethod.POST], integration: httpIntegration })),
     ];
     httpApi.addRoutes({ path: '/api/{proxy+}', methods: [apigwv2.HttpMethod.ANY], integration: httpIntegration });
     const cfnHttpStage = httpStage.node.defaultChild as apigwv2.CfnStage;
     cfnHttpStage.routeSettings = {
       [`ANY ${ADMIN_ROUTE}`]: { ThrottlingRateLimit: config.adminRateLimit, ThrottlingBurstLimit: config.adminBurstLimit },
-      [`POST ${WEBHOOK_ROUTE}`]: { ThrottlingRateLimit: config.webhookRateLimit, ThrottlingBurstLimit: config.webhookBurstLimit },
+      ...Object.fromEntries(
+        webhookRoutes.map((route) => [`POST ${route}`, { ThrottlingRateLimit: config.webhookRateLimit, ThrottlingBurstLimit: config.webhookBurstLimit }]),
+      ),
     };
     // Route settings may only name routes that exist.
     for (const route of classRoutes) httpStage.node.addDependency(route);
