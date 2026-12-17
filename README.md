@@ -17,11 +17,13 @@ npm run dev -- --demo
 
 ターミナルに表示されるボードの URL（と、この実行だけの管理者キー） をブラウザで開くと、台本どおりの模擬会議が流れ、ボードが更新されていきます（要約は LLM ではなく規則ベースの代用品です）。
 
+Slack ハドルを会議の入力元として試すには `npm run dev -- --demo-slack` を使います（模擬 Slack が、署名つきのイベント配信と Web API の両方を演じます）。Slack 連携は本番では既定で無効で、`-c slackTeamId=T… -c slackAppId=A…` を付けてデプロイしたときだけ有効になります（手順は `infra/README.md` の「Slack huddles」）。本物の Slack に対しては未検証で、前提にしている仕様は `src/adapters/slack-http.ts` の冒頭に一覧があります。
+
 ## 主なコマンド
 
 | コマンド | 内容 |
 | --- | --- |
-| `npm run dev [-- --demo]` | ローカルサーバー（模擬 Notion つき） |
+| `npm run dev [-- --demo | --demo-slack]` | ローカルサーバー（模擬 Notion・模擬 Slack つき） |
 | `npm test` | テスト（Vitest） |
 | `npm run verify` | 型検査＋テスト（カバレッジ）＋画面のビルド＋ E2E |
 | `npm run mutation` | ミューテーションテスト（Stryker） |
@@ -39,9 +41,9 @@ npm run dev -- --demo
 | --- | --- |
 | `src/core/` | 業務ルール（純粋な関数と型） |
 | `src/app/` | ユースケース、HTTP の経路表、設定値 |
-| `src/adapters/` | DynamoDB・SQS・SSM・API Gateway・Notion・Claude との接続 |
+| `src/adapters/` | DynamoDB・SQS・SSM・API Gateway・Notion・Slack・Claude との接続 |
 | `src/handlers/` | AWS Lambda の入口（http / ws / tick / sweep） |
-| `src/local/` | ローカルサーバー、模擬 Notion、デモ用の要約器 |
+| `src/local/` | ローカルサーバー、模擬 Notion、模擬 Slack、デモ用の要約器 |
 | `web/` | ボードの画面（マップ・フォーカス・アウトライン） |
 | `infra/` | AWS の構成定義（CDK）、コスト計算 |
 | `extension/` | Chrome 拡張（任意・実験的） |
