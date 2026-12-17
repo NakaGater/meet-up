@@ -13,12 +13,17 @@ import type { DetectedHuddle } from './types.js';
 
 type Json = Record<string, unknown>;
 
+function isRecord(value: unknown): value is Json {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /** The value as an object, or an empty object when it is not one. */
 function record(value: unknown): Json {
-  return typeof value === 'object' && value !== null ? (value as Json) : {};
+  return isRecord(value) ? value : {};
 }
 
 function list(value: unknown): unknown[] {
+  // Stryker disable next-line ArrayDeclaration: equivalent - the mutant's placeholder string is neither a message, a file nor a line, and every parser skips what is not
   return Array.isArray(value) ? value : [];
 }
 
@@ -86,9 +91,10 @@ const MAX_UNIX_SECONDS = 99_999_999_999;
  */
 export function parseHuddleMessage(message: unknown): HuddleState | undefined {
   const m = record(message);
-  if (m.subtype !== 'huddle_thread' || typeof m.room !== 'object' || m.room === null) return undefined;
-  const room = record(m.room);
-  const dateEnd = typeof room.date_end === 'number' && room.date_end > 0 && room.date_end <= MAX_UNIX_SECONDS ? room.date_end : 0;
+  const { room } = m;
+  if (m.subtype !== 'huddle_thread' || !isRecord(room)) return undefined;
+  // (Not a number, NaN and anything too large for a date read as 0; whether it is positive is asked below.)
+  const dateEnd = typeof room.date_end === 'number' && room.date_end <= MAX_UNIX_SECONDS ? room.date_end : 0;
   return {
     state: room.has_ended === true || dateEnd > 0 ? 'ended' : 'in_progress',
     title: typeof room.name === 'string' ? stripInvisible(room.name).trim() : '',

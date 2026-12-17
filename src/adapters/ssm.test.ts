@@ -107,6 +107,7 @@ describe('parseSecretNames', () => {
   it('reads a comma-separated list, ignoring blanks', () => {
     expect(parseSecretNames('admin-key, notion-token ,origin-secret,,')).toEqual(['admin-key', 'notion-token', 'origin-secret']);
     expect(parseSecretNames('anthropic-api-key')).toEqual(['anthropic-api-key']);
+    expect(parseSecretNames('slack-signing-secret,slack-bot-token')).toEqual(['slack-signing-secret', 'slack-bot-token']);
   });
 
   it.each([undefined, '', ' , '])('reads %j as no secrets', (setting) => {
@@ -115,8 +116,8 @@ describe('parseSecretNames', () => {
 
   it('rejects an unknown name, listing the known ones', () => {
     expect(() => parseSecretNames('admin-key,db-password')).toThrow(
-      'Unknown secret "db-password" in SECRET_NAMES (expected: notion-token, admin-key, anthropic-api-key, origin-secret)',
+      'Unknown secret "db-password" in SECRET_NAMES (expected: notion-token, admin-key, anthropic-api-key, origin-secret, slack-signing-secret, slack-bot-token)',
     );
-    expect(SECRET_NAMES).toEqual(['notion-token', 'admin-key', 'anthropic-api-key', 'origin-secret']);
+    expect(SECRET_NAMES).toEqual(['notion-token', 'admin-key', 'anthropic-api-key', 'origin-secret', 'slack-signing-secret', 'slack-bot-token']);
   });
 });

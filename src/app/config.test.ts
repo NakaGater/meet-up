@@ -25,6 +25,10 @@ describe('defaultConfig', () => {
       maxEventsPerMeeting: 3000,
       deleteRowsPerCall: 4000,
       presenceEnabled: true,
+      // Slack huddles are off unless a signing secret is configured.
+      slackSigningSecret: '',
+      slackTeamId: '',
+      slackAppId: '',
     });
   });
 

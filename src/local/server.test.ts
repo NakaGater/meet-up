@@ -569,6 +569,7 @@ describe('local server: Notion simulator controls (/dev)', () => {
     expect(await server.world.config.get('notion.handshakeArmedUntil')).toBeUndefined();
     // The meeting was detected: its board link is in the page.
     expect((await call(server, 'GET', '/dev/state')).json).toEqual({
+      slackLinks: [],
       boardLinks: [{ pageId, parentId: pageId, blockId, url: expect.stringMatching(new RegExp(`^${server.url}/#/m/[\\w-]+/[\\w-]+$`)), calloutBlockIds: ['callout-1'] }],
     });
     expect(server.log.entries.filter((entry) => entry.level !== 'info')).toEqual([]);
