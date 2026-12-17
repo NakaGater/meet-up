@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, within } from '@testing-library/preact';
+import { cleanup, screen, within } from '@testing-library/preact';
 import { describe, expect, it } from 'vitest';
 import type { BoardItem } from '../../../../src/core/types.js';
 import { makeEvent, makeItem, makeSnapshot, renderBoard, type BoardOptions } from '../../harness.test.kit.js';
@@ -154,6 +154,32 @@ describe('DecisionFooter', () => {
     await h.settle();
     expect(screen.getByText('収束中')).toBeTruthy();
     expect(screen.queryByText('11/24 に段階リリース')).toBeNull();
+  });
+
+  it('a confirmed decision can be reopened: 決定を見直す sends it back to the discussion', async () => {
+    const h = await show([issue({ status: 'decided', chosen: ['o3'], rationale: '品質を守れる', confirmedBy: '高橋', version: 7 }), ...options]);
+    await h.user.click(screen.getByRole('button', { name: '決定を見直す' }));
+    expect(h.ops()).toEqual([{ op: 'update', id: 'i2', baseVersion: 7, fields: { status: 'converging' } }]);
+    await h.settle();
+    expect(screen.getByText('収束中')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '決定を見直す' })).toBeNull();
+  });
+
+  it('only a confirmed decision offers 決定を見直す, and not while replaying the past', async () => {
+    await show([issue({ status: 'tentative', chosen: ['o3'] }), ...options]);
+    expect(screen.queryByRole('button', { name: '決定を見直す' })).toBeNull();
+    cleanup();
+    const past = issue({ status: 'decided', chosen: ['o3'] });
+    await show([past, ...options], {
+      prepare: async (store, backend) => {
+        backend.events = [makeEvent(1, [past, ...options])];
+        await store.loadEvents();
+        store.replayTo(1);
+      },
+    });
+    const reopen = screen.getByRole('button', { name: '決定を見直す' }) as HTMLButtonElement;
+    expect(reopen.disabled).toBe(true);
+    expect(reopen.title).toBe('決定を取り消して、議論中（収束中）に戻します');
   });
 
   it('cannot be confirmed while replaying the past', async () => {

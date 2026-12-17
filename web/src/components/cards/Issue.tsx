@@ -101,6 +101,17 @@ export function DecisionFooter({ item, ctx }: ItemProps): JSX.Element | null {
       </div>
       {item.rationale && <p class="dr">理由：{item.rationale}</p>}
       {item.status === 'tentative' && <ConfirmChip item={item} ctx={ctx} />}
+      {item.status === 'decided' && (
+        <button
+          type="button"
+          class="btn reopen"
+          title="決定を取り消して、議論中（収束中）に戻します"
+          disabled={ctx.model.replaying}
+          onClick={() => void ctx.store.execute({ op: 'update', id: item.id, baseVersion: item.version, fields: { status: 'converging' } })}
+        >
+          決定を見直す
+        </button>
+      )}
     </div>
   );
 }
