@@ -74,10 +74,10 @@ describe('the pages it lists and finds', () => {
   const mine = block(LISTED, 'b1');
   const theirs = block(OTHER, 'b2');
 
-  it('lists only the blocks of the listed pages, asking for the same limit', async () => {
+  it('lists by reading each listed page, never the workspace-wide query', async () => {
     const { gateway, calls } = inner([theirs, mine]);
     expect(await onlyPages(gateway, [LISTED]).listRecentMeetingBlocks(7)).toEqual([mine]);
-    expect(calls).toEqual([{ method: 'list', args: [7] }]);
+    expect(calls).toEqual([{ method: 'find', args: [LISTED, undefined] }]);
   });
 
   it('matches a page whatever the hyphens and the case of the id on either side', async () => {
@@ -93,20 +93,25 @@ describe('the pages it lists and finds', () => {
     }
   });
 
-  it('takes any page of the list', async () => {
-    const wrapped = onlyPages(inner([mine, theirs, block('c'.repeat(32), 'b3')]).gateway, [LISTED, OTHER]);
-    expect((await wrapped.listRecentMeetingBlocks(10)).map((b) => b.blockId)).toEqual(['b1', 'b2']);
+  it('takes every page of the list, newest activity first, each block once, at most the limit', async () => {
+    const old = block(LISTED, 'b1', { lastActivityAt: '2026-12-15T09:00:00.000Z' });
+    const recent = block(OTHER, 'b2', { lastActivityAt: '2026-12-15T10:00:00.000Z' });
+    const unlisted = block('c'.repeat(32), 'b3');
+    const wrapped = onlyPages(inner([old, recent, unlisted]).gateway, [LISTED, OTHER, LISTED_HYPHENATED]);
+    expect((await wrapped.listRecentMeetingBlocks(10)).map((b) => b.blockId)).toEqual(['b2', 'b1']);
+    expect((await wrapped.listRecentMeetingBlocks(1)).map((b) => b.blockId)).toEqual(['b2']);
   });
 
-  it('drops a block whose page is not known (a note nested in a toggle or a column)', async () => {
-    const wrapped = onlyPages(inner([block('', 'nested')]).gateway, [LISTED]);
-    expect(await wrapped.listRecentMeetingBlocks(10)).toEqual([]);
+  it('drops a block the inner gateway reports for a listed page but that belongs to another', async () => {
+    const { gateway } = inner();
+    gateway.findMeetingBlocks = async () => [mine, theirs];
+    expect(await onlyPages(gateway, [LISTED]).listRecentMeetingBlocks(10)).toEqual([mine]);
   });
 
-  it('treats a listed id that is the block itself (a full-page note) as the note own page', async () => {
-    const note = block('parent-page', LISTED_HYPHENATED);
-    const wrapped = onlyPages(inner([note]).gateway, [LISTED]);
-    expect(await wrapped.listRecentMeetingBlocks(10)).toEqual([{ ...note, pageId: LISTED_HYPHENATED }]);
+  it('fails when a listed page cannot be read', async () => {
+    const { gateway } = inner();
+    gateway.findMeetingBlocks = async () => Promise.reject(new Error('unreachable'));
+    await expect(onlyPages(gateway, [LISTED]).listRecentMeetingBlocks(10)).rejects.toThrow('unreachable');
   });
 
   it('finds in a listed page, passing the hints on, and keeps only that page', async () => {

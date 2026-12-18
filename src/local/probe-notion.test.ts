@@ -52,7 +52,11 @@ function world(steps: Step[], opts: { argv?: string[]; token?: string | undefine
       }));
       return { state: step.state === 'not_started' ? 'in_progress' : (step.state ?? 'in_progress'), title: TITLE, segments };
     },
-    findMeetingBlocks: async () => [],
+    // (with a page list the probe reads the listed pages one by one; in this world every block is its own page)
+    findMeetingBlocks: async (pageId) => {
+      const key = (id: string): string => id.replace(/-/g, '').toLowerCase();
+      return (await gateway.listRecentMeetingBlocks(1)).filter((b) => key(b.pageId) === key(pageId));
+    },
     postBoardLink: async () => [],
     updateBoardLink: async () => {},
     removeBoardLink: async () => {},

@@ -865,8 +865,13 @@ describe('which pages of a real Notion workspace are looked at', () => {
         const json = (body: unknown): Response => new Response(JSON.stringify(body));
         if (method === 'POST' && target.pathname === '/v1/blocks/meeting_notes/query') return json({ results: [meetingNote(BLOCK_B, PAGE_B), meetingNote(BLOCK_A, PAGE_A)] });
         if (method === 'PATCH') return json({ results: [{ id: hyphen('d'.repeat(32)) }] });
-        if (method === 'GET' && target.pathname.endsWith('/children')) return json({ results: [] });
-        if (method === 'GET') return json(meetingNote(target.pathname.includes(BLOCK_B) || target.pathname.includes(hyphen(BLOCK_B)) ? BLOCK_B : BLOCK_A, PAGE_A));
+        const about = (id: string): boolean => target.pathname.includes(id) || target.pathname.includes(hyphen(id));
+        if (method === 'GET' && target.pathname.endsWith('/children')) {
+          return json({ results: about(PAGE_A) ? [meetingNote(BLOCK_A, PAGE_A)] : about(PAGE_B) ? [meetingNote(BLOCK_B, PAGE_B)] : [] });
+        }
+        if (method === 'GET' && about(BLOCK_A)) return json(meetingNote(BLOCK_A, PAGE_A));
+        if (method === 'GET' && about(BLOCK_B)) return json(meetingNote(BLOCK_B, PAGE_B));
+        if (method === 'GET') return json({ object: 'block', id: hyphen('f'.repeat(32)), type: 'paragraph', paragraph: {} });
         return json({});
       }) as typeof fetch;
       const server = await run(h);
@@ -882,6 +887,7 @@ describe('which pages of a real Notion workspace are looked at', () => {
       expect(detected).toHaveLength(1);
       expect(writes(requests).length).toBeGreaterThan(0);
       for (const request of requests) expect(request.path).not.toContain(hyphen(PAGE_B));
+      expect(requests.map((request) => request.path)).not.toContain('/v1/blocks/meeting_notes/query');
       expect(requests.map((request) => request.path).join('\n')).not.toContain(BLOCK_B);
       expect(requests.map((request) => request.path).join('\n')).not.toContain(hyphen(BLOCK_B));
       expect(h.errors).toEqual([]);
@@ -891,7 +897,12 @@ describe('which pages of a real Notion workspace are looked at', () => {
       const { h, requests } = await sweepAgainst({ NOTION_ONLY_PAGE: 'e'.repeat(32) });
       expect(h.out.filter((line) => line.includes('Meeting detected'))).toEqual([]);
       expect(writes(requests)).toEqual([]);
-      expect(requests).toEqual([{ method: 'POST', path: '/v1/blocks/meeting_notes/query' }]);
+      // only the listed page is read: never the workspace-wide query, never the page that has the note
+      expect(requests.length).toBeGreaterThan(0);
+      for (const request of requests) {
+        expect(request.method).toBe('GET');
+        expect(request.path).toContain(hyphen('e'.repeat(32)));
+      }
     });
 
     it('sees both meetings with NOTION_ALL_PAGES=true (the switch really widens it)', async () => {

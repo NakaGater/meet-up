@@ -1,10 +1,11 @@
 /**
  * A Notion gateway that sees only the pages on a list (local runs against a real workspace, `NOTION_ONLY_PAGE`).
- * Meeting notes in any other page are not detected, so no board is made for them and nothing is written to
+ * Only those pages are ever read for meeting notes (the workspace-wide query is not used). Meeting notes in any other page are not detected, so no board is made for them and nothing is written to
  * them; a results section for another page is refused outright. Reading a transcript and rewriting or removing
  * a link the app itself posted are passed on: they only ever concern a meeting that was detected through here.
  */
 import type { NotionGateway } from '../core/ports.js';
+import type { DetectedMeetingBlock } from '../core/types.js';
 
 /** A page id as Notion compares it: the 32 hex digits, whatever the hyphens and the case. */
 export const pageKey = (id: string): string => id.replace(/-/g, '').toLowerCase();
@@ -27,10 +28,18 @@ export function onlyPages(gateway: NotionGateway, pageIds: string[]): NotionGate
   const allowed = new Set(pageIds.map(pageKey));
   const isAllowed = (pageId: string): boolean => allowed.has(pageKey(pageId));
   return {
-    // The query names a block's parent page, which for a full-page meeting note is not the note itself: a listed id that is the
-    // block's own id is that note's page (the app then puts the link into the note itself, not into its parent).
-    listRecentMeetingBlocks: async (limit) =>
-      (await gateway.listRecentMeetingBlocks(limit)).flatMap((block) => (isAllowed(block.blockId) ? [{ ...block, pageId: block.blockId }] : isAllowed(block.pageId) ? [block] : [])),
+    // The listed pages are read one by one, never the workspace-wide query: that query may be refused to a connection
+    // (a real OAuth connection got `permission_denied` for it) and would look at pages that are none of this run's business.
+    // A listed id that is itself a full-page meeting note is found as its own page.
+    listRecentMeetingBlocks: async (limit) => {
+      const found = new Map<string, DetectedMeetingBlock>();
+      for (const pageId of pageIds) {
+        for (const block of await gateway.findMeetingBlocks(pageId)) {
+          if (isAllowed(block.pageId) && !found.has(block.blockId)) found.set(block.blockId, block);
+        }
+      }
+      return [...found.values()].sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt)).slice(0, limit);
+    },
     findMeetingBlocks: async (pageId, blockIds) => (isAllowed(pageId) ? (await gateway.findMeetingBlocks(pageId, blockIds)).filter((block) => isAllowed(block.pageId)) : []),
     fetchTranscript: (blockId) => gateway.fetchTranscript(blockId),
     postBoardLink: (parentId, blockId, url, embed) => gateway.postBoardLink(parentId, blockId, url, embed),
