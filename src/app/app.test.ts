@@ -542,6 +542,7 @@ describe('meeting detection', () => {
     const now = '2026-01-01T00:01:00.000Z';
     expect(await stored(w, id)).toEqual({
       id,
+      orgId: 'default',
       title: 'Weekly sync',
       status: 'live',
       source: { type: 'notion', pageId: PAGE, blockId: 'blk' },
@@ -689,7 +690,7 @@ describe('meeting detection', () => {
     const block = { pageId: '', blockId: 'blk', parentId: '', title: '', state: 'in_progress' as const, transcriptBlockId: '', lastActivityAt: '' };
     const { id } = handle(await w.app.ensureMeetingForBlock(block));
     expect(w.notion.boardLinks).toEqual([]);
-    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: id } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: id, orgId: 'default' } }]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: id, delaySeconds: 0, seq: 0 }]);
   });
 
@@ -702,7 +703,7 @@ describe('meeting detection', () => {
     const { id } = handle(created[0]);
     expect((await stored(w, id)).status).toBe('live');
     expect(w.scheduler.ticks).toEqual([{ meetingId: id, delaySeconds: 0, seq: 0 }]);
-    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: id, error: 'Error' } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: id, orgId: 'default', error: 'Error' } }]);
   });
 
   it('logs nothing when everything works', async () => {
@@ -725,7 +726,7 @@ describe('meeting detection', () => {
       throw 'a string with a secret';
     };
     const { id } = handle((await w.app.detectPage(PAGE))[0]);
-    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: id, error: 'unknown' } }]);
+    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: id, orgId: 'default', error: 'unknown' } }]);
   });
 
   it('caps the stored title', async () => {
@@ -1175,7 +1176,7 @@ describe('tick: transcript', () => {
     expect(await stored(w, m.id)).toEqual({ ...before, tickSeq: 1, tickClaimedAt: T0, writeCount: 2 });
     expect(w.summarizer.inputs).toEqual([]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
-    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: m.id, error: 'Error' } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: m.id, orgId: 'default', error: 'Error' } }]);
   });
 
   it('still ends a meeting whose Notion block stays unreadable', async () => {
@@ -1299,7 +1300,7 @@ describe('tick: one chain per meeting', () => {
 
     await w.app.tick(m.id, 0);
 
-    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, seq: 0, error: 'Error' } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, orgId: 'default', seq: 0, error: 'Error' } }]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
   });
 
@@ -1313,7 +1314,7 @@ describe('tick: one chain per meeting', () => {
 
     expect(counter.attempts).toBe(66);
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
-    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, error: 'Error' } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, orgId: 'default', error: 'Error' } }]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 9, seq: 1 }]);
   });
 
@@ -1584,7 +1585,7 @@ describe('tick: summarization', () => {
     w.notion.appendTranscript('blk', chars(600));
     w.summarizer.enqueue({ ops: [{ op: 'remove', id: 'i404' }] });
     await tick(w, m.id);
-    expect(w.log.entries).toMatchObject([{ level: 'info', data: { meetingId: m.id, index: 0, reason: 'not_found' } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'info', data: { meetingId: m.id, orgId: 'default', index: 0, reason: 'not_found' } }]);
   });
 
   it('applies the AI result on top of a human edit made while the model was thinking', async () => {
@@ -1703,7 +1704,7 @@ describe('tick: summarizer failures', () => {
       lastSummarizeAttemptAt: T0,
     });
     expect(w.scheduler.drain()).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
-    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, error: 'Error' } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, orgId: 'default', error: 'Error' } }]);
 
     w.clock.advance(119);
     await tick(w, m.id);
@@ -1763,7 +1764,7 @@ describe('tick: summarizer failures', () => {
       revision: 0,
     });
     expect(w.log.entries).toHaveLength(4);
-    expect(w.log.entries[3]).toMatchObject({ level: 'error', data: { meetingId: m.id, fromSeq: 1, toSeq: 2 } });
+    expect(w.log.entries[3]).toMatchObject({ level: 'error', data: { meetingId: m.id, orgId: 'default', fromSeq: 1, toSeq: 2 } });
 
     // The board goes on with what comes next, right away.
     w.notion.appendTranscript('blk', chars(600));
@@ -2061,7 +2062,7 @@ describe('tick: end of meeting', () => {
         lastSummarizeAttemptAt: '',
       });
       expect(await w.meetings.listItems(m.id)).toEqual(board);
-      expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, error: 'Error' } }]);
+      expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, orgId: 'default', error: 'Error' } }]);
       expect(w.scheduler.ticks).toEqual([]);
     });
 
@@ -2085,7 +2086,7 @@ describe('tick: end of meeting', () => {
 
       expect(await w.meetings.listItems(m.id)).toMatchObject([{ status: 'pending', version: 2, updatedBy: 'Ann' }]);
       expect(await stored(w, m.id)).toMatchObject({ status: 'ended', summary: '予算は承認された' });
-      expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { meetingId: m.id, index: 0, reason: 'locked' } }]);
+      expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { meetingId: m.id, orgId: 'default', index: 0, reason: 'locked' } }]);
     });
 
     it('is discarded when an overlapping final pass ended the meeting meanwhile', async () => {
@@ -2128,7 +2129,7 @@ describe('sweep: tick chain recovery', () => {
     expect(await w.app.sweep()).toEqual([]);
 
     expect(w.scheduler.ticks).toEqual([{ meetingId: m.id, delaySeconds: 0, seq: 0 }]);
-    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: m.id, seq: 0 } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: m.id, orgId: 'default', seq: 0 } }]);
   });
 
   it('brings the meeting back to life: the repeated tick works and continues the chain', async () => {
@@ -2969,7 +2970,7 @@ describe('endMeeting', () => {
     await tick(w, m.id);
     expect((await stored(w, m.id)).status).toBe('ended');
     expect(w.scheduler.ticks).toEqual([]);
-    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: m.id } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'warn', data: { meetingId: m.id, orgId: 'default' } }]);
   });
 
   it('wakes the chain with the very tick the meeting is waiting for, so the two collapse into one', async () => {
@@ -3140,7 +3141,7 @@ describe('transcript caps (SEC-1)', () => {
     expect(error).toMatchObject({ code: 'full' });
     expect((await w.meetings.listSegments(m.id)).map((s) => s.sourceId)).toEqual(['a', 'b', 'c']);
     expect(await stored(w, m.id)).toMatchObject({ lastSeq: 3 });
-    expect(capLogs(w)).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id } }]);
+    expect(capLogs(w)).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id, orgId: 'default' } }]);
 
     await expectAppError(w.app.ingestSegments(m.id, m.key, [seg('e')]), 'full');
     // A rewritten line is a new row too.
@@ -3195,7 +3196,7 @@ describe('transcript caps (SEC-1)', () => {
     for (const line of ['一', '二', '三']) w.notion.appendTranscript('blk', line);
     await tick(w, m.id);
     expect((await w.app.getTranscript(m.id, m.key)).segments.map((s) => s.text)).toEqual(['一', '二']);
-    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id } }]);
+    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id, orgId: 'default' } }]);
     expect(w.summarizer.inputs).toHaveLength(1);
 
     w.notion.appendTranscript('blk', '四');
@@ -3330,7 +3331,7 @@ describe('rotateKeys (SEC-2)', () => {
     // for the callout that now carries it).
     expect(await stored(w, m.id)).toEqual({ ...before, editKeyHash: hashKey(newKey), rotatedAt: w.clock.now(), writeCount: before.writeCount + 2 });
     expect((await w.app.getEvents(m.id, newKey, 0)).events).toHaveLength(1);
-    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { meetingId: m.id } }]);
+    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { meetingId: m.id, orgId: 'default' } }]);
   });
 
   it('drops every connection of the meeting, and only of that meeting', async () => {
@@ -3379,8 +3380,8 @@ describe('rotateKeys (SEC-2)', () => {
     expect(w.log.entries).toEqual(
       expect.arrayContaining([
         { level: 'warn', message: expect.any(String), data: { connectionId: 'c1', error: 'TypeError' } },
-        { level: 'warn', message: expect.any(String), data: { meetingId: m.id, error: 'Error' } },
-        { level: 'info', message: expect.any(String), data: { meetingId: m.id } },
+        { level: 'warn', message: expect.any(String), data: { meetingId: m.id, orgId: 'default', error: 'Error' } },
+        { level: 'info', message: expect.any(String), data: { meetingId: m.id, orgId: 'default' } },
       ]),
     );
     const logged = JSON.stringify(w.log.entries);
@@ -3462,7 +3463,7 @@ describe('deleteMeeting (SEC-2)', () => {
     expect(w.broadcaster.closed).toEqual(['c1']);
     expect(w.notion.calls.at(-1)).toEqual({ method: 'removeBoardLink', calloutBlockIds: ['callout-1'] });
     expect(w.notion.boardLinks).toEqual([]);
-    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { meetingId: m.id } }]);
+    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { meetingId: m.id, orgId: 'default' } }]);
     // The other meeting is untouched.
     expect(await w.connections.getConnection('c2')).toBeDefined();
     expect((await w.app.getSnapshot(other.id, other.key)).meeting.id).toBe(other.id);
@@ -3529,8 +3530,8 @@ describe('deleteMeeting (SEC-2)', () => {
     expect(w.log.entries).toEqual(
       expect.arrayContaining([
         { level: 'warn', message: expect.any(String), data: { connectionId: 'c1', error: 'Error' } },
-        { level: 'warn', message: expect.any(String), data: { meetingId: m.id, error: 'RangeError' } },
-        { level: 'info', message: expect.any(String), data: { meetingId: m.id } },
+        { level: 'warn', message: expect.any(String), data: { meetingId: m.id, orgId: 'default', error: 'RangeError' } },
+        { level: 'info', message: expect.any(String), data: { meetingId: m.id, orgId: 'default' } },
       ]),
     );
   });

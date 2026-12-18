@@ -8,14 +8,16 @@
  * the other does too. Not a test file itself (excluded from mutation by its name).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { ConfigStore, ConnectionRepository, MeetingRepository } from './ports.js';
+import { InvalidPageError } from './listing.js';
+import { DEFAULT_ORG_ID, InvalidOrgIdError } from './org.js';
+import type { ConnectionRepository, MeetingRepository, SystemConfigStore } from './ports.js';
 import { card, meeting as fixtureMeeting } from './fixture.test.helper.js';
 import type { BoardEvent, BoardItem, Meeting, TranscriptSegment } from './types.js';
 
 export interface ContractWorld {
   meetings: MeetingRepository;
   connections: ConnectionRepository;
-  config: ConfigStore;
+  config: SystemConfigStore;
   /** The clock the stores were built with; `advance(seconds)` moves time for their expiry checks. */
   clock: { now(): string; advance(seconds: number): void };
 }
@@ -34,6 +36,17 @@ const item = (id: string, order: number, over: Partial<BoardItem> = {}): BoardIt
 const event = (revision: number, items: BoardItem[] = []): BoardEvent => ({ revision, at: '2026-12-15T00:00:05.000Z', by: 'AI', items });
 const segment = (seq: number, text = `t${seq}`): TranscriptSegment => ({ seq, sourceId: `s${seq}`, speaker: 'Sam', text });
 const ids = (list: Array<{ id: string }>): string[] => list.map((entry) => entry.id);
+/** Values that must never be taken for an org id: each could otherwise end, leave or widen a storage key. */
+const HOSTILE_ORG_IDS = ['', '#', 'a#b', 'default#', 'default#x', 'a/b', '../a', 'a:b', 'a.b', 'a b', ' a', 'a\n', 'é', 'x'.repeat(65)];
+/** The outcome of `run`, whether it throws at once or rejects. */
+const failure = (run: () => unknown): Promise<unknown> =>
+  (async () => run())().then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+/** A creation time `minutes` after the start of the test day. */
+const createdAt = (minutes: number): string => new Date(Date.UTC(2026, 11, 15, 0, minutes)).toISOString();
+
 /** A payload that makes a handful of rows exceed one query page (1 MB) of a real engine. */
 const BULK = 'x'.repeat(100_000);
 
@@ -76,7 +89,7 @@ export function repositoryContract(label: string, make: () => Promise<ContractWo
 
       it('binds a meeting to a Slack huddle (the keys the application makes for one) and reads its source back', async () => {
         const source = { type: 'slack' as const, teamId: 'T0123ABCD', channelId: 'C0123456789ABCDEFGHJ', messageTs: '176722560000.000001' };
-        const sourceKey = 'slack:C0123456789ABCDEFGHJ-176722560000-000001';
+        const sourceKey = 'slack:T0123ABCD-C0123456789ABCDEFGHJ-176722560000-000001';
         const m = newMeeting('m1', { source, calloutBlockIds: ['176722560001.000002'] });
         expect(await w.meetings.createMeeting(m, sourceKey)).toBe(true);
         expect(await w.meetings.getMeeting('m1')).toEqual(m);
@@ -369,6 +382,191 @@ export function repositoryContract(label: string, make: () => Promise<ContractWo
         });
       });
 
+      describe('the org of a meeting', () => {
+        it('is stored with the meeting, for the default org and for any other', async () => {
+          await w.meetings.createMeeting(newMeeting('m1'), undefined);
+          await w.meetings.createMeeting(newMeeting('m2', { orgId: 'acme' }), undefined);
+          expect((await w.meetings.getMeeting('m1'))?.orgId).toBe(DEFAULT_ORG_ID);
+          expect((await w.meetings.getMeeting('m2'))?.orgId).toBe('acme');
+        });
+
+        it('never changes: a commit that carries another org stores nothing at all (false), whichever way it tries to move the meeting', async () => {
+          await w.meetings.createMeeting(newMeeting('m1', { orgId: 'acme' }), undefined);
+          await w.meetings.createMeeting(newMeeting('m2'), undefined);
+          for (const [id, orgId] of [['m1', 'other'], ['m1', DEFAULT_ORG_ID], ['m2', 'acme'], ['m1', ''], ['m1', 'acme#x']] as const) {
+            const before = (await w.meetings.getMeeting(id)) as Meeting;
+            const moved = { ...before, orgId, title: 'moved', writeCount: before.writeCount + 1 };
+            expect(await w.meetings.commit(moved, before.writeCount, [item('i1', 1)], event(1), ['i9']), `${id} -> ${orgId}`).toBe(false);
+            expect(await w.meetings.getMeeting(id)).toEqual(before);
+            expect(await w.meetings.listItems(id)).toEqual([]);
+            expect(await w.meetings.listEvents(id, 0, 10)).toEqual([]);
+          }
+          expect(ids((await w.meetings.listMeetings('acme', 10)).meetings)).toEqual(['m1']);
+          expect(ids((await w.meetings.listMeetings(DEFAULT_ORG_ID, 10)).meetings)).toEqual(['m2']);
+          expect((await w.meetings.listMeetings('other', 10)).meetings).toEqual([]);
+        });
+
+        it('stays what it was through ordinary commits, which go on working', async () => {
+          await w.meetings.createMeeting(newMeeting('m1', { orgId: 'acme' }), undefined);
+          await w.meetings.createMeeting(newMeeting('m2'), undefined);
+          expect(await write(w.meetings, 'm1', { items: [item('i1', 1)] })).toBe(true);
+          expect(await write(w.meetings, 'm1', { status: 'ended' })).toBe(true);
+          expect(await write(w.meetings, 'm2', { items: [item('i1', 1)] })).toBe(true);
+          expect(await w.meetings.getMeeting('m1')).toMatchObject({ orgId: 'acme', writeCount: 2, status: 'ended' });
+          expect(await w.meetings.getMeeting('m2')).toMatchObject({ orgId: DEFAULT_ORG_ID, writeCount: 1 });
+        });
+
+        it.each(HOSTILE_ORG_IDS)('refuses to create a meeting for the org id %j, and stores nothing of it', async (orgId) => {
+          expect(await failure(() => w.meetings.createMeeting(newMeeting('m1', { orgId }), 'notion:b1'))).toBeInstanceOf(InvalidOrgIdError);
+          expect(await w.meetings.getMeeting('m1')).toBeUndefined();
+          expect(await w.meetings.findMeetingIdBySource('notion:b1')).toBeUndefined();
+          expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
+        });
+
+        it('refuses to create a meeting whose creation time has not the stored form (it orders the list of its org)', async () => {
+          for (const bad of ['', 'yesterday', '2026-12-15', '2026-12-15T00:00:00.000Z#x']) {
+            expect(await failure(() => w.meetings.createMeeting(newMeeting('m1', { createdAt: bad }), undefined))).toBeInstanceOf(InvalidPageError);
+          }
+          expect(await w.meetings.getMeeting('m1')).toBeUndefined();
+        });
+      });
+
+      describe('listMeetings: the meetings of one org', () => {
+        /** Meetings `a1..aN` of org `orgId`, created one minute after the other. */
+        async function createMany(orgId: string, prefix: string, count: number, firstMinute = 0): Promise<void> {
+          for (let n = 1; n <= count; n += 1) {
+            await w.meetings.createMeeting(newMeeting(`${prefix}${n}`, { orgId, createdAt: createdAt(firstMinute + n) }), undefined);
+          }
+        }
+
+        /** Every page of the org, `limit` meetings at a time. */
+        async function pages(orgId: string, limit: number): Promise<string[][]> {
+          const all: string[][] = [];
+          let cursor: string | undefined;
+          do {
+            const page = await w.meetings.listMeetings(orgId, limit, cursor);
+            all.push(ids(page.meetings));
+            cursor = page.next;
+            expect(all.length).toBeLessThan(50);
+          } while (cursor !== undefined);
+          return all;
+        }
+
+        it('is empty, without a next page, for an org that has no meeting', async () => {
+          expect(await w.meetings.listMeetings('acme', 10)).toEqual({ meetings: [] });
+          expect(await w.meetings.listMeetings(DEFAULT_ORG_ID, 10)).toEqual({ meetings: [] });
+        });
+
+        it('lists the meetings as they are stored now, newest first', async () => {
+          await createMany('acme', 'a', 3);
+          await write(w.meetings, 'a2', { status: 'ended' });
+          const { meetings, next } = await w.meetings.listMeetings('acme', 10);
+          expect(next).toBeUndefined();
+          expect(meetings).toEqual([await w.meetings.getMeeting('a3'), await w.meetings.getMeeting('a2'), await w.meetings.getMeeting('a1')]);
+          expect(meetings.map((m) => m.status)).toEqual(['live', 'ended', 'live']);
+        });
+
+        it('orders by creation time and not by id or by the order of writing; meetings of the same moment by id', async () => {
+          await w.meetings.createMeeting(newMeeting('z', { createdAt: createdAt(1) }), undefined);
+          await w.meetings.createMeeting(newMeeting('a', { createdAt: createdAt(3) }), undefined);
+          await w.meetings.createMeeting(newMeeting('m', { createdAt: createdAt(2) }), undefined);
+          await w.meetings.createMeeting(newMeeting('k', { createdAt: createdAt(2) }), undefined);
+          expect(await pages(DEFAULT_ORG_ID, 10)).toEqual([['a', 'm', 'k', 'z']]);
+          expect(await pages(DEFAULT_ORG_ID, 1)).toEqual([['a'], ['m'], ['k'], ['z']]);
+        });
+
+        it('pages: at most `limit` meetings, a next page exactly while there are more, every meeting once', async () => {
+          await createMany('acme', 'a', 5);
+          expect(await pages('acme', 2)).toEqual([['a5', 'a4'], ['a3', 'a2'], ['a1']]);
+          expect(await pages('acme', 5)).toEqual([['a5', 'a4', 'a3', 'a2', 'a1']]);
+          expect(await pages('acme', 4)).toEqual([['a5', 'a4', 'a3', 'a2'], ['a1']]);
+          expect(await pages('acme', 100)).toEqual([['a5', 'a4', 'a3', 'a2', 'a1']]);
+          const first = await w.meetings.listMeetings('acme', 2);
+          expect(first.next).toEqual(expect.any(String));
+          // The same cursor gives the same page again.
+          expect(ids((await w.meetings.listMeetings('acme', 2, first.next)).meetings)).toEqual(['a3', 'a2']);
+          expect(ids((await w.meetings.listMeetings('acme', 3, first.next)).meetings)).toEqual(['a3', 'a2', 'a1']);
+        });
+
+        it('never lists a meeting of another org, on any page', async () => {
+          // The two orgs' meetings alternate in time, so that each is next to the other's in any common order.
+          for (let n = 1; n <= 4; n += 1) {
+            await w.meetings.createMeeting(newMeeting(`a${n}`, { orgId: 'acme', createdAt: createdAt(2 * n) }), undefined);
+            await w.meetings.createMeeting(newMeeting(`b${n}`, { orgId: 'beta', createdAt: createdAt(2 * n + 1) }), undefined);
+          }
+          await w.meetings.createMeeting(newMeeting('d1', { createdAt: createdAt(5) }), undefined);
+          for (const limit of [1, 2, 3, 100]) {
+            expect((await pages('acme', limit)).flat()).toEqual(['a4', 'a3', 'a2', 'a1']);
+            expect((await pages('beta', limit)).flat()).toEqual(['b4', 'b3', 'b2', 'b1']);
+            expect((await pages(DEFAULT_ORG_ID, limit)).flat()).toEqual(['d1']);
+          }
+          expect(await w.meetings.listMeetings('gamma', 100)).toEqual({ meetings: [] });
+          // An org id that another one merely starts with is another org.
+          expect(await w.meetings.listMeetings('acm', 100)).toEqual({ meetings: [] });
+          expect(await w.meetings.listMeetings('acmee', 100)).toEqual({ meetings: [] });
+          expect(await w.meetings.listMeetings('ACME', 100)).toEqual({ meetings: [] });
+        });
+
+        it("only ever reads on in the org that is asked, whatever cursor it is given: another org's cursor shows nothing of that org", async () => {
+          for (let n = 1; n <= 4; n += 1) {
+            await w.meetings.createMeeting(newMeeting(`a${n}`, { orgId: 'acme', createdAt: createdAt(2 * n) }), undefined);
+            await w.meetings.createMeeting(newMeeting(`b${n}`, { orgId: 'beta', createdAt: createdAt(2 * n + 1) }), undefined);
+          }
+          const acme = await w.meetings.listMeetings('acme', 2);
+          expect(ids(acme.meetings)).toEqual(['a4', 'a3']);
+          // The cursor is a place in time: in beta's list it stands before b2, and all it shows is beta's.
+          const crossed = await w.meetings.listMeetings('beta', 100, acme.next);
+          expect(ids(crossed.meetings)).toEqual(['b2', 'b1']);
+          expect(await w.meetings.listMeetings('gamma', 100, acme.next)).toEqual({ meetings: [] });
+        });
+
+        it('refuses a cursor it did not hand out, a limit outside 1..100 and an org id that is not one', async () => {
+          await createMany('acme', 'a', 2);
+          for (const cursor of ['', 'a1', 'ORG#beta', '2026-12-15T00:01:00.000Z', '2026-12-15T00:01:00.000Z#a#1', '2026-12-15T00:01:00.000Z#']) {
+            expect(await failure(() => w.meetings.listMeetings('acme', 10, cursor)), cursor).toBeInstanceOf(InvalidPageError);
+          }
+          for (const limit of [0, -1, 101, 1.5, Number.NaN]) {
+            expect(await failure(() => w.meetings.listMeetings('acme', limit)), String(limit)).toBeInstanceOf(InvalidPageError);
+          }
+          for (const orgId of HOSTILE_ORG_IDS) {
+            expect(await failure(() => w.meetings.listMeetings(orgId, 10)), orgId).toBeInstanceOf(InvalidOrgIdError);
+          }
+        });
+
+        it('hands out copies', async () => {
+          await createMany('acme', 'a', 1);
+          const [listed] = (await w.meetings.listMeetings('acme', 10)).meetings;
+          (listed as Meeting).title = 'tampered';
+          expect((await w.meetings.listMeetings('acme', 10)).meetings[0]?.title).toBe(fixtureMeeting.title);
+        });
+
+        it('does not list a meeting that could not be created: not in the org it was meant for, not in any other', async () => {
+          expect(await w.meetings.createMeeting(newMeeting('m1', { orgId: 'acme' }), 'notion:b1')).toBe(true);
+          expect(await w.meetings.createMeeting(newMeeting('m1', { orgId: 'beta', createdAt: createdAt(9) }), undefined)).toBe(false);
+          expect(await w.meetings.createMeeting(newMeeting('m2', { orgId: 'beta' }), 'notion:b1')).toBe(false);
+          expect(await pages('acme', 10)).toEqual([['m1']]);
+          expect(await pages('beta', 10)).toEqual([[]]);
+        });
+
+        it('no longer lists a meeting from the moment its deletion begins, even one that is cut short; the others stay', async () => {
+          await createMany('acme', 'a', 3);
+          await write(w.meetings, 'a2', { items: Array.from({ length: 5 }, (_, n) => item(`i${n}`, n)) });
+          expect(await w.meetings.deleteMeeting('a2', 1)).toBe(false);
+          expect(await pages('acme', 10)).toEqual([['a3', 'a1']]);
+          expect(await pages('acme', 1)).toEqual([['a3'], ['a1']]);
+          expect(await w.meetings.deleteMeeting('a2')).toBe(true);
+          expect(await pages('acme', 10)).toEqual([['a3', 'a1']]);
+        });
+
+        it('lists an id that is used again after a deletion only in the org of the meeting that has it now', async () => {
+          await w.meetings.createMeeting(newMeeting('m1', { orgId: 'acme' }), undefined);
+          await w.meetings.deleteMeeting('m1');
+          await w.meetings.createMeeting(newMeeting('m1', { orgId: 'beta', createdAt: createdAt(7) }), undefined);
+          expect(await pages('acme', 10)).toEqual([[]]);
+          expect(await pages('beta', 10)).toEqual([['m1']]);
+        });
+      });
+
       describe('deleteMeeting', () => {
         /** A meeting with 10 items, 10 events, 10 segments, a source binding and two connections. */
         async function populate(id: string, source: string | undefined): Promise<void> {
@@ -437,7 +635,7 @@ export function repositoryContract(label: string, make: () => Promise<ContractWo
             // From the first call on the meeting is gone for readers and for writers.
             expect(await w.meetings.getMeeting('m1')).toBeUndefined();
             expect(await w.meetings.commit(newMeeting('m1', { writeCount: 1 }), 0, [item('late', 1)])).toBe(false);
-            expect(await w.meetings.listPendingDeletions()).toEqual(complete ? [] : ['m1']);
+            expect(await w.meetings.listPendingDeletions()).toEqual(complete ? [] : [{ meetingId: 'm1', orgId: 'default' }]);
             expect(await w.meetings.listLiveMeetingIds()).toEqual([]);
           }
           // 30 rows, 7 per call: more than one call was needed, and not one per row.
@@ -459,9 +657,31 @@ export function repositoryContract(label: string, make: () => Promise<ContractWo
           await populate('m2', undefined);
           await w.meetings.deleteMeeting('m1', 1);
           await w.meetings.deleteMeeting('m2', 1);
-          expect((await w.meetings.listPendingDeletions()).sort()).toEqual(['m1', 'm2']);
+          expect((await w.meetings.listPendingDeletions()).map((pending) => pending.meetingId).sort()).toEqual(['m1', 'm2']);
           expect(await w.meetings.deleteMeeting('m1')).toBe(true);
-          expect(await w.meetings.listPendingDeletions()).toEqual(['m2']);
+          expect(await w.meetings.listPendingDeletions()).toEqual([{ meetingId: 'm2', orgId: 'default' }]);
+        });
+
+        it('notes the org of a meeting whose deletion is pending, and keeps it through the calls that carry the deletion on', async () => {
+          await w.meetings.createMeeting(newMeeting('m1', { orgId: 'acme' }), undefined);
+          await w.meetings.putSegments('m1', Array.from({ length: 6 }, (_, n) => segment(n + 1)));
+          await w.meetings.createMeeting(newMeeting('m2'), undefined);
+          await w.meetings.putSegments('m2', [segment(1), segment(2)]);
+          expect(await w.meetings.deleteMeeting('m1', 2)).toBe(false);
+          expect(await w.meetings.deleteMeeting('m2', 1)).toBe(false);
+          const pending = async (): Promise<unknown[]> => (await w.meetings.listPendingDeletions()).sort((a, b) => a.meetingId.localeCompare(b.meetingId));
+          expect(await pending()).toEqual([{ meetingId: 'm1', orgId: 'acme' }, { meetingId: 'm2', orgId: DEFAULT_ORG_ID }]);
+          // The record is gone by now: the org is known from the note alone.
+          expect(await w.meetings.deleteMeeting('m1', 2)).toBe(false);
+          expect(await pending()).toEqual([{ meetingId: 'm1', orgId: 'acme' }, { meetingId: 'm2', orgId: DEFAULT_ORG_ID }]);
+          expect(await w.meetings.deleteMeeting('m1')).toBe(true);
+          expect(await pending()).toEqual([{ meetingId: 'm2', orgId: DEFAULT_ORG_ID }]);
+        });
+
+        it('notes rows left over without a meeting record (nothing says whose they were) for the default org', async () => {
+          await w.meetings.putSegments('ghost', [segment(1), segment(2), segment(3)]);
+          expect(await w.meetings.deleteMeeting('ghost', 1)).toBe(false);
+          expect(await w.meetings.listPendingDeletions()).toEqual([{ meetingId: 'ghost', orgId: DEFAULT_ORG_ID }]);
         });
 
         it('deletes a meeting that has more rows than fit into one batch or page', async () => {
@@ -729,6 +949,117 @@ export function repositoryContract(label: string, make: () => Promise<ContractWo
           expect(await w.config.list('')).toEqual([]);
           await w.config.delete('a');
           expect(await w.config.increment('a', 60)).toBe(1);
+        });
+      });
+
+      describe('forOrg: the key space of one org', () => {
+        it('reads nothing of what another org or the system stored under the same key', async () => {
+          const [acme, beta] = [w.config.forOrg('acme'), w.config.forOrg('beta')];
+          await w.config.set('k', 'system');
+          expect(await acme.get('k')).toBeUndefined();
+          await acme.set('k', 'acme');
+          expect(await beta.get('k')).toBeUndefined();
+          await beta.set('k', 'beta');
+          expect([await w.config.get('k'), await acme.get('k'), await beta.get('k')]).toEqual(['system', 'acme', 'beta']);
+        });
+
+        it('replaces and deletes only its own entry', async () => {
+          const [acme, beta] = [w.config.forOrg('acme'), w.config.forOrg('beta')];
+          for (const space of [w.config, acme, beta]) await space.set('k', 'first');
+          await acme.set('k', 'second');
+          expect([await w.config.get('k'), await acme.get('k'), await beta.get('k')]).toEqual(['first', 'second', 'first']);
+          await acme.delete('k');
+          expect([await w.config.get('k'), await acme.get('k'), await beta.get('k')]).toEqual(['first', undefined, 'first']);
+          await w.config.delete('k');
+          expect([await w.config.get('k'), await acme.get('k'), await beta.get('k')]).toEqual([undefined, undefined, 'first']);
+          await beta.delete('k');
+          expect(await beta.get('k')).toBeUndefined();
+        });
+
+        it('takes a key with setIfAbsent whoever else holds the same key elsewhere, and holds it only there', async () => {
+          const [acme, beta] = [w.config.forOrg('acme'), w.config.forOrg('beta')];
+          expect(await w.config.setIfAbsent('k', 'system')).toBe(true);
+          expect(await acme.setIfAbsent('k', 'acme')).toBe(true);
+          expect(await beta.setIfAbsent('k', 'beta')).toBe(true);
+          expect(await acme.setIfAbsent('k', 'again')).toBe(false);
+          expect([await w.config.get('k'), await acme.get('k'), await beta.get('k')]).toEqual(['system', 'acme', 'beta']);
+        });
+
+        it('lists by prefix only what the org itself stored, also with the empty prefix', async () => {
+          const [acme, beta] = [w.config.forOrg('acme'), w.config.forOrg('beta')];
+          await w.config.set('push:s', 'system');
+          await acme.set('push:a1', 'A1');
+          await acme.set('push:a2', 'A2');
+          await acme.set('other', 'A3');
+          await beta.set('push:b1', 'B1');
+          expect(await acme.list('push:')).toEqual([{ key: 'push:a1', value: 'A1' }, { key: 'push:a2', value: 'A2' }]);
+          expect(await acme.list('')).toEqual([{ key: 'other', value: 'A3' }, { key: 'push:a1', value: 'A1' }, { key: 'push:a2', value: 'A2' }]);
+          expect(await beta.list('push:')).toEqual([{ key: 'push:b1', value: 'B1' }]);
+          expect(await beta.list('')).toEqual([{ key: 'push:b1', value: 'B1' }]);
+          expect(await w.config.list('')).toEqual([{ key: 'push:s', value: 'system' }]);
+          expect(await w.config.forOrg('gamma').list('')).toEqual([]);
+        });
+
+        it('counts per org', async () => {
+          const [acme, beta] = [w.config.forOrg('acme'), w.config.forOrg('beta')];
+          expect(await acme.increment('n', 60)).toBe(1);
+          expect(await acme.increment('n', 60)).toBe(2);
+          expect(await beta.increment('n', 60)).toBe(1);
+          expect(await w.config.increment('n', 60)).toBe(1);
+          expect(await acme.increment('n', 60)).toBe(3);
+        });
+
+        it("cannot name another org's entries through a key or a prefix that spells out an org", async () => {
+          const acme = w.config.forOrg('acme');
+          await w.config.forOrg('beta').set('k', 'beta');
+          await w.config.set('k', 'system');
+          for (const key of ['beta:k', 'beta.k', 'org:beta:k', 'beta', 'k']) {
+            expect(await acme.get(key).catch(() => undefined), key).toBeUndefined();
+            expect(await acme.list(key).catch(() => []), key).toEqual([]);
+          }
+        });
+
+        it('is one key space per org id, however often it is asked for, and another for an id that differs in anything', async () => {
+          await w.config.forOrg('acme').set('k', 'v');
+          await w.config.forOrg('acme').increment('n', 60);
+          expect(await w.config.forOrg('acme').get('k')).toBe('v');
+          expect(await w.config.forOrg('acme').increment('n', 60)).toBe(2);
+          for (const other of ['acm', 'acmee', 'ACME', 'acme_', 'acme-']) {
+            expect(await w.config.forOrg(other).get('k'), other).toBeUndefined();
+            expect(await w.config.forOrg(other).list(''), other).toEqual([]);
+          }
+        });
+
+        it('expires its entries by the same clock', async () => {
+          const acme = w.config.forOrg('acme');
+          await acme.set('k', 'v', 10);
+          expect(await acme.setIfAbsent('k', 'w', 10)).toBe(false);
+          w.clock.advance(10);
+          expect(await acme.get('k')).toBeUndefined();
+          expect(await acme.list('')).toEqual([]);
+          expect(await acme.setIfAbsent('k', 'w', 10)).toBe(true);
+          expect(await acme.increment('n', 10)).toBe(1);
+          w.clock.advance(10);
+          expect(await acme.increment('n', 10)).toBe(1);
+        });
+
+        it('is, for the default org, the system-wide key space itself: what was stored before there were orgs is its', async () => {
+          const legacy = w.config.forOrg(DEFAULT_ORG_ID);
+          await w.config.set('push:t1', 'stored before');
+          await w.config.increment('pushcount:t1', 60);
+          expect(await legacy.get('push:t1')).toBe('stored before');
+          expect(await legacy.list('push:')).toEqual([{ key: 'push:t1', value: 'stored before' }]);
+          expect(await legacy.increment('pushcount:t1', 60)).toBe(2);
+          await legacy.set('push:t2', 'stored after');
+          expect(await w.config.get('push:t2')).toBe('stored after');
+          await legacy.delete('push:t1');
+          expect(await w.config.get('push:t1')).toBeUndefined();
+          // And no other org sees any of it.
+          expect(await w.config.forOrg('acme').list('')).toEqual([]);
+        });
+
+        it.each(HOSTILE_ORG_IDS)('refuses the org id %j', async (orgId) => {
+          expect(await failure(() => w.config.forOrg(orgId))).toBeInstanceOf(InvalidOrgIdError);
         });
       });
     });

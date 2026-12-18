@@ -21,7 +21,7 @@
 <div class="table-wrap"><table>
 <thead><tr><th>層</th><th>場所</th><th>役割</th><th>依存してよいもの</th></tr></thead>
 <tbody>
-<tr><th>コア</th><td><code>src/core/</code></td><td>入出力を一切行わない純粋な関数とデータ型。ボードの編集ルール（<code>board.ts</code>）、文字起こしの差分と要約・終了の判断（<code>transcript.ts</code>）、Notion のデータの解析（<code>notion.ts</code>）、プロンプトとツール定義（<code>prompt.ts</code>）、キーのハッシュ（<code>auth.ts</code>）、Slack の署名の検証とペイロードの解析（<code>slack.ts</code>）、ブラウザ向けの整形（<code>wire.ts</code>）、ヒント（<code>nudges.ts</code>）、再生（<code>replay.ts</code>）、Markdown と表示の導出（<code>view.ts</code>）、文字の衛生（<code>text.ts</code>）、型（<code>types.ts</code>）、ポート（<code>ports.ts</code>）</td><td>なし（Node.js 標準の暗号機能のみ）</td></tr>
+<tr><th>コア</th><td><code>src/core/</code></td><td>入出力を一切行わない純粋な関数とデータ型。ボードの編集ルール（<code>board.ts</code>）、文字起こしの差分と要約・終了の判断（<code>transcript.ts</code>）、Notion のデータの解析（<code>notion.ts</code>）、プロンプトとツール定義（<code>prompt.ts</code>）、キーのハッシュ（<code>auth.ts</code>）、組織 ID の規則（<code>org.ts</code>）と組織の会議一覧の並び・ページの規則（<code>listing.ts</code>）、Slack の署名の検証とペイロードの解析（<code>slack.ts</code>）、ブラウザ向けの整形（<code>wire.ts</code>）、ヒント（<code>nudges.ts</code>）、再生（<code>replay.ts</code>）、Markdown と表示の導出（<code>view.ts</code>）、文字の衛生（<code>text.ts</code>）、型（<code>types.ts</code>）、ポート（<code>ports.ts</code>）</td><td>なし（Node.js 標準の暗号機能のみ）</td></tr>
 <tr><th>アプリケーション</th><td><code>src/app/</code></td><td>すべてのユースケース（<code>app.ts</code>）、HTTP の経路表（<code>http.ts</code>）、WebSocket の接続処理（<code>ws.ts</code>）、設定値と上限（<code>config.ts</code>）、エラー種別（<code>errors.ts</code>）</td><td>コア</td></tr>
 <tr><th>アダプター</th><td><code>src/adapters/</code></td><td>DynamoDB（<code>dynamo.ts</code>）、WebSocket 配信（<code>apigw.ts</code>）、SQS（<code>sqs.ts</code>）、SSM（<code>ssm.ts</code>）、Notion の HTTP API（<code>notion-http.ts</code>）、Slack の Web API（<code>slack-http.ts</code>。Slack の形についての未検証の前提は、このファイルの冒頭に 1 件ずつ列挙）、Claude（<code>claude.ts</code>）、時計・乱数・ログ（<code>system.ts</code>）</td><td>コア、AWS SDK、Anthropic SDK</td></tr>
 <tr><th>ハンドラー</th><td><code>src/handlers/</code></td><td>AWS Lambda の入口 4 つ（<code>http</code>・<code>ws</code>・<code>tick</code>・<code>sweep</code>）と、本物のアダプターを組み立てる <code>bootstrap.ts</code></td><td>すべて</td></tr>
@@ -87,7 +87,7 @@
 <dt>選択肢</dt><dd>(a) DynamoDB 単一テーブル。(b) 用途別の複数テーブル。(c) Aurora Serverless などのリレーショナル DB。</dd>
 <dt>決定</dt><dd>(a)。</dd>
 <dt>理由</dt><dd>アクセスの形が「会議 ID で全部取る」にほぼ限られ、会議の行と項目の行を 1 つのトランザクションで書けることが楽観ロックの前提です。オンデマンド課金なので未使用時の費用はほぼゼロです。(c) は最低料金や接続管理が発生します。</dd>
-<dt>代償</dt><dd>会議を横断する検索（一覧など）はできません。必要になったら索引の追加が必要です。</dd>
+<dt>代償</dt><dd>会議を横断する検索はできません。組織ごとの会議の一覧だけは、索引行で持ちます（<a href="#adr-org">ADR-15</a>）。それ以外が必要になったら索引の追加が必要です。</dd>
 </dl>
 
 <h3 id="adr-capability">ADR-4：ログインではなくケイパビリティ URL で共有する（鍵は会議ごとに 1 つ）</h3>
@@ -175,6 +175,22 @@
 <dt>理由</dt><dd>(b) は音声の処理費用が約 10 倍になり、規約と参加者の同意の問題があり、より重い資格情報が要る。(c) は画面の変更で壊れる（Chrome 拡張と同じ弱点）。(a) なら新しい常駐の仕組みは要らず、費用はほぼ増えず、権限は読み取りと返信の投稿だけで済む。署名の検証だけが入口の防御になる（パスに秘密を入れられないため）ので、署名・ワークスペース・アプリの 3 つを確かめ、同時に動く数に上限を置いた（<a href="security.html#audit4">第 4 回監査</a>）。</dd>
 <dt>代償</dt><dd>本物の Slack では動かしていない。ボードがハドルの最中に埋まらないかもしれない。開始のイベントを取りこぼすとボードがない（定期巡回では拾えない）。ボットがいるチャンネルのすべてのメッセージが届き、署名を確かめて捨てる費用がかかる。Slack のアプリは利用者が自分で作る。</dd>
 </dl>
+<h3 id="adr-org">ADR-15：組織（テナント）の分離は、会議の <code>orgId</code> と組織ごとのパーティションで行う（第 1 段階：保存の形だけ）</h3>
+<dl class="defs">
+<dt>状況</dt><dd>このシステムを複数の組織に提供するには、ある組織のデータが別の組織から決して見えないことが前提になります。今はログインも組織もなく、設定の行（push トークン、削除の墓標、配信の重複排除）は 1 つのパーティションに並び、会議を一覧する手段もありません。</dd>
+<dt>選択肢</dt><dd>(a) 組織ごとに別のテーブルやアカウント。(b) 1 つのテーブルのまま、キーに組織を入れて分ける。(c) 行に組織の属性だけを付け、読むときにフィルターする。</dd>
+<dt>決定</dt><dd>(b)。段階を分け、第 1 段階では<strong>保存の形だけ</strong>を入れ、今のデプロイの動きは変えない。<ul>
+<li>会議は作成時に <code>orgId</code> を持ち、以後変えられない（保存の条件に含める。別の組織を名乗る保存は失敗）。今作られる会議はすべて <code>default</code>。<code>orgId</code> の無い古い行は <code>default</code> として読む。</li>
+<li>組織 ID の規則は 1 か所（<code>src/core/org.ts</code>：英数字・<code>_</code>・<code>-</code>、1〜64 文字）。どのアダプターも、キーを組み立てる前にこれで検証する。</li>
+<li>組織が持つものは、組織 ID を含む<strong>パーティション</strong>に置く：設定は <code>CFG#&lt;組織ID&gt;</code>、会議の一覧は <code>ORG#&lt;組織ID&gt;</code>。DynamoDB の Query は必ず 1 つのパーティションに対して行うので、キー・接頭辞・カーソルをどう作っても、別の組織の行には届かない（フィルターの書き忘れで漏れる (c) との違い）。</li>
+<li>ポートは <code>SystemConfigStore</code>（システム全体のキー空間＋ <code>forOrg(orgId)</code>）。アプリは、顧客ごとのもの（push トークンとその回数、Slack の配信の重複排除、削除の墓標）を会議の組織のキー空間に、デプロイのもの（Notion の Webhook のパスのハッシュ・検証トークン・握手の窓・<code>whk:</code> の重複排除）をシステム全体に置く。</li>
+<li>会議の一覧は GSI を使わず、<code>ORG#&lt;組織ID&gt;</code> / <code>&lt;作成時刻&gt;#&lt;会議ID&gt;</code> の索引行を会議の作成と同じトランザクションで 1 行書き、逆順の Query で読む（<code>MeetingRepository.listMeetings</code>）。削除の最初のトランザクションで索引行も消す。</li>
+<li>Slack の結びつきのキーにワークスペース ID を入れる（<code>slack:&lt;チーム&gt;-&lt;チャンネル&gt;-&lt;時刻&gt;</code>）。</li>
+</ul></dd>
+<dt>互換性</dt><dd>保存済みのデータを読めなくしないことを優先した。(1) <strong>既定の組織の設定は、これまでのパーティション <code>CFG</code> のまま</strong>（新しい形 <code>CFG#default</code> に移すと、保存済みの push トークン・墓標・回数が見えなくなるため）。つまり既定の組織のキー空間だけはシステム全体のキー空間と同じで、両者の区別はこれまでどおりキーの名前による。他の組織はすべて専用のパーティション。(2) ワークスペース ID の無い以前の Slack のキーで結びついたボードと墓標は、検知のときに以前のキーでも探す（新しいボードは新しいキーで結ぶ）。(3) 組織導入前の会議には索引行が無いので、<code>DynamoMeetingRepository.indexLegacyMeetings()</code>（テーブル全体の走査。何度実行してもよい）を、一覧を使う段階の前に 1 度実行する。</dd>
+<dt>理由</dt><dd>(a) は強い分離だが、組織の数だけ資源と運用が増え、未使用時ほぼゼロの費用という前提が崩れる。(b) は費用が増えず（会議の作成につき索引行 1 行）、GSI も要らない。分離を「毎回正しくフィルターすること」ではなく「キーの形」に持たせられる。</dd>
+<dt>代償</dt><dd>分離はアプリが正しい組織 ID を渡すことに依存する（IAM では分けていない）。だれがどの組織かを決める認証は次の段階。既定の組織とシステム全体のキー空間が同じパーティションに残る。Notion のブロック ID の結びつき（<code>SRC#notion:…</code>）は組織を含まないので、2 つの組織が同じブロックを見る場合の扱いは未決定。</dd>
+</dl>
 </section>
 
 <section class="card">
@@ -186,7 +202,8 @@
 <li><strong>文字起こしは追記のみ</strong>：同じ発話の文面が後から修正されたら、新しい通し番号（<code>seq</code>）で追記します。「どこまで要約したか」を番号 1 つ（<code>summarizedSeq</code>）で表せ、修正された発話は自然に「未要約」に戻ります。</li>
 <li><strong>削除は墓標</strong>：項目の行は消さず <code>deleted: true</code> にします。AI に「これは意図的に消された」と伝えるためです。墓標は 300 件までで、超えた分は古い順に本当に消えます（<a href="spec.html#limits">制限値</a>）。</li>
 <li><strong>関係の線も項目の行</strong>：線（<code>link</code>）は <code>from</code>・<code>to</code> を持つ項目で、カードの数には入りません。</li>
-<li><strong>入力元の索引と設定の行</strong>：1 つの Notion ブロック、または 1 つの Slack ハドルから会議が二重に作られないよう、<code>SRC#notion:&lt;ブロック ID&gt;</code> と <code>SRC#slack:&lt;チャンネル&gt;-&lt;時刻&gt;</code> の行を会議の作成と同じトランザクションで書きます。設定の行には、Slack の配信の重複排除（<code>slk:&lt;イベント ID&gt;</code>、1 時間）と、削除した会議の墓標（<code>deleted-source:…</code>。Notion は最長の会議の長さ＋30 分、Slack は 30 日）があります。</li>
+<li><strong>入力元の索引と設定の行</strong>：1 つの Notion ブロック、または 1 つの Slack ハドルから会議が二重に作られないよう、<code>SRC#notion:&lt;ブロック ID&gt;</code> と <code>SRC#slack:&lt;チーム&gt;-&lt;チャンネル&gt;-&lt;時刻&gt;</code> の行を会議の作成と同じトランザクションで書きます（ワークスペース ID を含むので、別のワークスペースの同じチャンネル・時刻とは衝突しません。以前の <code>SRC#slack:&lt;チャンネル&gt;-&lt;時刻&gt;</code> の行も検知のときに探します）。設定の行には、Slack の配信の重複排除（<code>slk:&lt;イベント ID&gt;</code>、1 時間）と、削除した会議の墓標（<code>deleted-source:…</code>。Notion は最長の会議の長さ＋30 分、Slack は 30 日）があります。</li>
+<li><strong>組織</strong>：会議は作成時に組織 ID（<code>orgId</code>）を持ち、以後変わりません（今はすべて <code>default</code>）。組織の会議の一覧（<code>ORG#&lt;組織ID&gt;</code>）と、組織ごとの設定（<code>CFG#&lt;組織ID&gt;</code>。既定の組織だけは従来の <code>CFG</code>）は、組織 ID を含むパーティションにあり、別の組織からは届きません（<a href="#adr-org">ADR-15</a>）。</li>
 <li><strong>進行中の会議の索引</strong>：図にはありませんが、進行中の会議の ID を並べた <code>LIVE</code> という行の集まりがあります。定期巡回が「止まった会議」を探すために、テーブル全体を走査せずに済むようにするものです。</li>
 <li><strong>キーは保存しない</strong>：会議の鍵は SHA-256 のハッシュだけを保存します。データベースが漏れてもリンクは復元できません。リンクは Notion のページに書かれるほか、鍵を持つ人は「リンクを再発行」できます（<a href="guide.html#share">手引き</a>）。</li>
 <li><strong>変更記録（イベント）</strong>：コミットのたびに <code>EVT#&lt;revision&gt;</code> の行を同じトランザクションで書きます（再生用。上限は<a href="#events">下記</a>）。</li>
@@ -296,7 +313,7 @@
 <p>すべての書き込みは同じ手順（<code>tryTransact</code>）を通ります：会議を読む → 規則を適用して「何を保存するか」を決める → <code>writeCount</code> が読んだときと同じなら保存 → 違っていたら最初からやり直す（人は最大 5 回）。LLM の呼び出しはこの手順の<strong>外</strong>で行い、結果を適用する段階だけをやり直すので、LLM が考えている数秒のあいだに人が編集しても、その編集の上に AI の結果が正しく重なります（人がロックした欄は AI の更新から除外されます）。</p>
 <p>これとは別に、人の編集には項目ごとの版番号（<code>baseVersion</code>）があります。編集画面を開いた時点の版と保存時の版が違えば 409 を返し、画面は相手の変更内容を見せて「最新の内容を取り込む」か、そのまま上書き保存かを選ばせます。</p>
 <h3 id="algo-delete">会議の削除（中断しても続きから）</h3>
-<p>削除は 1 回の要求で終わらないことがあります（満杯の会議は約 25,000 行）。そこで、最初の 1 回のトランザクションで、会議の本体の行と進行中の索引を消し、<code>PURGE</code> の目印の行を置きます（<code>MeetingRepository.deleteMeeting(id, maxRows?)</code>、全部消えたら <code>true</code>）。この時点から会議は読めず、書き込みも成功しません。続けて結びつき、その他の行（ポインタ行が先）を 1 回あたり約 4,000 行（<code>deleteRowsPerCall</code>）まで消し、目印は最後に消します。残った会議は <code>listPendingDeletions()</code> で見つかり、定期巡回（1 分ごと）が 1 回に 3 会議まで続きを消します（Notion が読めなくても進む）。文字起こしの保存後に会議が消えていた場合の後始末（N3）も同じ上限です。満杯の会議でも、表から消えるまで約 6 分です。</p>
+<p>削除は 1 回の要求で終わらないことがあります（満杯の会議は約 25,000 行）。そこで、最初の 1 回のトランザクションで、会議の本体の行と進行中の索引、組織の一覧の行を消し、<code>PURGE</code> の目印の行を置きます（<code>MeetingRepository.deleteMeeting(id, maxRows?)</code>、全部消えたら <code>true</code>）。目印には会議の組織 ID を残すので、本体が消えた後の続きのログにも組織が出ます。この時点から会議は読めず、書き込みも成功しません。続けて結びつき、その他の行（ポインタ行が先）を 1 回あたり約 4,000 行（<code>deleteRowsPerCall</code>）まで消し、目印は最後に消します。残った会議は <code>listPendingDeletions()</code> で見つかり、定期巡回（1 分ごと）が 1 回に 3 会議まで続きを消します（Notion が読めなくても進む）。文字起こしの保存後に会議が消えていた場合の後始末（N3）も同じ上限です。満杯の会議でも、表から消えるまで約 6 分です。</p>
 
 <h3 id="algo-realtime">リアルタイムの更新とプレゼンス</h3>
 {{fig:seqRealtime|WebSocket の認証、パッチの配信、プレゼンスの中継、ping。|wide}}

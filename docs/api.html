@@ -430,19 +430,22 @@
 <div class="table-wrap"><table>
 <thead><tr><th>pk</th><th>sk</th><th>属性</th><th>ttl</th></tr></thead>
 <tbody>
-<tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>META</code></td><td><code>writeCount</code>、<code>data</code>（Meeting 全体）</td><td>作成＋保存期間</td></tr>
+<tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>META</code></td><td><code>writeCount</code>、<code>orgId</code>（組織導入前の行には無い＝<code>default</code>）、<code>data</code>（Meeting 全体）</td><td>作成＋保存期間</td></tr>
 <tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>ITEM#&lt;項目ID&gt;</code></td><td><code>data</code>（BoardItem）</td><td>会議の作成＋保存期間</td></tr>
 <tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>SEG#&lt;seq を 8 桁にゼロ埋め&gt;</code></td><td><code>data</code>（TranscriptSegment）</td><td>書き込み＋保存期間</td></tr>
 <tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>EVT#&lt;リビジョンを 8 桁にゼロ埋め&gt;</code></td><td><code>data</code>（BoardEvent）</td><td>会議の作成＋保存期間</td></tr>
 <tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>CONN#&lt;接続ID&gt;</code></td><td><code>connectionId</code></td><td>24 時間</td></tr>
 <tr><th><code>CONN#&lt;接続ID&gt;</code></th><td><code>META</code></td><td><code>meetingId</code></td><td>24 時間</td></tr>
-<tr><th><code>SRC#notion:&lt;ブロックID&gt;</code>、<code>SRC#slack:&lt;チャンネル&gt;-&lt;時刻（点は -）&gt;</code></th><td><code>META</code></td><td><code>meetingId</code></td><td>会議の作成＋保存期間</td></tr>
+<tr><th><code>SRC#notion:&lt;ブロックID&gt;</code>、<code>SRC#slack:&lt;チームID&gt;-&lt;チャンネル&gt;-&lt;時刻（点は -）&gt;</code>（以前の形 <code>SRC#slack:&lt;チャンネル&gt;-&lt;時刻&gt;</code> も読む）</th><td><code>META</code></td><td><code>meetingId</code></td><td>会議の作成＋保存期間</td></tr>
 <tr><th><code>LIVE</code></th><td><code>&lt;会議ID&gt;</code></td><td>（キーのみ）進行中の会議の索引。会議の作成時に追加、終了時に削除</td><td>会議の作成＋保存期間</td></tr>
-<tr><th><code>CFG#&lt;キー&gt;</code></th><td><code>META</code></td><td><code>value</code>。キー：<code>notion.verificationToken</code>、Webhook の武装（パスのハッシュ・握手の窓）、<code>whk:&lt;イベントID&gt;</code>（重複排除、48 時間）、<code>deleted-source:&lt;鍵&gt;</code>（削除した Notion・Slack 会議の墓標。Notion は最長の会議の長さ＋30 分、Slack は 30 日）、<code>slk:&lt;イベントID&gt;</code>（Slack の配信の重複排除、1 時間）、push トークンのハッシュと <code>pushuse:&lt;id&gt;</code>、<code>pushcount:&lt;id&gt;:&lt;UTC の日付&gt;</code>（1 日の作成数。原子的な加算、2 日で消える）</td><td>キーによる</td></tr>
+<tr><th><code>ORG#&lt;組織ID&gt;</code></th><td><code>&lt;会議の作成時刻（ISO）&gt;#&lt;会議ID&gt;</code></td><td>（キーのみ）組織の会議の一覧。会議の作成と同じトランザクションで追加、削除の最初のトランザクションで削除。逆順に読むと新しい順</td><td>会議の作成＋保存期間</td></tr>
+<tr><th><code>PURGE</code></th><td><code>&lt;会議ID&gt;</code></td><td><code>orgId</code>（無ければ <code>default</code>）。始まったが終わっていない削除の目印</td><td>なし</td></tr>
+<tr><th><code>CFG</code>（システム全体と既定の組織 <code>default</code>）、<code>CFG#&lt;組織ID&gt;</code>（それ以外の組織）</th><td><code>&lt;キー&gt;</code></td><td><code>value</code>（原子的なカウンターは <code>n</code>）。システム全体のキー：<code>notion.verificationToken</code>、Webhook の武装（パスのハッシュ・握手の窓）、<code>whk:&lt;イベントID&gt;</code>（重複排除、48 時間）。組織のキー空間に置くキー：<code>deleted-source:&lt;鍵&gt;</code>（削除した Notion・Slack 会議の墓標。Notion は最長の会議の長さ＋30 分、Slack は 30 日）、<code>slk:&lt;イベントID&gt;</code>（Slack の配信の重複排除、1 時間）、push トークンのハッシュと <code>pushuse:&lt;id&gt;</code>、<code>pushcount:&lt;id&gt;:&lt;UTC の日付&gt;</code>（1 日の作成数。原子的な加算、2 日で消える）</td><td>キーによる</td></tr>
 </tbody></table></div>
 <p>例（会議の行）：</p>
 <pre><code>{ "pk": "M#Zk3…", "sk": "META", "writeCount": 57, "ttl": 1805000000,
-  "data": { "id": "Zk3…", "title": "週次定例", "status": "live",
+  "orgId": "default",
+  "data": { "id": "Zk3…", "orgId": "default", "title": "週次定例", "status": "live",
             "source": { "type": "notion", "pageId": "…", "blockId": "…" },   // または { "type": "slack", "teamId", "channelId", "messageTs" } ／ { "type": "push" }
             "editKeyHash": "9b74…",
             "summary": "…", "summaryLocked": false, "nextUp": "…", "llmCalls": 31, "calloutBlockIds": ["…"],
@@ -453,7 +456,7 @@
             "summarizeFailures": 0, "lastSummarizeAttemptAt": "", "sourceEndedAt": "",
             "linkPendingSince": "", "rotatedAt": "", "transcriptFileId": "", "threadSearchedTs": "" } }</code></pre>
 <p><code>calloutBlockIds</code> は、Notion ではリンクの囲みのブロック ID、Slack ではハドルのスレッドへの返信の時刻（<code>ts</code>、要素 1 つ）です。<code>linkPendingSince</code>・<code>rotatedAt</code> はリンクの書き込みの記録（<a href="architecture.html#algo-link">リンクの書き込み</a>）、<code>transcriptFileId</code>・<code>threadSearchedTs</code> は Slack のハドルだけが使います（文字起こしのファイルの固定と、スレッドの探索の位置）。他の入力元では空です。</p>
-<p>書き込みの条件：会議の作成は「会議の行と SRC の行がどちらも存在しないこと」（同時に LIVE の行も追加）、通常の保存は「<code>writeCount</code> が期待値と等しいこと」を条件としたトランザクションです。読み取りはすべて強い整合性（直前の書き込みが必ず見える読み方）で行います。</p>
+<p>書き込みの条件：会議の作成は「会議の行と SRC の行がどちらも存在しないこと」（同時に LIVE の行と、組織の一覧 <code>ORG#…</code> の行も追加）、通常の保存は「<code>writeCount</code> が期待値と等しく、<code>orgId</code> が保存済みの組織と同じこと」を条件としたトランザクションです（会議の組織は変えられません）。組織 ID・会議 ID などキーの一部になる値は、形式が合わなければ何も送らずに拒否します。読み取りはすべて強い整合性（直前の書き込みが必ず見える読み方）で行います。</p>
 </section>
 
 <section class="card">

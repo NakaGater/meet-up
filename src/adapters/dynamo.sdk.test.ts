@@ -7,7 +7,7 @@
  * What these tests do NOT do: pin command contents, item order, expression text, placeholder names, page
  * sizes or the number of batches. Those are free to change as long as the port behaviour holds.
  */
-import { BatchWriteCommand, DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { BatchWriteCommand, DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { mockClient } from 'aws-sdk-client-mock';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { card, meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
@@ -56,9 +56,14 @@ describe('consistency (an engine cannot show it: it is always strongly consisten
   it('reads with ConsistentRead, because the optimistic lock and read-your-writes in the app depend on it', async () => {
     ddb.on(GetCommand).resolves({});
     ddb.on(QueryCommand).resolves({ Items: [] });
+    ddb.on(ScanCommand).resolves({ Items: [] });
     ddb.on(TransactWriteCommand).resolves({});
     ddb.on(BatchWriteCommand).resolves({});
     await meetings.getMeeting('m1');
+    await meetings.listMeetings('acme', 10);
+    await meetings.indexLegacyMeetings();
+    await config.forOrg('acme').get('k');
+    await config.forOrg('acme').list('k');
     await meetings.findMeetingIdBySource('notion:b1');
     await meetings.listEvents('m1', 0, 10);
     await meetings.deleteEvents('m1');
@@ -71,8 +76,8 @@ describe('consistency (an engine cannot show it: it is always strongly consisten
     await connections.listConnections('m1');
     await config.get('k');
     await config.list('k');
-    const reads = [...calls(GetCommand), ...calls(QueryCommand)] as Array<{ ConsistentRead?: boolean }>;
-    expect(reads.length).toBeGreaterThanOrEqual(13);
+    const reads = [...calls(GetCommand), ...calls(QueryCommand), ...calls(ScanCommand)] as Array<{ ConsistentRead?: boolean }>;
+    expect(reads.length).toBeGreaterThanOrEqual(17);
     expect(reads.filter((read) => read.ConsistentRead !== true)).toEqual([]);
   });
 });
@@ -93,16 +98,20 @@ describe('atomicity (the emulation of transactions in the contract suite is not 
   });
 
   it('removes the meeting record, its live entry and notes the deletion in ONE transaction before any other row is touched', async () => {
+    ddb.on(GetCommand).resolves({ Item: { pk: 'M#m1', sk: 'META', data: meeting() } });
     ddb.on(TransactWriteCommand).resolves({});
     ddb.on(QueryCommand).resolves({ Items: [{ pk: 'M#m1', sk: 'ITEM#i1' }] });
     ddb.on(BatchWriteCommand).resolves({});
     await meetings.deleteMeeting('m1');
     expect(calls(TransactWriteCommand)).toHaveLength(1);
-    // Nothing else was sent before the transaction: the first command of the whole call is it.
-    expect(ddb.calls()[0]).toMatchObject({ args: [{ input: calls(TransactWriteCommand)[0] }] });
+    // Nothing was written before the transaction: of all that is not a read, it is the first command of the whole call.
+    const sent = ddb.calls() as Array<{ args: [unknown] }>;
+    expect(sent.find((call) => !(call.args[0] instanceof GetCommand))).toMatchObject({ args: [{ input: calls(TransactWriteCommand)[0] }] });
     const items = (calls(TransactWriteCommand)[0] as { TransactItems: Array<Record<string, { Item?: Record<string, unknown>; Key?: Record<string, unknown> }>> }).TransactItems;
     expect(items.some((entry) => entry.Delete?.Key?.pk === 'M#m1' && entry.Delete.Key.sk === 'META')).toBe(true);
     expect(items.some((entry) => entry.Put?.Item?.pk === 'PURGE' && entry.Put.Item.sk === 'm1')).toBe(true);
+    // The meeting leaves its org's list in that same step.
+    expect(items.some((entry) => entry.Delete?.Key?.pk === 'ORG#default' && entry.Delete.Key.sk === '2026-12-15T00:00:00.000Z#m1')).toBe(true);
   });
 
   it('turns a cancelled transaction into false, and any other failure into a rejection', async () => {
@@ -116,6 +125,34 @@ describe('atomicity (the emulation of transactions in the contract suite is not 
     ddb.on(TransactWriteCommand).rejects(named('ProvisionedThroughputExceededException'));
     await expect(meetings.createMeeting(meeting(), undefined)).rejects.toThrow('ProvisionedThroughputExceededException');
     await expect(meetings.commit(meeting(), 0, [])).rejects.toThrow('ProvisionedThroughputExceededException');
+  });
+});
+
+describe('listing the meetings stored before there were orgs (an engine cannot delete a meeting between the scan and the write)', () => {
+  const legacyRow = { pk: 'M#m1', sk: 'META', writeCount: 1, data: meeting() };
+
+  it('lists a meeting and checks that it is still there in ONE transaction, and counts it', async () => {
+    ddb.on(ScanCommand).resolves({ Items: [legacyRow] });
+    ddb.on(TransactWriteCommand).resolves({});
+    expect(await meetings.indexLegacyMeetings()).toBe(1);
+    expect(calls(TransactWriteCommand)).toHaveLength(1);
+    expect(loneWrites()).toBe(0);
+    const items = (calls(TransactWriteCommand)[0] as { TransactItems: Array<Record<string, { Key?: Record<string, unknown>; Item?: Record<string, unknown> }>> }).TransactItems;
+    expect(items.some((entry) => entry.ConditionCheck?.Key?.pk === 'M#m1' && entry.ConditionCheck.Key.sk === 'META')).toBe(true);
+    expect(items.some((entry) => entry.Put?.Item?.pk === 'ORG#default')).toBe(true);
+  });
+
+  it('does not count, and does not fail for, a meeting that was deleted meanwhile; any other failure is a rejection', async () => {
+    ddb.on(ScanCommand).resolves({ Items: [legacyRow, { ...legacyRow, pk: 'M#m2', data: meeting({ id: 'm2' }) }] });
+    ddb.on(TransactWriteCommand).rejectsOnce(named('TransactionCanceledException')).resolves({});
+    expect(await meetings.indexLegacyMeetings()).toBe(1);
+    ddb.on(TransactWriteCommand).rejects(named('ProvisionedThroughputExceededException'));
+    await expect(meetings.indexLegacyMeetings()).rejects.toThrow('ProvisionedThroughputExceededException');
+  });
+
+  it('reads a scan that reports no rows as an empty table', async () => {
+    ddb.on(ScanCommand).resolves({});
+    expect(await meetings.indexLegacyMeetings()).toBe(0);
   });
 });
 
@@ -208,6 +245,7 @@ describe('failures that are not a lost race are not swallowed', () => {
 
 describe('a query that reports no rows at all (the field is optional in the SDK)', () => {
   it('reads as an empty result everywhere, instead of failing', async () => {
+    ddb.on(GetCommand).resolves({});
     ddb.on(QueryCommand).resolves({});
     ddb.on(TransactWriteCommand).resolves({});
     ddb.on(BatchWriteCommand).resolves({});
@@ -222,6 +260,7 @@ describe('a query that reports no rows at all (the field is optional in the SDK)
     );
     expect(deleted).toEqual([{ pk: 'PURGE', sk: 'm1' }]);
     expect(await meetings.listPendingDeletions()).toEqual([]);
+    expect(await meetings.listMeetings('acme', 10)).toEqual({ meetings: [] });
     expect(await connections.listConnections('m1')).toEqual([]);
   });
 });

@@ -91,12 +91,12 @@ describe('sweep handler: interrupted deletions', () => {
     for (const text of ['a', 'b', 'c']) await w.app.applyOp(m.id, m.key, 'Ann', { op: 'add', kind: 'note', text });
     await w.app.ingestSegments(m.id, m.key, ['s1', 's2', 's3', 's4'].map((sourceId) => ({ sourceId, speaker: '', text: sourceId })));
     await w.app.deleteMeeting(m.id, m.key);
-    expect(await w.meetings.listPendingDeletions()).toEqual([m.id]);
+    expect(await w.meetings.listPendingDeletions()).toEqual([{ meetingId: m.id, orgId: 'default' }]);
     expect(await rowsLeft(w, m.id)).toBe(6);
 
     expect(await run()).toEqual({ created: 0 });
     expect(await rowsLeft(w, m.id)).toBe(2);
-    expect(await w.meetings.listPendingDeletions()).toEqual([m.id]);
+    expect(await w.meetings.listPendingDeletions()).toEqual([{ meetingId: m.id, orgId: 'default' }]);
     await run();
     expect(await rowsLeft(w, m.id)).toBe(0);
     expect(await w.meetings.listPendingDeletions()).toEqual([]);

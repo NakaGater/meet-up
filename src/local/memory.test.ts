@@ -279,13 +279,13 @@ describe('MemoryMeetingRepository: deleteMeeting', () => {
       expect(await connections.listConnections('m1')).toEqual([]);
       expect(await repo.listLiveMeetingIds()).toEqual(['m2']);
       expect(await left(repo)).toEqual([0, 1, 3]);
-      expect(await repo.listPendingDeletions()).toEqual(['m1']);
+      expect(await repo.listPendingDeletions()).toEqual([{ meetingId: 'm1', orgId: 'default' }]);
       // No commit gets through to a meeting that is being deleted.
       expect(await repo.commit(meeting('m1', { writeCount: 3 }), 2, [item('i9', 9)])).toBe(false);
 
       expect(await repo.deleteMeeting('m1', 3)).toBe(false);
       expect(await left(repo)).toEqual([0, 0, 1]);
-      expect(await repo.listPendingDeletions()).toEqual(['m1']);
+      expect(await repo.listPendingDeletions()).toEqual([{ meetingId: 'm1', orgId: 'default' }]);
       expect(await repo.deleteMeeting('m1', 3)).toBe(true);
       expect(await left(repo)).toEqual([0, 0, 0]);
       expect(await repo.listPendingDeletions()).toEqual([]);
@@ -307,7 +307,7 @@ describe('MemoryMeetingRepository: deleteMeeting', () => {
       expect(await repo.deleteMeeting('m1', 0)).toBe(false);
       expect(await left(repo)).toEqual([3, 2, 3]);
       expect(await repo.deleteMeeting('m2', 1)).toBe(false);
-      expect(await repo.listPendingDeletions()).toEqual(['m1', 'm2']);
+      expect(await repo.listPendingDeletions()).toEqual([{ meetingId: 'm1', orgId: 'default' }, { meetingId: 'm2', orgId: 'default' }]);
     });
   });
 

@@ -10,12 +10,17 @@ import type {
   ConnectionRepository,
   IdGenerator,
   Logger,
+  MeetingPage,
   MeetingRepository,
   NotionGateway,
+  PendingDeletion,
   Summarizer,
   SummarizerInput,
+  SystemConfigStore,
   TickScheduler,
 } from '../core/ports.js';
+import { cursorPosition, listPosition, pageLimit } from '../core/listing.js';
+import { DEFAULT_ORG_ID, orgId as checkedOrgId } from '../core/org.js';
 import { HttpSlackGateway } from '../adapters/slack-http.js';
 import { SlackSimulator } from './slack-sim.js';
 import type {
@@ -111,7 +116,8 @@ export class MemoryMeetingRepository implements MeetingRepository {
   private readonly items = new Map<string, Map<string, BoardItem>>();
   private readonly segments = new Map<string, Map<number, TranscriptSegment>>();
   private readonly events = new Map<string, Map<number, BoardEvent>>();
-  private readonly pending = new Set<string>();
+  /** Meeting id -> the org the meeting belonged to. */
+  private readonly pending = new Map<string, string>();
   /** The index of live meetings: from `createMeeting` until the commit that stores the meeting as ended. */
   private readonly live = new Set<string>();
 
@@ -122,6 +128,9 @@ export class MemoryMeetingRepository implements MeetingRepository {
   }
 
   async createMeeting(meeting: Meeting, sourceKey: string | undefined): Promise<boolean> {
+    // Like the real table, where both become part of a key.
+    checkedOrgId(meeting.orgId);
+    listPosition(meeting);
     if (this.meetings.has(meeting.id)) return false;
     if (sourceKey !== undefined) {
       if (this.sources.has(sourceKey)) return false;
@@ -140,12 +149,13 @@ export class MemoryMeetingRepository implements MeetingRepository {
     if (items.length + removedItemIds.length > MAX_ITEMS_PER_COMMIT) {
       throw new Error(`at most ${MAX_ITEMS_PER_COMMIT} items per commit`);
     }
-    if (this.meetings.get(meeting.id)?.writeCount !== expectedWriteCount) return false;
+    const stored = this.meetings.get(meeting.id);
+    if (stored?.writeCount !== expectedWriteCount || stored.orgId !== meeting.orgId) return false;
     this.meetings.set(meeting.id, structuredClone(meeting));
     if (meeting.status === 'ended') this.live.delete(meeting.id);
-    const stored = childMap(this.items, meeting.id);
-    for (const item of items) stored.set(item.id, structuredClone(item));
-    for (const id of removedItemIds) stored.delete(id);
+    const storedItems = childMap(this.items, meeting.id);
+    for (const item of items) storedItems.set(item.id, structuredClone(item));
+    for (const id of removedItemIds) storedItems.delete(id);
     if (event) childMap(this.events, meeting.id).set(event.revision, structuredClone(event));
     return true;
   }
@@ -166,9 +176,9 @@ export class MemoryMeetingRepository implements MeetingRepository {
    * events, then segments) are deleted; the note goes when nothing is left.
    */
   async deleteMeeting(meetingId: string, maxRows = Infinity): Promise<boolean> {
+    this.pending.set(meetingId, this.meetings.get(meetingId)?.orgId ?? this.pending.get(meetingId) ?? DEFAULT_ORG_ID);
     this.meetings.delete(meetingId);
     this.live.delete(meetingId);
-    this.pending.add(meetingId);
     for (const [sourceKey, id] of [...this.sources]) {
       if (id === meetingId) this.sources.delete(sourceKey);
     }
@@ -185,12 +195,26 @@ export class MemoryMeetingRepository implements MeetingRepository {
     return true;
   }
 
-  async listPendingDeletions(): Promise<string[]> {
-    return [...this.pending];
+  async listPendingDeletions(): Promise<PendingDeletion[]> {
+    return [...this.pending].map(([meetingId, orgId]) => ({ meetingId, orgId }));
   }
 
   async listLiveMeetingIds(): Promise<string[]> {
     return [...this.live];
+  }
+
+  async listMeetings(orgId: string, limit: number, cursor?: string): Promise<MeetingPage> {
+    checkedOrgId(orgId);
+    const size = pageLimit(limit);
+    const before = cursor === undefined ? undefined : cursorPosition(cursor);
+    const byPosition = new Map([...this.meetings.values()].filter((meeting) => meeting.orgId === orgId).map((meeting) => [listPosition(meeting), meeting]));
+    const rest = [...byPosition.keys()]
+      .filter((position) => before === undefined || position < before)
+      .sort()
+      .reverse();
+    const page = rest.slice(0, size);
+    const meetings = page.map((position) => structuredClone(byPosition.get(position) as Meeting));
+    return rest.length > size ? { meetings, next: page[size - 1] as string } : { meetings };
   }
 
   async listItems(meetingId: string): Promise<BoardItem[]> {
@@ -438,10 +462,13 @@ const wallClock: Clock = { now: () => new Date().toISOString() };
  * Entries with a TTL expire by `clock` (default: the wall clock) and are then as good as absent. Values and
  * counters share one key space, like the rows of the table: a key holds one or the other.
  */
-export class MemoryConfigStore implements ConfigStore {
-  private readonly entries = new Map<string, { value: string | undefined; count: number; expiresAtMs: number }>();
+type ConfigEntries = Map<string, { value: string | undefined; count: number; expiresAtMs: number }>;
 
-  constructor(private readonly clock: Clock = wallClock) {}
+class MemoryKeySpace implements ConfigStore {
+  constructor(
+    protected readonly clock: Clock,
+    private readonly entries: ConfigEntries = new Map(),
+  ) {}
 
   private live(key: string): { value: string | undefined; count: number; expiresAtMs: number } | undefined {
     const entry = this.entries.get(key);
@@ -485,6 +512,23 @@ export class MemoryConfigStore implements ConfigStore {
       : { value: undefined, count: 1, expiresAtMs: Date.parse(this.clock.now()) + ttlSeconds * 1000 };
     this.entries.set(key, next);
     return next.count;
+  }
+}
+
+/**
+ * The system-wide key space and, through `forOrg`, one key space per org, each with entries of its own.
+ * Like the real table: the default org's key space is the system-wide one.
+ */
+export class MemoryConfigStore extends MemoryKeySpace implements SystemConfigStore {
+  private readonly orgs = new Map<string, ConfigEntries>();
+
+  constructor(clock: Clock = wallClock) {
+    super(clock);
+  }
+
+  forOrg(orgId: string): ConfigStore {
+    if (checkedOrgId(orgId) === DEFAULT_ORG_ID) return this;
+    return new MemoryKeySpace(this.clock, childMap(this.orgs, orgId));
   }
 }
 

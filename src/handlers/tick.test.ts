@@ -177,7 +177,7 @@ describe('tick handler: a failing summarizer', () => {
     expect(await deliver(tickBody(m.firstTick))).toEqual({ batchItemFailures: [] });
     expect(await boardOf(w, m)).toEqual([]);
     expect(w.scheduler.drain()).toEqual([{ meetingId: m.id, delaySeconds: 15, seq: 1 }]);
-    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, error: 'Error' } }]);
+    expect(w.log.entries).toMatchObject([{ level: 'error', data: { meetingId: m.id, orgId: 'default', error: 'Error' } }]);
     // Not even the cause is logged: it may quote meeting content.
     expect(JSON.stringify(w.log.entries)).not.toContain('overloaded');
 

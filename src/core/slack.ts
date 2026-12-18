@@ -61,6 +61,35 @@ export function slackTs(value: unknown): string {
   return typeof value === 'string' && SLACK_TS.test(value) ? value : '';
 }
 
+/** A huddle: the huddle thread message `messageTs` in channel `channelId` of workspace `teamId`. */
+export interface HuddleIdentity {
+  teamId: string;
+  channelId: string;
+  messageTs: string;
+}
+
+/**
+ * The source key of a huddle (what its board is bound to). Channel ids and timestamps are unique within
+ * a workspace only, so the workspace is part of the key: the same channel and timestamp in two workspaces
+ * are two huddles. (None of the three parts contains a `-`; a timestamp's dot is not a character of a
+ * source key.)
+ */
+export function slackSourceKey(huddle: HuddleIdentity): string {
+  return `slack:${huddle.teamId}-${channelAndTs(huddle)}`;
+}
+
+/**
+ * The key a huddle was bound to before the workspace became part of it. Boards and deletion marks stored
+ * under it belong to the one workspace the deployment was configured for then, and are still found by it.
+ */
+export function legacySlackSourceKey(huddle: Pick<HuddleIdentity, 'channelId' | 'messageTs'>): string {
+  return `slack:${channelAndTs(huddle)}`;
+}
+
+function channelAndTs(huddle: Pick<HuddleIdentity, 'channelId' | 'messageTs'>): string {
+  return `${huddle.channelId}-${huddle.messageTs.replace('.', '-')}`;
+}
+
 function sha256(value: string): Buffer {
   return createHash('sha256').update(value).digest();
 }

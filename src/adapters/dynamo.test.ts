@@ -9,6 +9,8 @@ import { GetCommand, PutCommand, QueryCommand, type DynamoDBDocumentClient } fro
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { card, meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
 import type { BoardEvent, BoardItem, Meeting, TranscriptSegment } from '../core/types.js';
+import { InvalidPageError } from '../core/listing.js';
+import { InvalidOrgIdError } from '../core/org.js';
 import { FixedClock } from '../local/memory.js';
 import { startEngine, type TestEngine } from './dynalite.test.helper.js';
 import { DynamoConfigStore, DynamoConnectionRepository, DynamoMeetingRepository, InvalidKeyError, retentionSeconds } from './dynamo.js';
@@ -140,7 +142,7 @@ describe('work that spans several pages of the engine', () => {
     const repo = await bigMeeting(s, 20);
     expect(await repo.deleteMeeting('m1', 14)).toBe(false);
     expect(await repo.listItems('m1')).toHaveLength(6);
-    expect(await repo.listPendingDeletions()).toEqual(['m1']);
+    expect(await repo.listPendingDeletions()).toEqual([{ meetingId: 'm1', orgId: 'default' }]);
     expect(await repo.deleteMeeting('m1')).toBe(true);
     expect(await repo.listItems('m1')).toEqual([]);
   });
@@ -206,6 +208,159 @@ describe('storage that older versions wrote', () => {
     };
     await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m1', sk: 'META', writeCount: 0, data: current } }));
     expect(await repo.getMeeting('m1')).toEqual(current);
+  });
+});
+
+describe('storage written before there were organisations', () => {
+  /** The record as the version before stored it: no `orgId`, neither on the row nor in the meeting. */
+  async function putLegacy(s: Setup, over: Partial<Meeting> = {}, extra: Record<string, unknown> = {}): Promise<Meeting> {
+    const { orgId, ...old } = meeting(over);
+    expect(orgId).toBe('default');
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: `M#${old.id}`, sk: 'META', writeCount: old.writeCount, data: old, ...extra } }));
+    return { orgId, ...old };
+  }
+  const listed = async (repo: DynamoMeetingRepository, orgId: string): Promise<string[]> => (await repo.listMeetings(orgId, 100)).meetings.map((m) => m.id);
+
+  it('reads a meeting stored without an org as one of the default org; a stored org wins', async () => {
+    const s = await setup();
+    const repo = s.meetings(0);
+    expect(await repo.getMeeting((await putLegacy(s)).id)).toEqual(meeting());
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m2', sk: 'META', writeCount: 0, orgId: 'acme', data: meeting({ id: 'm2', orgId: 'acme' }) } }));
+    expect((await repo.getMeeting('m2'))?.orgId).toBe('acme');
+  });
+
+  it('goes on committing to such a meeting as the default org, refuses to commit it into another one, and stores the org from then on', async () => {
+    const s = await setup();
+    const repo = s.meetings(0);
+    await putLegacy(s);
+    expect(await repo.commit(meeting({ orgId: 'acme', writeCount: 1, title: 'moved' }), 0, [item('i1', 1)])).toBe(false);
+    expect(await repo.getMeeting('m1')).toEqual(meeting());
+    expect(await repo.listItems('m1')).toEqual([]);
+    expect(await repo.commit(meeting({ writeCount: 1 }), 0, [item('i1', 1)])).toBe(true);
+    expect((await s.raw('M#m1', 'META'))?.orgId).toBe('default');
+    expect(await repo.commit(meeting({ orgId: 'acme', writeCount: 2 }), 1, [])).toBe(false);
+    expect(await repo.commit(meeting({ writeCount: 2 }), 1, [])).toBe(true);
+    expect(await repo.getMeeting('m1')).toEqual(meeting({ writeCount: 2 }));
+  });
+
+  it('deletes such a meeting, and reads a deletion noted without an org as one of the default org', async () => {
+    const s = await setup();
+    const repo = s.meetings(0);
+    await putLegacy(s);
+    await repo.putSegments('m1', [segment(1), segment(2), segment(3)]);
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'PURGE', sk: 'm0' } }));
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m0', sk: 'SEG#00000001', data: segment(1) } }));
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m0', sk: 'SEG#00000002', data: segment(2) } }));
+    expect(await repo.deleteMeeting('m1', 1)).toBe(false);
+    expect(await repo.getMeeting('m1')).toBeUndefined();
+    expect(await repo.listPendingDeletions()).toEqual([
+      { meetingId: 'm0', orgId: 'default' },
+      { meetingId: 'm1', orgId: 'default' },
+    ]);
+    expect(await repo.deleteMeeting('m0', 1)).toBe(false);
+    expect(await repo.listPendingDeletions()).toContainEqual({ meetingId: 'm0', orgId: 'default' });
+    expect(await repo.deleteMeeting('m0')).toBe(true);
+    expect(await repo.deleteMeeting('m1')).toBe(true);
+    expect(await repo.listPendingDeletions()).toEqual([]);
+  });
+
+  it('keeps the config entries of the default org where they always were, and those of any other org in a partition of its own', async () => {
+    const s = await setup();
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'CFG', sk: 'push:t1', value: 'stored before' } }));
+    expect(await s.config.forOrg('default').get('push:t1')).toBe('stored before');
+    await s.config.forOrg('default').set('push:t2', 'v');
+    await s.config.forOrg('acme').set('push:t3', 'v');
+    await s.config.forOrg('acme').setIfAbsent('seen', 'v', 30);
+    await s.config.forOrg('acme').increment('n', 60);
+    expect(await s.raw('CFG', 'push:t2')).toMatchObject({ value: 'v' });
+    expect(await s.raw('CFG#acme', 'push:t3')).toMatchObject({ value: 'v' });
+    expect(await s.raw('CFG#acme', 'seen')).toMatchObject({ value: 'v', ttl: expect.any(Number) });
+    expect(await s.raw('CFG#acme', 'n')).toMatchObject({ n: 1 });
+    expect(await s.raw('CFG', 'push:t3')).toBeUndefined();
+    expect(await s.raw('CFG', 'n')).toBeUndefined();
+  });
+
+  describe('indexLegacyMeetings', () => {
+    it('gives the meetings stored without an org their place in the list of the default org, and only them', async () => {
+      const s = await setup();
+      const repo = s.meetings(0);
+      await putLegacy(s, { id: 'old1', createdAt: '2026-10-01T00:00:00.000Z' });
+      await putLegacy(s, { id: 'old2', createdAt: '2026-10-03T00:00:00.000Z' });
+      await repo.createMeeting(meeting({ id: 'new1', createdAt: '2026-10-02T00:00:00.000Z' }), 'notion:b1');
+      await repo.createMeeting(meeting({ id: 'new2', orgId: 'acme' }), undefined);
+      await repo.putSegments('old1', [segment(1)]);
+      await s.connections.addConnection({ connectionId: 'c1', meetingId: 'old1', peer: 'p', name: 'n' });
+      await s.config.set('META', 'v');
+      expect(await listed(repo, 'default')).toEqual(['new1']);
+      expect(await repo.indexLegacyMeetings()).toBe(2);
+      expect(await listed(repo, 'default')).toEqual(['old2', 'new1', 'old1']);
+      expect(await listed(repo, 'acme')).toEqual(['new2']);
+      // Nothing but list entries was written: the records are as they were.
+      expect(await s.raw('M#old1', 'META')).not.toHaveProperty('orgId');
+      expect(await repo.getMeeting('old1')).toEqual(meeting({ id: 'old1', createdAt: '2026-10-01T00:00:00.000Z' }));
+    });
+
+    it('is harmless when run again, and leaves a meeting alone once a commit stored its org', async () => {
+      const s = await setup();
+      const repo = s.meetings(0);
+      await putLegacy(s, { id: 'old1' });
+      await putLegacy(s, { id: 'old2' });
+      expect(await repo.indexLegacyMeetings()).toBe(2);
+      expect(await repo.commit(meeting({ id: 'old1', writeCount: 1 }), 0, [])).toBe(true);
+      expect(await repo.indexLegacyMeetings()).toBe(1);
+      expect(await listed(repo, 'default')).toEqual(['old2', 'old1']);
+    });
+
+    it('lets a listed meeting be deleted like any other: it leaves the list with its record', async () => {
+      const s = await setup();
+      const repo = s.meetings(0);
+      await putLegacy(s, { id: 'old1' });
+      await repo.indexLegacyMeetings();
+      expect(await repo.deleteMeeting('old1')).toBe(true);
+      expect(await listed(repo, 'default')).toEqual([]);
+      expect(await repo.indexLegacyMeetings()).toBe(0);
+    });
+
+    it('lets the list entry expire with the meeting, one retention period after its creation', async () => {
+      const s = await setup();
+      await putLegacy(s, { id: 'old1' });
+      await s.meetings(90 * DAY).indexLegacyMeetings();
+      expect((await s.raw('ORG#default', '2026-11-01T08:30:00.700Z#old1'))?.ttl).toBe(Math.floor(Date.UTC(2026, 10, 1, 8, 30, 0) / 1000) + 90 * DAY);
+    });
+
+    it('finds every such meeting of a table that does not fit into one page of the engine', async () => {
+      const s = await setup();
+      const repo = s.meetings(0);
+      const expected: string[] = [];
+      for (let n = 1; n <= 14; n += 1) {
+        const id = `old${String(n).padStart(2, '0')}`;
+        await putLegacy(s, { id, createdAt: `2026-10-${String(n).padStart(2, '0')}T00:00:00.000Z` }, { padding: 'x'.repeat(100_000) });
+        expected.unshift(id);
+      }
+      expect(await repo.indexLegacyMeetings()).toBe(14);
+      expect(await listed(repo, 'default')).toEqual(expected);
+    });
+  });
+});
+
+describe("an org's list of meetings is its own (second line of defence)", () => {
+  it('leaves out a list entry whose meeting says it belongs to another org, and one whose meeting is gone', async () => {
+    const s = await setup();
+    const repo = s.meetings(0);
+    await repo.createMeeting(meeting({ id: 'a1', orgId: 'acme', createdAt: '2026-11-01T00:00:00.000Z' }), undefined);
+    await repo.createMeeting(meeting({ id: 'a2', orgId: 'acme', createdAt: '2026-11-04T00:00:00.000Z' }), undefined);
+    await repo.createMeeting(meeting({ id: 'b1', orgId: 'beta', createdAt: '2026-11-02T00:00:00.000Z' }), undefined);
+    // Entries that no version of the adapter writes: a meeting of beta, and a meeting that does not exist, in acme's list.
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'ORG#acme', sk: '2026-11-02T00:00:00.000Z#b1' } }));
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'ORG#acme', sk: '2026-11-03T00:00:00.000Z#gone' } }));
+    expect((await repo.listMeetings('acme', 100)).meetings.map((m) => m.id)).toEqual(['a2', 'a1']);
+    // Paging walks over them: a page may be shorter than asked for, and the next one carries on behind it.
+    const first = await repo.listMeetings('acme', 2);
+    expect(first.meetings.map((m) => m.id)).toEqual(['a2']);
+    const second = await repo.listMeetings('acme', 2, first.next);
+    expect(second.meetings.map((m) => m.id)).toEqual(['a1']);
+    expect(second.next).toBeUndefined();
+    expect((await repo.listMeetings('beta', 100)).meetings.map((m) => m.id)).toEqual(['b1']);
   });
 });
 
@@ -365,6 +520,64 @@ describe('key safety: nothing hostile becomes part of a key', () => {
     await refused(s, 'config key prefix', () => s.config.list(prefix));
   });
 
+  const HOSTILE_ORG_IDS = ['', '#', 'a#b', 'default#', 'default#META', 'a/b', 'a:b', 'a.b', 'a b', 'a\n', 'é', 'x'.repeat(65), ['acme'] as unknown as string];
+
+  /** Like `refused`, for an org id: `InvalidOrgIdError`, and not a single request. */
+  async function orgRefused(run: () => unknown): Promise<void> {
+    const sent = vi.spyOn(s.doc, 'send');
+    const error = await (async () => run())().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(InvalidOrgIdError);
+    expect(sent).not.toHaveBeenCalled();
+    sent.mockRestore();
+  }
+
+  it.each(HOSTILE_ORG_IDS)('refuses the org id %j everywhere, before anything is sent', async (orgId) => {
+    const repo = s.meetings(0);
+    await orgRefused(() => repo.createMeeting(meeting({ orgId }), undefined));
+    await orgRefused(() => repo.createMeeting(meeting({ orgId }), 'notion:b1'));
+    await orgRefused(() => repo.listMeetings(orgId, 10));
+    await orgRefused(() => repo.listMeetings(orgId, 10, '2026-11-01T08:30:00.700Z#m1'));
+    await orgRefused(() => s.config.forOrg(orgId));
+  });
+
+  it('refuses a page limit or a cursor that cannot be, and a creation time that is none, before anything is sent', async () => {
+    const repo = s.meetings(0);
+    const sent = vi.spyOn(s.doc, 'send');
+    for (const run of [
+      () => repo.listMeetings('acme', 0),
+      () => repo.listMeetings('acme', 101),
+      () => repo.listMeetings('acme', 10, 'ORG#beta'),
+      () => repo.listMeetings('acme', 10, '2026-11-01T08:30:00.700Z#m#1'),
+      () => repo.createMeeting(meeting({ createdAt: 'x#y' }), undefined),
+    ]) {
+      await expect(run()).rejects.toBeInstanceOf(InvalidPageError);
+    }
+    expect(sent).not.toHaveBeenCalled();
+    sent.mockRestore();
+  });
+
+  it.each(['', 'k#1', 'CFG#beta', '#k', 'k k', 'x'.repeat(201)])("refuses the config key %j in an org's key space as well", async (key) => {
+    const acme = s.config.forOrg('acme');
+    await refused(s, 'config key', () => acme.get(key));
+    await refused(s, 'config key', () => acme.setIfAbsent(key, 'v'));
+    await refused(s, 'config key', () => acme.set(key, 'v'));
+    await refused(s, 'config key', () => acme.delete(key));
+    await refused(s, 'config key', () => acme.increment(key, 60));
+    if (key !== '') await refused(s, 'config key prefix', () => acme.list(key));
+  });
+
+  it('accepts an org id of letters, digits, _ and - up to 64 characters', async () => {
+    const repo = s.meetings(0);
+    const orgId = `Az09_-${'o'.repeat(58)}`;
+    expect(await repo.createMeeting(meeting({ orgId }), undefined)).toBe(true);
+    expect((await repo.listMeetings(orgId, 1)).meetings.map((m) => m.id)).toEqual(['m1']);
+    await s.config.forOrg(orgId).set('k', 'v');
+    expect(await s.config.forOrg(orgId).get('k')).toBe('v');
+  });
+
   it('accepts ids made of letters, digits, _ and - up to their longest length', async () => {
     const repo = s.meetings(0);
     const id = `Az09_-${'x'.repeat(58)}`;
@@ -397,6 +610,7 @@ describe('data retention: when rows are marked to expire (the table deletes them
     expect((await s.raw('LIVE', 'm1'))?.ttl).toBe(expected);
     expect((await s.raw('SRC#notion:b1', 'META'))?.ttl).toBe(expected);
     expect((await s.raw('M#m1', 'SRC#notion:b1'))?.ttl).toBe(expected);
+    expect((await s.raw('ORG#default', '2026-11-01T08:30:00.700Z#m1'))?.ttl).toBe(expected);
   });
 
   it('keeps the same expiry on every later commit, for the meeting, its items and its replay events alike', async () => {
@@ -434,6 +648,7 @@ describe('data retention: when rows are marked to expire (the table deletes them
     for (const [pk, sk] of [
       ['M#m1', 'META'],
       ['LIVE', 'm1'],
+      ['ORG#default', '2026-11-01T08:30:00.700Z#m1'],
       ['SRC#notion:b1', 'META'],
       ['M#m1', 'ITEM#i1'],
       ['M#m1', 'EVT#00000001'],

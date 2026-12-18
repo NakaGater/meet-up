@@ -128,6 +128,11 @@ export type MeetingStatus = 'live' | 'ended';
 
 export interface Meeting {
   id: string;
+  /**
+   * The organisation the meeting belongs to (see org.ts). Set when the meeting is created and never
+   * changed: the repositories refuse a commit that carries another one.
+   */
+  orgId: string;
   title: string;
   status: MeetingStatus;
   /** Where the transcript comes from. */

@@ -39,6 +39,8 @@ export interface MeetingRepository {
    * At most 90 items per commit (stored and removed together). When `event` is given it is stored in
    * the same transaction for replay. `removedItemIds` (second audit, N1) are deleted for real in the same
    * transaction (purged tombstones); an id that is not stored is ignored.
+   * A meeting's org never changes: a commit whose `meeting.orgId` is not the stored one writes nothing and
+   * returns false, like a stale one.
    */
   commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[], event?: BoardEvent, removedItemIds?: string[]): Promise<boolean>;
   /** Replay events with revision > afterRevision, ascending, at most `limit`. */
@@ -56,8 +58,11 @@ export interface MeetingRepository {
    * is gone completely, false when rows are left for a later call.
    */
   deleteMeeting(meetingId: string, maxRows?: number): Promise<boolean>;
-  /** Ids of the meetings whose deletion began but has not finished (third audit); the sweep finishes them. */
-  listPendingDeletions(): Promise<string[]>;
+  /**
+   * The meetings whose deletion began but has not finished (third audit), each with the org it belonged
+   * to; the sweep finishes them.
+   */
+  listPendingDeletions(): Promise<PendingDeletion[]>;
 
   /**
    * Ids of the meetings whose stored status is 'live' (in no particular order): a meeting
@@ -65,10 +70,30 @@ export interface MeetingRepository {
    */
   listLiveMeetingIds(): Promise<string[]>;
 
+  /**
+   * One page of the meetings of ONE org, newest first (by `createdAt`): at most `limit` (1..100) of them.
+   * `next` is present when there are more, and is what to pass as `cursor` for the page after this one.
+   * Never returns a meeting of another org, whatever the cursor: a cursor only ever says where in the
+   * org's own list to go on. A meeting is listed from `createMeeting` until `deleteMeeting` begins.
+   * Rejects for a value that is not an org id, a limit outside the range and a cursor it did not hand out.
+   */
+  listMeetings(orgId: string, limit: number, cursor?: string): Promise<MeetingPage>;
+
   listItems(meetingId: string): Promise<BoardItem[]>;
 
   listSegments(meetingId: string): Promise<TranscriptSegment[]>;
   putSegments(meetingId: string, segments: TranscriptSegment[]): Promise<void>;
+}
+
+/** A meeting whose deletion has not finished: all that is left to know of it. */
+export interface PendingDeletion {
+  meetingId: string;
+  orgId: string;
+}
+
+export interface MeetingPage {
+  meetings: Meeting[];
+  next?: string;
 }
 
 /** A registered (authenticated) WebSocket connection. */
@@ -222,6 +247,20 @@ export interface ConfigStore {
    * see a counter.
    */
   increment(key: string, ttlSeconds: number): Promise<number>;
+}
+
+/**
+ * The store as the application is given it: the system-wide key space (what belongs to the deployment,
+ * not to a customer), and through `forOrg` the key space of each org.
+ *
+ * Key spaces are apart by construction, not by naming: whatever key or prefix is used in one org's, it
+ * cannot read, list, replace, count or delete an entry of another org's or a system-wide one, and the
+ * other way round. One exception, for the data stored before there were orgs: the key space of
+ * `DEFAULT_ORG_ID` IS the system-wide one (its entries were written there, and are still found there).
+ */
+export interface SystemConfigStore extends ConfigStore {
+  /** The key space of one org. Throws `InvalidOrgIdError` for a value that is not an org id. */
+  forOrg(orgId: string): ConfigStore;
 }
 
 export interface Logger {

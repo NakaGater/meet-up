@@ -32,11 +32,13 @@ import { applyAiResult, applyHumanOp } from '../core/board.js';
 import type { BoardState } from '../core/board.js';
 import { stripInvisible } from '../core/text.js';
 import { parseNotionPageId, parseWebhook, verifySignature } from '../core/notion.js';
-import { parseSlackEvent, verifySlackSignature } from '../core/slack.js';
+import { DEFAULT_ORG_ID } from '../core/org.js';
+import { legacySlackSourceKey, parseSlackEvent, slackSourceKey, verifySlackSignature } from '../core/slack.js';
 import type {
   Broadcaster,
   Clock,
   ConfigStore,
+  SystemConfigStore,
   Connection,
   ConnectionRepository,
   IdGenerator,
@@ -143,7 +145,7 @@ export interface Deps {
   notion: NotionGateway;
   slack: SlackGateway;
   summarizer: Summarizer;
-  config: ConfigStore;
+  config: SystemConfigStore;
   clock: Clock;
   ids: IdGenerator;
   log: Logger;
@@ -406,6 +408,17 @@ export function createApp(deps: Deps, config: AppConfig): App {
     throw new Error(`the admin key must have at least ${MIN_ADMIN_KEY_LENGTH} characters`);
   }
 
+  /** What a log line says of a meeting: its id and its org, nothing of its content. */
+  const ref = (meeting: Pick<Meeting, 'id' | 'orgId'>): { meetingId: string; orgId: string } => ({ meetingId: meeting.id, orgId: meeting.orgId });
+  /**
+   * What is kept per customer (push tokens and their counters, deliveries seen, marks of deleted sources)
+   * is kept in the org's own key space; `deps.config` itself is for what belongs to the deployment.
+   * Until organisations sign in, there is one: the admin key, the push tokens and the configured Slack
+   * workspace all act for `DEFAULT_ORG_ID`.
+   */
+  const orgConfig = (orgId: string): ConfigStore => deps.config.forOrg(orgId);
+  const defaultOrgConfig = orgConfig(DEFAULT_ORG_ID);
+
   const boardUrl = (meetingId: string, key: string): string => `${config.publicBaseUrl}/#/m/${meetingId}/${key}`;
   const nowMs = (): number => Date.parse(clock.now());
   const presenceLimiter = new RelayLimiter(PRESENCE_MIN_INTERVAL_MS, PRESENCE_TRACKED_CONNECTIONS);
@@ -481,7 +494,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     const event: BoardEvent = { ...toEvent(recorded.patch, change.by, now), actor: change.human ? 'human' : 'ai' };
     if (Buffer.byteLength(JSON.stringify(event)) <= MAX_EVENT_BYTES) return { ...recorded, event, visible };
     // Stryker disable next-line StringLiteral: log text
-    log.warn('replay event too large, history truncated', { meetingId: current.id, revision: recorded.next.revision });
+    log.warn('replay event too large, history truncated', { ...ref(current), revision: recorded.next.revision });
     return { ...build(config.maxEventsPerMeeting), visible };
   }
 
@@ -593,7 +606,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
   async function pushTokenId(credential: string | undefined): Promise<string | undefined> {
     if (credential === undefined) return undefined;
     const id = credential.split('.')[0] as string;
-    const raw = ID_FORMAT.test(id) ? await deps.config.get(PUSH_TOKEN_PREFIX + id) : undefined;
+    const raw = ID_FORMAT.test(id) ? await defaultOrgConfig.get(PUSH_TOKEN_PREFIX + id) : undefined;
     if (raw === undefined) return undefined;
     return safeEqual(hashKey(credential), (JSON.parse(raw) as PushTokenRecord).hash) ? id : undefined;
   }
@@ -607,9 +620,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
    */
   async function usePushToken(id: string): Promise<void> {
     const now = clock.now();
-    const count = await deps.config.increment(`${PUSH_COUNT_PREFIX}${id}:${now.slice(0, 10)}`, PUSH_COUNT_TTL_SECONDS);
+    const count = await defaultOrgConfig.increment(`${PUSH_COUNT_PREFIX}${id}:${now.slice(0, 10)}`, PUSH_COUNT_TTL_SECONDS);
     if (count > MAX_MEETINGS_PER_TOKEN_PER_DAY) throw new AppError('rate_limited');
-    await deps.config.set(PUSH_USAGE_PREFIX + id, now);
+    await defaultOrgConfig.set(PUSH_USAGE_PREFIX + id, now);
   }
 
   /**
@@ -626,6 +639,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * it posted it as (kept for rewriting / removing it later). Absent for a meeting without a source.
    */
   async function createMeeting(
+    orgId: string,
     source: MeetingSource,
     title: string,
     sourceKey: string | undefined,
@@ -636,6 +650,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     const now = clock.now();
     const meeting: Meeting = {
       id: meetingId,
+      orgId,
       title: title.slice(0, MAX_TITLE),
       status: 'live',
       source,
@@ -686,7 +701,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
         await confirmLink(meetingId, now, meeting.editKeyHash, await postLink(created.url), { rotatedAt: '' });
       } catch (error) {
         // Stryker disable next-line StringLiteral: log text
-        log.warn('posting the board link failed', { meetingId, error: errorName(error) });
+        log.warn('posting the board link failed', { ...ref(meeting), error: errorName(error) });
       }
     }
     return created;
@@ -751,20 +766,17 @@ export function createApp(deps: Deps, config: AppConfig): App {
       posted = await writeLink(current, boardUrl(meetingId, key));
     } catch (error) {
       // Stryker disable next-line StringLiteral: log text
-      log.warn('settling the board link failed', { meetingId, error: errorName(error) });
+      log.warn('settling the board link failed', { ...ref(current), error: errorName(error) });
       return;
     }
     if (!(await confirmLink(meetingId, stamp, current.editKeyHash, posted, { editKeyHash: hashKey(key) }))) return;
     await drop(await connections.listConnections(meetingId));
     // Stryker disable next-line StringLiteral: log text
-    log.info('board link settled with a new key', { meetingId });
+    log.info('board link settled with a new key', ref(current));
   }
 
   const notionSourceKey = (blockId: string): string => `notion:${blockId}`;
   const sourceKeyOf = (block: DetectedMeetingBlock): string => notionSourceKey(block.blockId);
-  /** The huddle thread message is the identity of a huddle (a timestamp's dot is not a character of a source key). */
-  const slackSourceKey = (huddle: { channelId: string; messageTs: string }): string =>
-    `slack:${huddle.channelId}-${huddle.messageTs.replace('.', '-')}`;
   /** The source key a meeting was bound to when it was detected (push meetings have none). */
   function boundSourceKey(source: MeetingSource): string | undefined {
     if (source.type === 'notion') return notionSourceKey(source.blockId);
@@ -776,7 +788,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     // A full-page meeting note is its own page: the link goes into it. Otherwise next to
     // the block, falling back to the top level of the page when the parent is unknown.
     const linkParentId = blockId === pageId ? blockId : block.parentId || pageId;
-    return createMeeting({ type: 'notion', pageId, blockId }, title, sourceKeyOf(block), async (url) =>
+    return createMeeting(DEFAULT_ORG_ID, { type: 'notion', pageId, blockId }, title, sourceKeyOf(block), async (url) =>
       (await notion.postBoardLink(linkParentId, blockId, url)).slice(0, MAX_CALLOUT_BLOCKS),
     );
   }
@@ -787,22 +799,29 @@ export function createApp(deps: Deps, config: AppConfig): App {
     return block.state === 'ended' && endedForMs <= config.recentlyEndedWindowSeconds * 1000;
   }
 
-  /** The meeting of a detected source (`create` makes it), unless it has, or had, one or is not worth one. */
+  /**
+   * The meeting of a source detected for org `orgId` (`create` makes it), unless it has, or had, one or is
+   * not worth one. `sourceKeys` are the keys the source may be known by: the one a new board is bound to,
+   * and any older form of it under which a board or a deletion mark may still be stored.
+   */
   async function ensureMeeting(
+    orgId: string,
     found: Pick<DetectedMeetingBlock, 'state' | 'lastActivityAt'>,
-    sourceKey: string,
+    sourceKeys: string[],
     create: () => Promise<CreatedMeeting | undefined>,
   ): Promise<CreatedMeeting | undefined> {
     if (!isWorthTracking(found)) return undefined;
-    // Stryker disable next-line ConditionalExpression: equivalent for the outcome - createMeeting refuses a source that is already bound; this only saves the failed write (the mutant that always returns is killed by the detection tests, but Stryker cannot disable one replacement)
-    if ((await meetings.findMeetingIdBySource(sourceKey)) !== undefined) return undefined;
-    // The board of this block / huddle was deleted: detection leaves it alone (only an admin brings a block's back).
-    if ((await deps.config.get(DELETED_SOURCE_PREFIX + sourceKey)) !== undefined) return undefined;
+    for (const sourceKey of sourceKeys) {
+      // (For the key a new board is bound to, this only saves a write: createMeeting refuses a bound source.)
+      if ((await meetings.findMeetingIdBySource(sourceKey)) !== undefined) return undefined;
+      // The board of this block / huddle was deleted: detection leaves it alone (only an admin brings a block's back).
+      if ((await orgConfig(orgId).get(DELETED_SOURCE_PREFIX + sourceKey)) !== undefined) return undefined;
+    }
     return create();
   }
 
   async function ensureMeetingForBlock(block: DetectedMeetingBlock): Promise<CreatedMeeting | undefined> {
-    return ensureMeeting(block, sourceKeyOf(block), () => createForBlock(block, block.title));
+    return ensureMeeting(DEFAULT_ORG_ID, block, [sourceKeyOf(block)], () => createForBlock(block, block.title));
   }
 
   /** Fourth audit, S7: whether one more huddle of the channel may get a board (see `AppConfig.maxLiveHuddles`). */
@@ -820,7 +839,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
   async function ensureMeetingForHuddle(huddle: DetectedHuddle): Promise<CreatedMeeting | undefined> {
     const { teamId, channelId, messageTs } = huddle;
-    return ensureMeeting(huddle, slackSourceKey(huddle), async () => {
+    // The boards and deletion marks of the configured workspace's huddles were stored without the workspace
+    // in their key before it became part of it: a huddle that has one of those is left alone all the same.
+    // (Only this workspace's events get here. Once others do, the old key must be asked for it alone: a
+    // channel and timestamp of another workspace would otherwise be taken for its huddle.)
+    return ensureMeeting(DEFAULT_ORG_ID, huddle, [slackSourceKey(huddle), legacySlackSourceKey(huddle)], async () => {
       if (!(await hasRoomForHuddle(channelId))) {
         // Nothing is sent to Slack. A later event of the huddle (every edit of its message is one) gets it its board once there is room.
         // Stryker disable next-line StringLiteral: log text
@@ -828,7 +851,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
         return undefined;
       }
       // The link goes into the huddle thread, as a reply (its timestamp is what is remembered of it).
-      return createMeeting({ type: 'slack', teamId, channelId, messageTs }, huddle.title || SLACK_HUDDLE_TITLE, slackSourceKey(huddle), async (url) => [
+      return createMeeting(DEFAULT_ORG_ID, { type: 'slack', teamId, channelId, messageTs }, huddle.title || SLACK_HUDDLE_TITLE, slackSourceKey(huddle), async (url) => [
         await slack.postBoardLink(huddle, url),
       ]);
     });
@@ -948,7 +971,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       throw new AppError('not_found');
     }
     // Stryker disable next-line StringLiteral: log text
-    if (value.filled) log.warn('transcript cap reached, further transcript is not stored', { meetingId });
+    if (value.filled) log.warn('transcript cap reached, further transcript is not stored', ref(meeting));
     return { meeting, stored: value.segments.length, refused: value.refused };
   }
 
@@ -959,10 +982,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
   // Stryker disable next-line ObjectLiteral: equivalent, applyAiResult reads a missing `ops` as no ops
   const NO_OPS: AiResult = { ops: [] };
 
-  function logSkipped(meetingId: string, skipped: Array<{ index: number; reason: string }>): void {
+  function logSkipped(meeting: Meeting, skipped: Array<{ index: number; reason: string }>): void {
     for (const skip of skipped) {
       // Stryker disable next-line StringLiteral: log text
-      log.info('AI op skipped', { meetingId, index: skip.index, reason: skip.reason });
+      log.info('AI op skipped', { ...ref(meeting), index: skip.index, reason: skip.reason });
     }
   }
 
@@ -1026,7 +1049,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       });
     } catch (error) {
       // Stryker disable next-line StringLiteral: log text
-      log.error('summarizer failed', { meetingId, error: errorName(error) });
+      log.error('summarizer failed', { ...ref(meeting), error: errorName(error) });
       const { value: skipped } = await transact<boolean | undefined>(
         meetingId,
         async (current) => {
@@ -1040,7 +1063,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
         'ai',
       );
       // Stryker disable next-line StringLiteral: log text
-      if (skipped) log.error('transcript skipped after repeated summarizer failures', { meetingId, fromSeq, toSeq });
+      if (skipped) log.error('transcript skipped after repeated summarizer failures', { ...ref(meeting), fromSeq, toSeq });
       return undefined;
     }
     await takeLease(meetingId);
@@ -1050,7 +1073,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
         if (current.summarizedSeq >= toSeq) return { value: undefined, change: quietly({ aiLockUntil: '' }) };
         const now = clock.now();
         const applied = applyAiResult(boardOf(current, await meetings.listItems(meetingId)), result, { now });
-        logSkipped(meetingId, applied.skipped);
+        logSkipped(meeting, applied.skipped);
         return {
           value: undefined,
           change: {
@@ -1094,7 +1117,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       });
     } catch (error) {
       // Stryker disable next-line StringLiteral: log text
-      log.error('closing summarizer call failed', { meetingId: meeting.id, error: errorName(error) });
+      log.error('closing summarizer call failed', { ...ref(meeting), error: errorName(error) });
       return NO_OPS;
     }
   }
@@ -1141,7 +1164,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       } catch (error) {
         // Carry on with what is stored, so that a permanently unreadable source still times out.
         // Stryker disable next-line StringLiteral: log text
-        log.warn('fetching the transcript failed', { meetingId, error: errorName(error) });
+        log.warn('fetching the transcript failed', { ...ref(meeting), error: errorName(error) });
       }
       if (source) {
         sourceState = source.state;
@@ -1203,7 +1226,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
         if (current.status === 'ended') return { value: undefined, change: quietly({ aiLockUntil: '' }) };
         // The closing changes and the end reach the clients as one patch.
         const applied = applyAiResult(boardOf(current, await meetings.listItems(meetingId)), closing, { now });
-        logSkipped(meetingId, applied.skipped);
+        logSkipped(meeting, applied.skipped);
         const { summary, nextUp, itemCounter } = applied.state;
         return {
           value: undefined,
@@ -1232,7 +1255,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       const seq = chainRecovery({ tickSeq, tickClaimedAt, createdAt, now: clock.now() }, staleSeconds);
       if (seq === undefined) continue;
       // Stryker disable next-line StringLiteral: log text
-      log.warn('tick chain silent, sending its tick again', { meetingId, seq });
+      log.warn('tick chain silent, sending its tick again', { ...ref(meeting), seq });
       await scheduler.scheduleTick(meetingId, 0, seq);
     }
   }
@@ -1242,10 +1265,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * `MeetingRepository.deleteMeeting`), a bounded piece of at most SWEEP_PURGES meetings per run.
    */
   async function resumeDeletions(): Promise<void> {
-    for (const meetingId of (await meetings.listPendingDeletions()).slice(0, SWEEP_PURGES)) {
+    for (const { meetingId, orgId } of (await meetings.listPendingDeletions()).slice(0, SWEEP_PURGES)) {
       const done = await meetings.deleteMeeting(meetingId, config.deleteRowsPerCall);
       // Stryker disable next-line StringLiteral: log text
-      log.info('interrupted deletion continued', { meetingId, done });
+      log.info('interrupted deletion continued', { meetingId, orgId, done });
     }
   }
 
@@ -1356,12 +1379,12 @@ export function createApp(deps: Deps, config: AppConfig): App {
       }
       // Slack delivers an event again when the answer took too long: one delivery is acted on once.
       const seenKey = SLACK_SEEN_PREFIX + action.eventId;
-      if (!(await deps.config.setIfAbsent(seenKey, clock.now(), SLACK_SEEN_SECONDS))) return { result: 'ignore' };
+      if (!(await defaultOrgConfig.setIfAbsent(seenKey, clock.now(), SLACK_SEEN_SECONDS))) return { result: 'ignore' };
       try {
         await ensureMeetingForHuddle(huddle);
       } catch (error) {
         // Not processed: Slack's retry of this delivery must not be taken for a duplicate.
-        await deps.config.delete(seenKey);
+        await defaultOrgConfig.delete(seenKey);
         throw error;
       }
       return { result: 'huddle' };
@@ -1389,7 +1412,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       }
       if (input.notionPage === undefined) {
         // A push meeting has no source key, so creation cannot lose a race.
-        return (await createMeeting({ type: 'push' }, title, undefined)) as CreatedMeeting;
+        return (await createMeeting(DEFAULT_ORG_ID, { type: 'push' }, title, undefined)) as CreatedMeeting;
       }
       const pageId = parseNotionPageId(input.notionPage);
       if (pageId === undefined) throw new AppError('invalid');
@@ -1406,7 +1429,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       if (!created) throw new AppError('conflict');
       // The admin wants a board for this block (again): detection may track it like any other from now on.
       // (A meeting was created, so there is a block.)
-      await deps.config.delete(DELETED_SOURCE_PREFIX + sourceKeyOf(block as DetectedMeetingBlock));
+      await defaultOrgConfig.delete(DELETED_SOURCE_PREFIX + sourceKeyOf(block as DetectedMeetingBlock));
       return created;
     },
 
@@ -1419,7 +1442,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       } catch (error) {
         // Never let a failing tick break the chain: the successor tries again.
         // Stryker disable next-line StringLiteral: log text
-        log.error('tick failed', { meetingId, seq, error: errorName(error) });
+        log.error('tick failed', { ...ref(claimed), seq, error: errorName(error) });
       }
       if (again) await scheduler.scheduleTick(meetingId, config.pollIntervalSeconds, claimed.tickSeq);
     },
@@ -1492,7 +1515,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     },
 
     async clearHistory(meetingId, key) {
-      await authorize(meetingId, key);
+      const meeting = await authorize(meetingId, key);
       const historyClearedAt = clock.now();
       // First the counter (which also tells the clients), then the rows: an event stored in between is
       // deleted with them and merely leaves the counter one too high.
@@ -1502,7 +1525,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       }));
       await meetings.deleteEvents(meetingId);
       // Stryker disable next-line StringLiteral: log text
-      log.info('meeting history cleared', { meetingId });
+      log.info('meeting history cleared', ref(meeting));
       return { historyClearedAt };
     },
 
@@ -1580,11 +1603,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
           if (stamp !== '') await confirmLink(meetingId, stamp, editKeyHash, await writeLink(meeting, url));
         } catch (error) {
           // Stryker disable next-line StringLiteral: log text
-          log.warn('rewriting the board link failed', { meetingId, error: errorName(error) });
+          log.warn('rewriting the board link failed', { ...ref(meeting), error: errorName(error) });
         }
       }
       // Stryker disable next-line StringLiteral: log text
-      log.info('meeting key rotated', { meetingId });
+      log.info('meeting key rotated', ref(meeting));
       return { url };
     },
 
@@ -1600,7 +1623,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
         // is written first, so that no detection can slip in between. It holds no meeting content.
         // (S6: a huddle has no longest duration, its memory lasts SLACK_DELETED_SECONDS.)
         const ttlSeconds = source.type === 'slack' ? SLACK_DELETED_SECONDS : config.recentlyEndedWindowSeconds + config.lifecycle.maxDurationSeconds;
-        await deps.config.set(DELETED_SOURCE_PREFIX + sourceKey, clock.now(), ttlSeconds);
+        await orgConfig(meeting.orgId).set(DELETED_SOURCE_PREFIX + sourceKey, clock.now(), ttlSeconds);
       }
       // Third audit: the record goes first (nobody gets at the meeting any more); what one call cannot
       // remove in time is left to the sweep.
@@ -1612,11 +1635,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
           else await notion.removeBoardLink(calloutBlockIds);
         } catch (error) {
           // Stryker disable next-line StringLiteral: log text
-          log.warn('removing the board link failed', { meetingId, error: errorName(error) });
+          log.warn('removing the board link failed', { ...ref(meeting), error: errorName(error) });
         }
       }
       // Stryker disable next-line StringLiteral: log text
-      log.info('meeting deleted', { meetingId });
+      log.info('meeting deleted', ref(meeting));
     },
 
     async wsMessage(connectionId, raw) {
@@ -1676,7 +1699,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
     async createPushToken(adminKey, label) {
       requireAdmin(adminKey);
-      if ((await deps.config.list(PUSH_TOKEN_PREFIX)).length >= MAX_PUSH_TOKENS) throw new AppError(
+      if ((await defaultOrgConfig.list(PUSH_TOKEN_PREFIX)).length >= MAX_PUSH_TOKENS) throw new AppError(
         'full',
         // Stryker disable next-line StringLiteral: user-facing prose; clients act on the error code
         'too many push tokens',
@@ -1684,7 +1707,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       const id = ids.randomId();
       const token = `${id}.${ids.randomId()}`;
       const record: PushTokenRecord = { hash: hashKey(token), label: label.trim().slice(0, MAX_TOKEN_LABEL), createdAt: clock.now() };
-      await deps.config.set(PUSH_TOKEN_PREFIX + id, JSON.stringify(record));
+      await defaultOrgConfig.set(PUSH_TOKEN_PREFIX + id, JSON.stringify(record));
       // Stryker disable next-line StringLiteral: log text
       log.info('push token created', { id });
       return { id, token };
@@ -1693,10 +1716,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
     async listPushTokens(adminKey) {
       requireAdmin(adminKey);
       const tokens: PushTokenInfo[] = [];
-      for (const { key, value } of await deps.config.list(PUSH_TOKEN_PREFIX)) {
+      for (const { key, value } of await defaultOrgConfig.list(PUSH_TOKEN_PREFIX)) {
         const id = key.slice(PUSH_TOKEN_PREFIX.length);
         const { label, createdAt } = JSON.parse(value) as PushTokenRecord;
-        tokens.push({ id, label, createdAt, lastUsedAt: lastUseOf(await deps.config.get(PUSH_USAGE_PREFIX + id)) });
+        tokens.push({ id, label, createdAt, lastUsedAt: lastUseOf(await defaultOrgConfig.get(PUSH_USAGE_PREFIX + id)) });
       }
       return { tokens: tokens.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)) };
     },
@@ -1704,8 +1727,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
     async deletePushToken(adminKey, id) {
       requireAdmin(adminKey);
       if (!ID_FORMAT.test(id)) return;
-      await deps.config.delete(PUSH_TOKEN_PREFIX + id);
-      await deps.config.delete(PUSH_USAGE_PREFIX + id);
+      await defaultOrgConfig.delete(PUSH_TOKEN_PREFIX + id);
+      await defaultOrgConfig.delete(PUSH_USAGE_PREFIX + id);
       // Stryker disable next-line StringLiteral: log text
       log.info('push token deleted', { id });
     },

@@ -368,7 +368,7 @@ describe('Deleting a large meeting can be interrupted', () => {
     expect(await codeOf(w.app.applyOp(m.id, m.key, 'Ann', note('late')))).toBe('not_found');
     expect(w.broadcaster.closed).toEqual(['c1']);
     expect(await rowsLeft(w, m.id)).toBe(6);
-    expect(await w.meetings.listPendingDeletions()).toEqual([m.id]);
+    expect(await w.meetings.listPendingDeletions()).toEqual([{ meetingId: m.id, orgId: 'default' }]);
   });
 
   it('lets the sweep finish what the request left, a bounded piece per run, and says so', async () => {
@@ -378,13 +378,13 @@ describe('Deleting a large meeting can be interrupted', () => {
     w.log.entries.length = 0;
     await w.app.sweep();
     expect(await rowsLeft(w, m.id)).toBe(2);
-    expect(await w.meetings.listPendingDeletions()).toEqual([m.id]);
+    expect(await w.meetings.listPendingDeletions()).toEqual([{ meetingId: m.id, orgId: 'default' }]);
     await w.app.sweep();
     expect(await rowsLeft(w, m.id)).toBe(0);
     expect(await w.meetings.listPendingDeletions()).toEqual([]);
     expect(w.log.entries.map((entry) => entry.data)).toEqual([
-      { meetingId: m.id, done: false },
-      { meetingId: m.id, done: true },
+      { meetingId: m.id, orgId: 'default', done: false },
+      { meetingId: m.id, orgId: 'default', done: true },
     ]);
     // Nothing is pending: the next sweep has nothing to do.
     await w.app.sweep();
@@ -430,7 +430,7 @@ describe('Deleting a large meeting can be interrupted', () => {
     const two = ['s1', 's2'].map((sourceId) => ({ sourceId, speaker: '', text: sourceId }));
     expect(await codeOf(w.app.ingestSegments(m.id, m.key, two))).toBe('not_found');
     expect(await w.meetings.listSegments(m.id)).toHaveLength(1);
-    expect(await w.meetings.listPendingDeletions()).toEqual([m.id]);
+    expect(await w.meetings.listPendingDeletions()).toEqual([{ meetingId: m.id, orgId: 'default' }]);
   });
 });
 

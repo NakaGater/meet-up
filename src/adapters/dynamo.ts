@@ -1,7 +1,7 @@
 /**
  * DynamoDB single-table adapters (layout also documented in docs/architecture.html).
  *
- *  M#<id>         / META                 { writeCount, data: Meeting, ttl? }
+ *  M#<id>         / META                 { writeCount, orgId?, data: Meeting, ttl? }   orgId absent = stored before there were orgs
  *  M#<id>         / ITEM#<itemId>        { data: BoardItem, ttl? }
  *  M#<id>         / SEG#<seq, 8 digits>  { data: TranscriptSegment, ttl? }
  *  M#<id>         / EVT#<revision, 8 digits> { data: BoardEvent, ttl? }   replay log, written by the commit
@@ -11,8 +11,10 @@
  *  UNAUTH#<connId>/ META                 { n, ttl }  messages received before authentication
  *  SRC#<sourceKey>/ META                 { meetingId, ttl? }
  *  LIVE           / <meetingId>          { ttl? }   index of the live meetings (present while status is 'live')
- *  PURGE          / <meetingId>          {}         a deletion that began and has not finished (third audit)
- *  CFG            / <key>                { value, ttl? }   or, for an atomic counter, { n, ttl }
+ *  ORG#<orgId>    / <createdAt>#<meetingId>  { ttl? }   the org's list of its meetings, newest last (read backwards)
+ *  PURGE          / <meetingId>          { orgId? } a deletion that began and has not finished (third audit)
+ *  CFG            / <key>                { value, ttl? }   or, for an atomic counter, { n, ttl }: system-wide entries, and those of the default org
+ *  CFG#<orgId>    / <key>                the same, for the entries of any other org
  *
  * `ttl` (epoch seconds) is the table's time-to-live attribute: DynamoDB deletes the row
  * some time after it. Connections live 24 h; meeting data lives for the retention period.
@@ -20,6 +22,13 @@
  * Keys: every key is built from a value that matched a strict pattern (`InvalidKeyError`
  * otherwise, before any request is made), so a hostile id can neither reach another
  * partition nor another kind of row.
+ *
+ * Organisations: an org id is checked by the one rule of core/org.ts (`InvalidOrgIdError`) before it
+ * becomes part of a key. What belongs to one org and is found by the org lives in partitions that carry
+ * its id (`ORG#<orgId>`, `CFG#<orgId>`): a query is always for ONE partition, so no key, prefix or cursor
+ * of one org can reach a row of another. The default org is the exception that keeps old data readable:
+ * its config entries stay in `CFG`, where they were written before there were orgs. Meetings created
+ * before then have no `ORG#` row until `indexLegacyMeetings` gives them one.
  *
  * Deletion: every row that belongs to a meeting but lives outside its partition (the
  * `CONN#` and `SRC#` pointer rows) has a back-pointer row inside the partition whose sort
@@ -38,11 +47,23 @@ import {
   GetCommand,
   PutCommand,
   QueryCommand,
+  ScanCommand,
   TransactWriteCommand,
   UpdateCommand,
   type DynamoDBDocumentClient,
 } from '@aws-sdk/lib-dynamodb';
-import type { Clock, ConfigStore, Connection, ConnectionRepository, MeetingRepository } from '../core/ports.js';
+import { cursorPosition, listPosition, pageLimit } from '../core/listing.js';
+import { DEFAULT_ORG_ID, orgId as checkedOrgId } from '../core/org.js';
+import type {
+  Clock,
+  ConfigStore,
+  Connection,
+  ConnectionRepository,
+  MeetingPage,
+  MeetingRepository,
+  PendingDeletion,
+  SystemConfigStore,
+} from '../core/ports.js';
 import type { BoardEvent, BoardItem, Meeting, TranscriptSegment } from '../core/types.js';
 
 const META = 'META';
@@ -110,6 +131,10 @@ type Key = { pk: string; sk: string };
 const meetingPk = (meetingId: string): string => `M#${keyPart('meeting id', meetingId)}`;
 const connectionPk = (connectionId: string): string => `CONN#${keyPart('connection id', connectionId)}`;
 const sourcePk = (sourceKey: string): string => `SRC#${keyPart('source key', sourceKey)}`;
+/** The partition of an org's list of meetings. */
+const orgPk = (orgId: string): string => `ORG#${checkedOrgId(orgId)}`;
+/** The org of a stored row (a meeting record or a pending deletion): rows written before there were orgs carry none. */
+const orgOf = (stored: { orgId?: unknown } | undefined): string => (stored?.orgId as string | undefined) ?? DEFAULT_ORG_ID;
 
 /** Whole seconds since the epoch at ISO time `iso`. */
 const epochSeconds = (iso: string): number => Math.floor(Date.parse(iso) / 1000);
@@ -197,10 +222,17 @@ const BACK_POINTER = /^(CONN|SRC)#/;
  * whose changed items exceed that together is rejected by DynamoDB as a whole (nothing is
  * written, the error is rethrown).
  */
+/** The row that lists a meeting in its org's list (see `listMeetings`). */
+function orgIndexKey(meeting: Pick<Meeting, 'id' | 'orgId' | 'createdAt'>): Key {
+  return { pk: orgPk(meeting.orgId), sk: listPosition(meeting) };
+}
+
 const LATER_FIELD_DEFAULTS: Pick<
   Meeting,
-  'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt' | 'linkPendingSince' | 'rotatedAt' | 'transcriptFileId' | 'threadSearchedTs'
+  'orgId' | 'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt' | 'linkPendingSince' | 'rotatedAt' | 'transcriptFileId' | 'threadSearchedTs'
 > = {
+  // A meeting stored before there were orgs belongs to the default org.
+  orgId: DEFAULT_ORG_ID,
   aiLockUntil: '',
   opWindowStart: '',
   opWindowCount: 0,
@@ -225,7 +257,7 @@ export class DynamoMeetingRepository implements MeetingRepository {
     const row = await getRow(this.doc, this.table, meetingPk(id));
     // A meeting stored before the second audit lacks the fields added then: it reads as never
     // leased, never rate limited, with an empty event count and a history that was never cleared.
-    // Likewise the fields of the fourth audit (see LATER_FIELD_DEFAULTS).
+    // Likewise the fields of the fourth audit, and the org (see LATER_FIELD_DEFAULTS).
     return row ? { ...LATER_FIELD_DEFAULTS, ...(row.data as Meeting) } : undefined;
   }
 
@@ -234,6 +266,7 @@ export class DynamoMeetingRepository implements MeetingRepository {
     const puts: Array<{ Put: { TableName: string; Item: Row; ConditionExpression?: string } }> = [
       { Put: { TableName: this.table, Item: this.metaRow(meeting), ConditionExpression: NOT_EXISTS } },
       { Put: { TableName: this.table, Item: { pk: LIVE, sk: meeting.id, ...expiry } } },
+      { Put: { TableName: this.table, Item: { ...orgIndexKey(meeting), ...expiry } } },
     ];
     if (sourceKey !== undefined) {
       const pk = sourcePk(sourceKey);
@@ -261,8 +294,9 @@ export class DynamoMeetingRepository implements MeetingRepository {
         Put: {
           TableName: this.table,
           Item: this.metaRow(meeting),
-          ConditionExpression: 'writeCount = :expected',
-          ExpressionAttributeValues: { ':expected': expectedWriteCount },
+          // The org is the stored one (a record written before there were orgs carries none: the default org's).
+          ConditionExpression: `writeCount = :expected AND ${meeting.orgId === DEFAULT_ORG_ID ? '(orgId = :org OR attribute_not_exists(orgId))' : 'orgId = :org'}`,
+          ExpressionAttributeValues: { ':expected': expectedWriteCount, ':org': meeting.orgId },
         },
       },
       ...items.map((item) => put(`ITEM#${keyPart('item id', item.id)}`, item)),
@@ -331,12 +365,17 @@ export class DynamoMeetingRepository implements MeetingRepository {
   async deleteMeeting(meetingId: string, maxRows = Infinity): Promise<boolean> {
     const pk = meetingPk(meetingId);
     const pending = { pk: PURGE, sk: meetingId };
+    // The org is read off the record while there is one, and kept in the note for the calls after this one.
+    const meeting = await this.getMeeting(meetingId);
+    const orgId = orgOf(meeting ?? (await getRow(this.doc, this.table, PURGE, meetingId)));
     await this.doc.send(
       new TransactWriteCommand({
         TransactItems: [
-          { Put: { TableName: this.table, Item: pending } },
+          { Put: { TableName: this.table, Item: { ...pending, orgId } } },
           { Delete: { TableName: this.table, Key: { pk, sk: META } } },
           { Delete: { TableName: this.table, Key: { pk: LIVE, sk: meetingId } } },
+          // The meeting leaves its org's list with its record.
+          ...(meeting ? [{ Delete: { TableName: this.table, Key: orgIndexKey(meeting) } }] : []),
         ],
       }),
     );
@@ -346,9 +385,9 @@ export class DynamoMeetingRepository implements MeetingRepository {
     return true;
   }
 
-  async listPendingDeletions(): Promise<string[]> {
+  async listPendingDeletions(): Promise<PendingDeletion[]> {
     const rows = await queryAll(this.doc, this.table, PURGE);
-    return rows.map((row) => row.sk as string);
+    return rows.map((row) => ({ meetingId: row.sk as string, orgId: orgOf(row) }));
   }
 
   /**
@@ -389,6 +428,73 @@ export class DynamoMeetingRepository implements MeetingRepository {
     return rows.map((row) => row.sk as string);
   }
 
+  /**
+   * One query of the org's own partition, backwards (newest first), for one row more than the page: that
+   * row says whether there is a next page. The cursor is the sort key of the last row of a page, so it
+   * can only ever point into the partition that is asked. A row whose meeting is gone (deleted or expired
+   * a moment ago) is left out, and so is, as a second line of defence, one whose meeting says it belongs
+   * to another org: a page can be shorter than `limit`.
+   */
+  async listMeetings(orgId: string, limit: number, cursor?: string): Promise<MeetingPage> {
+    const pk = orgPk(orgId);
+    const size = pageLimit(limit);
+    const out = await this.doc.send(
+      new QueryCommand({
+        TableName: this.table,
+        KeyConditionExpression: 'pk = :pk',
+        ExpressionAttributeValues: { ':pk': pk },
+        ScanIndexForward: false,
+        ConsistentRead: true,
+        Limit: size + 1,
+        ExclusiveStartKey: cursor === undefined ? undefined : { pk, sk: cursorPosition(cursor) },
+      }),
+    );
+    const positions = (out.Items ?? []).map((row) => row.sk as string);
+    const page = positions.slice(0, size);
+    const stored = await Promise.all(page.map((position) => this.getMeeting(position.slice(position.indexOf('#') + 1))));
+    const meetings = stored.filter((meeting): meeting is Meeting => meeting?.orgId === orgId);
+    return positions.length > size ? { meetings, next: page[size - 1] as string } : { meetings };
+  }
+
+  /**
+   * Gives the meetings stored before there were orgs their place in the default org's list. To be run
+   * once after the version that writes `ORG#` rows is deployed (it reads the whole table); running it
+   * again is harmless. Returns how many meetings it listed.
+   */
+  async indexLegacyMeetings(): Promise<number> {
+    let indexed = 0;
+    let startKey: Row | undefined;
+    do {
+      const out = await this.doc.send(
+        new ScanCommand({
+          TableName: this.table,
+          FilterExpression: 'sk = :meta AND begins_with(pk, :meeting) AND attribute_not_exists(orgId)',
+          ExpressionAttributeValues: { ':meta': META, ':meeting': 'M#' },
+          ConsistentRead: true,
+          ExclusiveStartKey: startKey,
+        }),
+      );
+      for (const row of out.Items ?? []) {
+        const meeting = row.data as Meeting;
+        const Item = { ...orgIndexKey({ ...meeting, orgId: DEFAULT_ORG_ID }), ...this.expiry(meeting.createdAt) };
+        // Only for a meeting that is still there: one deleted since the scan read it must not come back into the list.
+        const listed = await conditional(() =>
+          this.doc.send(
+            new TransactWriteCommand({
+              TransactItems: [
+                { ConditionCheck: { TableName: this.table, Key: { pk: row.pk, sk: META }, ConditionExpression: 'attribute_exists(pk)' } },
+                { Put: { TableName: this.table, Item } },
+              ],
+            }),
+          ),
+        );
+        if (listed) indexed += 1;
+      }
+      startKey = out.LastEvaluatedKey;
+    } while (startKey);
+    return indexed;
+  }
+
   async listItems(meetingId: string): Promise<BoardItem[]> {
     const rows = await queryAll(this.doc, this.table, meetingPk(meetingId), 'ITEM#');
     return rows.map((row) => row.data as BoardItem).sort((a, b) => a.order - b.order);
@@ -409,7 +515,7 @@ export class DynamoMeetingRepository implements MeetingRepository {
   }
 
   private metaRow(meeting: Meeting): Row {
-    const row = { pk: meetingPk(meeting.id), sk: META, writeCount: meeting.writeCount, data: meeting };
+    const row = { pk: meetingPk(meeting.id), sk: META, writeCount: meeting.writeCount, orgId: meeting.orgId, data: meeting };
     return { ...row, ...this.expiry(meeting.createdAt) };
   }
 
@@ -529,15 +635,17 @@ export class DynamoConnectionRepository implements ConnectionRepository {
  * time (up to days) after its `ttl`, so expiry is also checked here: an entry whose `ttl`
  * has passed is absent for `get` / `list`, and `setIfAbsent` may take its place.
  */
-export class DynamoConfigStore implements ConfigStore {
+class DynamoKeySpace implements ConfigStore {
+  /** `partition` holds the entries of this key space, and of no other. */
   constructor(
-    private readonly doc: DynamoDBDocumentClient,
-    private readonly table: string,
-    private readonly clock: Clock,
+    protected readonly doc: DynamoDBDocumentClient,
+    protected readonly table: string,
+    protected readonly clock: Clock,
+    private readonly partition: string,
   ) {}
 
   async get(key: string): Promise<string | undefined> {
-    const row = await getRow(this.doc, this.table, CONFIG, keyPart('config key', key));
+    const row = await getRow(this.doc, this.table, this.partition, keyPart('config key', key));
     return row && this.isCurrent(row) ? (row.value as string) : undefined;
   }
 
@@ -561,13 +669,13 @@ export class DynamoConfigStore implements ConfigStore {
   }
 
   async list(prefix: string): Promise<Array<{ key: string; value: string }>> {
-    const rows = await queryAll(this.doc, this.table, CONFIG, keyPart('config key prefix', prefix));
+    const rows = await queryAll(this.doc, this.table, this.partition, keyPart('config key prefix', prefix));
     // Counter rows (see `increment`) share the partition but carry no value.
     return rows.filter((row) => typeof row.value === 'string' && this.isCurrent(row)).map((row) => ({ key: row.sk as string, value: row.value as string }));
   }
 
   async delete(key: string): Promise<void> {
-    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: CONFIG, sk: keyPart('config key', key) } }));
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: this.partition, sk: keyPart('config key', key) } }));
   }
 
   /**
@@ -576,7 +684,7 @@ export class DynamoConfigStore implements ConfigStore {
    * both get 1: an expired counter is rare, and its users tolerate one uncounted use).
    */
   async increment(key: string, ttlSeconds: number): Promise<number> {
-    const Key = { pk: CONFIG, sk: keyPart('config key', key) };
+    const Key = { pk: this.partition, sk: keyPart('config key', key) };
     const now = this.now();
     const ttl = now + ttlSeconds;
     try {
@@ -604,11 +712,27 @@ export class DynamoConfigStore implements ConfigStore {
   }
 
   private row(key: string, value: string, ttlSeconds: number | undefined): Row {
-    const row = { pk: CONFIG, sk: keyPart('config key', key), value };
+    const row = { pk: this.partition, sk: keyPart('config key', key), value };
     return ttlSeconds === undefined ? row : { ...row, ttl: this.now() + ttlSeconds };
   }
 
   private isCurrent(row: Row): boolean {
     return row.ttl === undefined || (row.ttl as number) > this.now();
+  }
+}
+
+/**
+ * The system-wide entries (partition `CFG`) and, through `forOrg`, the entries of each org: partition
+ * `CFG#<orgId>`, which no key or prefix of another key space can name. The default org's entries are the
+ * ones in `CFG` (see the file header).
+ */
+export class DynamoConfigStore extends DynamoKeySpace implements SystemConfigStore {
+  constructor(doc: DynamoDBDocumentClient, table: string, clock: Clock) {
+    super(doc, table, clock, CONFIG);
+  }
+
+  forOrg(orgId: string): ConfigStore {
+    if (checkedOrgId(orgId) === DEFAULT_ORG_ID) return this;
+    return new DynamoKeySpace(this.doc, this.table, this.clock, `${CONFIG}#${orgId}`);
   }
 }

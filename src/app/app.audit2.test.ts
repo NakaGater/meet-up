@@ -819,7 +819,7 @@ describe('N3: a transcript written after the meeting was deleted does not outliv
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
     expect(await w.meetings.listItems(m.id)).toEqual([]);
     expect(w.summarizer.inputs).toEqual([]);
-    expect(w.log.entries.filter((entry) => entry.level === 'error')).toMatchObject([{ data: { meetingId: m.id } }]);
+    expect(w.log.entries.filter((entry) => entry.level === 'error')).toMatchObject([{ data: { meetingId: m.id, orgId: 'default' } }]);
   });
 
   it('leaves the segments of a meeting that is still there alone', async () => {
@@ -897,7 +897,7 @@ describe('N6: the replay history is bounded and can be cleared', () => {
     expect(events).toEqual([]);
     expect(await stored(w, m.id)).toMatchObject({ revision: 1, eventCount: 3000 });
     expect(patchesFor(w, 'c1')).toMatchObject([{ revision: 1, items: { length: 60 }, meeting: { historyTruncated: true } }]);
-    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id, revision: 1 } }]);
+    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id, orgId: 'default', revision: 1 } }]);
     await op(w, m, note('later'));
     expect(await allEvents(w, m)).toEqual([]);
     expect((await w.app.getSnapshot(m.id, m.key)).meeting.historyTruncated).toBe(true);
@@ -956,7 +956,7 @@ describe('N6: the replay history is bounded and can be cleared', () => {
       { revision: 4, items: [], meeting: { historyTruncated: false, historyClearedAt: at(60_000) } },
     ]);
     expect(patchesFor(w, 'c1')[0]?.removed).toBeUndefined();
-    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { meetingId: m.id } }]);
+    expect(w.log.entries).toEqual([{ level: 'info', message: expect.any(String), data: { meetingId: m.id, orgId: 'default' } }]);
     expect((await stored(w, m.id)).eventCount).toBe(0);
 
     // History is recorded again from here.

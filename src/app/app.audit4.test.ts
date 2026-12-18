@@ -62,7 +62,7 @@ function deliver(w: World, body: string): Promise<SlackEventResult> {
 
 const announce = (w: World, ref: SlackHuddleRef): Promise<SlackEventResult> => deliver(w, JSON.stringify(w.slackSim.event(ref)));
 
-const sourceKey = (ref: SlackHuddleRef): string => `slack:${ref.channelId}-${ref.messageTs.replace('.', '-')}`;
+const sourceKey = (ref: SlackHuddleRef): string => `slack:T0LOCAL-${ref.channelId}-${ref.messageTs.replace('.', '-')}`;
 
 async function meetingIdOf(w: World, ref: SlackHuddleRef): Promise<string> {
   const id = await w.meetings.findMeetingIdBySource(sourceKey(ref));
@@ -387,7 +387,9 @@ describe('S3: rotating the key never leaves the huddle thread with a dead link f
     expect(w.broadcaster.closed).toEqual(['c1']);
     expect(await w.connections.listConnections(m.id)).toEqual([]);
     expect(JSON.stringify(w.log.entries)).not.toContain(settled);
-    expect(w.log.entries.at(-1)).toEqual({ level: 'info', message: expect.any(String), data: { meetingId: m.id } });
+    // Two things were worth an info line: the rotation, and the tick settling the link.
+    const said = { level: 'info', message: expect.any(String), data: { meetingId: m.id, orgId: 'default' } };
+    expect(w.log.entries.filter((entry) => entry.level === 'info')).toEqual([said, said]);
     // Settled: the next ticks write nothing more to the thread.
     w.clock.advance(60);
     await tick(w, m.id);
@@ -407,7 +409,7 @@ describe('S3: rotating the key never leaves the huddle thread with a dead link f
     expect(await opens(w, m.id, rotated)).toBe(true);
     expect(await stored(w, m.id)).toMatchObject({ editKeyHash: hashKey(rotated), linkPendingSince: T0, rotatedAt: at(30) });
     expect(w.broadcaster.closed).toEqual([]);
-    expect(w.log.entries.filter((entry) => entry.level === 'warn').at(-1)).toEqual({ level: 'warn', message: expect.any(String), data: { meetingId: m.id, error: 'SlackHttpError' } });
+    expect(w.log.entries.filter((entry) => entry.level === 'warn').at(-1)).toEqual({ level: 'warn', message: expect.any(String), data: { meetingId: m.id, orgId: 'default', error: 'SlackHttpError' } });
     w.clock.advance(15);
     await tick(w, m.id);
     expect(w.slackSim.requestsFor('chat.update')).toHaveLength(2);

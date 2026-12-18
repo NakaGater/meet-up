@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   boardLinkText,
   laterTs,
+  legacySlackSourceKey,
   MAX_SLACK_CHALLENGE,
   MAX_THREAD_FILES,
   MAX_TRANSCRIPT_LINES,
@@ -17,6 +18,7 @@ import {
   SLACK_MAX_SKEW_SECONDS,
   SLACK_TS,
   slackId,
+  slackSourceKey,
   slackTs,
   speakerLabel,
   speakerName,
@@ -505,5 +507,41 @@ describe('boardLinkText', () => {
   it('carries the single board link and says what it grants', () => {
     const url = 'https://board.example/#/m/abc/key';
     expect(boardLinkText(url)).toBe(`📋 ライブ議事ボード（このリンクを知っている人は閲覧・編集できます）: ${url}`);
+  });
+});
+
+describe('the source key of a huddle', () => {
+  const huddle = { teamId: 'T0AAA', channelId: 'C0123', messageTs: '1767225600.000100' };
+
+  it('names the workspace, the channel and the thread message', () => {
+    expect(slackSourceKey(huddle)).toBe('slack:T0AAA-C0123-1767225600-000100');
+  });
+
+  it('is a source key of the stored form at the longest ids and timestamp', () => {
+    const key = slackSourceKey({ teamId: 'T'.repeat(20), channelId: 'C'.repeat(20), messageTs: '123456789012.123456' });
+    expect(key).toMatch(/^[a-z]+:[A-Za-z0-9_-]+$/);
+    expect(key.length).toBeLessThanOrEqual(80);
+  });
+
+  it('tells the same channel and timestamp in two workspaces apart', () => {
+    const other = slackSourceKey({ ...huddle, teamId: 'T0BBB' });
+    expect(other).toBe('slack:T0BBB-C0123-1767225600-000100');
+    expect(other).not.toBe(slackSourceKey(huddle));
+  });
+
+  it('tells two channels and two messages of one workspace apart', () => {
+    const keys = [huddle, { ...huddle, channelId: 'C0124' }, { ...huddle, messageTs: '1767225600.000101' }, { ...huddle, messageTs: '1767225601.000100' }].map(slackSourceKey);
+    expect(new Set(keys).size).toBe(4);
+  });
+
+  it('cannot be made the key of another huddle by moving characters between workspace and channel', () => {
+    // No part of a huddle's identity contains the separator, so the parts can be read back in one way only.
+    expect(slackSourceKey({ ...huddle, teamId: 'T0AAAC', channelId: '0123' })).not.toBe(slackSourceKey({ ...huddle, teamId: 'T0AAA', channelId: 'C0123' }));
+  });
+
+  it('is not the key huddles had before the workspace was part of it, which is still known', () => {
+    expect(legacySlackSourceKey(huddle)).toBe('slack:C0123-1767225600-000100');
+    expect(legacySlackSourceKey({ channelId: 'C9', messageTs: '5.1' })).toBe('slack:C9-5-1');
+    expect(legacySlackSourceKey(huddle)).not.toBe(slackSourceKey(huddle));
   });
 });

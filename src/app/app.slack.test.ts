@@ -39,7 +39,7 @@ function deliver(w: World, body: string): Promise<SlackEventResult> {
 /** The Events API delivery for the huddle as it is now. */
 const announce = (w: World, ref: SlackHuddleRef): Promise<SlackEventResult> => deliver(w, JSON.stringify(w.slackSim.event(ref)));
 
-const sourceKey = (ref: SlackHuddleRef): string => `slack:${ref.channelId}-${ref.messageTs.replace('.', '-')}`;
+const sourceKey = (ref: SlackHuddleRef): string => `slack:T0LOCAL-${ref.channelId}-${ref.messageTs.replace('.', '-')}`;
 
 async function meetingIdOf(w: World, ref: SlackHuddleRef): Promise<string> {
   const id = await w.meetings.findMeetingIdBySource(sourceKey(ref));
@@ -340,7 +340,7 @@ describe('Slack events: a huddle gets its board', () => {
     const id = await meetingIdOf(w, ref);
     expect((await w.meetings.getMeeting(id))?.calloutBlockIds).toEqual([]);
     expect(w.scheduler.ticks).toEqual([{ meetingId: id, delaySeconds: 0, seq: 0 }]);
-    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: id, error: 'SlackApiError' } }]);
+    expect(w.log.entries).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: id, orgId: 'default', error: 'SlackApiError' } }]);
     expect(JSON.stringify(w.log.entries)).not.toContain('/m/');
   });
 
@@ -370,7 +370,7 @@ describe('Slack huddles: the link in the thread follows the board', () => {
     const { url } = await w.app.rotateKeys(m.id, m.key);
     await expectAppError(w.app.getSnapshot(m.id, m.key), 'not_found');
     expect((await w.app.getSnapshot(m.id, url.slice(url.lastIndexOf('/') + 1))).meeting.id).toBe(m.id);
-    expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id, error: 'SlackHttpError' } }]);
+    expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id, orgId: 'default', error: 'SlackHttpError' } }]);
   });
 
   it('does not ask Slack to rewrite a link that was never posted', async () => {
@@ -403,7 +403,7 @@ describe('Slack huddles: the link in the thread follows the board', () => {
     w.slackSim.script('chat.delete', { status: 500 });
     await w.app.deleteMeeting(m.id, ADMIN);
     expect(await w.meetings.getMeeting(m.id)).toBeUndefined();
-    expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id, error: 'SlackHttpError' } }]);
+    expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id, orgId: 'default', error: 'SlackHttpError' } }]);
   });
 
   it('does not detect the huddle of a deleted board again, however often Slack reports it', async () => {
@@ -516,7 +516,7 @@ describe('Slack huddles: the transcript feeds the board', () => {
     w.slackSim.script('conversations.replies', { status: 500 });
     await tick(w, m.id);
     expect(await w.meetings.listSegments(m.id)).toEqual([]);
-    expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id, error: 'SlackHttpError' } }]);
+    expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([{ level: 'warn', message: expect.any(String), data: { meetingId: m.id, orgId: 'default', error: 'SlackHttpError' } }]);
     expect(w.scheduler.drain()).toHaveLength(1);
     await tick(w, m.id);
     expect(await w.meetings.listSegments(m.id)).toHaveLength(1);
