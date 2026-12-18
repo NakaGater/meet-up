@@ -1,4 +1,5 @@
-import { boardLinkBlocks, parseMeetingBlock, parseTranscriptBlocks } from '../core/notion.js';
+import { boardLinkBlocks, noteBlocks, parseMeetingBlock, parseTranscriptBlocks } from '../core/notion.js';
+import { MAX_NOTE_BLOCKS, type NoteBlock } from '../core/results.js';
 import type { NotionGateway } from '../core/ports.js';
 import type { DetectedMeetingBlock, SourceTranscript } from '../core/types.js';
 
@@ -147,17 +148,15 @@ export class HttpNotionGateway implements NotionGateway {
   }
 
   /** Rejects (before any request) when `blockId` or `parentId` is not a Notion id. */
-  async postBoardLink(parentId: string, blockId: string, url: string): Promise<string[]> {
+  async postBoardLink(parentId: string, blockId: string, url: string, embed = false): Promise<string[]> {
     const block = requireNotionId(blockId);
     if (parentId === '') throw new Error(`Cannot post the board link: the parent of block ${block} is unknown`);
     const parent = requireNotionId(parentId);
-    const children = boardLinkBlocks(url);
+    const children = boardLinkBlocks(url, embed);
     // A full-page meeting note is its own parent: there is no sibling to place the link after.
     const position = { type: 'after_block', after_block: { id: block } };
     const out = await this.request('PATCH', blockPath(parent, '/children'), parent === block ? { children } : { children, position });
-    return resultsOf(out)
-      .map((created) => canonicalNotionId((created as { id?: unknown } | null)?.id))
-      .filter(isId);
+    return createdIds(out);
   }
 
   /**
@@ -170,8 +169,8 @@ export class HttpNotionGateway implements NotionGateway {
    * the http function when a key is rotated, which must not be held by whoever provokes the limit. The
    * call rejects instead, and the caller settles the link later.
    */
-  async updateBoardLink(calloutBlockIds: string[], url: string): Promise<void> {
-    const blocks = boardLinkBlocks(url);
+  async updateBoardLink(calloutBlockIds: string[], url: string, embed = false): Promise<void> {
+    const blocks = boardLinkBlocks(url, embed);
     for (const [index, raw] of calloutBlockIds.entries()) {
       const id = canonicalNotionId(raw);
       if (id === undefined) continue;
@@ -187,12 +186,30 @@ export class HttpNotionGateway implements NotionGateway {
     }
   }
 
+  /**
+   * One request per block to delete (each waits out a rate limit like every request of the tick), then ONE
+   * append to the page: the section exists whole or not at all, and its ids are known together.
+   * Ids that are not Notion ids are skipped. A block that Notion says is not there (404) or cannot be
+   * deleted as asked (400: the ids are canonical UUIDs, so this is a block in a state that allows no
+   * change, e.g. one already in the trash) counts as gone: a section somebody removed by hand must not
+   * keep the next one from being written. Any other failure rejects before anything is appended.
+   */
+  async writeResults(pageId: string, previousBlockIds: string[], blocks: NoteBlock[]): Promise<string[]> {
+    const page = requireNotionId(pageId);
+    // Stryker disable next-line StringLiteral: diagnostic text for logs
+    if (blocks.length > MAX_NOTE_BLOCKS) throw new RangeError(`a results section holds at most ${MAX_NOTE_BLOCKS} blocks`);
+    for (const id of previousBlockIds.map(canonicalNotionId).filter(isId)) {
+      await this.unlessGone(['DELETE', blockPath(id)], isNoSuchBlock);
+    }
+    return createdIds(await this.request('PATCH', blockPath(page, '/children'), { children: noteBlocks(blocks) }));
+  }
+
   /** Runs a request, treating "the block is gone" as done. */
-  private async unlessGone(request: [method: string, path: string, body?: unknown, attempts?: number]): Promise<void> {
+  private async unlessGone(request: [method: string, path: string, body?: unknown, attempts?: number], gone = isGone): Promise<void> {
     try {
       await this.request(...request);
     } catch (error) {
-      if (!isGone(error)) throw error;
+      if (!gone(error)) throw error;
     }
   }
 
@@ -239,4 +256,11 @@ export class HttpNotionGateway implements NotionGateway {
 function resultsOf(page: unknown): unknown[] {
   // Stryker disable next-line ArrayDeclaration: equivalent - the mutant's placeholder string is not a block, and the block parsers skip every non-block entry
   return (page as { results?: unknown[] }).results ?? [];
+}
+
+/** The ids of the blocks an append created, in order (an entry without a Notion id is left out). */
+function createdIds(page: unknown): string[] {
+  return resultsOf(page)
+    .map((created) => canonicalNotionId((created as { id?: unknown } | null)?.id))
+    .filter(isId);
 }

@@ -278,6 +278,21 @@
 <tr><th><span class="id">BR-43</span></th><td><strong>リンクが一度も投稿されていない Slack のボードには、AI を呼ばない</strong>（誰も開けないボードに費用をかけない）。文字起こしは保存され、リンクが投稿されたところから要約が始まります。リンクが投稿されないまま会議が終わったら、もう書きに行きません。リンクの返信より先に最初の tick が予約されているので、Slack が応答しなくても、ボードが放置されることはありません。</td></tr>
 </tbody></table></div>
 <p>副作用として、<strong>書き込みに失敗した再発行では、呼び出し元に返った URL が、tick が新しい鍵で書き直した時点で使えなくなる</strong>ことがあります（<a href="security.html#audit4-residual">残るリスク</a>）。その場合は、スレッドに投稿された新しいリンクを使います。</p>
+<h3 id="rules-results">会議の結果を Notion のページに書き戻すルール</h3>
+<p>Notion の会議では、ボードはライブの作業場所、<strong>決定とアクションの置き場所は Notion のページ</strong>です。会議が終わると、会議のページの末尾に「📋 会議の結果（meet-up）」の欄を 1 つ書きます。ボードを削除しても、契約をやめても、この欄は Notion に残ります（<a href="architecture.html#adr-results">ADR-17</a>）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>ルール</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">BR-44</span></th><td><strong>欄の中身</strong>：見出し（目印）、欄の扱いの注意書き、最終サマリー、<strong>決定事項</strong>（論点 → 選んだ選択肢。仮決定は「（仮決定）」、理由があれば「（理由：…）」）、<strong>未決事項</strong>（発散中・収束中・持ち越しの論点と、残っている選択肢。未解決の未決事項）、<strong>アクション</strong>（Notion の ToDo ブロック。「内容（担当：x、期限：y）」。完了ならチェック済み）、ボードの場所の案内。言葉は画面と Markdown の書き出しと同じです。削除したカードと、その下のカードは書きません。</td></tr>
+<tr><th><span class="id">BR-45</span></th><td><strong>書くのは自分のブロックだけ、消すのも自分のブロックだけ。</strong>書いたブロックの ID を会議に記録し（<code>resultBlockIds</code>）、書き直すときは<strong>その ID のブロックだけ</strong>を消してから、新しい欄を 1 回の追記で書きます。ページのほかのブロックには触れません。終了が 2 回届いても、tick が再配信されても、欄は 1 つです。</td></tr>
+<tr><th><span class="id">BR-46</span></th><td><strong>終了後にボードを変えたら、欄も書き直す。</strong>終了後の最初の変更（決定の見直し、アクションの追加、サマリーの編集など。カードの移動とスタンプは除く）から 30 秒後に tick が動き、そのあいだの変更をまとめて書きます。書いている最中にボードが変わったら、次の tick がもう一度書きます。</td></tr>
+<tr><th><span class="id">BR-47</span></th><td><strong>書けなくても、会議の終了は失敗しない。</strong>書けなかった欄は「未払い」として会議に残り（<code>resultsPendingSince</code>）、tick が 15 秒ごとに、未払いになってから 1 時間まで書き直しを試みます。ログには会議 ID・組織 ID・エラーの種類だけを出します（内容は出しません）。</td></tr>
+<tr><th><span class="id">BR-48</span></th><td><strong>Notion の上限を守る。</strong>1 つの文は 2,000 文字まで（超えたら末尾を「…」にして切る）、1 つの一覧は 30 件まで（超えたぶんは「…ほか N 件（ボードを参照）」の 1 行）、欄全体は 100 ブロックまで（1 回の追記に収まる）。</td></tr>
+<tr><th><span class="id">BR-49</span></th><td><strong>ボードの文字は「文字」としてだけ書く。</strong>ボードの内容は信頼しない入力です。Notion のブロックの種類・リンク・URL には決して使わず、リッチテキストの本文にだけ入れます。<strong>欄にはボードのリンク（鍵）を書きません。</strong>サーバーは鍵のハッシュしか持たず、終了時に有効なリンクを作れないためです。リンクは、ページの「ライブ議事ボード」の囲み 1 か所だけにあり、再発行と削除はそこだけを書き換えます。</td></tr>
+<tr><th><span class="id">BR-50</span></th><td><strong>対象と切り替え。</strong>書くのは Notion の会議（ページが分かっているもの）だけで、その会議の<strong>組織の接続</strong>を使います。Slack のハドルと push の会議には書きません。<code>notionResults=false</code>（<code>NOTION_RESULTS_ENABLED=false</code>）で止められます（既定は有効）。</td></tr>
+<tr><th><span class="id">BR-51</span></th><td><strong>ボードを Notion のページの中に表示する（埋め込み。既定で無効）。</strong><code>notionEmbed=true</code> のときだけ、リンクの囲みの直後に、同じリンクの埋め込みブロックを書きます（再発行で両方を書き換え、削除で両方を消す）。同時に、画面のページは <strong>Notion（<code>https://www.notion.so</code>）の枠の中でだけ</strong>表示を許します。ほかのサイトの枠の中では、これまでどおり表示されません（<a href="architecture.html#adr-embed">ADR-18</a>）。</td></tr>
+</tbody></table></div>
+<div class="callout unverified"><span class="label">未検証</span><p>書き戻しと埋め込みは、模擬の Notion（<code>src/local/memory.ts</code>）と模擬の Notion API（<code>src/adapters/notion-http.test.ts</code>）でしか確かめていません。本物の Notion で確かめる項目は <a href="quality.html#unverified-notion-results">品質と検証</a> に挙げました。埋め込みは、それを確かめるまで有効にしないでください。</p></div>
 </section>
 
 <section class="card">
@@ -618,6 +633,47 @@
 <tr><th><span class="id">SPEC-ORG-14</span></th><td>ログには、トークンも暗号文も（その一部も、別の符号化でも）出ない。接続の保存・削除のログは組織 ID とプロバイダーだけ、失敗のログはエラーの種類だけ。</td><td>
 {{T:src/app/app.connections.test.ts|through storing, using, failing to read, replacing and removing connections kept encrypted in the table||through the same with the memory store: two orgs, every kind of call, every failure of an org without a connection||logs that a connection was stored or removed, for which org and provider, and never the token}}</td></tr>
 </tbody></table></div>
+<h3 id="ac-ntn">Notion への結果の書き戻しと、ボードの埋め込み（SPEC-NTN）</h3>
+<p>ルールは <a href="#rules-results">BR-44〜51</a> です。E2E では N1（書き戻し）と N2（埋め込み：許可した枠では表示、ほかでは拒否）が確かめます。</p>
+<div class="table-wrap"><table class="trace">
+<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">SPEC-NTN-01</span></th><td>Notion の会議が終了すると（人の依頼でも、時間切れなどの自動終了でも）、会議のページの末尾に結果の欄が 1 つ書かれる：目印の見出し、注意書き、最終サマリー、決定事項、未決事項、アクション（ToDo ブロック。担当と期限つき）、ボードの場所の案内。会議が進行中のあいだは書かない。</td><td>
+{{T:src/app/app.results.test.ts|writes one section: the marker, the final summary, decisions, open issues, actions as to-dos, and where the board is||writes the section of an empty board, too||writes when the meeting ends by itself, without anybody asking||writes nothing while the meeting is live||render what the core renders for the stored board}}
+{{T:src/core/results.test.ts|lists decided and tentative issues with what was chosen and why||lists open and deferred issues with their state and open options, and open questions with owner and due||writes every action as a to-do with owner and due, ticked when it is done||leaves out deleted cards and what hangs under them, and follows the order of the board||writes the final summary as one line, cut at the limit}}
+{{T:src/core/notion.test.ts|maps every neutral block to the Notion block of its kind}}
+{{T:src/adapters/notion-http.test.ts|appends the section to the end of the page as native blocks and returns their ids in order}}</td></tr>
+<tr><th><span class="id">SPEC-NTN-02</span></th><td>欄は二重に書かれない。終了が 2 回届いても、tick が再配信されても 1 つ。書き直すときは、前に自分が作ったブロックだけを消し、ページのほかのブロック（人が書いたもの）には触れない。すでに無いブロックは無視して続ける。</td><td>
+{{T:src/app/app.results.test.ts|writes the section once: ending again and a tick delivered again change nothing||are written again, in place of the section written before: nothing is duplicated and nothing of other people is touched}}
+{{T:src/adapters/notion-http.test.ts|replaces the section written before: exactly its blocks go, everything else on the page stays||skips earlier ids that are not Notion ids, and deletes the others||writes the new section although an earlier block is gone or cannot be deleted any more (%d)}}
+{{T:src/local/memory.test.ts|writes a results section to the end of a page and replaces exactly the blocks it is told to}}</td></tr>
+<tr><th><span class="id">SPEC-NTN-03</span></th><td>終了後にボードの内容が変わると、欄が書き直される。最初の変更が 30 秒後の tick を 1 つだけ起こし、そのあいだの変更は同じ書き込みに入る。カードの移動・スタンプ・何も変えなかった操作では起こらない。書いている最中の変更は、次の tick が書く。あきらめたあとの変更は、もう一度未払いにする。</td><td>
+{{T:src/app/app.results.test.ts|are written once for the changes of the next moments: only the first of them starts the tick||are not owed for where a card lies or who stamped it, nor for an op that changed nothing||are not owed for a change of a board that is still live||stay owed when the board changed while they were written, and the next tick writes the newer board over what was written||become owed afresh by a change made after an earlier attempt was given up||start one tick, not two, when two changes race for the same commit}}</td></tr>
+<tr><th><span class="id">SPEC-NTN-04</span></th><td>書き込みの失敗は、会議の終了を失敗させない。会議は終了し、警告のログ（会議 ID・組織 ID・エラーの種類だけ）を残し、tick が未払いから 1 時間まで書き直しを試みる。終了させた tick が書く前に落ちても、次の tick が書く。前のブロックを消せなければ何も追記しない。流量制限（429）は待ってから続ける。</td><td>
+{{T:src/app/app.results.test.ts|never fail the end of the meeting: it ends, the failure is logged without content, and the next tick writes||are tried for RESULTS_RETRY_SECONDS after they became owed, then given up||stop the chain at the tick that finds the time used up||are written by a later tick when the tick that ended the meeting died before it wrote them||do not disturb the meeting when it was deleted while they were written||do nothing for a meeting that is gone}}
+{{T:src/adapters/notion-http.test.ts|appends nothing when an earlier block cannot be deleted (%d)||fails when Notion refuses the append, having removed the earlier section||waits out a rate limit, for a deletion and for the append alike}}</td></tr>
+<tr><th><span class="id">SPEC-NTN-05</span></th><td>Notion の上限を超えない：1 つの文は 2,000 文字まで（切ったら「…」。文字の途中では切らない）、一覧は 30 件まで（残りは件数の 1 行）、欄は 100 ブロックまでで、1 回の追記で書く。100 を超えるブロックは、リクエストを送る前に拒否する。</td><td>
+{{T:src/core/results.test.ts|never exceeds the block and text limits, whatever the board holds||shows a full list whole, and of a longer one the first entries and how many more there are||cuts a longer text to the limit and marks the cut||never cuts between the two halves of a character||makes one trimmed line of a text with line breaks and runs of blanks}}
+{{T:src/adapters/notion-http.test.ts|makes the whole section with one append||refuses more blocks than one append takes, without a request}}</td></tr>
+<tr><th><span class="id">SPEC-NTN-06</span></th><td>ボードの文字は、リッチテキストの本文にだけ入る（ブロックの種類・リンク・URL にはならない）。欄にはボードのリンクも鍵も入らない。ページの ID が Notion の ID でなければ、リクエストを送らない。</td><td>
+{{T:src/core/results.test.ts|keeps board text as text: it never becomes a block type, a level or a link||says in Japanese what the section is, and that the board is reached through the link on the page}}
+{{T:src/core/notion.test.ts|puts untrusted text into the content of one plain rich text, never into a link or a block type}}
+{{T:src/app/app.results.test.ts|carries no link and no key: the page holds the one link in its callout}}
+{{T:src/adapters/notion-http.test.ts|refuses a page that is not a Notion id, without a request}}</td></tr>
+<tr><th><span class="id">SPEC-NTN-07</span></th><td>書くのは Notion の会議（ページが分かっているもの）だけで、その会議の組織の接続を使う（接続が無ければ失敗として扱い、どこにも書かない）。<code>NOTION_RESULTS_ENABLED=false</code> では、終了時も終了後も何も書かない。</td><td>
+{{T:src/app/app.results.test.ts|writes nothing for a meeting that is not a Notion meeting||writes nothing for a Notion meeting whose page is not known||writes nothing when the switch is off, at the end and after it||with the switch off, leaves results alone that are still owed from before||go to the workspace of that org and to no other||are owed, and logged as failed, while the org has no connection to Notion}}
+{{T:src/handlers/bootstrap.test.ts|switches the results written to Notion pages off only by the word false}}</td></tr>
+<tr><th><span class="id">SPEC-NTN-08</span></th><td>会議を削除しても、結果の欄は Notion のページに残る。消えるのはリンクの囲みだけ。</td><td>
+{{T:src/app/app.results.test.ts|survive the deletion of the meeting: the section stays on the page, only the link goes}}</td></tr>
+<tr><th><span class="id">SPEC-NTN-09</span></th><td>埋め込みは既定で無効。有効（<code>NOTION_EMBED_ENABLED=true</code>）のときだけ、リンクの囲みの直後に同じリンクの埋め込みブロックを書き、両方の ID を記録する。鍵の再発行では両方をその場で書き換え、削除では両方を消す。無効に戻したあとの書き換えは、埋め込みブロックを消す。あとから足すことはしない。</td><td>
+{{T:src/app/app.results.test.ts|is off by default: the link is posted and rewritten without an embed block||when on, an embed block with the board link follows the callout, and both are remembered||when on, a rotated key is written to the callout and to the embed block alike, in place||is removed with the link when the meeting is deleted}}
+{{T:src/core/notion.test.ts|adds an embed block with the same link when the board is to be shown inside the page}}
+{{T:src/adapters/notion-http.test.ts|posts the callout and, right after it, an embed block with the same link||posts no embed block unless asked to||rewrites both blocks in place with the new link||removes a posted embed block when the board is no longer to be embedded, and adds none to a callout posted without}}
+{{T:src/handlers/bootstrap.test.ts|switches the board embedded in Notion pages on only by the word true}}</td></tr>
+<tr><th><span class="id">SPEC-NTN-10</span></th><td>埋め込みを有効にしたデプロイでは、画面のページとその部品だけが、<strong>Notion のオリジンの枠の中でだけ</strong>表示できる（<code>frame-ancestors https://www.notion.so</code>、<code>X-Frame-Options</code> なし）。API・Webhook・WebSocket の応答は常に枠の中に出せない。無効のデプロイでは、何も枠の中に出せない（これまでどおり）。ローカルサーバーも同じ振る舞いをする。</td><td>
+{{T:infra/test/meet-up-stack.test.ts|lets the pages of the site be framed by Notion only: frame-ancestors names it, X-Frame-Options is gone, every other header stays||keeps API, webhook and WebSocket answers unframable||changes nothing else of the stack, and nothing at all while it is off||names exactly the Notion web app as the one origin that may frame the board}}
+{{T:src/local/server.test.ts|names exactly the allowed origins as frame ancestors, drops X-Frame-Options and keeps every other header||lets only the pages and assets of the board be framed, and only by the allowed origins||never lets anything be framed by default||refuses %j, which is not exactly an origin}}</td></tr>
+</tbody></table></div>
 </section>
 
 <section class="card">
@@ -625,7 +681,7 @@
 <ul>
 <li><strong>ログイン・アカウント・権限の細分化</strong>：リンク 1 本がすべてです。閲覧専用リンクもありません。</li>
 <li><strong>参加者ごとの権限・チャット・コメント</strong>：ありません。付箋とスタンプで代える設計です。</li>
-<li><strong>Notion・Slack への書き戻し</strong>：リンクの囲み（Slack ではハドルのスレッドへの返信）を書く（再発行で書き換え、削除で消す）ことだけです。議事録を Notion に自動で戻す機能はありません（Markdown のコピーで持ち出します）。</li>
+<li><strong>Notion・Slack への書き戻し</strong>：Notion には、リンクの囲み（再発行で書き換え、削除で消す）と、会議の終了時の<strong>結果の欄</strong>（<a href="#rules-results">BR-44〜51</a>）を書きます。Notion のデータベース（タスクの DB など）への登録、担当者のメンション、期限の日付型への変換はしません（ToDo ブロックの文字として書くだけです）。Slack には、ハドルのスレッドへのリンクの返信だけで、結果は書きません（Markdown のコピーで持ち出します）。</li>
 <li><strong>Notion 以外の文字起こし</strong>：Slack のハドル（既定で無効。本物では未検証。<a href="#sources">会議の入力元</a>）と、Chrome 拡張（実験的）が Notion の画面を読んで送る経路があるだけです。Microsoft Teams は調べただけで、着手していません（<a href="worklog.html#research-teams">作業記録</a>）。</li>
 <li><strong>Slack のリアルタイムの文字起こし、会議に参加して録音するボット</strong>：Slack にリアルタイムの文字起こしの API がないため、できません。ハドルに参加する録音ボットは、費用・画面操作の不安定さ・規約と同意・資格情報の重さの理由で採りませんでした（<a href="worklog.html#research-slack">作業記録</a>）。</li>
 <li><strong>複数ワークスペース・複数組織</strong>：1 つのデプロイは 1 つの Notion 連携を使います。Slack を有効にした場合も、1 つのワークスペースと 1 つの Slack アプリだけです。保存の形と、組織ごとの接続（トークン）を使い分ける仕組みは備えてあります（<a href="#ac-org">SPEC-ORG</a>・<a href="#ac-org-connections">SPEC-ORG-08〜14</a>）が、サインイン・接続を登録する手段（OAuth）・組織ごとの検知・課金・組織を扱う API や画面はまだ無く、すべての会議は既定の組織 <code>default</code> に属します。</li>

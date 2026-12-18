@@ -10,6 +10,7 @@
  *   V1 map   V2 decision flow   V3 replay   V4 presence   V5 summary + catch-up   V6 keys + deletion   V7 keyboard + a11y
  *   V8 map add   V9 focus add + edit hint   V10 reopen a decision   V11 transcript follows the meeting
  *   H1 Slack huddle live   H2 huddle ends   H3 late / no notes   H4 delivered twice
+ *   N1 results written to the Notion page   N2 board embedded in the Notion page (framing allowed / refused)
  *   S1 documentation screenshots
  *
  * Scenarios are independent: each records its own simulated meeting and gets its own browser contexts. A scenario
@@ -20,6 +21,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { goals } from './goals.js';
+import { notion } from './notion.js';
 import { shots } from './shots.js';
 import { slack } from './slack.js';
 import { v2 } from './v2.js';
@@ -30,7 +32,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FAILURES = path.join(root, 'reports/e2e');
 const SCENARIO_TIMEOUT_MS = 90_000;
 
-const SCENARIOS: Scenario[] = [...goals, ...v2, ...slack, ...shots];
+const SCENARIOS: Scenario[] = [...goals, ...v2, ...slack, ...notion, ...shots];
 
 const wanted = process.argv.slice(2).map((arg) => arg.toUpperCase());
 const selected = SCENARIOS.filter((scenario) => wanted.length === 0 || wanted.some((prefix) => scenario.id.toUpperCase().startsWith(prefix)));

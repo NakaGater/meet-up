@@ -14,6 +14,7 @@ import type {
   SourceTranscript,
   TranscriptSegment,
 } from './types.js';
+import type { NoteBlock } from './results.js';
 
 export interface Clock {
   /** Current time as ISO-8601 string. */
@@ -161,13 +162,25 @@ export interface NotionGateway {
    * Posts the live board link next to the meeting block so participants can open the
    * board: appended to the children of `parentId`, right after block `blockId`. When
    * `parentId === blockId` (full-page meeting note) it is appended to the page itself.
+   * With `embed`, an embed block showing the board inside the page follows the link.
    * Rejects when `parentId` is ''. Returns the ids of the blocks it created.
    */
-  postBoardLink(parentId: string, blockId: string, url: string): Promise<string[]>;
-  /** Rewrites a previously posted callout to carry a new link (after key rotation). */
-  updateBoardLink(calloutBlockIds: string[], url: string): Promise<void>;
+  postBoardLink(parentId: string, blockId: string, url: string, embed?: boolean): Promise<string[]>;
+  /**
+   * Rewrites a previously posted callout to carry a new link (after key rotation), in place: with `embed`
+   * a posted embed block is rewritten too, without it a posted embed block is removed. No block is added.
+   */
+  updateBoardLink(calloutBlockIds: string[], url: string, embed?: boolean): Promise<void>;
   /** Removes a previously posted callout (after meeting deletion). Missing blocks are ignored. */
   removeBoardLink(calloutBlockIds: string[]): Promise<void>;
+  /**
+   * Writes the results section of a meeting (results.ts) to the end of page `pageId`, in place of the one
+   * written before: deletes exactly the blocks `previousBlockIds` (the ids an earlier call returned;
+   * blocks that are gone are ignored) and no other block of the page, then appends `blocks` in one
+   * request. Returns the ids of the blocks it created, in order. Rejects, before any request, for more
+   * than MAX_NOTE_BLOCKS blocks; rejects without having appended anything when a block cannot be deleted.
+   */
+  writeResults(pageId: string, previousBlockIds: string[], blocks: NoteBlock[]): Promise<string[]>;
 }
 
 /** A huddle thread: the channel and the timestamp of the huddle thread message. */

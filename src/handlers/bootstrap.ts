@@ -37,6 +37,8 @@ export const log = jsonLogger((line) => console.log(line));
  *  CONNECTIONS_KMS_ARN   ARN of the KMS key of the orgs' connections (http, tick, sweep; unset in ws: no org's connection is readable there)
  *  SLACK_TEAM_ID, SLACK_APP_ID   the one Slack workspace / app whose events are acted on (http; without both the events route answers 404)
  *  PRESENCE_ENABLED      `false` turns the relay of cursors/selections off (default on)
+ *  NOTION_RESULTS_ENABLED  `false` turns writing a meeting's results into its Notion page off (default on)
+ *  NOTION_EMBED_ENABLED  `true` adds an embed block showing the board to the link in the Notion page (default off)
  *  RETENTION_DAYS, LLM_PROVIDER, LLM_MODEL, BEDROCK_REGION, POLL_INTERVAL_SECONDS, SUMMARIZE_MIN_CHARS,
  *  SUMMARIZE_MAX_WAIT_SECONDS   as before
  */
@@ -48,7 +50,8 @@ export interface Runtime {
 
 /**
  * The application's settings from the function's environment: PUBLIC_BASE_URL (required), PRESENCE_ENABLED
- * (`false` turns the relay of cursors off) and the deploy-time tuning (POLL_INTERVAL_SECONDS,
+ * (`false` turns the relay of cursors off), NOTION_RESULTS_ENABLED (`false` turns the results written to Notion
+ * pages off), NOTION_EMBED_ENABLED (only `true` turns the embedded board on) and the deploy-time tuning (POLL_INTERVAL_SECONDS,
  * SUMMARIZE_MIN_CHARS, SUMMARIZE_MAX_WAIT_SECONDS; a bad value is ignored with a warning). `adminKey` is
  * '' (admin endpoints off) in every function but http. `slackSigningSecret` is '' (the Slack events route is
  * off) unless the function was given the secret; SLACK_TEAM_ID / SLACK_APP_ID name the workspace and the app
@@ -67,6 +70,8 @@ export function appConfigFromEnv(
     slackTeamId: env.SLACK_TEAM_ID ?? '',
     slackAppId: env.SLACK_APP_ID ?? '',
     presenceEnabled: env.PRESENCE_ENABLED !== 'false',
+    notionResultsEnabled: env.NOTION_RESULTS_ENABLED !== 'false',
+    notionEmbedEnabled: env.NOTION_EMBED_ENABLED === 'true',
     ...tuningFromEnv(env, logger),
   });
 }

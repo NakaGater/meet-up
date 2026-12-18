@@ -6,7 +6,7 @@ import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { configFromContext, type StackConfig } from '../lib/config.js';
-import { ACCESS_LOG_FORMAT, CONTENT_SECURITY_POLICY, MeetUpStack, PERMISSIONS_POLICY } from '../lib/meet-up-stack.js';
+import { ACCESS_LOG_FORMAT, CONTENT_SECURITY_POLICY, MeetUpStack, NOTION_FRAME_ANCESTORS, PERMISSIONS_POLICY, framableContentSecurityPolicy } from '../lib/meet-up-stack.js';
 import { MeetUpWafStack, WAF_PATH_CLASSES } from '../lib/waf-stack.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -188,6 +188,8 @@ describe('MeetUpStack (default configuration)', () => {
         expect(env.LLM_PROVIDER).toBe('bedrock');
         expect(env.RETENTION_DAYS).toBe('90');
         expect(env.PRESENCE_ENABLED).toBe('true');
+        expect(env.NOTION_RESULTS_ENABLED).toBe('true');
+        expect(env.NOTION_EMBED_ENABLED).toBe('false');
         expect(env).not.toHaveProperty('LLM_MODEL');
         expect(env).not.toHaveProperty('LLM_TOOL_CHOICE');
         expect(env).not.toHaveProperty('LLM_FINAL_MODEL');
@@ -875,6 +877,70 @@ describe('MeetUpStack configuration flags', () => {
     }
   });
 
+  it('notionResults=false is passed to the functions', () => {
+    for (const { fn } of Object.values(appFunctions(synth({ notionResults: false })))) {
+      expect(fn.Properties.Environment.Variables.NOTION_RESULTS_ENABLED).toBe('false');
+      expect(fn.Properties.Environment.Variables.NOTION_EMBED_ENABLED).toBe('false');
+    }
+  });
+
+  describe('notionEmbed=true (ADR-18: the board inside the Notion page)', () => {
+    const embedded = synth({ notionEmbed: true });
+    const STRICT_CSP =
+      "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    const policyOf = (template: Template, behavior: any) =>
+      (template.findResources('AWS::CloudFront::ResponseHeadersPolicy') as Record<string, Resource>)[behavior.ResponseHeadersPolicyId.Ref]!.Properties.ResponseHeadersPolicyConfig;
+
+    it('is passed to the functions', () => {
+      for (const { fn } of Object.values(appFunctions(embedded))) {
+        expect(fn.Properties.Environment.Variables.NOTION_EMBED_ENABLED).toBe('true');
+        expect(fn.Properties.Environment.Variables.NOTION_RESULTS_ENABLED).toBe('true');
+      }
+    });
+
+    it('names exactly the Notion web app as the one origin that may frame the board', () => {
+      expect(NOTION_FRAME_ANCESTORS).toEqual(['https://www.notion.so']);
+      expect(framableContentSecurityPolicy(['https://a.example', 'https://b.example'])).toBe(
+        "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors https://a.example https://b.example; base-uri 'none'; form-action 'none'",
+      );
+    });
+
+    it('lets the pages of the site be framed by Notion only: frame-ancestors names it, X-Frame-Options is gone, every other header stays', () => {
+      const site = policyOf(embedded, distributionConfig(embedded).DefaultCacheBehavior);
+      expect(site.SecurityHeadersConfig).toEqual({
+        ContentSecurityPolicy: {
+          ContentSecurityPolicy:
+            "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors https://www.notion.so; base-uri 'none'; form-action 'none'",
+          Override: true,
+        },
+        StrictTransportSecurity: { AccessControlMaxAgeSec: 63072000, IncludeSubdomains: true, Override: true },
+        ContentTypeOptions: { Override: true },
+        ReferrerPolicy: { ReferrerPolicy: 'no-referrer', Override: true },
+      });
+      expect(site.CustomHeadersConfig.Items).toEqual([{ Header: 'Permissions-Policy', Value: PERMISSIONS_POLICY, Override: true }]);
+    });
+
+    it('keeps API, webhook and WebSocket answers unframable', () => {
+      const behaviors = distributionConfig(embedded).CacheBehaviors as any[];
+      expect(behaviors).toHaveLength(3);
+      for (const behavior of behaviors) {
+        const { SecurityHeadersConfig } = policyOf(embedded, behavior);
+        expect(SecurityHeadersConfig.ContentSecurityPolicy.ContentSecurityPolicy).toBe(STRICT_CSP);
+        expect(SecurityHeadersConfig.FrameOptions).toEqual({ FrameOption: 'DENY', Override: true });
+      }
+    });
+
+    it('changes nothing else of the stack, and nothing at all while it is off', () => {
+      const strip = (template: Template): string =>
+        JSON.stringify(template.toJSON(), (key, value) => (key === 'SecurityHeadersConfig' || key === 'NOTION_EMBED_ENABLED' ? undefined : value));
+      expect(strip(embedded)).toBe(strip(synth()));
+      expect(synth({ notionEmbed: false }).toJSON()).toEqual(synth().toJSON());
+      const site = policyOf(synth(), distributionConfig(synth()).DefaultCacheBehavior);
+      expect(site.SecurityHeadersConfig.ContentSecurityPolicy.ContentSecurityPolicy).toBe(STRICT_CSP);
+      expect(site.SecurityHeadersConfig.FrameOptions).toEqual({ FrameOption: 'DENY', Override: true });
+    });
+  });
+
   it('reserved concurrency is configurable per function, 0 meaning none', () => {
     const fns = appFunctions(synth({ httpConcurrency: 5, wsConcurrency: 0, tickConcurrency: 3, sweepConcurrency: 2 }));
     expect(fns.http.fn.Properties.ReservedConcurrentExecutions).toBe(5);
@@ -1421,6 +1487,9 @@ describe('configFromContext', () => {
       tickConcurrency: 10,
       sweepConcurrency: 1,
       presenceEnabled: true,
+      // Notion: results are written back; the board is not embedded unless switched on (ADR-18).
+      notionResults: true,
+      notionEmbed: false,
       // Second audit, N5 / N10e: WAF and access logs are on unless switched off.
       wafEnabled: true,
       wafRateLimit: 3000,
@@ -1511,6 +1580,8 @@ describe('configFromContext', () => {
       from({
         pointInTimeRecovery: 'false',
         presenceEnabled: 'false',
+        notionResults: 'false',
+        notionEmbed: 'true',
         wafEnabled: 'false',
         wafRateLimit: '300',
         wafWebhookRateLimit: '10',
@@ -1531,6 +1602,8 @@ describe('configFromContext', () => {
     ).toMatchObject({
       pointInTimeRecovery: false,
       presenceEnabled: false,
+      notionResults: false,
+      notionEmbed: true,
       wafEnabled: false,
       wafRateLimit: 300,
       wafWebhookRateLimit: 10,

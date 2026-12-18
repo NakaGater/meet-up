@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { boardLinkBlocks } from '../core/notion.js';
+import { MAX_NOTE_BLOCKS, type NoteBlock } from '../core/results.js';
 import { HttpNotionGateway, InvalidNotionIdError, NotionHttpError, canonicalNotionId } from './notion-http.js';
 
 /*
@@ -611,6 +612,154 @@ describe('HttpNotionGateway.removeBoardLink', () => {
     await gateway.removeBoardLink(['x/../../users', '', id('c2')]);
     expect(api.childrenOf(PAGE)).toEqual([]);
     expect(api.seen.every((seen) => seen.path === `/v1/blocks/${id('c2')}`)).toBe(true);
+  });
+});
+
+describe('the embedded board (postBoardLink / updateBoardLink with embed)', () => {
+  const NEW_LINK = 'https://board.example/#/m/m1/k2';
+
+  it('posts the callout and, right after it, an embed block with the same link', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    api.add(PAGE, paragraph('after', 'notes'));
+    const created = await gateway.postBoardLink(PAGE, id('b1'), LINK, true);
+    expect(created).toHaveLength(2);
+    expect(api.childrenOf(PAGE)).toEqual([id('b1'), ...created, id('after')]);
+    expect(linkOf(api.block(created[0] as string))).toBe(LINK);
+    expect(api.block(created[1] as string)).toMatchObject({ type: 'embed', embed: { url: LINK } });
+  });
+
+  it('posts no embed block unless asked to', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    const created = await gateway.postBoardLink(PAGE, id('b1'), LINK);
+    expect(created).toHaveLength(1);
+    expect(api.block(created[0] as string)).toMatchObject({ type: 'callout' });
+    expect(await gateway.postBoardLink(PAGE, id('b1'), LINK, false)).toHaveLength(1);
+  });
+
+  it('rewrites both blocks in place with the new link', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    const created = await gateway.postBoardLink(PAGE, id('b1'), LINK, true);
+    await gateway.updateBoardLink(created, NEW_LINK, true);
+    expect(api.childrenOf(PAGE)).toEqual([id('b1'), ...created]);
+    expect(linkOf(api.block(created[0] as string))).toBe(NEW_LINK);
+    expect(api.block(created[1] as string)).toMatchObject({ type: 'embed', embed: { url: NEW_LINK } });
+  });
+
+  it('removes a posted embed block when the board is no longer to be embedded, and adds none to a callout posted without', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    const created = await gateway.postBoardLink(PAGE, id('b1'), LINK, true);
+    await gateway.updateBoardLink(created, NEW_LINK);
+    expect(api.childrenOf(PAGE)).toEqual([id('b1'), created[0]]);
+    await gateway.updateBoardLink([created[0] as string], LINK, true);
+    expect(api.childrenOf(PAGE)).toEqual([id('b1'), created[0]]);
+    expect(linkOf(api.block(created[0] as string))).toBe(LINK);
+  });
+});
+
+describe('HttpNotionGateway.writeResults', () => {
+  const blocks: NoteBlock[] = [
+    { type: 'heading', level: 2, text: '会議の結果' },
+    { type: 'paragraph', text: 'サマリー' },
+    { type: 'todo', text: '見積もり（担当：田中）', checked: true },
+  ];
+  const textOf = (block: Json | undefined): string | undefined => block?.[block.type]?.rich_text?.[0]?.text?.content;
+
+  it('appends the section to the end of the page as native blocks and returns their ids in order', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    api.add(PAGE, paragraph('mine', 'my notes'));
+    const created = await gateway.writeResults(PAGE, [], blocks);
+    expect(created).toHaveLength(3);
+    expect(api.childrenOf(PAGE)).toEqual([id('b1'), id('mine'), ...created]);
+    expect(created.map((blockId) => api.block(blockId)?.type)).toEqual(['heading_2', 'paragraph', 'to_do']);
+    expect(created.map((blockId) => textOf(api.block(blockId)))).toEqual(['会議の結果', 'サマリー', '見積もり（担当：田中）']);
+    expect(api.block(created[2] as string)?.to_do.checked).toBe(true);
+  });
+
+  it('replaces the section written before: exactly its blocks go, everything else on the page stays', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, paragraph('before', 'written by a person'));
+    const first = await gateway.writeResults(PAGE.replaceAll('-', '').toUpperCase(), [], blocks);
+    api.add(PAGE, paragraph('after', 'added by a person later'));
+    const second = await gateway.writeResults(PAGE, first, [{ type: 'paragraph', text: '書き直し' }]);
+    expect(api.childrenOf(PAGE)).toEqual([id('before'), id('after'), ...second]);
+    expect(second.map((blockId) => textOf(api.block(blockId)))).toEqual(['書き直し']);
+    expect(first.some((blockId) => second.includes(blockId))).toBe(false);
+  });
+
+  it('makes the whole section with one append', async () => {
+    const { api, gateway } = setup();
+    const full = Array.from({ length: MAX_NOTE_BLOCKS }, (_, index): NoteBlock => ({ type: 'bullet', text: `項目${index}` }));
+    const created = await gateway.writeResults(PAGE, [], full);
+    expect(created).toHaveLength(MAX_NOTE_BLOCKS);
+    expect(api.requestsFor(PAGE, 'PATCH')).toHaveLength(1);
+  });
+
+  it('refuses more blocks than one append takes, without a request', async () => {
+    const { api, gateway } = setup();
+    const tooMany = Array.from({ length: MAX_NOTE_BLOCKS + 1 }, (): NoteBlock => ({ type: 'bullet', text: 'x' }));
+    await expect(gateway.writeResults(PAGE, [id('old')], tooMany)).rejects.toThrow(RangeError);
+    expect(api.seen).toEqual([]);
+  });
+
+  it('refuses a page that is not a Notion id, without a request', async () => {
+    const { api, gateway } = setup();
+    await expect(gateway.writeResults('../../users', [id('old')], blocks)).rejects.toThrow(InvalidNotionIdError);
+    await expect(gateway.writeResults('', [], blocks)).rejects.toThrow(InvalidNotionIdError);
+    expect(api.seen).toEqual([]);
+  });
+
+  it('skips earlier ids that are not Notion ids, and deletes the others', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, paragraph('old', 'old section'));
+    const created = await gateway.writeResults(PAGE, ['x/../../users', '', id('old')], blocks);
+    expect(api.childrenOf(PAGE)).toEqual(created);
+    expect(api.seen.every((seen) => seen.path === `/v1/blocks/${id('old')}` || seen.path === `/v1/blocks/${PAGE}/children`)).toBe(true);
+  });
+
+  it.each([404, 400])('writes the new section although an earlier block is gone or cannot be deleted any more (%d)', async (status) => {
+    const { api, gateway } = setup();
+    api.add(PAGE, paragraph('old2', 'old section'));
+    api.script('DELETE', `/v1/blocks/${id('old1')}`, { status });
+    const created = await gateway.writeResults(PAGE, [id('old1'), id('old2')], blocks);
+    expect(api.childrenOf(PAGE)).toEqual(created);
+  });
+
+  it.each([401, 403, 500])('appends nothing when an earlier block cannot be deleted (%d)', async (status) => {
+    const { api, gateway } = setup();
+    api.add(PAGE, paragraph('old1', 'old section'));
+    api.add(PAGE, paragraph('old2', 'old section'));
+    api.script('DELETE', `/v1/blocks/${id('old1')}`, { status });
+    await expect(gateway.writeResults(PAGE, [id('old1'), id('old2')], blocks)).rejects.toMatchObject({ name: 'NotionHttpError', status });
+    expect(api.childrenOf(PAGE)).toEqual([id('old1'), id('old2')]);
+  });
+
+  it('fails when Notion refuses the append, having removed the earlier section', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, paragraph('old', 'old section'));
+    api.script('PATCH', `/v1/blocks/${PAGE}/children`, { status: 500 });
+    await expect(gateway.writeResults(PAGE, [id('old')], blocks)).rejects.toMatchObject({ status: 500 });
+    expect(api.childrenOf(PAGE)).toEqual([]);
+  });
+
+  it('waits out a rate limit, for a deletion and for the append alike', async () => {
+    const { api, gateway, sleeps } = setup();
+    api.add(PAGE, paragraph('old', 'old section'));
+    api.script('DELETE', `/v1/blocks/${id('old')}`, { status: 429, headers: { 'Retry-After': '2' } });
+    api.script('PATCH', `/v1/blocks/${PAGE}/children`, { status: 429, headers: { 'Retry-After': '3' } });
+    const created = await gateway.writeResults(PAGE, [id('old')], blocks);
+    expect(api.childrenOf(PAGE)).toEqual(created);
+    expect(sleeps).toEqual([2000, 3000]);
+  });
+
+  it('returns the created ids in canonical form and leaves out whatever is not a Notion id', async () => {
+    const { api, gateway } = setup();
+    api.script('PATCH', `/v1/blocks/${PAGE}/children`, { json: { results: [{ id: 'AAAAAAAABBBBCCCCDDDDEEEEEEEEEEEE' }, { id: '../x' }, null, { id: id('ok') }] } });
+    expect(await gateway.writeResults(PAGE, [], blocks)).toEqual(['aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', id('ok')]);
   });
 });
 

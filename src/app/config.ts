@@ -73,6 +73,18 @@ export interface AppConfig {
    */
   maxLiveHuddles: number;
   maxLiveHuddlesPerChannel: number;
+  /**
+   * Notion meetings: whether the results of a meeting (final summary, decisions, open issues, actions) are
+   * written into the meeting's Notion page when it ends, and again when its board is changed afterwards.
+   * On by default; off, nothing but the board link is ever written to a page.
+   */
+  notionResultsEnabled: boolean;
+  /**
+   * Notion meetings: whether the board link is followed by an embed block that shows the board inside the
+   * page. Off by default: the board answers inside a frame of Notion only where the site is deployed to
+   * allow exactly that (infra: `notionEmbed`), and the two are switched together.
+   */
+  notionEmbedEnabled: boolean;
 }
 
 export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -102,6 +114,8 @@ export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     slackAppId: '',
     maxLiveHuddles: 20,
     maxLiveHuddlesPerChannel: 3,
+    notionResultsEnabled: true,
+    notionEmbedEnabled: false,
     ...overrides,
   };
 }
@@ -209,6 +223,15 @@ export const SLACK_DELETED_SECONDS = 30 * 24 * 3600;
 export const ROTATE_MIN_INTERVAL_SECONDS = 30;
 export const LINK_CONFIRM_SECONDS = 15;
 export const LINK_RETRY_SECONDS = 3600;
+/**
+ * Results written back to a Notion page (results.ts).
+ * RESULTS_RETRY_SECONDS: for how long after the results became owed the tick chain of an ended meeting
+ * goes on trying to write them.
+ * RESULTS_RESYNC_SECONDS: how long after the first change of an ended board its results are written
+ * again; changes made meanwhile go into the same write, so a page is rewritten at most about this often.
+ */
+export const RESULTS_RETRY_SECONDS = 3600;
+export const RESULTS_RESYNC_SECONDS = 30;
 /** Title of a meeting detected from a Slack huddle that has no name. */
 export const SLACK_HUDDLE_TITLE = 'Slack ハドル';
 /** Webhook events dated further ahead than this are ignored (second audit, N10a). */

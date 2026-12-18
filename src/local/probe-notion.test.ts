@@ -54,6 +54,7 @@ function world(steps: Step[], opts: { argv?: string[]; token?: string | undefine
     postBoardLink: async () => [],
     updateBoardLink: async () => {},
     removeBoardLink: async () => {},
+    writeResults: async () => [],
   };
   const run = () =>
     runProbe({

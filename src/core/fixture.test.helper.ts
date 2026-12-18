@@ -83,6 +83,8 @@ export const meeting: Meeting = {
   rotatedAt: '',
   transcriptFileId: '',
   threadSearchedTs: '',
+  resultBlockIds: [],
+  resultsPendingSince: '',
 };
 
 export function deepFreeze<T>(value: T): T {

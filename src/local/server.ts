@@ -81,6 +81,12 @@ export interface LocalServerOptions {
    * after 10 minutes (the default; real milliseconds). The board's keepalive ping prevents it.
    */
   wsIdleMs?: number;
+  /**
+   * The origins whose pages may show the board in a frame (production: the Notion origins, when the site is
+   * deployed with the embedded board; see `pageHeaders`). Default: none, the board is never framed.
+   * Each must be exactly an origin (`https://host[:port]`); anything else is refused at start.
+   */
+  frameAncestors?: string[];
 }
 
 /** The in-memory state behind a local server. */
@@ -124,12 +130,37 @@ export const SECURITY_HEADERS: Record<string, string> = {
     'microphone=(), midi=(), payment=(), usb=(), browsing-topics=()',
 };
 
+/**
+ * The headers of the board's own pages and assets (production: the static site behind CloudFront) when
+ * the board may be shown in a frame by `frameAncestors`: as `SECURITY_HEADERS`, but `frame-ancestors`
+ * names exactly those origins, and there is no `X-Frame-Options` (it cannot name an origin, and DENY
+ * would win). Without such origins they are `SECURITY_HEADERS`. API, webhook and dev answers always are.
+ * Throws for an entry that is not exactly an origin (nothing else may ever get into the header).
+ */
+/** An origin as it may stand in `frame-ancestors`: scheme, host name and optional port, in lower case; no wildcard, no path. */
+const ORIGIN = /^https?:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$/;
+
+export function pageHeaders(frameAncestors: readonly string[] = []): Record<string, string> {
+  if (frameAncestors.length === 0) return SECURITY_HEADERS;
+  for (const origin of frameAncestors) {
+    // Stryker disable next-line StringLiteral: diagnostic text
+    if (!ORIGIN.test(origin)) throw new Error(`not an origin: ${origin}`);
+  }
+  const { 'x-frame-options': _never, ...headers } = SECURITY_HEADERS;
+  return {
+    ...headers,
+    'content-security-policy': (SECURITY_HEADERS['content-security-policy'] as string).replace("frame-ancestors 'none'", `frame-ancestors ${frameAncestors.join(' ')}`),
+  };
+}
+
 /** Largest WebSocket frame accepted, as at the gateway in production (32 KiB); a larger one ends the connection. */
 export const MAX_WS_FRAME_BYTES = 32 * 1024;
 /** Idle time after which the gateway in production drops a WebSocket. */
 const WS_IDLE_MS = 600_000;
 
 interface Reply {
+  /** Set on a file of the web board: the one kind of answer that `frameAncestors` may show in a frame. */
+  page?: true;
   status: number;
   headers: Record<string, string>;
   body: string | Buffer;
@@ -221,6 +252,7 @@ async function staticFile(webRoot: string, pathname: string): Promise<Reply> {
     // The path is absolute, so normalizing it first keeps any '..' inside the web root.
     const file = path.join(webRoot, path.normalize(`/${decoded}`));
     return {
+      page: true,
       status: 200,
       headers: {
         'content-type': CONTENT_TYPES.get(path.extname(file)) ?? 'application/octet-stream',
@@ -236,6 +268,7 @@ async function staticFile(webRoot: string, pathname: string): Promise<Reply> {
 export async function startLocalServer(options: LocalServerOptions): Promise<LocalServer> {
   const { webRoot, msPerSecond = 1000, log = silentLogger, wsIdleMs = WS_IDLE_MS } = options;
   const devEnabled = options.dev ?? process.env.NODE_ENV !== 'production';
+  const framable = pageHeaders(options.frameAncestors);
   const world: LocalWorld = {
     meetings: new MemoryMeetingRepository(),
     connections: new MemoryConnectionRepository(),
@@ -256,7 +289,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
 
   const server = createServer((request, response) => {
     handle(request).then(
-      (reply) => response.writeHead(reply.status, { ...reply.headers, ...SECURITY_HEADERS }).end(reply.body),
+      (reply) => response.writeHead(reply.status, { ...reply.headers, ...(reply.page ? framable : SECURITY_HEADERS) }).end(reply.body),
       (error: unknown) => {
         // Only a request that broke off while its body was read gets here: there is nobody to answer.
         // Stryker disable next-line StringLiteral: log text
@@ -488,8 +521,11 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     ],
     /** Runs the periodic sweep once (production: every minute): repairs tick chains, detects missed meetings. */
     ['POST /dev/sweep', async () => ({ created: (await app.sweep()).length })],
-    /** The board links out there right now: the callouts of the simulated Notion pages, the replies in the simulated Slack huddle threads. */
-    ['GET /dev/state', () => ({ boardLinks: simulator.boardLinks, slackLinks: slackSim.replies })],
+    /**
+     * What is out there right now: the callouts of the simulated Notion pages (`boardLinks`), the replies in the
+     * simulated Slack huddle threads (`slackLinks`) and the blocks written to the end of the Notion pages, per page (`pages`).
+     */
+    ['GET /dev/state', () => ({ boardLinks: simulator.boardLinks, slackLinks: slackSim.replies, pages: simulator.allPages() })],
   ]);
 
   async function dev(method: string, pathname: string, raw: string): Promise<Reply> {

@@ -27,6 +27,7 @@ import { DEFAULT_ORG_ID, orgId as checkedOrgId } from '../core/org.js';
 import { CachedOrgConnections } from '../adapters/org-connections.js';
 import { HttpSlackGateway } from '../adapters/slack-http.js';
 import { SlackSimulator } from './slack-sim.js';
+import type { NoteBlock } from '../core/results.js';
 import type {
   AiResult,
   BoardEvent,
@@ -307,23 +308,36 @@ export interface PostedBoardLink {
   blockId: string;
   /** The link the callout carries now. */
   url: string;
-  /** Ids of the callout's blocks, as returned by `postBoardLink`. */
+  /** Ids of the callout's blocks, as returned by `postBoardLink`: the callout and, when the board is embedded, the embed block. */
   calloutBlockIds: string[];
+  /** Present (true) while an embed block showing the board follows the callout. */
+  embed?: true;
+}
+
+/** A block of a page that `writeResults` wrote (`ours`) or that somebody else put there. */
+export interface PageBlock {
+  id: string;
+  block: NoteBlock;
+  ours: boolean;
 }
 
 /** One recorded write to the workspace. */
 export type NotionCall =
-  | { method: 'postBoardLink'; parentId: string; blockId: string; url: string }
-  | { method: 'updateBoardLink'; calloutBlockIds: string[]; url: string }
-  | { method: 'removeBoardLink'; calloutBlockIds: string[] };
+  /** `embed` is present (true) only on a call that asked for the embedded board. */
+  | { method: 'postBoardLink'; parentId: string; blockId: string; url: string; embed?: true }
+  | { method: 'updateBoardLink'; calloutBlockIds: string[]; url: string; embed?: true }
+  | { method: 'removeBoardLink'; calloutBlockIds: string[] }
+  | { method: 'writeResults'; pageId: string; previousBlockIds: string[]; blocks: NoteBlock[] };
 
 /** Scriptable Notion workspace: pages holding meeting-notes blocks with live transcripts. */
 export class FakeNotion implements NotionGateway {
   private readonly blocks = new Map<string, FakeBlock>();
   private calloutCount = 0;
+  private pageBlockCount = 0;
+  private readonly pages = new Map<string, PageBlock[]>();
   /** The board-link callouts currently in the workspace. */
   boardLinks: PostedBoardLink[] = [];
-  /** Every write (`postBoardLink`, `updateBoardLink`, `removeBoardLink`) that went through, in order. */
+  /** Every write (`postBoardLink`, `updateBoardLink`, `removeBoardLink`, `writeResults`) that went through, in order. */
   readonly calls: NotionCall[] = [];
   /** Set an error per method to make it reject until the entry is deleted. */
   readonly failures: Partial<Record<NotionMethod, Error>> = {};
@@ -399,22 +413,28 @@ export class FakeNotion implements NotionGateway {
     };
   }
 
-  async postBoardLink(parentId: string, blockId: string, url: string): Promise<string[]> {
+  async postBoardLink(parentId: string, blockId: string, url: string, embed = false): Promise<string[]> {
     this.failIfScripted('postBoardLink');
     if (parentId === '') throw new Error('cannot post a board link without a parent');
     this.calloutCount += 1;
-    const calloutBlockIds = [`callout-${this.calloutCount}`];
-    this.calls.push({ method: 'postBoardLink', parentId, blockId, url });
-    this.boardLinks.push({ pageId: this.blocks.get(blockId)?.block.pageId ?? '', parentId, blockId, url, calloutBlockIds });
+    const calloutBlockIds = [`callout-${this.calloutCount}`, ...(embed ? [`embed-${this.calloutCount}`] : [])];
+    const asked = embed ? { embed } : {};
+    this.calls.push({ method: 'postBoardLink', parentId, blockId, url, ...asked });
+    this.boardLinks.push({ pageId: this.blocks.get(blockId)?.block.pageId ?? '', parentId, blockId, url, calloutBlockIds, ...asked });
     return [...calloutBlockIds];
   }
 
-  /** Rewrites the callouts whose (one) block is among the given ids; unknown ids are ignored. */
-  async updateBoardLink(calloutBlockIds: string[], url: string): Promise<void> {
+  /**
+   * Rewrites the callouts whose first block is among the given ids; unknown ids are ignored. Like the
+   * real gateway it adds no block: an embed block stays only where there is one and `embed` is asked for.
+   */
+  async updateBoardLink(calloutBlockIds: string[], url: string, embed = false): Promise<void> {
     this.failIfScripted('updateBoardLink');
-    this.calls.push({ method: 'updateBoardLink', calloutBlockIds: [...calloutBlockIds], url });
+    this.calls.push({ method: 'updateBoardLink', calloutBlockIds: [...calloutBlockIds], url, ...(embed ? { embed } : {}) });
     for (const link of this.boardLinks) {
-      if (calloutBlockIds.includes(link.calloutBlockIds[0] as string)) link.url = url;
+      if (!calloutBlockIds.includes(link.calloutBlockIds[0] as string)) continue;
+      link.url = url;
+      if (!embed) delete link.embed;
     }
   }
 
@@ -422,6 +442,38 @@ export class FakeNotion implements NotionGateway {
     this.failIfScripted('removeBoardLink');
     this.calls.push({ method: 'removeBoardLink', calloutBlockIds: [...calloutBlockIds] });
     this.boardLinks = this.boardLinks.filter((link) => !calloutBlockIds.includes(link.calloutBlockIds[0] as string));
+  }
+
+  /** Puts a block that is not ours at the end of a page (what a person wrote there); returns its id. */
+  addPageBlock(pageId: string, text: string): string {
+    return this.append(pageId, [{ type: 'paragraph', text }], false)[0] as string;
+  }
+
+  /** The blocks at the end of a page, in order: what `writeResults` wrote and what `addPageBlock` put there. */
+  pageBlocks(pageId: string): PageBlock[] {
+    return (this.pages.get(pageId) ?? []).map((entry) => ({ ...entry }));
+  }
+
+  /** `pageBlocks` of every page that ever held a block, by page id. */
+  allPages(): Record<string, PageBlock[]> {
+    return Object.fromEntries([...this.pages.keys()].map((pageId) => [pageId, this.pageBlocks(pageId)]));
+  }
+
+  /** Like the real gateway: exactly the named blocks go (wherever they are; unknown ids are ignored), then the new ones are appended. */
+  async writeResults(pageId: string, previousBlockIds: string[], blocks: NoteBlock[]): Promise<string[]> {
+    this.failIfScripted('writeResults');
+    if (pageId === '') throw new Error('cannot write results without a page');
+    this.calls.push({ method: 'writeResults', pageId, previousBlockIds: [...previousBlockIds], blocks: blocks.map((block) => ({ ...block })) });
+    for (const [page, entries] of this.pages) {
+      this.pages.set(page, entries.filter((entry) => !previousBlockIds.includes(entry.id)));
+    }
+    return this.append(pageId, blocks, true);
+  }
+
+  private append(pageId: string, blocks: NoteBlock[], ours: boolean): string[] {
+    const added = blocks.map((block): PageBlock => ({ id: `page-block-${(this.pageBlockCount += 1)}`, block: { ...block }, ours }));
+    this.pages.set(pageId, [...(this.pages.get(pageId) ?? []), ...added]);
+    return added.map((entry) => entry.id);
   }
 
   private mustGet(blockId: string): FakeBlock {

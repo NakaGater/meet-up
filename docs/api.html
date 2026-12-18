@@ -263,9 +263,12 @@
 <tr><th><code>GET /v1/blocks/{id}</code></th><td>ミーティングノートの状態の取得（tick）。ページ自身や名指しされたブロックの確認（検知）</td></tr>
 <tr><th><code>POST /v1/blocks/meeting_notes/query</code> 本文 <code>{"limit":20}</code></th><td>定期巡回</td></tr>
 <tr><th><code>PATCH /v1/blocks/{id}</code>、<code>DELETE /v1/blocks/{id}</code></th><td>囲みの書き換え（鍵の再発行）と削除（会議の削除）。すでにないブロックの削除は成功として扱う</td></tr>
-<tr><th><code>PATCH /v1/blocks/{親}/children</code></th><td>ボードのリンクの書き込み。本文は下記のコールアウト 1 個と、挿入位置 <code>{"type":"after_block","after_block":{"id":"&lt;ブロック&gt;"}}</code>（全画面のミーティングノートでは位置なし＝末尾）</td></tr>
+<tr><th><code>DELETE /v1/blocks/{id}</code>（前回の欄のブロックごと）、<code>PATCH /v1/blocks/{ページ}/children</code>（位置なし＝ページの末尾）</th><td>会議の結果の欄の書き込み（終了時と、終了後にボードが変わったとき。tick の中）。前回自分が作ったブロックだけを消し（404 と 400 は「もう無い」として続行、それ以外の失敗では何も追記しない）、新しい欄を 1 回で追記する。子は最大 100 個</td></tr>
+<tr><th><code>PATCH /v1/blocks/{親}/children</code></th><td>ボードのリンクの書き込み。本文は下記のコールアウト 1 個（埋め込みが有効なら、続けて埋め込みブロック 1 個）と、挿入位置 <code>{"type":"after_block","after_block":{"id":"&lt;ブロック&gt;"}}</code>（全画面のミーティングノートでは位置なし＝末尾）</td></tr>
 </tbody></table></div>
 <p>書き込むブロックは、📋 アイコンつきの青いコールアウト 1 個で、文面は「ライブ議事ボード（このリンクを知っている人は閲覧・編集できます）: &lt;会議のリンク&gt;」です（リンクつき）。ブロックの ID は会議に記録され、鍵の再発行では <code>PATCH /v1/blocks/{id}</code> で書き換え、会議の削除では <code>DELETE /v1/blocks/{id}</code> で消します（どちらも失敗しても続行。<strong>実機では未検証</strong>）。</p>
+<p><strong>埋め込み</strong>（<code>notionEmbed=true</code> のときだけ。<a href="architecture.html#adr-embed">ADR-18</a>）：コールアウトの直後に <code>{"object":"block","type":"embed","embed":{"url":"&lt;会議のリンク&gt;"}}</code> を書きます。ID はコールアウトと一緒に記録し、再発行では <code>PATCH /v1/blocks/{id}</code> に <code>{"embed":{"url":"…"}}</code> を送って書き換えます。</p>
+<p><strong>結果の欄</strong>（<a href="spec.html#rules-results">BR-44〜51</a>）のブロックは 4 種類だけです：<code>heading_2</code>（目印「📋 会議の結果（meet-up）」）と <code>heading_3</code>（決定事項・未決事項・アクション）、<code>paragraph</code>、<code>bulleted_list_item</code>、<code>to_do</code>（<code>checked</code> つき）。どれも <code>rich_text</code> は <code>[{"type":"text","text":{"content":"…"}}]</code> の 1 要素で、リンクも装飾も付けません（本文は 2,000 文字まで）。作られたブロックの ID は、追記の応答の <code>results[].id</code> から取り、会議の <code>resultBlockIds</code> に記録します。</p>
 
 <h3 id="notion-block">読み取るブロックの形<a class="anchor" href="#notion-block" aria-label="この見出しへのリンク">#</a></h3>
 <pre><code>{ "id": "…", "type": "meeting_notes",            // 旧 API では "transcription"
@@ -354,6 +357,8 @@
 <tr><th><code>wsRateLimit</code>／<code>wsBurstLimit</code></th><td><code>50</code>／<code>100</code></td><td>WebSocket API の流量制限（ハンドシェイクとメッセージ。全員で共有）</td></tr>
 <tr><th><code>httpConcurrency</code>／<code>wsConcurrency</code>／<code>tickConcurrency</code>／<code>sweepConcurrency</code></th><td><code>20</code>／<code>20</code>／<code>10</code>／<code>1</code></td><td>Lambda の予約済み同時実行。<code>0</code> で予約なし（新しいアカウントでは <code>0</code> が必要なことがある）</td></tr>
 <tr><th><code>presenceEnabled</code></th><td><code>true</code></td><td><code>false</code> でカーソルと選択の中継を止める</td></tr>
+<tr><th><code>notionResults</code></th><td><code>true</code></td><td><code>false</code> で、会議の結果を Notion のページに書き戻さない（<a href="spec.html#rules-results">BR-50</a>）</td></tr>
+<tr><th><code>notionEmbed</code></th><td><code>false</code></td><td><code>true</code> で、ボードを Notion のページに埋め込む：埋め込みブロックを書き、画面のページを Notion の枠の中でだけ表示可能にする（<a href="architecture.html#adr-embed">ADR-18</a>。<strong>本物の Notion で確かめるまで有効にしない</strong>）</td></tr>
 <tr><th><code>wafEnabled</code></th><td><code>true</code></td><td><code>false</code> で WAF を作らない（<a href="security.html#edge">入口の防御</a>）</td></tr>
 <tr><th><code>wafRateLimit</code>／<code>wafWebhookRateLimit</code>／<code>wafWsRateLimit</code>／<code>wafAdminRateLimit</code></th><td><code>3000</code>／<code>600</code>／<code>100</code>／<code>50</code></td><td>WAF の IP ごとのレート制限（5 分あたりのリクエスト数）。順に、一般（画面と会議の API）、Webhook、WebSocket のハンドシェイク、管理 API。超えたアドレスには 429（<code>{"error":"rate_limited"}</code>、<code>Retry-After: 30</code>）を返します。経路は URL デコードと正規化のあとで分類します（<code>/api/%61dmin/x</code>、<code>/api//admin/x</code> も管理 API の扱い）。大文字小文字は区別します（<code>/api/Admin/x</code> は管理 API ではなく 404）</td></tr>
 <tr><th><code>slackTeamId</code>＋<code>slackAppId</code></th><td>（なし。Slack は<strong>無効</strong>）</td><td>Slack のハドルを使う場合の、ワークスペース ID（<code>T…</code>）と Slack アプリ ID（<code>A…</code>）。<strong>両方指定したときだけ</strong>、経路 <code>POST /webhooks/slack/events</code> ができ（Webhook と同じ流量クラス）、SSM の <code>slack-signing-secret</code>・<code>slack-bot-token</code> を http が、<code>slack-bot-token</code> を tick が読めるようになる。ID は秘密ではなく、http に環境変数 <code>SLACK_TEAM_ID</code>・<code>SLACK_APP_ID</code> として渡す。片方だけ・形が違う値は、デプロイの前にエラー（<a href="guide.html#slack-setup">手順</a>）</td></tr>
@@ -378,6 +383,7 @@
 <tr><th><code>CONNECTIONS_KMS_ARN</code></th><td>組織ごとの接続のトークンを暗号化する KMS の鍵の ARN（http・tick・sweep のみ。秘密ではない）。無い関数（ws）は、どの組織の接続も読めず、保存もできない</td></tr>
 <tr><th><code>LLM_PROVIDER</code>、<code>LLM_MODEL</code>、<code>BEDROCK_REGION(S)</code>、<code>LLM_TOOL_CHOICE</code>、<code>LLM_FINAL_MODEL</code></th><td>LLM の選択（tick の関数のみ）</td></tr>
 <tr><th><code>ORIGIN_SECRET_PARAM</code>、<code>PRESENCE_ENABLED</code></th><td>オリジン秘密の SSM 名、プレゼンスの有無</td></tr>
+<tr><th><code>NOTION_RESULTS_ENABLED</code>、<code>NOTION_EMBED_ENABLED</code></th><td>Notion への結果の書き戻し（<code>false</code> のときだけ無効）と、ボードの埋め込み（<code>true</code> のときだけ有効）</td></tr>
 <tr><th><code>RETENTION_DAYS</code></th><td>保存日数</td></tr>
 <tr><th><code>POLL_INTERVAL_SECONDS</code>、<code>SUMMARIZE_MIN_CHARS</code>、<code>SUMMARIZE_MAX_WAIT_SECONDS</code></th><td>tick の間隔と要約の条件。対応するデプロイ設定を指定したときだけ設定されます。未設定・空なら既定値。整数でない値や範囲外の値は既定値に置き換えられ、警告（<code>invalid setting ignored, using the default</code>）が記録されます</td></tr>
 <tr><th><code>SLACK_TEAM_ID</code>、<code>SLACK_APP_ID</code></th><td>Slack のイベントを処理するワークスペースとアプリ（http の関数のみ。両方なければ Slack の経路は 404）</td></tr>
@@ -419,6 +425,7 @@
 <tr><th><code>maxEventsPerMeeting</code></th><td>3,000</td><td>1 会議の再生イベントの上限</td></tr>
 <tr><th><code>deleteRowsPerCall</code></th><td>4,000</td><td>会議の削除 1 回（要求、定期巡回、遅れて書かれた文字起こしの後始末）が消す行の目安</td></tr>
 <tr><th><code>presenceEnabled</code></th><td>true</td><td>プレゼンスの中継</td></tr>
+<tr><th><code>notionResultsEnabled</code>／<code>notionEmbedEnabled</code></th><td>true／false</td><td>Notion のページへの結果の書き戻し／ボードの埋め込みブロック</td></tr>
 <tr><th><code>maxLiveHuddles</code>／<code>maxLiveHuddlesPerChannel</code></th><td>20／3</td><td>同時に動く Slack ハドルのボードの上限（全体／1 チャンネル）</td></tr>
 <tr><th><code>slackSigningSecret</code>／<code>slackTeamId</code>／<code>slackAppId</code></th><td>空（無効）</td><td>3 つとも設定されたときだけ Slack のイベントの経路が有効</td></tr>
 <tr><th><code>chainStaleSeconds</code></th><td>300</td><td>tick の間隔にこの秒数を足した時間だけ tick が確保されていない会議を、定期巡回が「止まった」とみなす</td></tr>
@@ -456,8 +463,9 @@
             "tickSeq": 93, "tickClaimedAt": "…", "endRequested": false,
             "aiLockUntil": "", "opWindowStart": "…", "opWindowCount": 3, "eventCount": 12, "historyClearedAt": "",
             "summarizeFailures": 0, "lastSummarizeAttemptAt": "", "sourceEndedAt": "",
-            "linkPendingSince": "", "rotatedAt": "", "transcriptFileId": "", "threadSearchedTs": "" } }</code></pre>
-<p><code>calloutBlockIds</code> は、Notion ではリンクの囲みのブロック ID、Slack ではハドルのスレッドへの返信の時刻（<code>ts</code>、要素 1 つ）です。<code>linkPendingSince</code>・<code>rotatedAt</code> はリンクの書き込みの記録（<a href="architecture.html#algo-link">リンクの書き込み</a>）、<code>transcriptFileId</code>・<code>threadSearchedTs</code> は Slack のハドルだけが使います（文字起こしのファイルの固定と、スレッドの探索の位置）。他の入力元では空です。</p>
+            "linkPendingSince": "", "rotatedAt": "", "transcriptFileId": "", "threadSearchedTs": "",
+            "resultBlockIds": ["…"], "resultsPendingSince": "" } }</code></pre>
+<p><code>resultBlockIds</code>・<code>resultsPendingSince</code> は、Notion のページに書いた結果の欄のブロック ID と、その未払いの始まり（<a href="architecture.html#algo-results">結果の書き戻し</a>）です。<code>calloutBlockIds</code> は、Notion ではリンクの囲み（埋め込みが有効なら、続けて埋め込みブロック）のブロック ID、Slack ではハドルのスレッドへの返信の時刻（<code>ts</code>、要素 1 つ）です。<code>linkPendingSince</code>・<code>rotatedAt</code> はリンクの書き込みの記録（<a href="architecture.html#algo-link">リンクの書き込み</a>）、<code>transcriptFileId</code>・<code>threadSearchedTs</code> は Slack のハドルだけが使います（文字起こしのファイルの固定と、スレッドの探索の位置）。他の入力元では空です。</p>
 <p>書き込みの条件：会議の作成は「会議の行と SRC の行がどちらも存在しないこと」（同時に LIVE の行と、組織の一覧 <code>ORG#…</code> の行も追加）、通常の保存は「<code>writeCount</code> が期待値と等しく、<code>orgId</code> が保存済みの組織と同じこと」を条件としたトランザクションです（会議の組織は変えられません）。組織 ID・会議 ID などキーの一部になる値は、形式が合わなければ何も送らずに拒否します。読み取りはすべて強い整合性（直前の書き込みが必ず見える読み方）で行います。</p>
 </section>
 
@@ -475,7 +483,7 @@
 <tr><th><code>POST /dev/disconnect</code></th><td>—</td><td>すべての WebSocket を切断する（再接続の確認用）</td></tr>
 <tr><th><code>POST /dev/chain/kill</code></th><td><code>{"meetingId"}</code></td><td>その会議の待機中の tick を失わせる（鎖が切れた状態の再現）。<code>{"dropped"}</code> を返す</td></tr>
 <tr><th><code>POST /dev/sweep</code></th><td>—</td><td>定期巡回を 1 回実行する。<code>{"created"}</code>（新しく作られた会議の数）を返す</td></tr>
-<tr><th><code>GET /dev/state</code></th><td>—</td><td>模擬 Notion の状態。書き込まれたボードのリンク（<code>boardLinks</code>：<code>blockId</code>・<code>url</code> など。リンクは 1 つ）と、模擬 Slack のハドルのスレッドに返信されたリンク（<code>slackLinks</code>）を含む</td></tr>
+<tr><th><code>GET /dev/state</code></th><td>—</td><td>模擬 Notion の状態。書き込まれたボードのリンク（<code>boardLinks</code>：<code>blockId</code>・<code>url</code> など。リンクは 1 つ）と、模擬 Slack のハドルのスレッドに返信されたリンク（<code>slackLinks</code>）を含む <code>pages</code> は、模擬 Notion のページの末尾に書かれたブロック（ページ ID ごと。結果の欄は <code>ours: true</code>）。</td></tr>
 <tr><th><code>POST /dev/slack/huddles</code></th><td><code>{"name"?, "notes"?, "late"?}</code></td><td>模擬 Slack でハドルを始め、署名つきのイベントを本物の経路（<code>/webhooks/slack/events</code>）へ配信する。<code>notes</code> は文字起こしの見つかり方（<code>file</code>（既定）・<code>canvas</code>・<code>canvas_info</code>・<code>off</code>（AI ノートなし））、<code>late: true</code> は終了後に初めて文字起こしが現れる。<code>channelId</code> と <code>messageTs</code> を返す</td></tr>
 <tr><th><code>POST /dev/slack/transcript</code></th><td><code>{"channelId","messageTs","text","speaker"?}</code></td><td>ハドルの文字起こしに 1 行足す（<code>index</code> を返す）</td></tr>
 <tr><th><code>POST /dev/slack/end</code></th><td><code>{"channelId","messageTs"}</code></td><td>ハドルを終わらせ、その編集のイベントを配信する</td></tr>

@@ -345,6 +345,15 @@
 <dt>確かめる実験</dt><dd>上の実験 3〜4 の応答を、<a href="api.html#notion-block">API リファレンスの「想定している Notion ブロックの形」</a> と見比べてください。クエリは <code>curl -s -X POST -H "Authorization: Bearer $NOTION_TOKEN" -H "Notion-Version: 2026-12-01" -H "Content-Type: application/json" -d '{"limit":5}' https://api.notion.com/v1/blocks/meeting_notes/query</code> が 200 と <code>results</code> を返すかを確認します。Webhook は、デプロイ後に Notion の購読設定で URL を登録し、<code>GET /api/admin/setup</code> に検証トークンが現れること、録音開始後に http Lambda のログに 401 が出ていないことを確認します。</dd>
 </dl>
 
+<h3 id="unverified-notion-results">2b. Notion への結果の書き戻しと、ボードの埋め込み</h3>
+<div class="callout unverified"><span class="label">未検証・影響：中（書き戻し）／大（埋め込みを使う場合）</span>
+<p>結果の欄の書き戻し（<a href="spec.html#rules-results">BR-44〜50</a>）と埋め込み（BR-51）は、模擬の Notion に対してだけ確かめています。次の Notion の事実は、記憶と公開資料に基づく前提で、本物の API とは照合していません。</p></div>
+<dl class="defs">
+<dt>書き戻しの前提</dt><dd>(1) <code>PATCH /v1/blocks/{ページ ID}/children</code> に <code>{"children":[…]}</code> を送ると、ページの末尾に追記され、応答の <code>results[].id</code> に作られたブロックの ID が<strong>送った順</strong>で返る。(2) 1 回の追記の子は 100 個まで、リッチテキスト 1 要素の <code>text.content</code> は 2,000 文字まで（数え方は UTF-16 の単位と仮定）。(3) ブロックの形：<code>heading_2</code>／<code>heading_3</code>／<code>paragraph</code>／<code>bulleted_list_item</code> は <code>{rich_text}</code>、<code>to_do</code> は <code>{rich_text, checked}</code>。(4) <code>DELETE /v1/blocks/{id}</code> はブロックをゴミ箱に移し、存在しないブロックには 404 を返す。<strong>すでにゴミ箱にあるブロックへの DELETE が何を返すか（200 か 400 か）は分かっていません</strong>：実装は 404 と 400 の両方を「もう無い」として続けます。(5) インテグレーションに「コンテンツの挿入」の権限があり、ページが共有されていれば、ミーティングノートのあるページ（全画面のノートを含む）の末尾に追記できる。(6) 流量制限は 429 と <code>Retry-After</code>（既存の再試行をそのまま使う）。</dd>
+<dt>埋め込みの前提</dt><dd>(7) <code>{"type":"embed","embed":{"url}}</code> のブロックを API で作れ、<code>PATCH /v1/blocks/{id}</code> に <code>{"embed":{"url}}</code> を送ると URL を書き換えられる。(8) Notion はその URL を、<strong>フラグメント（<code>#/m/…</code>）を保ったまま</strong>、<code>https://www.notion.so</code> のページの直接の子の枠として読み込む（別のオリジンの枠や、外部の埋め込みサービスを挟まない）。(9) デスクトップアプリとモバイルアプリの枠の祖先のオリジンは<strong>確かめられていません</strong>（<code>frame-ancestors</code> には入れていません）。(10) 枠の中でのクリップボードへの書き込みと、保存領域の扱いは、Notion とブラウザに依存する。</dd>
+<dt>確かめる実験</dt><dd>テスト用のワークスペースで：会議を 1 つ終了させ、欄が 1 つ・ページの末尾に・ToDo つきで現れること。ボードを直して 1 分待ち、欄が 1 つのまま書き直されること。欄を Notion で手で削除してからボードを直し、新しい欄が書かれること（(4) の確認）。埋め込みは、<code>-c notionEmbed=true</code> でデプロイした環境で、Web 版・デスクトップアプリ・モバイルアプリのそれぞれで、埋め込みの中にボードが表示され、参加と編集ができること。表示されなければ、ブラウザのコンソールの <code>frame-ancestors</code> の拒否メッセージに出る祖先のオリジンを確認します。</dd>
+</dl>
+
 <h3 id="gap-bedrock">3. Bedrock 上の Claude Haiku 5.5（モデル ID・価格・権限の ARN）</h3>
 <div class="callout unverified"><span class="label">未検証・影響：中（動かない場合は設定変更で回避可能）</span>
 <p>(a) Bedrock でのモデル ID <code>anthropic.claude-haiku-5-5</code>、(b) Bedrock での価格（コスト試算は Anthropic 直販の価格 $0.10／$0.50 per 100 万トークンを代用）、(c) Bedrock の Messages API エンドポイント（SDK の <code>AnthropicBedrockMantle</code> が使う、通称 mantle エンドポイント）を呼ぶための IAM アクション名 <code>bedrock-mantle:CreateInference</code> とリソース ARN の書式。この 3 点は確認できていません。</p></div>

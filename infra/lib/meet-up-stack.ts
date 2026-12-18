@@ -69,6 +69,15 @@ export const ACCESS_LOG_FORMAT = {
 export const CONTENT_SECURITY_POLICY =
   "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
   "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+/**
+ * ADR-18: the origins whose pages may show the board in a frame when the stack is deployed with
+ * `notionEmbed`: the Notion web app. (The desktop app is believed to load the same origin; that, and
+ * whether Notion frames an embed directly, is to be confirmed on real Notion before the switch is used.)
+ */
+export const NOTION_FRAME_ANCESTORS: readonly string[] = ['https://www.notion.so'];
+/** The Content-Security-Policy of the site's pages when exactly `ancestors` may frame them (ADR-18). */
+export const framableContentSecurityPolicy = (ancestors: readonly string[]): string =>
+  CONTENT_SECURITY_POLICY.replace("frame-ancestors 'none'", `frame-ancestors ${ancestors.join(' ')}`);
 /** The board needs no device or browser feature beyond the defaults (the clipboard-write of "copy link" is not policy-controlled). */
 export const PERMISSIONS_POLICY =
   'accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), ' +
@@ -243,9 +252,16 @@ export class MeetUpStack extends Stack {
       frameOptions: { frameOption: cloudfront.HeadersFrameOption.DENY, override: true },
     };
     const permissionsPolicy = { header: 'Permissions-Policy', value: PERMISSIONS_POLICY, override: true };
+    // ADR-18: with the embedded board the pages of the site (and only they) may be framed, by Notion (and
+    // only by it). X-Frame-Options cannot name an origin and DENY would win over the CSP: it is not sent then.
+    const { frameOptions: _deny, ...framableBehavior } = securityHeadersBehavior;
+    const framableHeadersBehavior: cloudfront.ResponseSecurityHeadersBehavior = {
+      ...framableBehavior,
+      contentSecurityPolicy: { contentSecurityPolicy: framableContentSecurityPolicy(NOTION_FRAME_ANCESTORS), override: true },
+    };
     const siteHeaders = new cloudfront.ResponseHeadersPolicy(this, 'SiteHeaders', {
       comment: 'meet-up: security headers (static site)',
-      securityHeadersBehavior,
+      securityHeadersBehavior: config.notionEmbed ? framableHeadersBehavior : securityHeadersBehavior,
       customHeadersBehavior: { customHeaders: [permissionsPolicy] },
     });
     // API answers carry meeting content: additionally never stored by browsers or intermediaries.
@@ -365,6 +381,8 @@ export class MeetUpStack extends Stack {
       LLM_PROVIDER: config.llmProvider,
       RETENTION_DAYS: String(config.retentionDays),
       PRESENCE_ENABLED: String(config.presenceEnabled),
+      NOTION_RESULTS_ENABLED: String(config.notionResults),
+      NOTION_EMBED_ENABLED: String(config.notionEmbed),
       ...(config.llmModel ? { LLM_MODEL: config.llmModel } : {}),
       ...(config.bedrockRegion ? { BEDROCK_REGION: config.bedrockRegion } : {}),
       // App pacing: only set when given, so the app's own defaults stay the single source of truth.

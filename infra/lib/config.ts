@@ -51,6 +51,19 @@ export interface StackConfig {
   /** Relay of cursors / selections between participants (`PRESENCE_ENABLED`). */
   presenceEnabled: boolean;
   /**
+   * Notion meetings: write the results of a meeting (final summary, decisions, open issues, actions) into
+   * its Notion page when it ends and when its board is changed afterwards (`NOTION_RESULTS_ENABLED`).
+   */
+  notionResults: boolean;
+  /**
+   * Notion meetings: show the board inside the Notion page (ADR-18). OFF unless switched on
+   * (`-c notionEmbed=true`). One switch for both halves, which only work together: the app follows the
+   * board link with an embed block (`NOTION_EMBED_ENABLED`), and the pages of the site may be framed by
+   * `NOTION_FRAME_ANCESTORS` and by nobody else (`frame-ancestors` names them, `X-Frame-Options` is not
+   * sent for the site). API, webhook and WebSocket answers are never framable.
+   */
+  notionEmbed: boolean;
+  /**
    * Attach an AWS WAF web ACL to the distribution (second audit, N5: on by default; 11 USD/month plus
    * 0.60 USD per million requests): per-IP rate limits per class of path and two AWS managed rule groups.
    */
@@ -163,6 +176,8 @@ export const DEFAULT_CONFIG: StackConfig = {
   tickConcurrency: 10,
   sweepConcurrency: 1,
   presenceEnabled: true,
+  notionResults: true,
+  notionEmbed: false,
   wafEnabled: true,
   wafRateLimit: 3000,
   wafWebhookRateLimit: 600,
@@ -317,6 +332,8 @@ export function configFromContext(get: Lookup): StackConfig {
     tickConcurrency: nonNegativeInt(get('tickConcurrency'), d.tickConcurrency, 'tickConcurrency'),
     sweepConcurrency: nonNegativeInt(get('sweepConcurrency'), d.sweepConcurrency, 'sweepConcurrency'),
     presenceEnabled: bool(get('presenceEnabled'), d.presenceEnabled, 'presenceEnabled'),
+    notionResults: bool(get('notionResults'), d.notionResults, 'notionResults'),
+    notionEmbed: bool(get('notionEmbed'), d.notionEmbed, 'notionEmbed'),
     wafEnabled: bool(get('wafEnabled'), d.wafEnabled, 'wafEnabled'),
     wafRateLimit: wafRate(get('wafRateLimit'), d.wafRateLimit),
     wafWebhookRateLimit: wafRate(get('wafWebhookRateLimit'), d.wafWebhookRateLimit, 'wafWebhookRateLimit'),

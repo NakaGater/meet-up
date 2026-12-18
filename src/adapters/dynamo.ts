@@ -230,7 +230,7 @@ function orgIndexKey(meeting: Pick<Meeting, 'id' | 'orgId' | 'createdAt'>): Key 
 
 const LATER_FIELD_DEFAULTS: Pick<
   Meeting,
-  'orgId' | 'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt' | 'linkPendingSince' | 'rotatedAt' | 'transcriptFileId' | 'threadSearchedTs'
+  'orgId' | 'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt' | 'linkPendingSince' | 'rotatedAt' | 'transcriptFileId' | 'threadSearchedTs' | 'resultBlockIds' | 'resultsPendingSince'
 > = {
   // A meeting stored before there were orgs belongs to the default org.
   orgId: DEFAULT_ORG_ID,
@@ -244,6 +244,9 @@ const LATER_FIELD_DEFAULTS: Pick<
   rotatedAt: '',
   transcriptFileId: '',
   threadSearchedTs: '',
+  // Results at the source: none were written, none are owed.
+  resultBlockIds: [],
+  resultsPendingSince: '',
 };
 
 export class DynamoMeetingRepository implements MeetingRepository {

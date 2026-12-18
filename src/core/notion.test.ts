@@ -4,6 +4,7 @@ import {
   boardLinkBlocks,
   MAX_VERIFICATION_TOKEN,
   MAX_WEBHOOK_BLOCK_HINTS,
+  noteBlocks,
   parseMeetingBlock,
   parseNotionPageId,
   parseTranscriptBlocks,
@@ -458,5 +459,49 @@ describe('boardLinkBlocks', () => {
         },
       },
     ]);
+  });
+
+  it('adds an embed block with the same link when the board is to be shown inside the page', () => {
+    const url = 'https://example.com/#/m/abc/key';
+    const [callout, ...rest] = boardLinkBlocks(url, true);
+    expect(callout).toEqual(boardLinkBlocks(url)[0]);
+    expect(boardLinkBlocks(url, false)).toEqual(boardLinkBlocks(url));
+    expect(rest).toEqual([{ object: 'block', type: 'embed', embed: { url } }]);
+  });
+});
+
+describe('noteBlocks', () => {
+  const plain = (content: string) => [{ type: 'text', text: { content } }];
+
+  it('maps every neutral block to the Notion block of its kind', () => {
+    expect(
+      noteBlocks([
+        { type: 'heading', level: 2, text: '会議の結果' },
+        { type: 'heading', level: 3, text: '決定事項' },
+        { type: 'paragraph', text: 'サマリー' },
+        { type: 'bullet', text: '料金 → 据え置き' },
+        { type: 'todo', text: '見積もり', checked: false },
+        { type: 'todo', text: '送付', checked: true },
+      ]),
+    ).toStrictEqual([
+      { object: 'block', type: 'heading_2', heading_2: { rich_text: plain('会議の結果') } },
+      { object: 'block', type: 'heading_3', heading_3: { rich_text: plain('決定事項') } },
+      { object: 'block', type: 'paragraph', paragraph: { rich_text: plain('サマリー') } },
+      { object: 'block', type: 'bulleted_list_item', bulleted_list_item: { rich_text: plain('料金 → 据え置き') } },
+      { object: 'block', type: 'to_do', to_do: { rich_text: plain('見積もり'), checked: false } },
+      { object: 'block', type: 'to_do', to_do: { rich_text: plain('送付'), checked: true } },
+    ]);
+  });
+
+  it('is empty for no blocks', () => {
+    expect(noteBlocks([])).toEqual([]);
+  });
+
+  it('puts untrusted text into the content of one plain rich text, never into a link or a block type', () => {
+    const hostile = 'https://evil.example/ [x](javascript:alert(1)) "},"type":"embed"';
+    const [block] = noteBlocks([{ type: 'paragraph', text: hostile }]) as [Record<string, unknown>];
+    expect(block).toEqual({ object: 'block', type: 'paragraph', paragraph: { rich_text: [{ type: 'text', text: { content: hostile } }] } });
+    expect(JSON.stringify(block)).not.toContain('"link"');
+    expect(JSON.stringify(block)).not.toContain('"url"');
   });
 });

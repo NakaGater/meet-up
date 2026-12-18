@@ -147,6 +147,16 @@ describe('appConfigFromEnv', () => {
     expect([presence('false'), presence('true'), presence(''), presence(undefined), presence('FALSE'), presence('0')]).toEqual([false, true, true, true, true, true]);
   });
 
+  it('switches the results written to Notion pages off only by the word false', () => {
+    const results = (value: string | undefined) => appConfigFromEnv({ PUBLIC_BASE_URL: 'https://b', NOTION_RESULTS_ENABLED: value }, '').notionResultsEnabled;
+    expect([results('false'), results('true'), results(''), results(undefined), results('FALSE'), results('0')]).toEqual([false, true, true, true, true, true]);
+  });
+
+  it('switches the board embedded in Notion pages on only by the word true', () => {
+    const embed = (value: string | undefined) => appConfigFromEnv({ PUBLIC_BASE_URL: 'https://b', NOTION_EMBED_ENABLED: value }, '').notionEmbedEnabled;
+    expect([embed('true'), embed('false'), embed(''), embed(undefined), embed('TRUE'), embed('1')]).toEqual([true, false, false, false, false, false]);
+  });
+
   it('applies the deploy-time tuning and warns about values it ignores', () => {
     const warnings: unknown[] = [];
     const config = appConfigFromEnv(

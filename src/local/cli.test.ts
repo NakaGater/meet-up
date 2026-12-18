@@ -401,7 +401,7 @@ describe('--demo', () => {
     const h = await harness({}, { script });
     const server = await run(h);
     expect(h.sleeps).toEqual([]);
-    expect((await (await fetch(`${server.url}/dev/state`)).json()) as { boardLinks: unknown[] }).toEqual({ boardLinks: [], slackLinks: [] });
+    expect((await (await fetch(`${server.url}/dev/state`)).json()) as { boardLinks: unknown[] }).toEqual({ boardLinks: [], slackLinks: [], pages: {} });
   });
 
   it('plays the script through the simulator: the meeting is detected, every line is said at the pace asked for, then it ends', async () => {

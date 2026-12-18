@@ -3,6 +3,7 @@
  * (untrusted JSON) and never throws: malformed parts degrade to ''/undefined.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import type { NoteBlock } from './results.js';
 import type { DetectedMeetingBlock, SourceTranscript } from './types.js';
 
 type Json = Record<string, unknown>;
@@ -197,21 +198,35 @@ export function parseNotionPageId(urlOrId: string): string | undefined {
 
 /**
  * Notion block(s) to append to the page: one callout "📋 ライブ議事ボード" carrying the single
- * board link (whoever has it can read and edit the board).
+ * board link (whoever has it can read and edit the board) and, with `embed`, an embed block that shows
+ * the board inside the page (same link; the board answers a frame of Notion only when it is deployed to).
  */
-export function boardLinkBlocks(url: string): unknown[] {
-  return [
-    {
-      object: 'block',
-      type: 'callout',
-      callout: {
-        icon: { type: 'emoji', emoji: '📋' },
-        color: 'blue_background',
-        rich_text: [
-          { type: 'text', text: { content: 'ライブ議事ボード（このリンクを知っている人は閲覧・編集できます）: ' } },
-          { type: 'text', text: { content: url, link: { url } } },
-        ],
-      },
+export function boardLinkBlocks(url: string, embed = false): unknown[] {
+  const callout = {
+    object: 'block',
+    type: 'callout',
+    callout: {
+      icon: { type: 'emoji', emoji: '📋' },
+      color: 'blue_background',
+      rich_text: [
+        { type: 'text', text: { content: 'ライブ議事ボード（このリンクを知っている人は閲覧・編集できます）: ' } },
+        { type: 'text', text: { content: url, link: { url } } },
+      ],
     },
-  ];
+  };
+  return embed ? [callout, { object: 'block', type: 'embed', embed: { url } }] : [callout];
+}
+
+const NOTE_BLOCK_TYPE = { paragraph: 'paragraph', bullet: 'bulleted_list_item', todo: 'to_do' } as const;
+
+/**
+ * The Notion blocks of a note (see results.ts). A block's text becomes the content of ONE plain rich
+ * text and nothing else: no link, no mention, no annotation, whatever it reads like.
+ */
+export function noteBlocks(blocks: readonly NoteBlock[]): unknown[] {
+  return blocks.map((block) => {
+    const type = block.type === 'heading' ? (`heading_${block.level}` as const) : NOTE_BLOCK_TYPE[block.type];
+    const rich_text = [{ type: 'text', text: { content: block.text } }];
+    return { object: 'block', type, [type]: block.type === 'todo' ? { rich_text, checked: block.checked } : { rich_text } };
+  });
 }

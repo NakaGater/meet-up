@@ -579,6 +579,8 @@ describe('meeting detection', () => {
       rotatedAt: '',
       transcriptFileId: '',
       threadSearchedTs: '',
+      resultBlockIds: [],
+      resultsPendingSince: '',
     });
   });
 

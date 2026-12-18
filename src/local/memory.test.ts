@@ -642,6 +642,86 @@ describe('FakeNotion', () => {
     ]);
   });
 
+  it('posts an embed block after the callout only when asked to, and says so', async () => {
+    const notion = new FakeNotion();
+    notion.addMeetingBlock({ pageId: 'p1', blockId: 'b1' });
+    expect(await notion.postBoardLink('p1', 'b1', 'u1', true)).toEqual(['callout-1', 'embed-1']);
+    expect(await notion.postBoardLink('p1', 'b1', 'u2', false)).toEqual(['callout-2']);
+    expect(notion.boardLinks).toEqual([
+      { pageId: 'p1', parentId: 'p1', blockId: 'b1', url: 'u1', calloutBlockIds: ['callout-1', 'embed-1'], embed: true },
+      { pageId: 'p1', parentId: 'p1', blockId: 'b1', url: 'u2', calloutBlockIds: ['callout-2'] },
+    ]);
+    expect(notion.calls).toEqual([
+      { method: 'postBoardLink', parentId: 'p1', blockId: 'b1', url: 'u1', embed: true },
+      { method: 'postBoardLink', parentId: 'p1', blockId: 'b1', url: 'u2' },
+    ]);
+  });
+
+  it('keeps an embed block through a rewrite that asks for it, removes it otherwise and never adds one', async () => {
+    const notion = new FakeNotion();
+    await notion.postBoardLink('p1', 'b1', 'u1', true);
+    await notion.postBoardLink('p2', 'b2', 'u2');
+    await notion.updateBoardLink(['callout-1', 'embed-1'], 'n1', true);
+    await notion.updateBoardLink(['callout-2'], 'n2', true);
+    expect(notion.boardLinks.map(({ url, embed }) => ({ url, embed }))).toEqual([{ url: 'n1', embed: true }, { url: 'n2', embed: undefined }]);
+    expect(notion.calls.slice(2)).toEqual([
+      { method: 'updateBoardLink', calloutBlockIds: ['callout-1', 'embed-1'], url: 'n1', embed: true },
+      { method: 'updateBoardLink', calloutBlockIds: ['callout-2'], url: 'n2', embed: true },
+    ]);
+    await notion.updateBoardLink(['callout-1', 'embed-1'], 'm1');
+    expect(notion.boardLinks[0]).toEqual({ pageId: '', parentId: 'p1', blockId: 'b1', url: 'm1', calloutBlockIds: ['callout-1', 'embed-1'] });
+    expect(notion.calls.at(-1)).toEqual({ method: 'updateBoardLink', calloutBlockIds: ['callout-1', 'embed-1'], url: 'm1' });
+  });
+
+  it('writes a results section to the end of a page and replaces exactly the blocks it is told to', async () => {
+    const notion = new FakeNotion();
+    const foreign = notion.addPageBlock('p1', '人が書いたメモ');
+    const other = notion.addPageBlock('p2', '別のページ');
+    expect([foreign, other]).toEqual(['page-block-1', 'page-block-2']);
+    const blocks = [
+      { type: 'heading' as const, level: 2 as const, text: '結果' },
+      { type: 'todo' as const, text: '宿題', checked: false },
+    ];
+    const first = await notion.writeResults('p1', [], blocks);
+    expect(first).toEqual(['page-block-3', 'page-block-4']);
+    blocks[0]!.text = 'mutated';
+    expect(notion.pageBlocks('p1')).toEqual([
+      { id: foreign, block: { type: 'paragraph', text: '人が書いたメモ' }, ours: false },
+      { id: 'page-block-3', block: { type: 'heading', level: 2, text: '結果' }, ours: true },
+      { id: 'page-block-4', block: { type: 'todo', text: '宿題', checked: false }, ours: true },
+    ]);
+    const previous = [...first, 'unknown'];
+    const second = await notion.writeResults('p1', previous, [{ type: 'paragraph', text: '書き直し' }]);
+    previous.length = 0;
+    expect(second).toEqual(['page-block-5']);
+    expect(notion.pageBlocks('p1').map((entry) => entry.id)).toEqual([foreign, 'page-block-5']);
+    expect(notion.pageBlocks('p2').map((entry) => entry.id)).toEqual([other]);
+    expect(notion.pageBlocks('nowhere')).toEqual([]);
+    expect(notion.allPages()).toEqual({ p1: notion.pageBlocks('p1'), p2: notion.pageBlocks('p2') });
+    expect(new FakeNotion().allPages()).toEqual({});
+    expect(notion.calls).toEqual([
+      { method: 'writeResults', pageId: 'p1', previousBlockIds: [], blocks: [{ type: 'heading', level: 2, text: '結果' }, { type: 'todo', text: '宿題', checked: false }] },
+      { method: 'writeResults', pageId: 'p1', previousBlockIds: ['page-block-3', 'page-block-4', 'unknown'], blocks: [{ type: 'paragraph', text: '書き直し' }] },
+    ]);
+    // What it hands out is a copy: the page cannot be changed through it.
+    notion.pageBlocks('p1')[0]!.id = 'mutated';
+    expect(notion.pageBlocks('p1')[0]!.id).toBe(foreign);
+  });
+
+  it('deletes a named block wherever it is, like the real workspace, and refuses a write without a page', async () => {
+    const notion = new FakeNotion();
+    const first = await notion.writeResults('p1', [], [{ type: 'paragraph', text: 'a' }]);
+    await notion.writeResults('p2', first, [{ type: 'paragraph', text: 'b' }]);
+    expect(notion.pageBlocks('p1')).toEqual([]);
+    expect(notion.pageBlocks('p2').map((entry) => entry.block.text)).toEqual(['b']);
+    await expect(notion.writeResults('', [], [])).rejects.toThrow(/page/);
+    expect(notion.calls).toHaveLength(2);
+    notion.failures.writeResults = new Error('results down');
+    await expect(notion.writeResults('p2', [], [{ type: 'paragraph', text: 'c' }])).rejects.toThrow('results down');
+    expect(notion.pageBlocks('p2').map((entry) => entry.block.text)).toEqual(['b']);
+    expect(notion.calls).toHaveLength(2);
+  });
+
   it('fails the scripted method until the failure is cleared', async () => {
     const notion = new FakeNotion();
     notion.addMeetingBlock({ pageId: 'p1', blockId: 'b1' });

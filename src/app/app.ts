@@ -32,6 +32,7 @@ import { applyAiResult, applyHumanOp } from '../core/board.js';
 import type { BoardState } from '../core/board.js';
 import { stripInvisible } from '../core/text.js';
 import { parseNotionPageId, parseWebhook, verifySignature } from '../core/notion.js';
+import { resultsBlocks } from '../core/results.js';
 import { DEFAULT_ORG_ID, isOrgId, OrgNotConnectedError } from '../core/org.js';
 import { legacySlackSourceKey, parseSlackEvent, slackSourceKey, verifySlackSignature } from '../core/slack.js';
 import type {
@@ -102,6 +103,8 @@ import {
   ID_FORMAT,
   LINK_CONFIRM_SECONDS,
   LINK_RETRY_SECONDS,
+  RESULTS_RESYNC_SECONDS,
+  RESULTS_RETRY_SECONDS,
   MAX_CALLOUT_BLOCKS,
   MAX_COMMIT_ATTEMPTS,
   MAX_FINAL_SUMMARIZE_CALLS,
@@ -488,6 +491,17 @@ export function createApp(deps: Deps, config: AppConfig): App {
   const linkOwed = (meeting: Meeting): boolean =>
     meeting.calloutBlockIds.length > 0 && secondsSince(meeting.linkPendingSince) < LINK_RETRY_SECONDS;
 
+  /**
+   * Results at the source (results.ts). `writesResults`: whether the meeting is one whose results are
+   * written into its page at all (a Notion meeting whose page is known, and the switch is on).
+   * `resultsOwed`: whether the tick still has them to write: they became owed less than
+   * RESULTS_RETRY_SECONDS ago (never, when nothing is owed: see `secondsSince`), and the switch is on.
+   */
+  const writesResults = (meeting: Meeting): boolean =>
+    config.notionResultsEnabled && meeting.source.type === 'notion' && meeting.source.pageId !== '';
+  const resultsOwed = (meeting: Meeting): boolean =>
+    config.notionResultsEnabled && secondsSince(meeting.resultsPendingSince) < RESULTS_RETRY_SECONDS;
+
   /** Sends to each connection; one that is gone is forgotten, a failing send is logged and skipped. */
   async function deliver(targets: Connection[], message: ServerMessage): Promise<void> {
     await Promise.all(
@@ -735,6 +749,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
       rotatedAt: postLink ? now : '',
       transcriptFileId: '',
       threadSearchedTs: '',
+      resultBlockIds: [],
+      resultsPendingSince: '',
     };
     if (!(await meetings.createMeeting(meeting, sourceKey))) return undefined;
     const created: CreatedMeeting = { meetingId, url: boardUrl(meetingId, key) };
@@ -783,7 +799,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
   async function writeLink(meeting: Meeting, url: string): Promise<string[]> {
     const { source, calloutBlockIds } = meeting;
     if (source.type !== 'slack') {
-      await (await notionOf(meeting.orgId)).updateBoardLink(calloutBlockIds, url);
+      await (await notionOf(meeting.orgId)).updateBoardLink(calloutBlockIds, url, config.notionEmbedEnabled);
       return calloutBlockIds;
     }
     const [replyTs] = calloutBlockIds;
@@ -823,6 +839,35 @@ export function createApp(deps: Deps, config: AppConfig): App {
     log.info('board link settled with a new key', ref(current));
   }
 
+  /**
+   * Writes the results section of an ended meeting into its Notion page, in place of the one written
+   * before, if it is owed. A failure changes nothing and fails nothing: it is logged (no content), the
+   * section stays owed and a later tick tries again. What was written is remembered whatever happened
+   * meanwhile (the next write deletes exactly these blocks); the section stops being owed only when the
+   * board is still the one that was written, so a change made during the write is written by the next tick.
+   */
+  async function settleResults(meetingId: string): Promise<void> {
+    const meeting = await meetings.getMeeting(meetingId);
+    if (!meeting || meeting.source.type !== 'notion' || !resultsOwed(meeting)) return;
+    const blocks = resultsBlocks(meeting, await meetings.listItems(meetingId));
+    let resultBlockIds: string[];
+    try {
+      resultBlockIds = await (await notionOf(meeting.orgId)).writeResults(meeting.source.pageId, meeting.resultBlockIds, blocks);
+    } catch (error) {
+      // Stryker disable next-line StringLiteral: log text
+      log.warn('writing the results to the page failed', { ...ref(meeting), error: errorName(error) });
+      return;
+    }
+    await tryTransact(
+      meetingId,
+      async (current) => ({
+        value: undefined,
+        change: quietly({ resultBlockIds, resultsPendingSince: current.revision === meeting.revision ? '' : current.resultsPendingSince }),
+      }),
+      'ai',
+    );
+  }
+
   const notionSourceKey = (blockId: string): string => `notion:${blockId}`;
   const sourceKeyOf = (block: DetectedMeetingBlock): string => notionSourceKey(block.blockId);
   /** The source key a meeting was bound to when it was detected (push meetings have none). */
@@ -837,7 +882,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     // the block, falling back to the top level of the page when the parent is unknown.
     const linkParentId = blockId === pageId ? blockId : block.parentId || pageId;
     return createMeeting(DEFAULT_ORG_ID, { type: 'notion', pageId, blockId }, title, sourceKeyOf(block), async (url) =>
-      (await (await notionOf(DEFAULT_ORG_ID)).postBoardLink(linkParentId, blockId, url)).slice(0, MAX_CALLOUT_BLOCKS),
+      (await (await notionOf(DEFAULT_ORG_ID)).postBoardLink(linkParentId, blockId, url, config.notionEmbedEnabled)).slice(0, MAX_CALLOUT_BLOCKS),
     );
   }
 
@@ -1181,13 +1226,20 @@ export function createApp(deps: Deps, config: AppConfig): App {
         const now = clock.now();
         const { tickSeq, tickClaimedAt } = current;
         const claim = tickClaim({ seq, tickSeq, tickClaimedAt, now }, config.tickLeaseSeconds);
-        // (S3: an ended meeting has ticks only for as long as it owes its link.)
-        if ((current.status === 'ended' && !linkOwed(current)) || claim === 'drop') return UNCHANGED;
+        // (S3: an ended meeting has ticks only for as long as it owes its link or its results.)
+        if ((current.status === 'ended' && !linkOwed(current) && !resultsOwed(current)) || claim === 'drop') return UNCHANGED;
         return { value: true, change: quietly({ tickSeq: seq + 1, tickClaimedAt: now }) };
       },
       'ai',
     );
     return claimed?.value ? claimed.meeting : undefined;
+  }
+
+  /** What a tick does for an ended meeting: the results it owes its page. Returns whether another tick is needed. */
+  async function settleEnded(meetingId: string): Promise<boolean> {
+    await settleResults(meetingId);
+    const after = await meetings.getMeeting(meetingId);
+    return after !== undefined && (linkOwed(after) || resultsOwed(after));
   }
 
   /** The work of one claimed tick. Returns whether the meeting needs another tick. */
@@ -1197,10 +1249,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
     // Fourth audit, S3 / S4: first the link, if one is owed. After the end of the meeting it is all a tick is for.
     await settleLink(meetingId);
-    if (meeting.status === 'ended') {
-      const after = await meetings.getMeeting(meetingId);
-      return after !== undefined && linkOwed(after);
-    }
+    if (meeting.status === 'ended') return settleEnded(meetingId);
 
     // Stryker disable next-line StringLiteral: equivalent, lifecycleDecision only tests sourceState for 'ended' and 'in_progress'
     let sourceState: LifecycleArgs['sourceState'] = 'unknown';
@@ -1268,7 +1317,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     const reserved = digested ? await reserveCall(meetingId, (current) => current.status !== 'ended') : undefined;
     const closing = reserved ? await closingResult(reserved, segments) : NO_OPS;
     await takeLease(meetingId);
-    const { meeting: ended } = await transact(
+    await transact(
       meetingId,
       async (current) => {
         if (current.status === 'ended') return { value: undefined, change: quietly({ aiLockUntil: '' }) };
@@ -1279,7 +1328,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
         return {
           value: undefined,
           change: {
-            set: { summary, nextUp, itemCounter, status: 'ended', endedAt: now, aiLockUntil: '' },
+            // The results are owed to the page from the very commit that ends the meeting.
+            set: { summary, nextUp, itemCounter, status: 'ended', endedAt: now, aiLockUntil: '', resultsPendingSince: writesResults(current) ? now : '' },
             items: applied.changed,
             removed: applied.purged,
             meetingChanged: true,
@@ -1289,8 +1339,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
       },
       'ai',
     );
-    // (S3: the chain goes on while the ended meeting still owes a link that people hold.)
-    return linkOwed(ended);
+    // (S3: the chain goes on while the ended meeting still owes a link that people hold, or its results.)
+    return settleEnded(meetingId);
   }
 
   /** Sends the tick message again for every live meeting whose chain went silent. */
@@ -1537,28 +1587,38 @@ export function createApp(deps: Deps, config: AppConfig): App {
     async applyOp(meetingId, key, editor, op) {
       await authorize(meetingId, key);
       const by = displayName(editor);
-      const { value: outcome } = await transact<OpOutcome>(meetingId, async (current) => {
+      /** The time this op made the results owed ('' = it did not): set by the attempt that is stored. */
+      let resync: string | undefined;
+      const { value: outcome, meeting } = await transact<OpOutcome>(meetingId, async (current) => {
+        resync = '';
         const board = boardOf(current, await meetings.listItems(meetingId));
         const applied = applyHumanOp(board, op, { now: clock.now(), editor: by });
         const { summary, summaryLocked, itemCounter } = applied.state;
         const meetingChanged = applied.summaryChanged;
         // A refused op can still have purged old tombstones to make room (N1): that is stored, too.
         if (!meetingChanged && applied.changed.length === 0 && applied.purged.length === 0) return { value: applied.outcome };
+        const replay = !LAYOUT_OPS.includes(op.op) || applied.purged.length > 0;
+        // A change of an ended board is owed to the results on its page (where a card lies and who stamped it is not).
+        const owes = replay && current.status === 'ended' && writesResults(current) && !resultsOwed(current);
+        resync = owes ? clock.now() : '';
         return {
           value: applied.outcome,
           change: {
-            set: { summary, summaryLocked, itemCounter },
+            set: { summary, summaryLocked, itemCounter, ...(owes ? { resultsPendingSince: resync } : {}) },
             items: applied.changed,
             removed: applied.purged,
             meetingChanged,
             // N6: where a card lies and who stamped it is not history (a purge is: replays must forget the item).
-            replay: !LAYOUT_OPS.includes(op.op) || applied.purged.length > 0,
+            replay,
             // The board stores a nameless editor as 'anonymous'; the replay event says the same.
             by: by || 'anonymous',
             human: true,
           },
         };
       });
+      // An ended meeting has no tick chain: one is started for the owed results. Not at once: the changes
+      // of the next moments go into the same write. (`tickSeq` makes it a duplicate of a tick that is pending.)
+      if (resync) await scheduler.scheduleTick(meetingId, RESULTS_RESYNC_SECONDS, meeting.tickSeq);
       return { outcome };
     },
 

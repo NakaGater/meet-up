@@ -13,7 +13,7 @@ import type { NotionGateway } from '../core/ports.js';
 import { meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
 import type { BoardSnapshot, Meeting, ServerMessage } from '../core/types.js';
 import { FakeNotion, RecordingLogger, ScriptedSummarizer } from './memory.js';
-import { isLoopback, MAX_WS_FRAME_BYTES, SECURITY_HEADERS, startLocalServer } from './server.js';
+import { isLoopback, MAX_WS_FRAME_BYTES, pageHeaders, SECURITY_HEADERS, startLocalServer } from './server.js';
 import type { LocalServer, LocalServerOptions } from './server.js';
 
 const ADMIN = 'local-admin-key-0123456789-0123456789';
@@ -329,6 +329,70 @@ describe('local server: response headers (SEC-6, SEC-7)', () => {
   });
 });
 
+describe('local server: the board in a frame of Notion (embedded board)', () => {
+  const NOTION = 'https://www.notion.so';
+  const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors https://www.notion.so; base-uri 'none'; form-action 'none'";
+
+  it('without allowed origins the headers of a page are the headers of every answer', () => {
+    expect(pageHeaders()).toEqual(SECURITY_HEADERS);
+    expect(pageHeaders([])).toEqual(SECURITY_HEADERS);
+  });
+
+  it('names exactly the allowed origins as frame ancestors, drops X-Frame-Options and keeps every other header', () => {
+    const { 'x-frame-options': dropped, ...rest } = SECURITY_HEADERS;
+    expect(dropped).toBe('DENY');
+    expect(pageHeaders([NOTION])).toEqual({ ...rest, 'content-security-policy': CSP });
+    expect(pageHeaders([NOTION, 'http://127.0.0.1:9000'])['content-security-policy']).toContain('frame-ancestors https://www.notion.so http://127.0.0.1:9000;');
+    expect(pageHeaders(['http://a', 'https://b.example:65535'])['content-security-policy']).toContain('frame-ancestors http://a https://b.example:65535;');
+    // The headers of the other answers are not changed by it.
+    expect(SECURITY_HEADERS['x-frame-options']).toBe('DENY');
+    expect(SECURITY_HEADERS['content-security-policy']).toContain("frame-ancestors 'none'");
+  });
+
+  it.each(["'self'", '*', 'https://*.notion.so', 'https://www.notion.so/', 'https://www.notion.so/page', 'https://www.notion.so; script-src *', 'www.notion.so', 'HTTPS://www.notion.so', 'ftp://www.notion.so', 'https://-notion.so', 'https://notion.so-', 'https://www.notion.so:', 'https://www.notion.so:123456', 'x https://www.notion.so', 'https://www.notion.so\nx', ''])(
+    'refuses %j, which is not exactly an origin',
+    async (entry) => {
+      expect(() => pageHeaders([NOTION, entry])).toThrow(/origin/);
+      await expect(startLocalServer({ webRoot, frameAncestors: [entry] })).rejects.toThrow(/origin/);
+    },
+  );
+
+  it('lets only the pages and assets of the board be framed, and only by the allowed origins', async () => {
+    const server = await start({ frameAncestors: [NOTION] });
+    for (const pathname of ['/', '/assets/app.js']) {
+      const { status, headers } = await send(server, 'GET', pathname);
+      expect(status).toBe(200);
+      expect(headers['content-security-policy']).toBe(CSP);
+      expect(headers).not.toHaveProperty('x-frame-options');
+      expect(headers).toMatchObject({ 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' });
+    }
+    const others: Array<[string, string]> = [['GET', '/config.json'], ['GET', '/nope'], ['GET', '/api/meetings/ghost'], ['POST', '/api/meetings'], ['POST', '/webhooks/notion/unknown'], ['GET', '/dev/state'], ['POST', '/']];
+    for (const [method, pathname] of others) {
+      const { headers } = await send(server, method, pathname, { key: ADMIN, body: method === 'POST' ? {} : undefined });
+      expect(headers).toMatchObject(SECURITY_HEADERS);
+    }
+  });
+
+  it('never lets anything be framed by default', async () => {
+    const server = await start();
+    expect((await send(server, 'GET', '/')).headers).toMatchObject(SECURITY_HEADERS);
+  });
+});
+
+describe('local server: results written to the simulated Notion page', () => {
+  it('shows the blocks written to the end of each page in the dev state', async () => {
+    const server = await start();
+    const foreign = server.world.notion.addPageBlock('page-x', '人のメモ');
+    const [ours] = await server.world.notion.writeResults('page-x', [], [{ type: 'todo', text: '宿題', checked: true }]);
+    expect((await call(server, 'GET', '/dev/state')).json.pages).toEqual({
+      'page-x': [
+        { id: foreign, block: { type: 'paragraph', text: '人のメモ' }, ours: false },
+        { id: ours, block: { type: 'todo', text: '宿題', checked: true }, ours: true },
+      ],
+    });
+  });
+});
+
 /** An IPv4 address of this machine that is not loopback (its peers look like another machine), if it has one. */
 const outsideAddress = Object.values(networkInterfaces())
   .flat()
@@ -571,6 +635,7 @@ describe('local server: Notion simulator controls (/dev)', () => {
     // The meeting was detected: its board link is in the page.
     expect((await call(server, 'GET', '/dev/state')).json).toEqual({
       slackLinks: [],
+      pages: {},
       boardLinks: [{ pageId, parentId: pageId, blockId, url: expect.stringMatching(new RegExp(`^${server.url}/#/m/[\\w-]+/[\\w-]+$`)), calloutBlockIds: ['callout-1'] }],
     });
     expect(server.log.entries.filter((entry) => entry.level !== 'info')).toEqual([]);
@@ -729,6 +794,7 @@ describe('local server: Slack simulator controls (/dev/slack)', () => {
     const { channelId, messageTs } = answer.json as Record<string, string>;
     const state = (await call(server, 'GET', '/dev/state')).json;
     expect(state).toEqual({
+      pages: {},
       boardLinks: [],
       slackLinks: [{ channelId, messageTs, ts: expect.stringMatching(TS), text: expect.stringMatching(new RegExp(`${server.url}/#/m/[\\w-]+/[\\w-]+$`)) }],
     });
@@ -1353,6 +1419,7 @@ describe('local server: the whole loop', () => {
       postBoardLink: (parentId, blockId, url) => simulator.postBoardLink(parentId, blockId, url),
       updateBoardLink: (ids, url) => simulator.updateBoardLink(ids, url),
       removeBoardLink: (ids) => simulator.removeBoardLink(ids),
+      writeResults: (pageId, previous, blocks) => simulator.writeResults(pageId, previous, blocks),
       fetchTranscript: (blockId) => {
         polls += 1;
         return simulator.fetchTranscript(blockId);

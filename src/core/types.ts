@@ -222,6 +222,17 @@ export interface Meeting {
   transcriptFileId: string;
   /** Fourth audit, S5 (Slack huddles): timestamp of the last reply of the huddle thread searched for that file so far ('' = none). */
   threadSearchedTs: string;
+  /**
+   * Results written back to the source page (a Notion meeting; results.ts): the ids of the blocks WE
+   * created there for the results section, in order ([] = none). The next write deletes exactly these
+   * and no other block of the page.
+   */
+  resultBlockIds: string[];
+  /**
+   * ISO time since which the results section at the source is owed: the meeting ended, or its board was
+   * changed after the end, and the section does not say so yet ('' = nothing is owed). The tick settles it.
+   */
+  resultsPendingSince: string;
 }
 
 export type MeetingSource =

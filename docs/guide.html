@@ -96,6 +96,7 @@ curl -s http://localhost:8787/dev/state</code></pre>
 <section class="card" id="participant-card">
 <h2 id="participant">参加者向け：ボードを使う<a class="anchor" href="#participant" aria-label="この見出しへのリンク">#</a></h2>
 <p>会議が始まると（Notion のミーティングノートで録音を始めると）、1 分ほどでミーティングノートの直後に<strong>「ライブ議事ボード」</strong>の囲みが現れます。そのリンクを開くだけで使えます。ログインは要りません。<strong>Slack のハドルでは</strong>、ハドルのスレッドへの返信としてリンクが届きます（<a href="#slack-use">Slack のハドルでの使い方</a>）。初めて開くと、<strong>表示名</strong>を聞かれます（他の人にあなたの編集やカーソルを見せるための名前で、この端末に保存されます）。</p>
+<p><strong>会議が終わると、結果は Notion のページに残ります。</strong>ページの末尾に「📋 会議の結果（meet-up）」の欄が書かれ、最終サマリー、決定事項、未決事項、アクション（Notion の ToDo。担当と期限つき）が並びます。会議のあとでボードを直すと（決定の見直し、アクションの追加など）、30 秒ほどで欄も書き直されます。<strong>この欄は自動で書き直されるので、直接編集しないでください</strong>（直すならボードで）。ボードを削除しても、欄は Notion に残ります。Slack のハドルと拡張機能の会議には、この欄はありません。</p>
 <div class="callout warn"><span class="label">リンクを知っている人は、誰でも編集できます</span><p>閲覧専用のリンクはありません。ボードのリンクは Notion のページにも書かれているので、<strong>そのページを読める人は全員が編集できます</strong>。理由は <a href="spec.html#access">共有モデル</a> にあります。</p></div>
 <figure class="shot"><div class="frame"><img src="assets/screenshots/ux-map.png" alt="マップ表示のボード" loading="lazy"></div><figcaption>図：マップ表示。議題を枠にして、論点・選択肢・賛成の根拠・懸念が線で結ばれます。</figcaption></figure>
 
@@ -408,6 +409,7 @@ node extension/build.mjs</code></pre></li>
 <tr><th><code>summarizeMinChars</code></th><td>600</td><td>1〜3,600</td><td>活発な議論中の要約の回数が減り、LLM の費用が下がる</td></tr>
 <tr><th><code>summarizeMaxWaitSeconds</code></th><td>60</td><td>1〜3,600</td><td>静かな場面での要約の回数が減り、LLM の費用が下がる。反映が遅くなる</td></tr>
 </tbody></table></div>
+<p><strong>Notion まわりの切り替え</strong>：<code>-c notionResults=false</code> で、結果の欄の書き戻しを止めます（既定は有効）。<code>-c notionEmbed=true</code> で、ボードを Notion のページの中に表示します（リンクの囲みの直後に埋め込みブロックを書き、画面を Notion の枠の中でだけ表示可能にします。既定は無効）。<strong>埋め込みは本物の Notion で一度も確かめていません</strong>。有効にする前に、テスト用のワークスペースで <a href="quality.html#unverified-notion-results">確認項目</a> を確かめてください。埋め込みの中では、表示名をもう一度聞かれます（保存場所がブラウザによって分けられるため）。</p>
 <p>そのほか、<code>-c presenceEnabled=false</code>（カーソル共有を止める）や <code>-c wafEnabled=false</code> も費用を下げます。変更後の費用は <code>cd infra &amp;&amp; npm run cost</code> で試算できます（<a href="cost.html#levers">費用の下げ方</a>）。</p>
 
 <h3 id="ops-cost">費用の歯止め<a class="anchor" href="#ops-cost" aria-label="この見出しへのリンク">#</a></h3>
@@ -466,6 +468,10 @@ node extension/build.mjs</code></pre></li>
 <p>まず、そのワークスペース・ハドルで AI ハドルノートが有効かを確認します（有料プランの機能です）。ノートがなければ文字起こしはなく、ボードは空のまま終了から 15 分で終わります。ノートがあるのに空なら、文字起こしがハドルの最中には現れず、終了後に現れる可能性があります（<a href="#slack-smoke">動作確認</a>の表）。それでも空なら、ハドルのスレッドに、<strong>Slack 自身（Slackbot）が</strong>文字起こしのファイルを投稿しているかを見ます。コードは、ハドルのメッセージ自身か Slack 自身の返信に付いたファイルだけを文字起こしとみなします（チャンネルのメンバーが共有したファイルは、別のハドルの文字起こしを装えるため見ません）。投稿者が違う形だと、何も見つからず、<strong>これが最初に確かめる点</strong>です（前提 B7。<a href="quality.html#gap-slack">既知のギャップ 8</a>）。</p></details>
 <details class="more"><summary>ボードのリンクをなくした</summary>
 <p>サーバーは鍵のハッシュしか持たないので、リンクは復元できません。Notion のページに書かれた「ライブ議事ボード」の囲み（Slack ではハドルのスレッドへのボットの返信）を探してください。無ければ、管理者が <code>rotate-keys</code>（管理者キーで可）で新しいリンクを発行できます。</p></details>
+<details class="more"><summary>会議が終わったのに、Notion のページに結果の欄が出ない</summary>
+<p>欄は会議の終了時に書かれ、書けなければ 15 秒ごとに 1 時間まで書き直しを試みます。インテグレーションにそのページへの<strong>書き込みの権限（コンテンツの挿入）</strong>があるか、<code>notionResults</code> を無効にしていないかを確認してください。tick の関数のログに <code>writing the results to the page failed</code>（会議 ID とエラーの種類つき）が出ていれば、Notion が拒否しています。1 時間を過ぎたあとは、ボードを 1 か所直すと（たとえばサマリーを編集すると）、もう一度書き込みが試されます。</p></details>
+<details class="more"><summary>結果の欄が 2 つある</summary>
+<p>欄を書いた直後に処理が落ちると、次の書き込みが前の欄を消せず、2 つになることがあります（<a href="architecture.html#adr-results">ADR-17 の代償</a>）。古いほうを Notion で削除してください。新しいほうは、以後も書き直されます。</p></details>
 <details class="more"><summary>リンクが漏れたかもしれない</summary>
 <p>共有ダイアログの「リンクを再発行」を押します。新しいリンクを参加者に配り直します。内容を消したいなら「会議データを完全に削除」。</p></details>
 <details class="more"><summary>「保存できませんでした」「混み合っています」と出る</summary>

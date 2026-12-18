@@ -16,7 +16,10 @@ void loadConfig((url) => fetch(url), location).then((config) => {
         fetch: (url, init) => fetch(url, init),
         WebSocket,
         timers: window,
-        storage: localStorage,
+        // Read on every use, never here: inside a frame of another site (the board embedded in a Notion page,
+        // ADR-18) a browser that blocks third-party storage throws on the very access to `localStorage`.
+        // The preferences cope with a storage that throws (prefs.ts); the page must not die before it gets there.
+        storage: { getItem: (key) => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value) },
         clipboard: { writeText: async (text) => navigator.clipboard.writeText(text) },
         location,
         now: () => Date.now(),

@@ -32,6 +32,9 @@ describe('defaultConfig', () => {
       // Fourth audit, S7: at most this many live boards of huddles, in all and per channel.
       maxLiveHuddles: 20,
       maxLiveHuddlesPerChannel: 3,
+      // Notion: results are written back to the page; the board is not embedded until that is switched on.
+      notionResultsEnabled: true,
+      notionEmbedEnabled: false,
     });
   });
 
