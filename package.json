@@ -15,6 +15,7 @@
     "build:web": "node scripts/build-web.mjs",
     "dev": "tsx src/local/main.ts",
     "probe:notion": "tsx src/local/probe-notion.ts",
+    "notion:oauth": "tsx src/local/notion-oauth.ts",
     "e2e": "node e2e/run.mjs",
     "verify": "npm run typecheck && npm run test:coverage && npm run build:web && npm run e2e",
     "docs:build": "node docs-src/build.mjs",

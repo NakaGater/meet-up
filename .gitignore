@@ -6,4 +6,5 @@ reports/
 cdk.out/
 *.log
 .env
+.notion-token
 .DS_Store
