@@ -19,6 +19,10 @@
  *   LLM_MODEL, LLM_TOOL_CHOICE, LLM_FINAL_MODEL   as in production (see src/adapters/claude.ts)
  *   NOTION_TOKEN         use the real Notion API instead of the simulator; the server then runs the sweep itself every 60 s
  *                        (production: EventBridge), because a Notion webhook cannot reach localhost
+ *   NOTION_ONLY_PAGE     with NOTION_TOKEN (required, or NOTION_ALL_PAGES): the page id(s) (32 hex digits from the page URL; comma or
+ *                        space separated) whose meeting notes the server may look at. Meeting notes in any other page are not
+ *                        detected, get no board and are never written to (src/local/only-pages.ts)
+ *   NOTION_ALL_PAGES=true  with NOTION_TOKEN and no NOTION_ONLY_PAGE: deliberately watch every page the integration can see
  *   NOTION_RESULTS_ENABLED / NOTION_EMBED_ENABLED   as in production (`false` / `true`; src/handlers/bootstrap.ts)
  *   NODE_ENV=production  turns the /dev/* endpoints off
  */
@@ -32,6 +36,7 @@ import { notionSwitchesFromEnv } from '../handlers/bootstrap.js';
 import type { Summarizer } from '../core/ports.js';
 import { DEMO_SCRIPT } from './demo-script.js';
 import type { DemoScript } from './demo-script.js';
+import { onlyPages, pagePolicyFromEnv } from './only-pages.js';
 import { startLocalServer } from './server.js';
 import type { LocalServer } from './server.js';
 import {
@@ -171,6 +176,15 @@ export async function runLocal(deps: CliDeps): Promise<CliResult> {
     return { exitCode: 1 };
   }
 
+  // Safe by default: a real workspace is only looked at where the person said so (or said "everything" on purpose).
+  const pages = pagePolicyFromEnv(env);
+  if (env.NOTION_TOKEN && pages.kind === 'unset') {
+    deps.printError(
+      'With NOTION_TOKEN, set NOTION_ONLY_PAGE=<page id(s)> (the 32 hex digits in the page URL) so only those pages are looked at, or NOTION_ALL_PAGES=true to deliberately watch every page the integration can see.',
+    );
+    return { exitCode: 1 };
+  }
+
   const webRoot = env.WEB_ROOT ? path.resolve(env.WEB_ROOT) : path.join(deps.root, 'dist/web');
   if (!deps.exists(path.join(webRoot, 'index.html'))) {
     deps.print(`${webRoot} has no index.html - building the web board...`);
@@ -182,7 +196,8 @@ export async function runLocal(deps: CliDeps): Promise<CliResult> {
   const summarizer: Summarizer | undefined = useClaude
     ? (deps.makeSummarizer ?? createClaudeSummarizer)({ ...env, LLM_PROVIDER: env.LLM_PROVIDER || 'anthropic' })
     : undefined;
-  const notion = env.NOTION_TOKEN ? new HttpNotionGateway({ token: env.NOTION_TOKEN, fetch: deps.fetch, sleep: deps.sleep }) : undefined;
+  const realNotion = env.NOTION_TOKEN ? new HttpNotionGateway({ token: env.NOTION_TOKEN, fetch: deps.fetch, sleep: deps.sleep }) : undefined;
+  const notion = realNotion && pages.kind === 'list' ? onlyPages(realNotion, pages.pageIds) : realNotion;
   const switches = notionSwitchesFromEnv(env);
   const port = Number(env.PORT || 8787);
   const base = `http://localhost:${port}`;
@@ -206,6 +221,7 @@ export async function runLocal(deps: CliDeps): Promise<CliResult> {
       realNotion: notion !== undefined,
       notionResults: switches.notionResultsEnabled,
       notionEmbed: switches.notionEmbedEnabled,
+      onlyPages: pages.kind === 'list' ? pages.pageIds.length : undefined,
     }),
   );
   if (notion) startSweeping(server, deps);
@@ -229,6 +245,8 @@ export interface BannerFacts {
   realNotion: boolean;
   notionResults: boolean;
   notionEmbed: boolean;
+  /** The number of pages on the NOTION_ONLY_PAGE list; undefined: every page the integration can see. */
+  onlyPages: number | undefined;
 }
 
 /**
@@ -272,7 +290,7 @@ ${examples(base)}`;
 
 const realNotionLine = (facts: BannerFacts): string =>
   facts.realNotion
-    ? `\n              sweep every ${SWEEP_INTERVAL_MS / 1000} s; results write-back ${facts.notionResults ? 'on' : 'off'}; embed ${facts.notionEmbed ? 'on' : 'off'}`
+    ? `\n              pages: ${facts.onlyPages === undefined ? 'ALL visible to the integration' : `only ${facts.onlyPages} listed`}\n              sweep every ${SWEEP_INTERVAL_MS / 1000} s; results write-back ${facts.notionResults ? 'on' : 'off'}; embed ${facts.notionEmbed ? 'on' : 'off'}`
     : '';
 
 /** Copy-paste commands for the simulator; each `/dev/...` line is a real endpoint (a test makes sure of that). */

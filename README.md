@@ -57,10 +57,14 @@ npm run dev -- --transcript 会議.txt [--speed 20] [--names 名前.json]
 2. 環境変数を設定します。`NOTION_TOKEN`（インテグレーションのシークレット）と、要約用に `ANTHROPIC_API_KEY`、または `LLM_PROVIDER=bedrock`（AWS の認証情報が環境にあること。リージョンは `BEDROCK_REGION`）。どちらもないと規則ベースの代用要約器になり、本物の会議からはほとんど何も出ません。**Claude を使うと文字起こしの本文が LLM の提供元に送信されます。**
    ```sh
    export NOTION_TOKEN=secret_xxx
+   export NOTION_ONLY_PAGE=0123456789abcdef0123456789abcdef   # テストページの ID（複数はカンマか空白区切り）
    export ANTHROPIC_API_KEY=sk-ant-xxx
    npm run dev
    ```
-   起動時の表示に「sweep every 60 s; results write-back on; embed off」と要約器（Claude か代用か）が出ます。`NOTION_RESULTS_ENABLED=false` で結果欄の書き戻しを止め、`NOTION_EMBED_ENABLED=true` で埋め込みを足せます（本番と同じ読み方）。
+   **`NOTION_ONLY_PAGE` は必須です**（`NOTION_TOKEN` があるのにどちらもないとサーバーは起動せず、終了コード 1 で理由を 1 行表示します）。ページ ID は、Notion でそのページを開いて「リンクをコピー」した URL の末尾にある 32 桁の英数字です（`https://www.notion.so/タイトル-0123456789abcdef0123456789abcdef` の `0123…cdef` の部分。ハイフン入りでも大文字でも構いません）。インテグレーションから見えるすべてのページを意図して対象にするときだけ、`NOTION_ONLY_PAGE` の代わりに `NOTION_ALL_PAGES=true` を指定します（両方あれば一覧が優先されます）。
+   - **保証すること**：一覧にないページの会議ノートは検知されず、ボードもできず、そのページには何も書き込まれません（結果欄の書き込みは、一覧にないページなら呼び出し自体を拒否します）。アプリが作った覚えのないブロックを変更・削除することもありません（書き換え・削除するのは、このアプリが自分で書いたリンクの囲みだけです）。
+   - **保証しないこと**：インテグレーションのトークン自体は、接続されたページをすべて読めます。**インテグレーションをテストページにだけ接続する**のが最初の防御線です（親ページに接続すると、その下のページはすべて見える範囲に入ります）。また一覧は「ページ直下」の会議ノートに対するものです。トグルや列の中など、親がページでないノートは一覧のページにあっても検知されません。
+   起動時の表示に「pages: only N listed」（`NOTION_ALL_PAGES=true` のときは「pages: ALL visible to the integration」）、「sweep every 60 s; results write-back on; embed off」と要約器（Claude か代用か）が出ます。`NOTION_RESULTS_ENABLED=false` で結果欄の書き戻しを止め、`NOTION_EMBED_ENABLED=true` で埋め込みを足せます（本番と同じ読み方）。
 3. 別のターミナルで `npm run probe:notion` を動かすと、文字起こしが録音中に読めるかを 1 行ずつ確認できます（上の節）。
 4. Notion で AI ミーティングノートの録音を始めます。Notion の Webhook は localhost に届かないため、ローカルサーバーは起動直後と、その後 60 秒ごとに自分で巡回（本番の EventBridge と同じ）して会議を見つけます。したがって**検知まで最大 1 分**かかります。
 5. ボードの URL は 2 か所に出ます。(a) `npm run dev` のターミナルに `Meeting detected. Open the board:` と URL（`http://localhost:8787/#/m/…`）が一度だけ表示されます。(b) Notion のページに書かれたリンクの囲み（callout）にも同じ URL があります。URL の鍵は再表示されないので、ターミナルの表示を控えてください。
@@ -73,10 +77,11 @@ npm run dev -- --transcript 会議.txt [--speed 20] [--names 名前.json]
 Notion AI 議事録の文字起こしが、録音中に公開 API から読めるか（読めるなら実時間からどれだけ遅れるか）を、実際の Notion API で調べる小さなコマンドです。
 
 ```sh
-NOTION_TOKEN=secret_xxx npm run probe:notion -- --interval 10 --minutes 30
+NOTION_TOKEN=secret_xxx NOTION_ONLY_PAGE=0123456789abcdef0123456789abcdef npm run probe:notion -- --interval 10 --minutes 30
 ```
 
 - `NOTION_TOKEN` が必要です（本番と同じ連携で、対象のページを共有しておきます）。未設定なら案内を出して終了します。
+- `NOTION_ONLY_PAGE`（見てよいページの ID。ページ URL の末尾の 32 桁。取り方は上の節）も必須です（`npm run dev` と同じ規則）。ないと何も読まずに終了します。インテグレーションから見えるすべてのページを意図して対象にするときだけ `NOTION_ALL_PAGES=true` にします。一覧があると、そのページの会議ノートだけを対象にし、`--block` に一覧にないページのブロックを指定すると読まずに「見つかりません」と表示します。ただしトークン自体は接続されたページすべてを読めるため、インテグレーションをテストページにだけ接続するのが最初の防御線です。
 - 調べたい会議の録音を始めてから実行してください。`--interval` は確認の間隔（秒、既定 10）、`--minutes` は観測する長さ（分、既定 30）、`--block <ID>` は最新ではなく指定のブロックを見ます。Ctrl-C でいつでも止められ、その時点のまとめが出ます。
 - 本番と同じアダプターで、最近の議事録ブロックの一覧と、その文字起こしを読みます。
 - 出力は 1 回の確認につき 1 行です: `10:00:10 01234567 状態=in_progress セグメント=2 文字数=40 変化=+40`（時刻、ブロック ID の先頭 8 文字、API が返す状態、セグメント数、合計文字数、前回からの増減）。API エラーは 1 行にして続けます。文字起こしの本文・タイトル・話者は一切出力しません。

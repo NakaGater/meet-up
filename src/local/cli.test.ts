@@ -104,6 +104,10 @@ async function run(h: Harness): Promise<LocalServer> {
   return result.server;
 }
 
+/** A page id as the person copies it from the Notion page URL. */
+const LISTED_PAGE = '11111111222243338444555555555555';
+const ONLY = { NOTION_ONLY_PAGE: LISTED_PAGE };
+
 const text = (h: Harness): string => h.out.join('\n');
 
 describe('the admin key', () => {
@@ -203,7 +207,7 @@ describe('the server it starts', () => {
     expect(config?.lifecycle?.settleSeconds).toBeLessThan(defaultConfig().lifecycle.settleSeconds);
     expect(config?.lifecycle).toEqual({ ...defaultConfig().lifecycle, settleSeconds: config?.lifecycle?.settleSeconds });
 
-    for (const real of [{ ANTHROPIC_API_KEY: 'sk-test' }, { LLM_PROVIDER: 'bedrock' }, { NOTION_TOKEN: 'ntn_x' }]) {
+    for (const real of [{ ANTHROPIC_API_KEY: 'sk-test' }, { LLM_PROVIDER: 'bedrock' }, { NOTION_TOKEN: 'ntn_x', ...ONLY }]) {
       const h = await harness(real);
       await run(h);
       expect(Object.keys(h.started[0]?.config ?? {}).sort()).toEqual(['notionEmbedEnabled', 'notionResultsEnabled', 'publicBaseUrl']);
@@ -254,7 +258,7 @@ describe('Notion', () => {
   });
 
   it('is the real API with that token when NOTION_TOKEN is given', async () => {
-    const h = await harness({ NOTION_TOKEN: 'ntn_secret' });
+    const h = await harness({ NOTION_TOKEN: 'ntn_secret', ...ONLY });
     const server = await run(h);
     expect(text(h)).toMatch(/Notion:\s+real API/);
     // Asking the board to bind a Notion page makes the server talk to Notion, with the token.
@@ -271,7 +275,7 @@ describe('Notion', () => {
 describe('the sweep against the real Notion', () => {
   /** Runs with NOTION_TOKEN; `sweeps` answers each call of the server's sweep (a function that throws makes it fail). */
   async function sweeping(sweeps: Array<() => Promise<Array<{ meetingId: string; url: string }>>>, env: Record<string, string> = {}) {
-    const h = await harness({ NOTION_TOKEN: 'ntn_x', ...env });
+    const h = await harness({ NOTION_TOKEN: 'ntn_x', ...ONLY, ...env });
     let calls = 0;
     const start = h.deps.startServer as NonNullable<CliDeps['startServer']>;
     h.deps.startServer = async (options) => {
@@ -343,11 +347,11 @@ describe('the sweep against the real Notion', () => {
   });
 
   it('is announced with the results and embed switches and the summarizer', async () => {
-    const defaults = await harness({ NOTION_TOKEN: 'ntn_x' });
+    const defaults = await harness({ NOTION_TOKEN: 'ntn_x', ...ONLY });
     await run(defaults);
     expect(text(defaults)).toMatch(/sweep every 60 s; results write-back on; embed off/);
     expect(text(defaults)).toMatch(/summarizer:\s+offline.*produces little from a real meeting.*ANTHROPIC_API_KEY/);
-    const switched = await harness({ NOTION_TOKEN: 'ntn_x', ANTHROPIC_API_KEY: 'sk', NOTION_RESULTS_ENABLED: 'false', NOTION_EMBED_ENABLED: 'true' });
+    const switched = await harness({ NOTION_TOKEN: 'ntn_x', ...ONLY, ANTHROPIC_API_KEY: 'sk', NOTION_RESULTS_ENABLED: 'false', NOTION_EMBED_ENABLED: 'true' });
     await run(switched);
     expect(text(switched)).toMatch(/sweep every 60 s; results write-back off; embed on/);
     expect(text(switched)).toMatch(/summarizer:\s+Claude\s*$/m);
@@ -381,7 +385,7 @@ describe('the start-up banner', () => {
   });
 
   it('is built from the facts it is given', () => {
-    const facts = { base: 'http://localhost:1', adminKey: 'ADMIN-KEY-1', randomKey: true, useClaude: false, realNotion: false, notionResults: true, notionEmbed: false };
+    const facts = { base: 'http://localhost:1', adminKey: 'ADMIN-KEY-1', randomKey: true, useClaude: false, realNotion: false, notionResults: true, notionEmbed: false, onlyPages: undefined };
     expect(banner(facts)).toContain('http://localhost:1/dev/state');
     expect(banner(facts)).toContain('ADMIN-KEY-1');
     expect(banner({ ...facts, randomKey: false })).not.toMatch(/random/);
@@ -491,7 +495,7 @@ describe('--demo-slack', () => {
   });
 
   it('plays the huddle also while Notion is the real one (the Slack side is always the simulator)', async () => {
-    const h = await harness({ NOTION_TOKEN: 'ntn_x', DEMO_LINE_MS: '1' }, { script, argv });
+    const h = await harness({ NOTION_TOKEN: 'ntn_x', ...ONLY, DEMO_LINE_MS: '1' }, { script, argv });
     const server = await run(h);
     expect(server.world.slack.replies).toHaveLength(1);
     expect(h.sleeps).toEqual([2, 1, 1]);
@@ -570,7 +574,7 @@ describe('--demo', () => {
   });
 
   it('plays nothing against the real Notion, and says so', async () => {
-    const h = await harness({ NOTION_TOKEN: 'ntn_x' }, { script, argv: ['node', 'main.ts', '--demo'] });
+    const h = await harness({ NOTION_TOKEN: 'ntn_x', ...ONLY }, { script, argv: ['node', 'main.ts', '--demo'] });
     const server = await run(h);
     expect(h.sleeps).toEqual([]);
     expect(text(h)).toContain('--demo');
@@ -761,3 +765,138 @@ describe('--transcript', () => {
 function h_lines(h: Harness, pattern: RegExp): string[] {
   return h.out.filter((line) => pattern.test(line));
 }
+
+describe('which pages of a real Notion workspace are looked at', () => {
+  const OTHER_PAGE = 'ffffffffffffffffffffffffffffffff';
+  const hyphen = (id: string): string => `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
+
+  /** Asks the server to bind a Notion page, which makes it look the page up in Notion; the requests that went out. */
+  async function lookUp(h: Harness, server: LocalServer, page: string): Promise<string[]> {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); // the sweep at start-up is done
+    const before = h.notionRequests.length;
+    await fetch(`${server.url}/api/meetings`, { method: 'POST', headers: { authorization: `Bearer ${server.adminKey}` }, body: JSON.stringify({ notionPage: hyphen(page) }) });
+    return h.notionRequests.slice(before).map((request) => request.url);
+  }
+
+  it('refuses to start with NOTION_TOKEN and neither NOTION_ONLY_PAGE nor NOTION_ALL_PAGES, in one line', async () => {
+    for (const extra of [{}, { NOTION_ONLY_PAGE: '' }, { NOTION_ONLY_PAGE: ' , ' }, { NOTION_ALL_PAGES: 'false' }, { NOTION_ALL_PAGES: '1' }]) {
+      const h = await harness({ NOTION_TOKEN: 'ntn_x', ...extra });
+      expect(await runLocal(h.deps)).toEqual({ exitCode: 1 });
+      expect(h.errors).toHaveLength(1);
+      expect(h.errors[0]).toContain('NOTION_ONLY_PAGE=<page id(s)>');
+      expect(h.errors[0]).toContain('32 hex digits');
+      expect(h.errors[0]).toContain('NOTION_ALL_PAGES=true');
+      expect(h.errors[0]).not.toContain('\n');
+      expect(h.started).toEqual([]);
+      expect(h.notionRequests).toEqual([]);
+    }
+  });
+
+  it('does not ask for either without NOTION_TOKEN (the simulator has no real pages)', async () => {
+    const h = await harness();
+    await run(h);
+    expect(h.errors).toEqual([]);
+    expect(text(h)).not.toMatch(/pages:/);
+  });
+
+  it('wraps the real gateway with the list: a page outside it is not even looked up, a listed one is (any spelling of its id)', async () => {
+    for (const listed of [LISTED_PAGE, hyphen(LISTED_PAGE), LISTED_PAGE.toUpperCase(), `${OTHER_PAGE.replace(/f/g, 'e')} ${LISTED_PAGE}`]) {
+      const h = await harness({ NOTION_TOKEN: 'ntn_x', NOTION_ONLY_PAGE: listed });
+      const server = await run(h);
+      await new Promise((resolve) => setImmediate(resolve));
+      const startup = h.notionRequests.length; // the first sweep
+      expect(await lookUp(h, server, OTHER_PAGE)).toEqual([]);
+      expect((await lookUp(h, server, LISTED_PAGE)).length).toBeGreaterThan(0);
+      expect(h.notionRequests.length).toBeGreaterThan(startup);
+    }
+  });
+
+  it('watches every page with NOTION_ALL_PAGES=true and no list (the gateway is not wrapped)', async () => {
+    const h = await harness({ NOTION_TOKEN: 'ntn_x', NOTION_ALL_PAGES: 'true' });
+    const server = await run(h);
+    expect((await lookUp(h, server, OTHER_PAGE)).length).toBeGreaterThan(0);
+    expect(text(h)).toMatch(/pages:\s+ALL visible to the integration/);
+  });
+
+  it('lets the list win when both are given', async () => {
+    const h = await harness({ NOTION_TOKEN: 'ntn_x', NOTION_ONLY_PAGE: LISTED_PAGE, NOTION_ALL_PAGES: 'true' });
+    const server = await run(h);
+    expect(await lookUp(h, server, OTHER_PAGE)).toEqual([]);
+    expect(text(h)).toMatch(/pages:\s+only 1 listed/);
+    expect(text(h)).not.toMatch(/ALL visible/);
+  });
+
+  it('says in the banner how many pages are listed, on the real-Notion line block only', async () => {
+    const h = await harness({ NOTION_TOKEN: 'ntn_x', NOTION_ONLY_PAGE: `${LISTED_PAGE},${OTHER_PAGE} ${'a'.repeat(32)}` });
+    await run(h);
+    expect(text(h)).toMatch(/pages:\s+only 3 listed\n\s+sweep every 60 s/);
+  });
+
+  it('shows the pages line in banner() only for the real Notion', () => {
+    const facts = { base: 'http://localhost:1', adminKey: 'K', randomKey: false, useClaude: false, notionResults: true, notionEmbed: false };
+    expect(banner({ ...facts, realNotion: false, onlyPages: undefined })).not.toMatch(/pages:/);
+    expect(banner({ ...facts, realNotion: false, onlyPages: 2 })).not.toMatch(/pages:/);
+    expect(banner({ ...facts, realNotion: true, onlyPages: 2 })).toMatch(/pages: only 2 listed/);
+    expect(banner({ ...facts, realNotion: true, onlyPages: undefined })).toMatch(/pages: ALL visible to the integration/);
+  });
+
+  describe('end to end, through the sweep of the real server against a fake Notion', () => {
+    const PAGE_A = LISTED_PAGE;
+    const PAGE_B = OTHER_PAGE;
+    const meetingNote = (blockId: string, pageId: string) => ({
+      object: 'block',
+      id: hyphen(blockId),
+      type: 'meeting_notes',
+      parent: { type: 'page_id', page_id: hyphen(pageId) },
+      last_edited_time: new Date().toISOString(),
+      meeting_notes: { title: [{ plain_text: 'Meeting' }], status: 'transcription_in_progress', children: { transcript_block_id: hyphen('c'.repeat(32)) } },
+    });
+    const BLOCK_A = 'a'.repeat(32);
+    const BLOCK_B = 'b'.repeat(32);
+
+    async function sweepAgainst(env: Record<string, string>) {
+      const requests: Array<{ method: string; path: string }> = [];
+      const h = await harness({ NOTION_TOKEN: 'ntn_x', ...env });
+      h.deps.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        const target = new URL(String(url));
+        if (target.hostname !== 'api.notion.com') return fetch(url, init);
+        const method = init?.method ?? 'GET';
+        requests.push({ method, path: target.pathname });
+        const json = (body: unknown): Response => new Response(JSON.stringify(body));
+        if (method === 'POST' && target.pathname === '/v1/blocks/meeting_notes/query') return json({ results: [meetingNote(BLOCK_B, PAGE_B), meetingNote(BLOCK_A, PAGE_A)] });
+        if (method === 'PATCH') return json({ results: [{ id: hyphen('d'.repeat(32)) }] });
+        if (method === 'GET' && target.pathname.endsWith('/children')) return json({ results: [] });
+        if (method === 'GET') return json(meetingNote(target.pathname.includes(BLOCK_B) || target.pathname.includes(hyphen(BLOCK_B)) ? BLOCK_B : BLOCK_A, PAGE_A));
+        return json({});
+      }) as typeof fetch;
+      const server = await run(h);
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+      return { h, server, requests };
+    }
+
+    const writes = (requests: Array<{ method: string; path: string }>) => requests.filter((request) => request.method !== 'GET' && !request.path.endsWith('/query'));
+
+    it('creates a meeting only for the listed page and writes only there; the other page gets no board and no request at all', async () => {
+      const { h, requests } = await sweepAgainst({ NOTION_ONLY_PAGE: PAGE_A });
+      const detected = h.out.filter((line) => line.includes('Meeting detected'));
+      expect(detected).toHaveLength(1);
+      expect(writes(requests).length).toBeGreaterThan(0);
+      for (const request of requests) expect(request.path).not.toContain(hyphen(PAGE_B));
+      expect(requests.map((request) => request.path).join('\n')).not.toContain(BLOCK_B);
+      expect(requests.map((request) => request.path).join('\n')).not.toContain(hyphen(BLOCK_B));
+      expect(h.errors).toEqual([]);
+    });
+
+    it('does nothing at all (no meeting, no write) when only the unlisted page has a meeting note', async () => {
+      const { h, requests } = await sweepAgainst({ NOTION_ONLY_PAGE: 'e'.repeat(32) });
+      expect(h.out.filter((line) => line.includes('Meeting detected'))).toEqual([]);
+      expect(writes(requests)).toEqual([]);
+      expect(requests).toEqual([{ method: 'POST', path: '/v1/blocks/meeting_notes/query' }]);
+    });
+
+    it('sees both meetings with NOTION_ALL_PAGES=true (the switch really widens it)', async () => {
+      const { h } = await sweepAgainst({ NOTION_ALL_PAGES: 'true' });
+      expect(h.out.filter((line) => line.includes('Meeting detected'))).toHaveLength(2);
+    });
+  });
+});

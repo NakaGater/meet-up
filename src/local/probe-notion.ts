@@ -6,11 +6,15 @@
  * to read it) and prints one line per poll and a summary. Meeting content is confidential: only counts, the status
  * and the first 8 characters of the block id are ever printed (never text, titles, speakers or error messages).
  *
+ * It only looks at the pages on `NOTION_ONLY_PAGE` (or, deliberately, every page with `NOTION_ALL_PAGES=true`); `--block` must be
+ * a meeting note in one of those pages.
+ *
  * `runProbe` is pure apart from what it is handed (clock, sleep, gateway, output); the process wiring is at the end.
  */
 import { pathToFileURL } from 'node:url';
 import { HttpNotionGateway } from '../adapters/notion-http.js';
 import type { NotionGateway } from '../core/ports.js';
+import { onlyPages, pagePolicyFromEnv } from './only-pages.js';
 
 export type ProbeState = 'not_started' | 'in_progress' | 'ended';
 
@@ -24,6 +28,8 @@ export interface ProbeOptions {
 export interface ProbeDeps {
   argv: string[];
   token: string | undefined;
+  /** `NOTION_ONLY_PAGE` / `NOTION_ALL_PAGES` as the environment has them (the same rule as `npm run dev`). */
+  pages: { NOTION_ONLY_PAGE?: string | undefined; NOTION_ALL_PAGES?: string | undefined };
   makeGateway: (token: string) => NotionGateway;
   /** Epoch milliseconds. */
   now: () => number;
@@ -149,7 +155,13 @@ export async function runProbe(deps: ProbeDeps): Promise<ProbeResult> {
     print(options);
     return { exitCode: 2, verdict: undefined };
   }
-  const gateway = deps.makeGateway(deps.token);
+  const policy = pagePolicyFromEnv(deps.pages);
+  if (policy.kind === 'unset') {
+    print('NOTION_ONLY_PAGE が設定されていません。見てよいページの ID（ページ URL の 32 桁の英数字。複数はカンマか空白区切り）を NOTION_ONLY_PAGE に入れてください。インテグレーションから見えるすべてのページを見てよい場合だけ NOTION_ALL_PAGES=true にしてください。');
+    return { exitCode: 2, verdict: undefined };
+  }
+  const real = deps.makeGateway(deps.token);
+  const gateway = policy.kind === 'list' ? onlyPages(real, policy.pageIds) : real;
   const startedAt = deps.now();
   const limitMs = options.minutes * 60_000;
   const polls: Poll[] = [];
@@ -173,6 +185,12 @@ export async function runProbe(deps: ProbeDeps): Promise<ProbeResult> {
       }
       const id = target;
       const listed = blocks.find((b) => sameId(b.blockId, id));
+      if (policy.kind === 'list' && listed === undefined) {
+        // A block that is not among the listed pages' meeting notes is never read (its page is not known to be on the list).
+        problems.notFound++;
+        print(`${stamp} 指定のブロックは NOTION_ONLY_PAGE のページの会議ノートとして見つかりません（読みません）`);
+        return;
+      }
       const transcript = await gateway.fetchTranscript(id);
       const status: ProbeState = listed?.state ?? transcript.state;
       const characters = transcript.segments.reduce((sum, s) => sum + s.text.length, 0);
@@ -209,6 +227,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
   const result = await runProbe({
     argv: process.argv.slice(2),
     token: process.env.NOTION_TOKEN,
+    pages: process.env,
     makeGateway: (token) => new HttpNotionGateway({ token, fetch, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
     now: () => Date.now(),
     sleep: (ms) =>

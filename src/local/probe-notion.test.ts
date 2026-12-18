@@ -23,15 +23,17 @@ function block(id: string, lastActivityAt: string, state: ProbeState): DetectedM
   return { pageId: id, blockId: id, parentId: '', title: TITLE, state, transcriptBlockId: id, lastActivityAt };
 }
 
-function world(steps: Step[], opts: { argv?: string[]; token?: string | undefined; stopAfter?: number } = {}) {
+function world(steps: Step[], opts: { argv?: string[]; token?: string | undefined; stopAfter?: number; pages?: { NOTION_ONLY_PAGE?: string; NOTION_ALL_PAGES?: string } } = {}) {
   const lines: string[] = [];
   let clock = START;
   let index = 0;
   const sleeps: number[] = [];
   const fetched: string[] = [];
+  let listCalls = 0;
   const gateway: NotionGateway = {
     async listRecentMeetingBlocks(limit) {
       expect(limit).toBeGreaterThan(0);
+      listCalls++;
       const step = steps[Math.min(index, steps.length - 1)]!;
       if (step.listError) throw step.listError;
       if (step.noBlocks) return [];
@@ -60,6 +62,7 @@ function world(steps: Step[], opts: { argv?: string[]; token?: string | undefine
     runProbe({
       argv: opts.argv ?? ['--interval', '10', '--minutes', '1'],
       token: 'token' in opts ? opts.token : 'secret-token',
+      pages: opts.pages ?? { NOTION_ALL_PAGES: 'true' },
       makeGateway: (token) => {
         expect(token).toBe('secret-token');
         return gateway;
@@ -73,7 +76,7 @@ function world(steps: Step[], opts: { argv?: string[]; token?: string | undefine
       print: (line) => lines.push(line),
       shouldStop: () => opts.stopAfter !== undefined && sleeps.length >= opts.stopAfter,
     });
-  return { run, lines, sleeps, fetched };
+  return { run, lines, sleeps, fetched, listCalls: () => listCalls };
 }
 
 const grow = (n: number, state: ProbeState = 'in_progress'): Step[] => Array.from({ length: n }, (_, i) => ({ state, chars: 100 * (i + 1) }));
@@ -203,6 +206,60 @@ describe('probe-notion', () => {
       expect(w.lines[0]).toContain('NOTION_TOKEN が設定されていません');
       expect(w.fetched).toEqual([]);
     }
+  });
+
+  it('refuses to start without NOTION_ONLY_PAGE or NOTION_ALL_PAGES, without touching Notion', async () => {
+    for (const pages of [{}, { NOTION_ONLY_PAGE: ' , ' }, { NOTION_ALL_PAGES: 'false' }, { NOTION_ALL_PAGES: '1' }]) {
+      const w = world([{ chars: 1 }], { pages });
+      expect(await w.run()).toEqual({ exitCode: 2, verdict: undefined });
+      expect(w.lines).toHaveLength(1);
+      expect(w.lines[0]).toContain('NOTION_ONLY_PAGE が設定されていません');
+      expect(w.lines[0]).toContain('NOTION_ALL_PAGES=true');
+      expect(w.listCalls()).toBe(0);
+      expect(w.fetched).toEqual([]);
+    }
+  });
+
+  it('with a list, only considers the blocks in those pages: the newest of ALL pages is not read', async () => {
+    const w = world([{ chars: 5, state: 'ended' }], { argv: ['--interval', '10', '--minutes', '0.1'], pages: { NOTION_ONLY_PAGE: 'older, ab-cd' } });
+    await w.run();
+    expect(w.fetched.length).toBeGreaterThan(0);
+    expect(new Set(w.fetched)).toEqual(new Set(['older']));
+  });
+
+  it('with a list, reads the block named by --block when its page is listed, whatever the case and hyphens of the id', async () => {
+    const pages = { NOTION_ONLY_PAGE: 'AB-CD' };
+    const w = world([{ chars: 5, state: 'ended' }], { argv: ['--block', 'abcd', '--minutes', '0.1'], pages });
+    // (the listed block 'ab-cd' is asked for as 'abcd': the same id as Notion compares it)
+    await w.run();
+    expect(new Set(w.fetched)).toEqual(new Set(['abcd']));
+  });
+
+  it('with a list, refuses --block outside it: it is never read', async () => {
+    const w = world([{ chars: 5 }], { argv: ['--block', BLOCK, '--interval', '10', '--minutes', '0.1'], pages: { NOTION_ONLY_PAGE: 'older' } });
+    const result = await w.run();
+    expect(w.fetched).toEqual([]);
+    expect(result.exitCode).toBe(0);
+    expect(result.verdict).toMatch(/^判定できない（会議ノートが見つかりませんでした）$/);
+    expect(w.lines.join('\n')).toContain('NOTION_ONLY_PAGE のページの会議ノートとして見つかりません');
+    expect(w.lines.join('\n')).not.toContain(BLOCK);
+  });
+
+  it('with a list and nothing on it, reports no meeting note and reads nothing', async () => {
+    const w = world([{ chars: 5 }], { argv: ['--minutes', '0.1'], pages: { NOTION_ONLY_PAGE: 'nowhere' } });
+    const result = await w.run();
+    expect(w.fetched).toEqual([]);
+    expect(w.lines.join('\n')).toContain('会議ノートが見つかりません');
+    expect(result.verdict).toMatch(/会議ノートが見つかりませんでした/);
+  });
+
+  it('lets the list win over NOTION_ALL_PAGES=true, and reads every page with the switch alone', async () => {
+    const both = world([{ chars: 5 }], { argv: ['--minutes', '0.1'], pages: { NOTION_ONLY_PAGE: 'older', NOTION_ALL_PAGES: 'true' } });
+    await both.run();
+    expect(new Set(both.fetched)).toEqual(new Set(['older']));
+    const all = world([{ chars: 5 }], { argv: ['--minutes', '0.1'], pages: { NOTION_ALL_PAGES: 'true' } });
+    await all.run();
+    expect(new Set(all.fetched)).toEqual(new Set([BLOCK]));
   });
 
   it('exits with a message for a bad argument', async () => {
