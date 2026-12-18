@@ -51,10 +51,12 @@ interface Harness {
   summarizers: Array<Record<string, string | undefined>>;
   /** Requests that went out to Notion. */
   notionRequests: Array<{ url: string; authorization: string | undefined }>;
+  /** The repeating timers asked for (`every`), with how often they fire, and whether they were stopped. */
+  timers: Array<{ ms: number; fire: () => void; stopped: boolean }>;
 }
 
 async function harness(env: Record<string, string | undefined> = {}, over: Partial<CliDeps> = {}): Promise<Harness> {
-  const h: Harness = { deps: undefined as unknown as CliDeps, out: [], errors: [], sleeps: [], builds: [], started: [], summarizers: [], notionRequests: [] };
+  const h: Harness = { deps: undefined as unknown as CliDeps, out: [], errors: [], sleeps: [], builds: [], started: [], summarizers: [], notionRequests: [], timers: [] };
   const port = await freePort();
   const realFetch = fetch;
   h.deps = {
@@ -71,6 +73,11 @@ async function harness(env: Record<string, string | undefined> = {}, over: Parti
       }
       return realFetch(url, init);
     }) as typeof fetch,
+    every: (ms, fn) => {
+      const timer = { ms, fire: fn, stopped: false };
+      h.timers.push(timer);
+      return () => void (timer.stopped = true);
+    },
     exists: () => true,
     readFile: (file) => readFileSync(file, 'utf8'),
     buildWeb: (script, buildEnv) => {
@@ -199,7 +206,7 @@ describe('the server it starts', () => {
     for (const real of [{ ANTHROPIC_API_KEY: 'sk-test' }, { LLM_PROVIDER: 'bedrock' }, { NOTION_TOKEN: 'ntn_x' }]) {
       const h = await harness(real);
       await run(h);
-      expect(Object.keys(h.started[0]?.config ?? {}).sort()).toEqual(['publicBaseUrl']);
+      expect(Object.keys(h.started[0]?.config ?? {}).sort()).toEqual(['notionEmbedEnabled', 'notionResultsEnabled', 'publicBaseUrl']);
     }
   });
 });
@@ -261,6 +268,101 @@ describe('Notion', () => {
   });
 });
 
+describe('the sweep against the real Notion', () => {
+  /** Runs with NOTION_TOKEN; `sweeps` answers each call of the server's sweep (a function that throws makes it fail). */
+  async function sweeping(sweeps: Array<() => Promise<Array<{ meetingId: string; url: string }>>>, env: Record<string, string> = {}) {
+    const h = await harness({ NOTION_TOKEN: 'ntn_x', ...env });
+    let calls = 0;
+    const start = h.deps.startServer as NonNullable<CliDeps['startServer']>;
+    h.deps.startServer = async (options) => {
+      const server = await start(options);
+      server.app = { ...server.app, sweep: async () => (sweeps[calls++] ?? (async () => []))() };
+      return server;
+    };
+    const server = await run(h);
+    const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+    await settle();
+    return { h, server, calls: () => calls, settle };
+  }
+
+  it('runs right after start-up, then every 60 seconds, like the schedule of production', async () => {
+    const { h, calls, settle } = await sweeping([]);
+    expect(calls()).toBe(1);
+    expect(h.timers.map((timer) => timer.ms)).toEqual([60_000]);
+    h.timers[0]?.fire();
+    await settle();
+    expect(calls()).toBe(2);
+  });
+
+  it('prints the board link of a meeting it detected', async () => {
+    const { h } = await sweeping([async () => [{ meetingId: 'm1', url: 'http://localhost:1/#/m/m1/key' }]]);
+    expect(text(h)).toContain('http://localhost:1/#/m/m1/key');
+  });
+
+  it('prints a failure as one line without its content, and keeps going', async () => {
+    const { h, calls, settle } = await sweeping([
+      async () => {
+        throw new TypeError('secret meeting title');
+      },
+      async () => {
+        throw 'not an error object';
+      },
+    ]);
+    h.timers[0]?.fire();
+    await settle();
+    expect(calls()).toBe(2);
+    expect(h.errors).toEqual(['sweep failed: TypeError', 'sweep failed: Error']);
+    expect(h.errors.join('')).not.toContain('secret');
+  });
+
+  it('does not start a sweep while the previous one is still running', async () => {
+    let finish = (): void => undefined;
+    const { h, calls, settle } = await sweeping([() => new Promise((resolve) => (finish = () => resolve([])))]);
+    h.timers[0]?.fire();
+    await settle();
+    expect(calls()).toBe(1);
+    finish();
+    await settle();
+    h.timers[0]?.fire();
+    await settle();
+    expect(calls()).toBe(2);
+  });
+
+  it('stops when the server closes', async () => {
+    const { h, server } = await sweeping([]);
+    expect(h.timers[0]?.stopped).toBe(false);
+    await server.close();
+    expect(h.timers[0]?.stopped).toBe(true);
+  });
+
+  it('is not there without NOTION_TOKEN (the simulator is swept by hand)', async () => {
+    const h = await harness({ ANTHROPIC_API_KEY: 'sk-test' });
+    await run(h);
+    expect(h.timers).toEqual([]);
+    expect(text(h)).not.toMatch(/sweep every/);
+  });
+
+  it('is announced with the results and embed switches and the summarizer', async () => {
+    const defaults = await harness({ NOTION_TOKEN: 'ntn_x' });
+    await run(defaults);
+    expect(text(defaults)).toMatch(/sweep every 60 s; results write-back on; embed off/);
+    expect(text(defaults)).toMatch(/summarizer:\s+offline.*produces little from a real meeting.*ANTHROPIC_API_KEY/);
+    const switched = await harness({ NOTION_TOKEN: 'ntn_x', ANTHROPIC_API_KEY: 'sk', NOTION_RESULTS_ENABLED: 'false', NOTION_EMBED_ENABLED: 'true' });
+    await run(switched);
+    expect(text(switched)).toMatch(/sweep every 60 s; results write-back off; embed on/);
+    expect(text(switched)).toMatch(/summarizer:\s+Claude\s*$/m);
+  });
+
+  it('passes the two switches to the app the way the Lambda bootstrap reads them', async () => {
+    const off = await harness({ NOTION_RESULTS_ENABLED: 'false', NOTION_EMBED_ENABLED: 'true' });
+    await run(off);
+    expect(off.started[0]?.config).toMatchObject({ notionResultsEnabled: false, notionEmbedEnabled: true });
+    const odd = await harness({ NOTION_RESULTS_ENABLED: 'no', NOTION_EMBED_ENABLED: '1' });
+    await run(odd);
+    expect(odd.started[0]?.config).toMatchObject({ notionResultsEnabled: true, notionEmbedEnabled: false });
+  });
+});
+
 describe('the start-up banner', () => {
   it('names every simulator endpoint it suggests, and each of them exists', async () => {
     const h = await harness();
@@ -279,12 +381,13 @@ describe('the start-up banner', () => {
   });
 
   it('is built from the facts it is given', () => {
-    const facts = { base: 'http://localhost:1', adminKey: 'ADMIN-KEY-1', randomKey: true, useClaude: false, realNotion: false };
+    const facts = { base: 'http://localhost:1', adminKey: 'ADMIN-KEY-1', randomKey: true, useClaude: false, realNotion: false, notionResults: true, notionEmbed: false };
     expect(banner(facts)).toContain('http://localhost:1/dev/state');
     expect(banner(facts)).toContain('ADMIN-KEY-1');
     expect(banner({ ...facts, randomKey: false })).not.toMatch(/random/);
     expect(banner({ ...facts, randomKey: false })).toMatch(/admin key:\s+ADMIN-KEY-1\s*$/m);
     expect(banner(facts)).toMatch(/admin key:\s+ADMIN-KEY-1\s+\(random/);
+    expect(banner(facts)).toMatch(/^  Notion:     simulator \(\/dev\/\*\)\n  Slack:/m);
     expect(banner(facts)).toMatch(/^\s+Slack:\s+simulator \(\/dev\/slack\/\*\)/m);
     for (const endpoint of ['/dev/slack/huddles', '/dev/slack/transcript', '/dev/slack/end']) expect(banner(facts)).toContain(`http://localhost:1${endpoint}`);
   });
@@ -592,8 +695,8 @@ describe('--transcript', () => {
       await run(claude);
       expect(h_lines(claude, /sent to the LLM provider/)).toHaveLength(1);
       expect(text(claude)).not.toMatch(/only matches the demo script/);
-      // production pacing is kept: only the public URL is configured
-      expect(Object.keys(claude.started[0]?.config ?? {}).sort()).toEqual(['publicBaseUrl']);
+      // production pacing is kept: only the public URL and the Notion switches are configured
+      expect(Object.keys(claude.started[0]?.config ?? {}).sort()).toEqual(['notionEmbedEnabled', 'notionResultsEnabled', 'publicBaseUrl']);
     }
   });
 

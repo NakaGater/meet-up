@@ -48,6 +48,11 @@ export interface Runtime {
   originSecret: string;
 }
 
+/** NOTION_RESULTS_ENABLED (only `false` turns the results written to Notion pages off) and NOTION_EMBED_ENABLED (only `true` turns the embedded board on). */
+export function notionSwitchesFromEnv(env: NodeJS.ProcessEnv): Pick<AppConfig, 'notionResultsEnabled' | 'notionEmbedEnabled'> {
+  return { notionResultsEnabled: env.NOTION_RESULTS_ENABLED !== 'false', notionEmbedEnabled: env.NOTION_EMBED_ENABLED === 'true' };
+}
+
 /**
  * The application's settings from the function's environment: PUBLIC_BASE_URL (required), PRESENCE_ENABLED
  * (`false` turns the relay of cursors off), NOTION_RESULTS_ENABLED (`false` turns the results written to Notion
@@ -70,8 +75,7 @@ export function appConfigFromEnv(
     slackTeamId: env.SLACK_TEAM_ID ?? '',
     slackAppId: env.SLACK_APP_ID ?? '',
     presenceEnabled: env.PRESENCE_ENABLED !== 'false',
-    notionResultsEnabled: env.NOTION_RESULTS_ENABLED !== 'false',
-    notionEmbedEnabled: env.NOTION_EMBED_ENABLED === 'true',
+    ...notionSwitchesFromEnv(env),
     ...tuningFromEnv(env, logger),
   });
 }

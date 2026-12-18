@@ -49,6 +49,25 @@ npm run dev -- --transcript 会議.txt [--speed 20] [--names 名前.json]
 | `node docs-src/build.mjs` | ドキュメントの生成（`docs-src/` → `docs/*.html`。引用したテスト名の実在も検査） |
 | `node docs-src/check.mjs` | ドキュメントのリンク・アンカー・廃止用語・スクリーンショットの参照と未使用ファイルの検査 |
 
+## 本物の Notion 会議で確かめる（ローカル）
+
+手元の `npm run dev` を本物の Notion API につなぎ、実際の Notion AI ミーティングノートで「文字起こしの読み取り → ボードの更新 → 終了時の結果欄の書き戻し」を確かめる手順です。**書き込みはすべて本物のページに行われる**ので、必ずテスト用の会議・ページで試してください。
+
+1. Notion で内部インテグレーションを作ります（権限は「コンテンツを読み取る」「コンテンツを挿入」「コンテンツを更新」）。議事録のあるページ（またはその親ページ）で「接続」からそのインテグレーションを追加します。
+2. 環境変数を設定します。`NOTION_TOKEN`（インテグレーションのシークレット）と、要約用に `ANTHROPIC_API_KEY`、または `LLM_PROVIDER=bedrock`（AWS の認証情報が環境にあること。リージョンは `BEDROCK_REGION`）。どちらもないと規則ベースの代用要約器になり、本物の会議からはほとんど何も出ません。**Claude を使うと文字起こしの本文が LLM の提供元に送信されます。**
+   ```sh
+   export NOTION_TOKEN=secret_xxx
+   export ANTHROPIC_API_KEY=sk-ant-xxx
+   npm run dev
+   ```
+   起動時の表示に「sweep every 60 s; results write-back on; embed off」と要約器（Claude か代用か）が出ます。`NOTION_RESULTS_ENABLED=false` で結果欄の書き戻しを止め、`NOTION_EMBED_ENABLED=true` で埋め込みを足せます（本番と同じ読み方）。
+3. 別のターミナルで `npm run probe:notion` を動かすと、文字起こしが録音中に読めるかを 1 行ずつ確認できます（上の節）。
+4. Notion で AI ミーティングノートの録音を始めます。Notion の Webhook は localhost に届かないため、ローカルサーバーは起動直後と、その後 60 秒ごとに自分で巡回（本番の EventBridge と同じ）して会議を見つけます。したがって**検知まで最大 1 分**かかります。
+5. ボードの URL は 2 か所に出ます。(a) `npm run dev` のターミナルに `Meeting detected. Open the board:` と URL（`http://localhost:8787/#/m/…`）が一度だけ表示されます。(b) Notion のページに書かれたリンクの囲み（callout）にも同じ URL があります。URL の鍵は再表示されないので、ターミナルの表示を控えてください。
+6. 会議中はボードが更新されます。会議を終了すると、ボードの最終要約のあと、Notion のページに結果欄（最終要約・決定事項・未決事項・アクション）が書き込まれます。失敗時は 15 秒ごとに 1 時間まで書き直します。
+7. 見るところ：ボードに論点が増えていくか、ページに結果欄が 1 つだけ現れるか、ターミナルに `sweep failed: …` や `writing the results to the page failed` が出ていないか（出力は種類のみで、会議の内容は出しません）。
+8. 埋め込み（`NOTION_EMBED_ENABLED=true`）はローカルでは確かめられません。`https://www.notion.so` の中に `http://localhost` のボードを枠で入れるのは混在コンテンツになり、ブラウザが拒否します。**未検証が正常です**（AWS にデプロイして確認します）。
+
 ## Notion の文字起こしが会議中に読めるかを確かめる
 
 Notion AI 議事録の文字起こしが、録音中に公開 API から読めるか（読めるなら実時間からどれだけ遅れるか）を、実際の Notion API で調べる小さなコマンドです。

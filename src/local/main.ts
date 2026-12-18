@@ -17,6 +17,10 @@ const result = await runLocal({
   printError: (line) => console.error(line),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   fetch,
+  every: (ms, fn) => {
+    const timer = setInterval(fn, ms);
+    return () => clearInterval(timer);
+  },
   exists: existsSync,
   readFile: (file) => readFileSync(file, 'utf8'),
   buildWeb: (script, env) => spawnSync(process.execPath, [script], { stdio: 'inherit', env }).status,

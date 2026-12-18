@@ -17,7 +17,9 @@
  *   ANTHROPIC_API_KEY    use Claude (Anthropic API) instead of the offline rule-based summarizer
  *   LLM_PROVIDER=bedrock use Claude on Amazon Bedrock instead (needs AWS credentials)
  *   LLM_MODEL, LLM_TOOL_CHOICE, LLM_FINAL_MODEL   as in production (see src/adapters/claude.ts)
- *   NOTION_TOKEN         use the real Notion API instead of the simulator
+ *   NOTION_TOKEN         use the real Notion API instead of the simulator; the server then runs the sweep itself every 60 s
+ *                        (production: EventBridge), because a Notion webhook cannot reach localhost
+ *   NOTION_RESULTS_ENABLED / NOTION_EMBED_ENABLED   as in production (`false` / `true`; src/handlers/bootstrap.ts)
  *   NODE_ENV=production  turns the /dev/* endpoints off
  */
 import path from 'node:path';
@@ -26,6 +28,7 @@ import { HttpNotionGateway } from '../adapters/notion-http.js';
 import { jsonLogger } from '../adapters/system.js';
 import { defaultConfig, MIN_ADMIN_KEY_LENGTH } from '../app/config.js';
 import type { AppConfig } from '../app/config.js';
+import { notionSwitchesFromEnv } from '../handlers/bootstrap.js';
 import type { Summarizer } from '../core/ports.js';
 import { DEMO_SCRIPT } from './demo-script.js';
 import type { DemoScript } from './demo-script.js';
@@ -65,7 +68,12 @@ export interface CliDeps {
   startServer?: typeof startLocalServer;
   makeSummarizer?: typeof createClaudeSummarizer;
   script?: DemoScript;
+  /** Calls `fn` every `ms` milliseconds until the returned function is called.  */
+  every(ms: number, fn: () => void): () => void;
 }
+
+/** How often the local server runs the sweep against the real Notion (production: EventBridge, every minute). */
+export const SWEEP_INTERVAL_MS = 60_000;
 
 /** The result of `runLocal`: the server that is now running, or the exit status the process should end with. */
 export type CliResult = { server: LocalServer; exitCode?: undefined } | { exitCode: number; server?: undefined };
@@ -175,6 +183,7 @@ export async function runLocal(deps: CliDeps): Promise<CliResult> {
     ? (deps.makeSummarizer ?? createClaudeSummarizer)({ ...env, LLM_PROVIDER: env.LLM_PROVIDER || 'anthropic' })
     : undefined;
   const notion = env.NOTION_TOKEN ? new HttpNotionGateway({ token: env.NOTION_TOKEN, fetch: deps.fetch, sleep: deps.sleep }) : undefined;
+  const switches = notionSwitchesFromEnv(env);
   const port = Number(env.PORT || 8787);
   const base = `http://localhost:${port}`;
 
@@ -185,10 +194,21 @@ export async function runLocal(deps: CliDeps): Promise<CliResult> {
     notion,
     log: jsonLogger(deps.print),
     // With the real services keep the production pacing (Notion rate limits, LLM cost).
-    config: { publicBaseUrl: base, ...(env.ADMIN_KEY ? { adminKey: env.ADMIN_KEY } : {}), ...(useClaude || notion ? {} : OFFLINE_PACING) },
+    config: { publicBaseUrl: base, ...(env.ADMIN_KEY ? { adminKey: env.ADMIN_KEY } : {}), ...switches, ...(useClaude || notion ? {} : OFFLINE_PACING) },
   });
 
-  deps.print(banner({ base, adminKey: server.adminKey, randomKey: !env.ADMIN_KEY, useClaude, realNotion: notion !== undefined }));
+  deps.print(
+    banner({
+      base,
+      adminKey: server.adminKey,
+      randomKey: !env.ADMIN_KEY,
+      useClaude,
+      realNotion: notion !== undefined,
+      notionResults: switches.notionResultsEnabled,
+      notionEmbed: switches.notionEmbedEnabled,
+    }),
+  );
+  if (notion) startSweeping(server, deps);
 
   const lineDelayMs = Number(env.DEMO_LINE_MS || 2500);
   if (deps.argv.includes('--demo')) {
@@ -207,6 +227,35 @@ export interface BannerFacts {
   randomKey: boolean;
   useClaude: boolean;
   realNotion: boolean;
+  notionResults: boolean;
+  notionEmbed: boolean;
+}
+
+/**
+ * With the real Notion nothing calls the sweep (a Notion webhook cannot reach localhost, and there is no EventBridge), so it
+ * runs here: right away, then every minute, until the server closes. A failure prints one line (its kind, never its content)
+ * and the timer goes on; a run that is still going is not started twice. A meeting it detects prints its board link once.
+ */
+function startSweeping(server: LocalServer, deps: CliDeps): void {
+  let running = false;
+  const sweep = async (): Promise<void> => {
+    if (running) return;
+    running = true;
+    try {
+      for (const created of await server.app.sweep()) deps.print(`Meeting detected. Open the board:\n\n  ${created.url}\n`);
+    } catch (error) {
+      deps.printError(`sweep failed: ${error instanceof Error ? error.name : 'Error'}`);
+    } finally {
+      running = false;
+    }
+  };
+  const stop = deps.every(SWEEP_INTERVAL_MS, () => void sweep());
+  const close = server.close.bind(server);
+  server.close = async () => {
+    stop();
+    await close();
+  };
+  void sweep();
 }
 
 /** What the person at the terminal needs to know: where it runs, with what, and the (one-time) admin key (SEC-7). */
@@ -214,12 +263,17 @@ export function banner(facts: BannerFacts): string {
   const { base } = facts;
   return `
 meet-up local server: ${base}   (loopback only)
-  summarizer: ${facts.useClaude ? 'Claude' : 'offline rule-based demo summarizer'}
-  Notion:     ${facts.realNotion ? 'real API (NOTION_TOKEN); the /dev simulator endpoints are not connected' : 'simulator (/dev/*)'}
+  summarizer: ${facts.useClaude ? 'Claude' : 'offline rule-based demo summarizer'}${facts.useClaude || !facts.realNotion ? '' : ' (produces little from a real meeting; set ANTHROPIC_API_KEY or LLM_PROVIDER=bedrock)'}
+  Notion:     ${facts.realNotion ? 'real API (NOTION_TOKEN); the /dev simulator endpoints are not connected' : 'simulator (/dev/*)'}${realNotionLine(facts)}
   Slack:      simulator (/dev/slack/*); huddles are on for its workspace only
   admin key:  ${facts.adminKey}${facts.randomKey ? '   (random for this run)' : ''}
 ${examples(base)}`;
 }
+
+const realNotionLine = (facts: BannerFacts): string =>
+  facts.realNotion
+    ? `\n              sweep every ${SWEEP_INTERVAL_MS / 1000} s; results write-back ${facts.notionResults ? 'on' : 'off'}; embed ${facts.notionEmbed ? 'on' : 'off'}`
+    : '';
 
 /** Copy-paste commands for the simulator; each `/dev/...` line is a real endpoint (a test makes sure of that). */
 // Stryker disable next-line StringLiteral: usage text; that every endpoint it names exists is tested

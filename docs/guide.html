@@ -73,10 +73,10 @@ curl -s -X POST http://localhost:8787/dev/end -d '{"blockId":"&lt;blockId&gt;"}'
 <tr><th><code>DEMO_LINE_MS</code></th><td>2500</td><td>デモの発話の間隔（ミリ秒）</td></tr>
 <tr><th><code>ANTHROPIC_API_KEY</code></th><td>—</td><td>設定すると、代用の要約器ではなく本物の Claude（Anthropic API）を使う</td></tr>
 <tr><th><code>LLM_PROVIDER=bedrock</code></th><td>—</td><td>Bedrock 上の Claude を使う（AWS の認証情報が必要）</td></tr>
-<tr><th><code>NOTION_TOKEN</code></th><td>—</td><td>模擬ではなく本物の Notion API を使う（<code>/dev/*</code> は使えなくなる）</td></tr>
+<tr><th><code>NOTION_TOKEN</code></th><td>—</td><td>模擬ではなく本物の Notion API を使う（<code>/dev/*</code> は使えなくなる。60 秒ごとの巡回が自動で動く）</td></tr>
 </tbody></table></div>
 <p>本物の Claude や Notion を使う場合は、間隔が本番と同じ（15 秒ごとの取得、600 文字または 60 秒で要約）になります。</p>
-<div class="callout"><span class="label">本物の Notion をつないだときの注意</span><p><code>NOTION_TOKEN</code> を設定すると、ローカルサーバーは<strong>定期巡回を時刻で動かしません</strong>（巡回は <code>/dev/sweep</code> を手で呼んだときだけで、模擬の <code>/dev/*</code> は本物の Notion には効きません）。また、Notion の Webhook は手元の <code>localhost</code> に届きません。したがって、<strong>本物の Notion の「自動検知」は、手元では確かめられません</strong>。確かめるには、AWS にデプロイして <a href="#smoke">動作確認</a>をします。</p></div>
+<div class="callout"><span class="label">本物の Notion をつないだときの注意</span><p><code>NOTION_TOKEN</code> を設定すると、ローカルサーバーは<strong>起動直後と、その後 60 秒ごとに定期巡回を自分で実行します</strong>（本番の EventBridge の代わり。巡回に失敗しても種類だけを 1 行表示して続けます）。Notion の Webhook は手元の <code>localhost</code> に届かないので、会議の検知は巡回（最大 1 分）で行われ、検知するとボードの URL がターミナルに一度だけ表示されます。模擬の <code>/dev/*</code> は本物の Notion には効きません。<code>NOTION_RESULTS_ENABLED=false</code> で結果欄の書き戻しを止め、<code>NOTION_EMBED_ENABLED=true</code> で埋め込みを足せます（本番と同じ読み方）。書き込みはすべて本物のページに行われるので、テスト用の会議で試してください。埋め込みは <code>https://www.notion.so</code> の中に <code>http://localhost</code> を入れる形になり、ローカルでは確かめられません。手順は README の「本物の Notion 会議で確かめる（ローカル）」にあります。</p></div>
 
 <h3 id="local-slack">Slack のハドルとして試す<a class="anchor" href="#local-slack" aria-label="この見出しへのリンク">#</a></h3>
 <p>同じ台本のデモを、Slack のハドルとして流せます。Slack に接続するわけではなく、<strong>模擬の Slack</strong>（署名つきのイベントの配信と Web API の両方を演じます）が相手です。Slack の連携は、ローカルサーバーでは常に有効です（模擬のワークスペースとアプリだけに対して）。</p>
