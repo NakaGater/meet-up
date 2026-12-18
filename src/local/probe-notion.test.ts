@@ -343,6 +343,133 @@ describe('probe-notion', () => {
   });
 });
 
+interface Item {
+  id: string;
+  state: ProbeState;
+  at: string;
+  chars: number;
+}
+
+function scripted(steps: Item[][], argv: string[]) {
+  const lines: string[] = [];
+  let clock = START;
+  let index = 0;
+  const fetched: string[] = [];
+  const at = (): Item[] => steps[Math.min(index, steps.length - 1)]!;
+  const gateway: NotionGateway = {
+    async listRecentMeetingBlocks() {
+      return at().map((i) => block(i.id, i.at, i.state));
+    },
+    async fetchTranscript(id): Promise<SourceTranscript> {
+      fetched.push(id);
+      const item = at().find((i) => i.id === id)!;
+      return { state: item.state === 'ended' ? 'ended' : 'in_progress', title: TITLE, segments: item.chars > 0 ? [{ sourceId: 's', speaker: SPEAKER, text: 'x'.repeat(item.chars) }] : [] };
+    },
+    findMeetingBlocks: async () => [],
+    postBoardLink: async () => [],
+    updateBoardLink: async () => {},
+    removeBoardLink: async () => {},
+    writeResults: async () => [],
+  };
+  const run = () =>
+    runProbe({
+      argv,
+      token: 'secret-token',
+      pages: { NOTION_ALL_PAGES: 'true' },
+      makeGateway: () => gateway,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        index++;
+      },
+      print: (line) => lines.push(line),
+      shouldStop: () => index >= steps.length,
+    });
+  return { run, lines, fetched };
+}
+
+const item = (id: string, state: ProbeState, chars: number, at = '2026-01-05T01:00:00.000Z'): Item => ({ id, state, chars, at });
+const ARGV = ['--interval', '10', '--minutes', '5'];
+
+describe('probe-notion block choice', () => {
+  it('moves from an ended block to a new in-progress one, and counts only the new one', async () => {
+    const w = scripted(
+      [
+        [item('aaaaaaaa1', 'ended', 500)],
+        [item('aaaaaaaa1', 'ended', 500), item('bbbbbbbb2', 'in_progress', 0, '2026-01-05T02:00:00.000Z')],
+        [item('aaaaaaaa1', 'ended', 500), item('bbbbbbbb2', 'in_progress', 30, '2026-01-05T02:00:00.000Z')],
+        [item('aaaaaaaa1', 'ended', 500), item('bbbbbbbb2', 'in_progress', 80, '2026-01-05T02:00:00.000Z')],
+      ],
+      ARGV,
+    );
+    const result = await w.run();
+    expect(w.lines[0]).toMatch(/^10:00:00 aaaaaaaa 状態=ended .* 文字数=500$/);
+    expect(w.lines[1]).toBe('10:00:10 録音中の別の会議ノートに切り替えました（bbbbbbbb）');
+    expect(w.lines[2]).toMatch(/^10:00:10 bbbbbbbb 状態=in_progress セグメント=0 文字数=0$/);
+    expect(w.lines[3]).toMatch(/^10:00:20 bbbbbbbb .* 文字数=30 変化=\+30$/);
+    expect(w.lines.filter((l) => l.includes('切り替え'))).toHaveLength(1);
+    const text = w.lines.join('\n');
+    expect(text).toContain('確認した回数: 3（');
+    expect(text).toContain('増加 2 回');
+    expect(text).toContain('最初に文字が現れた時刻: 開始から 10 秒');
+    expect(result.verdict).toBe('会議中に読める');
+  });
+
+  it('does not count the switch itself as an increase', async () => {
+    const w = scripted(
+      [
+        [item('aaaaaaaa1', 'ended', 10)],
+        [item('aaaaaaaa1', 'ended', 10), item('bbbbbbbb2', 'in_progress', 500, '2026-01-05T02:00:00.000Z')],
+        [item('aaaaaaaa1', 'ended', 10), item('bbbbbbbb2', 'in_progress', 500, '2026-01-05T02:00:00.000Z')],
+      ],
+      ARGV,
+    );
+    const result = await w.run();
+    expect(w.lines.join('\n')).toContain('増加 0 回');
+    expect(w.lines[2]).not.toContain('変化=');
+    expect(result.verdict).toMatch(/^判定できない（文字は返りましたが/);
+  });
+
+  it('prefers the most recently active of two in-progress blocks, not following the order of the list', async () => {
+    const w = scripted([[item('aaaaaaaa1', 'in_progress', 5, '2026-01-05T03:00:00.000Z'), item('bbbbbbbb2', 'in_progress', 5, '2026-01-05T02:00:00.000Z'), item('cccccccc3', 'ended', 5, '2026-01-05T04:00:00.000Z')]], ARGV);
+    await w.run();
+    expect(new Set(w.fetched)).toEqual(new Set(['aaaaaaaa1']));
+    expect(w.lines.join('\n')).not.toContain('切り替え');
+    const w2 = scripted([[item('aaaaaaaa1', 'in_progress', 5, '2026-01-05T02:00:00.000Z'), item('bbbbbbbb2', 'in_progress', 5, '2026-01-05T03:00:00.000Z')]], ARGV);
+    await w2.run();
+    expect(new Set(w2.fetched)).toEqual(new Set(['bbbbbbbb2']));
+    // equally active: the first listed
+    const w3 = scripted([[item('aaaaaaaa1', 'in_progress', 5), item('bbbbbbbb2', 'in_progress', 5)]], ARGV);
+    await w3.run();
+    expect(new Set(w3.fetched)).toEqual(new Set(['aaaaaaaa1']));
+  });
+
+  it('keeps following a block that ended while no other block is in progress', async () => {
+    const w = scripted(
+      [
+        [item('aaaaaaaa1', 'in_progress', 10), item('zzzzzzzz9', 'ended', 1, '2026-01-05T05:00:00.000Z')],
+        [item('aaaaaaaa1', 'in_progress', 40), item('zzzzzzzz9', 'ended', 1, '2026-01-05T05:00:00.000Z')],
+        [item('aaaaaaaa1', 'ended', 40), item('zzzzzzzz9', 'ended', 1, '2026-01-05T05:00:00.000Z')],
+        [item('aaaaaaaa1', 'ended', 40), item('zzzzzzzz9', 'ended', 1, '2026-01-05T05:00:00.000Z')],
+      ],
+      ARGV,
+    );
+    const result = await w.run();
+    expect(new Set(w.fetched)).toEqual(new Set(['aaaaaaaa1']));
+    expect(w.lines.join('\n')).not.toContain('切り替え');
+    expect(w.lines.join('\n')).toContain('確認した回数: 4（');
+    expect(result.verdict).toBe('会議中に読める');
+  });
+
+  it('never switches with --block, even when another block is in progress', async () => {
+    const w = scripted([[item('aaaaaaaa1', 'ended', 10), item('bbbbbbbb2', 'in_progress', 50, '2026-01-05T02:00:00.000Z')]], ['--block', 'aaaaaaaa1', '--interval', '10', '--minutes', '5']);
+    const result = await w.run();
+    expect(new Set(w.fetched)).toEqual(new Set(['aaaaaaaa1']));
+    expect(w.lines.join('\n')).not.toContain('切り替え');
+    expect(result.verdict).toMatch(/^判定できない（最初の確認時点で会議はすでに終了していました/);
+  });
+});
+
 describe('parseArgs', () => {
   it('reads the options', () => {
     expect(parseArgs([])).toEqual({ intervalSeconds: 10, minutes: 30, blockId: undefined });

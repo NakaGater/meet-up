@@ -6,6 +6,9 @@
  * to read it) and prints one line per poll and a summary. Meeting content is confidential: only counts, the status
  * and the first 8 characters of the block id are ever printed (never text, titles, speakers or error messages).
  *
+ * Without `--block` it follows, on every poll, the most recently active block that is in progress (else the one it
+ * already follows, else the newest), so a recording started after the probe did is picked up; a switch resets the counts.
+ *
  * It only looks at the pages on `NOTION_ONLY_PAGE` (or, deliberately, every page with `NOTION_ALL_PAGES=true`); `--block` must be
  * a meeting note in one of those pages.
  *
@@ -14,6 +17,7 @@
 import { pathToFileURL } from 'node:url';
 import { HttpNotionGateway } from '../adapters/notion-http.js';
 import type { NotionGateway } from '../core/ports.js';
+import type { DetectedMeetingBlock } from '../core/types.js';
 import { onlyPages, pagePolicyFromEnv } from './only-pages.js';
 
 export type ProbeState = 'not_started' | 'in_progress' | 'ended';
@@ -74,6 +78,12 @@ export function parseArgs(argv: string[]): ProbeOptions | string {
 }
 
 const sameId = (a: string, b: string): boolean => a.replace(/-/g, '').toLowerCase() === b.replace(/-/g, '').toLowerCase();
+
+const shortId = (id: string): string => id.replace(/-/g, '').slice(0, BLOCK_ID_SHOWN);
+
+/** The most recently active block (the first of equals). */
+const newest = (blocks: DetectedMeetingBlock[]): DetectedMeetingBlock | undefined =>
+  blocks.reduce<DetectedMeetingBlock | undefined>((best, b) => (best === undefined || b.lastActivityAt > best.lastActivityAt ? b : best), undefined);
 
 const two = (n: number): string => String(n).padStart(2, '0');
 
@@ -167,6 +177,7 @@ export async function runProbe(deps: ProbeDeps): Promise<ProbeResult> {
   const polls: Poll[] = [];
   const problems = { notFound: 0, errors: 0 };
   let target = options.blockId;
+  let followedAt = startedAt;
   let previous: number | undefined;
 
   const pollOnce = async (): Promise<void> => {
@@ -174,9 +185,19 @@ export async function runProbe(deps: ProbeDeps): Promise<ProbeResult> {
     const stamp = clockTime(at);
     try {
       const blocks = await gateway.listRecentMeetingBlocks(LIST_LIMIT);
-      if (target === undefined) {
-        const newest = blocks.reduce<(typeof blocks)[number] | undefined>((best, b) => (best === undefined || b.lastActivityAt > best.lastActivityAt ? b : best), undefined);
-        target = newest?.blockId;
+      if (options.blockId === undefined) {
+        // A block in progress beats the one followed so far (so a recording started since is picked up); else keep it; else the newest.
+        const live = newest(blocks.filter((b) => b.state === 'in_progress'));
+        if (live !== undefined && (target === undefined || !sameId(live.blockId, target))) {
+          if (target !== undefined) {
+            print(`${stamp} 録音中の別の会議ノートに切り替えました（${shortId(live.blockId)}）`);
+            polls.length = 0;
+            previous = undefined;
+            followedAt = at;
+          }
+          target = live.blockId;
+        }
+        target ??= newest(blocks)?.blockId;
       }
       if (target === undefined) {
         problems.notFound++;
@@ -197,7 +218,7 @@ export async function runProbe(deps: ProbeDeps): Promise<ProbeResult> {
       const change = previous === undefined ? '' : ` 変化=${characters - previous >= 0 ? '+' : ''}${characters - previous}`;
       polls.push({ at, status, characters });
       previous = characters;
-      print(`${stamp} ${id.replace(/-/g, '').slice(0, BLOCK_ID_SHOWN)} 状態=${status} セグメント=${transcript.segments.length} 文字数=${characters}${change}`);
+      print(`${stamp} ${shortId(id)} 状態=${status} セグメント=${transcript.segments.length} 文字数=${characters}${change}`);
     } catch (error) {
       problems.errors++;
       print(`${stamp} エラー: ${describeError(error)}（続行します）`);
@@ -211,7 +232,7 @@ export async function runProbe(deps: ProbeDeps): Promise<ProbeResult> {
     await deps.sleep(options.intervalSeconds * 1000);
   } while (!finished());
 
-  const { lines, verdict } = summarize(polls, startedAt, problems);
+  const { lines, verdict } = summarize(polls, followedAt, problems);
   for (const line of lines) print(line);
   return { exitCode: 0, verdict };
 }
