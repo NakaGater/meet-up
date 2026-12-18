@@ -32,7 +32,7 @@ import { applyAiResult, applyHumanOp } from '../core/board.js';
 import type { BoardState } from '../core/board.js';
 import { stripInvisible } from '../core/text.js';
 import { parseNotionPageId, parseWebhook, verifySignature } from '../core/notion.js';
-import { DEFAULT_ORG_ID } from '../core/org.js';
+import { DEFAULT_ORG_ID, isOrgId, OrgNotConnectedError } from '../core/org.js';
 import { legacySlackSourceKey, parseSlackEvent, slackSourceKey, verifySlackSignature } from '../core/slack.js';
 import type {
   Broadcaster,
@@ -45,10 +45,14 @@ import type {
   Logger,
   MeetingRepository,
   NotionGateway,
+  OrgConnections,
+  OrgTokenStore,
+  ConnectionProvider,
   SlackGateway,
   Summarizer,
   TickScheduler,
 } from '../core/ports.js';
+import { CONNECTION_PROVIDERS } from '../core/ports.js';
 import {
   chainRecovery,
   currentSegments,
@@ -142,8 +146,10 @@ export interface Deps {
   connections: ConnectionRepository;
   broadcaster: Broadcaster;
   scheduler: TickScheduler;
-  notion: NotionGateway;
-  slack: SlackGateway;
+  /** The Notion and Slack workspaces, per org: every call for a meeting goes to its org's, and to no other. */
+  orgConnections: OrgConnections;
+  /** Where the access tokens of the orgs' connections are kept (see `App.storeConnection`). */
+  orgTokens: OrgTokenStore;
   summarizer: Summarizer;
   config: SystemConfigStore;
   clock: Clock;
@@ -330,7 +336,26 @@ export interface App {
   listPushTokens(adminKey: string | undefined): Promise<{ tokens: PushTokenInfo[] }>;
   /** Idempotent. */
   deletePushToken(adminKey: string | undefined, id: string): Promise<void>;
+
+  /**
+   * Stores the access token of an org's connection to Notion or Slack, replacing the one it had; from
+   * then on what is done for the org's meetings is done with it (in this container at once, in the others
+   * within the time a connection is remembered). NOT a route: there is no credential to check here, so
+   * whoever calls it (the OAuth callback of a later stage) must have established that the token was
+   * issued to this org. Throws `invalid` for a value that is not an org id, an unknown provider or a
+   * token that is not 1..MAX_CONNECTION_TOKEN_LENGTH printable ASCII characters without a space, and
+   * `forbidden` for the default org (its tokens are the deployment's own secrets and are not kept here).
+   * The token is never logged.
+   */
+  storeConnection(orgId: string, provider: string, token: string): Promise<void>;
+  /** Removes an org's connection (idempotent). Same rules, and as little a route, as `storeConnection`. */
+  removeConnection(orgId: string, provider: string): Promise<void>;
 }
+
+/** Longest access token of a connection (AWS KMS encrypts at most 4096 bytes directly; a token is far shorter). */
+export const MAX_CONNECTION_TOKEN_LENGTH = 2048;
+/** Printable ASCII without the space: one character is one byte, and nothing a header could be split with. */
+const CONNECTION_TOKEN = /^[\x21-\x7e]+$/;
 
 /** What one optimistic write wants to store. */
 interface Change {
@@ -399,7 +424,7 @@ function isIngestSegment(value: unknown): value is IngestSegment {
 }
 
 export function createApp(deps: Deps, config: AppConfig): App {
-  const { meetings, connections, broadcaster, scheduler, notion, slack, summarizer, clock, ids, log } = deps;
+  const { meetings, connections, broadcaster, scheduler, orgConnections, orgTokens, summarizer, clock, ids, log } = deps;
   /** The tick's commit attempts and the longest pause between two of them (see the file header, N2). */
   const aiAttempts = 3 * config.maxOpsPerSecond + 5;
   const aiBackoffMs = 250 / (config.maxOpsPerSecond + 5);
@@ -418,6 +443,28 @@ export function createApp(deps: Deps, config: AppConfig): App {
    */
   const orgConfig = (orgId: string): ConfigStore => deps.config.forOrg(orgId);
   const defaultOrgConfig = orgConfig(DEFAULT_ORG_ID);
+  /**
+   * The workspace of ONE org: whatever is read from or written to Notion or Slack for a meeting goes
+   * through its org's connection. An org without one fails the call (`OrgNotConnectedError`), exactly as
+   * a call without a token fails; every caller already copes with a source that cannot be reached.
+   */
+  /** The provider of a connection that may be stored or removed for `orgId` (see `App.storeConnection`). */
+  function connectionOf(orgId: string, provider: string): ConnectionProvider {
+    const known = CONNECTION_PROVIDERS.find((name) => name === provider);
+    if (!isOrgId(orgId) || known === undefined) throw new AppError('invalid');
+    if (orgId === DEFAULT_ORG_ID) throw new AppError('forbidden');
+    return known;
+  }
+  async function notionOf(orgId: string): Promise<NotionGateway> {
+    const gateway = await orgConnections.notionFor(orgId);
+    if (gateway === undefined) throw new OrgNotConnectedError();
+    return gateway;
+  }
+  async function slackOf(orgId: string): Promise<SlackGateway> {
+    const gateway = await orgConnections.slackFor(orgId);
+    if (gateway === undefined) throw new OrgNotConnectedError();
+    return gateway;
+  }
 
   const boardUrl = (meetingId: string, key: string): string => `${config.publicBaseUrl}/#/m/${meetingId}/${key}`;
   const nowMs = (): number => Date.parse(clock.now());
@@ -736,10 +783,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
   async function writeLink(meeting: Meeting, url: string): Promise<string[]> {
     const { source, calloutBlockIds } = meeting;
     if (source.type !== 'slack') {
-      await notion.updateBoardLink(calloutBlockIds, url);
+      await (await notionOf(meeting.orgId)).updateBoardLink(calloutBlockIds, url);
       return calloutBlockIds;
     }
     const [replyTs] = calloutBlockIds;
+    const slack = await slackOf(meeting.orgId);
     if (replyTs === undefined) return [await slack.postBoardLink(source, url)];
     await slack.updateBoardLink(source.channelId, replyTs, url);
     return calloutBlockIds;
@@ -789,7 +837,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     // the block, falling back to the top level of the page when the parent is unknown.
     const linkParentId = blockId === pageId ? blockId : block.parentId || pageId;
     return createMeeting(DEFAULT_ORG_ID, { type: 'notion', pageId, blockId }, title, sourceKeyOf(block), async (url) =>
-      (await notion.postBoardLink(linkParentId, blockId, url)).slice(0, MAX_CALLOUT_BLOCKS),
+      (await (await notionOf(DEFAULT_ORG_ID)).postBoardLink(linkParentId, blockId, url)).slice(0, MAX_CALLOUT_BLOCKS),
     );
   }
 
@@ -852,7 +900,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       }
       // The link goes into the huddle thread, as a reply (its timestamp is what is remembered of it).
       return createMeeting(DEFAULT_ORG_ID, { type: 'slack', teamId, channelId, messageTs }, huddle.title || SLACK_HUDDLE_TITLE, slackSourceKey(huddle), async (url) => [
-        await slack.postBoardLink(huddle, url),
+        await (await slackOf(DEFAULT_ORG_ID)).postBoardLink(huddle, url),
       ]);
     });
   }
@@ -862,9 +910,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * chose for themselves: they go through `displayName`, so that nobody speaks as "AI" (N7, R3).
    */
   async function fetchSource(meeting: Meeting, source: Exclude<MeetingSource, { type: 'push' }>): Promise<SourceTranscript> {
-    if (source.type === 'notion') return notion.fetchTranscript(source.blockId);
+    if (source.type === 'notion') return (await notionOf(meeting.orgId)).fetchTranscript(source.blockId);
     const { transcriptFileId, threadSearchedTs: searchedTs } = meeting;
-    const huddle = await slack.fetchHuddle(source, { transcriptFileId, searchedTs });
+    const huddle = await (await slackOf(meeting.orgId)).fetchHuddle(source, { transcriptFileId, searchedTs });
     // Fourth audit, S1: the first transcript file Slack names for the huddle is the one, for good. It is
     // stored before any of its lines; lines of any other file are not this huddle's transcript.
     let pinned = transcriptFileId;
@@ -893,7 +941,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
   }
 
   async function detectPage(pageId: string, blockIds?: string[]): Promise<CreatedMeeting[]> {
-    return ensureAll(await notion.findMeetingBlocks(pageId, blockIds));
+    return ensureAll(await (await notionOf(DEFAULT_ORG_ID)).findMeetingBlocks(pageId, blockIds));
   }
 
   /**
@@ -1396,7 +1444,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       // Repairs first: they must not depend on Notion being reachable.
       await recoverChains();
       await resumeDeletions();
-      return ensureAll(await notion.listRecentMeetingBlocks(SWEEP_LIMIT));
+      return ensureAll(await (await notionOf(DEFAULT_ORG_ID)).listRecentMeetingBlocks(SWEEP_LIMIT));
     },
 
     ensureMeetingForBlock,
@@ -1416,7 +1464,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       }
       const pageId = parseNotionPageId(input.notionPage);
       if (pageId === undefined) throw new AppError('invalid');
-      const blocks = await notion.findMeetingBlocks(pageId);
+      const blocks = await (await notionOf(DEFAULT_ORG_ID)).findMeetingBlocks(pageId);
       if (blocks.length === 0) throw new AppError('not_found');
       // Only what detection itself would pick up: in progress or ended recently, and without a board yet.
       const eligible: DetectedMeetingBlock[] = [];
@@ -1631,8 +1679,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
       await drop(connected);
       if (calloutBlockIds.length > 0) {
         try {
-          if (source.type === 'slack') await slack.removeBoardLink(source.channelId, calloutBlockIds[0] as string);
-          else await notion.removeBoardLink(calloutBlockIds);
+          if (source.type === 'slack') await (await slackOf(meeting.orgId)).removeBoardLink(source.channelId, calloutBlockIds[0] as string);
+          else await (await notionOf(meeting.orgId)).removeBoardLink(calloutBlockIds);
         } catch (error) {
           // Stryker disable next-line StringLiteral: log text
           log.warn('removing the board link failed', { ...ref(meeting), error: errorName(error) });
@@ -1731,6 +1779,23 @@ export function createApp(deps: Deps, config: AppConfig): App {
       await defaultOrgConfig.delete(PUSH_USAGE_PREFIX + id);
       // Stryker disable next-line StringLiteral: log text
       log.info('push token deleted', { id });
+    },
+
+    async storeConnection(orgId, provider, token) {
+      const connection = connectionOf(orgId, provider);
+      if (typeof token !== 'string' || token.length > MAX_CONNECTION_TOKEN_LENGTH || !CONNECTION_TOKEN.test(token)) throw new AppError('invalid');
+      await orgTokens.put(orgId, connection, token);
+      orgConnections.forget(orgId, connection);
+      // Stryker disable next-line StringLiteral: log text
+      log.info('connection stored', { orgId, provider: connection });
+    },
+
+    async removeConnection(orgId, provider) {
+      const connection = connectionOf(orgId, provider);
+      await orgTokens.delete(orgId, connection);
+      orgConnections.forget(orgId, connection);
+      // Stryker disable next-line StringLiteral: log text
+      log.info('connection removed', { orgId, provider: connection });
     },
   };
 }

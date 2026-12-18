@@ -310,11 +310,83 @@ describe('MeetUpStack (default configuration)', () => {
         secrets.map((secret) => `arn:\${AWS::Partition}:ssm:ap-northeast-1:111111111111:parameter/meet-up/${secret}`),
       );
 
-      expect(serviceActions(statements, 'kms')).toEqual(['kms:Decrypt']);
-      const kms = statements.find((s) => asArray(s.Action).includes('kms:Decrypt'))!;
+      // (The key of the orgs' connections is a statement of its own: see "the key of the orgs' connections".)
+      const viaSsm = statements.filter((s) => asArray(s.Action).some((a) => a.startsWith('kms:')) && !asArray(s.Resource).some((r) => render(r).includes('ConnectionsKey')));
+      expect(viaSsm).toHaveLength(1);
+      const kms = viaSsm[0]!;
+      expect(asArray(kms.Action)).toEqual(['kms:Decrypt']);
       const condition = kms.Condition as Record<string, Record<string, unknown>>;
       expect(render(condition.StringEquals!['kms:ViaService'])).toBe('ssm.${AWS::Region}.${AWS::URLSuffix}');
       expect(condition['ForAnyValue:StringEquals']).toEqual({ 'kms:ResourceAliases': 'alias/aws/ssm' });
+    });
+
+    describe("the key of the orgs' connections", () => {
+      const KEY_ARN = '${ConnectionsKey.Arn}';
+      const keyStatements = (name: keyof typeof fns): Statement[] =>
+        statementsFor(template, fns[name].fn).filter((s) => asArray(s.Resource).some((r) => render(r) === KEY_ARN));
+      const contextOf = (providers: string[]) => ({
+        StringEquals: { 'kms:EncryptionContext:provider': providers },
+        Null: { 'kms:EncryptionContext:orgId': 'false' },
+        'ForAllValues:StringEquals': { 'kms:EncryptionContextKeys': ['orgId', 'provider'] },
+      });
+
+      it('is one symmetric customer-managed key, rotated, and kept when the stack is deleted', () => {
+        template.resourceCountIs('AWS::KMS::Key', 1);
+        const [key] = Object.values(template.findResources('AWS::KMS::Key') as Record<string, Resource>);
+        expect(key!.Properties.EnableKeyRotation).toBe(true);
+        expect(key!.DeletionPolicy).toBe('Retain');
+        expect(key!.UpdateReplacePolicy).toBe('Retain');
+        // Symmetric encrypt/decrypt is the default: nothing says otherwise.
+        expect(key!.Properties).not.toHaveProperty('KeySpec');
+        expect(key!.Properties).not.toHaveProperty('KeyUsage');
+        expect(key!.Properties.Description).toContain('connections');
+      });
+
+      it('has a key policy that names no function: access is given by the roles\' own policies only', () => {
+        const [key] = Object.values(template.findResources('AWS::KMS::Key') as Record<string, Resource>);
+        const statements = key!.Properties.KeyPolicy.Statement as Array<Statement & { Principal: unknown }>;
+        expect(statements).toHaveLength(1);
+        expect(render((statements[0]!.Principal as { AWS: unknown }).AWS)).toBe('arn:${AWS::Partition}:iam::111111111111:root');
+      });
+
+      it.each([
+        ['http', ['notion']],
+        ['tick', ['notion']],
+        ['sweep', ['notion']],
+      ] as const)('lets %s decrypt only with the context { orgId, provider } and only for the providers %j it calls', (name, providers) => {
+        const decrypt = keyStatements(name).filter((s) => asArray(s.Action).includes('kms:Decrypt'));
+        expect(decrypt).toHaveLength(1);
+        expect(decrypt[0]!.Effect).toBe('Allow');
+        expect(asArray(decrypt[0]!.Action)).toEqual(['kms:Decrypt']);
+        expect(asArray(decrypt[0]!.Resource).map(render)).toEqual([KEY_ARN]);
+        expect(decrypt[0]!.Condition).toEqual(contextOf([...providers]));
+        expect(fns[name].fn.Properties.Environment.Variables.CONNECTIONS_KMS_ARN).toEqual({ 'Fn::GetAtt': [expect.stringMatching(/^ConnectionsKey/), 'Arn'] });
+      });
+
+      it('lets only http encrypt, under the same conditions', () => {
+        const encrypt = keyStatements('http').filter((s) => asArray(s.Action).includes('kms:Encrypt'));
+        expect(encrypt).toHaveLength(1);
+        expect(asArray(encrypt[0]!.Action)).toEqual(['kms:Encrypt']);
+        expect(asArray(encrypt[0]!.Resource).map(render)).toEqual([KEY_ARN]);
+        expect(encrypt[0]!.Condition).toEqual(contextOf(['notion']));
+        for (const name of ['ws', 'tick', 'sweep'] as const) {
+          expect(serviceActions(statementsFor(template, fns[name].fn), 'kms')).not.toContain('kms:Encrypt');
+        }
+      });
+
+      it('gives ws nothing: no statement on the key, and not even its ARN', () => {
+        expect(keyStatements('ws')).toEqual([]);
+        expect(serviceActions(statementsFor(template, fns.ws.fn), 'kms')).toEqual(['kms:Decrypt']);
+        expect(fns.ws.fn.Properties.Environment.Variables).not.toHaveProperty('CONNECTIONS_KMS_ARN');
+        expect(JSON.stringify(fns.ws.fn.Properties.Environment.Variables)).not.toContain('ConnectionsKey');
+      });
+
+      it('gives no function any other action on the key, and no KMS action on every key but the SSM decrypt', () => {
+        const expected = { http: ['kms:Decrypt', 'kms:Decrypt', 'kms:Encrypt'], ws: ['kms:Decrypt'], tick: ['kms:Decrypt', 'kms:Decrypt'], sweep: ['kms:Decrypt', 'kms:Decrypt'] };
+        for (const name of ['http', 'ws', 'tick', 'sweep'] as const) {
+          expect(serviceActions(statementsFor(template, fns[name].fn), 'kms')).toEqual(expected[name]);
+        }
+      });
     });
 
     it('lets only tick invoke Bedrock, only Anthropic models, pinned to this account and the stack region (SEC-8)', () => {
@@ -1159,6 +1231,21 @@ describe('MeetUpStack configuration flags', () => {
       // The secret that makes an event trusted is the http function's alone.
       expect(JSON.stringify(statementsFor(template, fns.tick.fn))).not.toContain('slack-signing-secret');
       for (const name of ['ws', 'sweep'] as const) expect(JSON.stringify(statementsFor(template, fns[name].fn))).not.toMatch(/slack/i);
+    });
+
+    it("lets http and tick (not sweep) use the orgs' Slack connections as well: decrypt, and for http encrypt, with provider slack", () => {
+      const template = synth(SLACK);
+      const fns = appFunctions(template);
+      const providers = (name: keyof typeof fns, action: string): unknown[] =>
+        statementsFor(template, fns[name].fn)
+          .filter((s) => asArray(s.Action).includes(action) && render(s.Resource) === '${ConnectionsKey.Arn}')
+          .map((s) => (s.Condition as Record<string, Record<string, unknown>>).StringEquals!['kms:EncryptionContext:provider']);
+      expect(providers('http', 'kms:Decrypt')).toEqual([['notion', 'slack']]);
+      expect(providers('http', 'kms:Encrypt')).toEqual([['notion', 'slack']]);
+      expect(providers('tick', 'kms:Decrypt')).toEqual([['notion', 'slack']]);
+      expect(providers('tick', 'kms:Encrypt')).toEqual([]);
+      expect(providers('sweep', 'kms:Decrypt')).toEqual([['notion']]);
+      expect(providers('ws', 'kms:Decrypt')).toEqual([]);
     });
 
     it('goes together with the Anthropic API key of the tick function', () => {

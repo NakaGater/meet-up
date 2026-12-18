@@ -87,7 +87,9 @@ function unitModel(): CostModel {
       },
       webhook: { perMeetingHour: 10, lambdaSeconds: 2, ddbReadUnits: 2 },
       sweep: { rateMinutes: 1, lambdaSeconds: 1, memoryMb: 256, ddbReadUnits: 10, logKb: 0 },
-      idle: { sqsEmptyReceivesPerMonth: 1000, kmsRequestsPerMonth: 100, s3StorageGb: 0, alarms: 0, customMetrics: 0 },
+      // No key and no connection of an org in the unit model so the hand-checked figures below stay simple; see 'the orgs' connections'.
+      idle: { sqsEmptyReceivesPerMonth: 1000, kmsRequestsPerMonth: 100, kmsKeys: 0, s3StorageGb: 0, alarms: 0, customMetrics: 0 },
+      connections: { kmsRequestsPerMeetingHour: 0 },
       storage: { ddbKbPerMeetingHour: 1024, retentionMonths: 12, pointInTimeRecovery: false },
       // Off in the unit model so the hand-checked figures below stay simple; see 'WAF and access logs'.
       waf: { enabled: false, rules: 6 },
@@ -253,6 +255,27 @@ describe('idleUsage / monthlyUsage', () => {
     expect(idle.wsMessages).toBe(0);
     expect(idle.httpApiRequests).toBe(0);
     expect(idle.alarms).toBe(0);
+  });
+
+  describe("the orgs' connections", () => {
+    it('hold one customer-managed key for the month, whether or not there are meetings', () => {
+      expect(idleUsage(a).kmsKeys).toBe(0);
+      const withKey = withAssumptions(model, { idle: { kmsKeys: 1 } }).assumptions;
+      expect(idleUsage(withKey).kmsKeys).toBe(1);
+      expect(idleUsage(withKey).kmsRequests).toBe(100);
+      expect(meetingUsage(withKey, { durationMinutes: 60, viewers: 4 }).kmsKeys).toBe(0);
+      expect(monthlyUsage(withKey, { name: 'x', meetingsPerMonth: 10, durationMinutes: 60, viewers: 4 }).kmsKeys).toBe(1);
+    });
+
+    it('cost KMS requests per hour a meeting runs, and none in a month without meetings', () => {
+      expect(meetingUsage(a, { durationMinutes: 60, viewers: 4 }).kmsRequests).toBe(0);
+      const connected = withAssumptions(model, { connections: { kmsRequestsPerMeetingHour: 24 } }).assumptions;
+      expect(meetingUsage(connected, { durationMinutes: 60, viewers: 4 }).kmsRequests).toBe(24);
+      expect(meetingUsage(connected, { durationMinutes: 30, viewers: 0 }).kmsRequests).toBe(12);
+      expect(idleUsage(connected).kmsRequests).toBe(100);
+      // 10 one-hour meetings x 24 + the 100 always-on requests
+      expect(monthlyUsage(connected, { name: 'x', meetingsPerMonth: 10, durationMinutes: 60, viewers: 4 }).kmsRequests).toBe(340);
+    });
   });
 
   it('idle usage includes the alarms and custom metrics of the stack', () => {
@@ -458,6 +481,18 @@ describe('priceUsage', () => {
     expect(logs(2, true)).toBe(0);
   });
 
+  it('prices a customer-managed KMS key per month, with no allowance, next to the KMS requests', () => {
+    const model = unitModel();
+    model.prices.kmsKeyMonth.value = 7;
+    model.prices.kmsRequest.value = 2;
+    model.freeTier.kmsRequests.value = 10;
+    const usage = { ...emptyUsage(), kmsKeys: 3, kmsRequests: 15 };
+    expect(cost(priceUsage(usage, model, { freeTier: false }), 'Other (S3, KMS, egress, EventBridge)')).toBe(3 * 7 + 15 * 2);
+    // The allowance is for requests only: the keys are billed in full.
+    expect(cost(priceUsage(usage, model, { freeTier: true }), 'Other (S3, KMS, egress, EventBridge)')).toBe(3 * 7 + 5 * 2);
+    expect(cost(priceUsage({ ...emptyUsage(), kmsKeys: 1 }, model, { freeTier: true }), 'Other (S3, KMS, egress, EventBridge)')).toBe(7);
+  });
+
   it('groups S3, KMS, internet egress and EventBridge under "Other"', () => {
     const model = unitModel();
     model.prices.eventBridgeScheduledInvocation.value = 0;
@@ -661,8 +696,8 @@ describe('formatting', () => {
     for (const text of ['idle', 'small', 'medium', 'large', 'Top cost drivers', 'Cost-reduction levers', 'not verified', 'prices.llmInputPerMTok']) {
       expect(report).toContain(text);
     }
-    expect(report).toMatch(/^medium\s+100\s+60\s+8\s+\$0\.1115\s+\$23\.75\s+\$21\.43\s+\$0\.2375$/m);
-    expect(report).toMatch(/^idle\s+0\s+-\s+-\s+-\s+\$12\.51\s+\$11\.06\s+-$/m);
+    expect(report).toMatch(/^medium\s+100\s+60\s+8\s+\$0\.1116\s+\$24\.76\s+\$22\.43\s+\$0\.2476$/m);
+    expect(report).toMatch(/^idle\s+0\s+-\s+-\s+-\s+\$13\.51\s+\$12\.06\s+-$/m);
   });
 });
 
@@ -720,14 +755,16 @@ describe('docs/cost-model.json (the published model)', () => {
   it('reproduces the published headline numbers', () => {
     const idle = computeIdle(model);
     // Second audit: WAF (on by default) adds a fixed 11 USD/month, access logs a little per request.
-    expect(idle.monthlyWithoutFreeTier).toBeCloseTo(12.5085, 4);
-    expect(idle.monthlyWithFreeTier).toBeCloseTo(11.0617, 4);
+    // Organisations, stage 2: the customer-managed KMS key of the orgs' connections adds a fixed 1 USD/month.
+    expect(idle.monthlyWithoutFreeTier).toBeCloseTo(13.5085, 4);
+    expect(idle.monthlyWithFreeTier).toBeCloseTo(12.0617, 4);
 
     const expected = {
       // Third audit, R1: every presence frame is now a write (the frame counter) instead of a read.
-      small: { perMeeting: 0.097, list: 14.4652, free: 12.8621 },
-      medium: { perMeeting: 0.1115, list: 23.7492, free: 21.4272 },
-      large: { perMeeting: 0.1298, list: 77.8442, free: 71.7340 },
+      // Stage 2: + 1 USD/month for the key, + 24 KMS requests (0.000072 USD) per meeting-hour.
+      small: { perMeeting: 0.097, list: 15.4666, free: 13.8621 },
+      medium: { perMeeting: 0.1116, list: 24.7564, free: 22.4272 },
+      large: { perMeeting: 0.1299, list: 78.8802, free: 72.7340 },
     };
     for (const [name, e] of Object.entries(expected)) {
       const r = scenario(name);
@@ -750,15 +787,36 @@ describe('docs/cost-model.json (the published model)', () => {
     // 1 web ACL x $5 + 6 rules x $1: no allowance applies.
     expect(cost(idle.linesWithoutFreeTier, 'WAF')).toBe(11);
     expect(cost(idle.linesWithFreeTier, 'WAF')).toBe(11);
-    expect(idle.topDrivers.map((d) => d.service)).toEqual(['WAF', 'CloudWatch (logs, alarms)', 'SQS']);
+    // The customer-managed KMS key: 1 USD, no allowance applies (the ~1,000 SSM decrypts are 0.003 USD, free with the allowance).
+    expect(cost(idle.linesWithoutFreeTier, 'Other (S3, KMS, egress, EventBridge)')).toBeCloseTo(1 + 0.003 + 0.005 * model.prices.s3StorageGbMonth.value, 9);
+    expect(cost(idle.linesWithFreeTier, 'Other (S3, KMS, egress, EventBridge)')).toBeCloseTo(1 + 0.005 * model.prices.s3StorageGbMonth.value, 9);
+    expect(idle.topDrivers.map((d) => d.service)).toEqual(['WAF', 'CloudWatch (logs, alarms)', 'Other (S3, KMS, egress, EventBridge)']);
   });
 
   it('without WAF and access logs only the usage-driven costs are left', () => {
     const before = withAssumptions(model, { waf: { enabled: false }, accessLog: { enabled: false } });
-    expect(computeIdle(before).monthlyWithoutFreeTier).toBeCloseTo(1.5085, 4);
+    expect(computeIdle(before).monthlyWithoutFreeTier).toBeCloseTo(2.5085, 4);
     const medium = computeScenario(before, model.scenarios.find((s) => s.name === 'medium')!);
-    expect(medium.perMeeting).toBeCloseTo(0.1111, 4);
-    expect(medium.monthlyWithoutFreeTier).toBeCloseTo(12.7048, 4);
+    expect(medium.perMeeting).toBeCloseTo(0.1112, 4);
+    expect(medium.monthlyWithoutFreeTier).toBeCloseTo(13.712, 4);
+  });
+
+  it("the key of the orgs' connections costs 1 USD a month (verified price); its requests cost less than a hundredth of a cent per meeting", () => {
+    expect(model.prices.kmsKeyMonth).toMatchObject({ value: 1, verified: true, unit: 'USD per key per month' });
+    expect(model.prices.kmsKeyMonth.source).toContain('ap-northeast-1-KMS-Keys');
+    expect(model.assumptions.idle.kmsKeys).toBe(1);
+    expect(model.assumptions.connections).toMatchObject({ kmsRequestsPerMeetingHour: 24 });
+    const noKey = withAssumptions(model, { idle: { kmsKeys: 0 } });
+    expect(computeIdle(model).monthlyWithoutFreeTier - computeIdle(noKey).monthlyWithoutFreeTier).toBeCloseTo(1, 12);
+    expect(computeIdle(model).monthlyWithFreeTier - computeIdle(noKey).monthlyWithFreeTier).toBeCloseTo(1, 12);
+    const medium = scenario('medium');
+    // 1,000 always-on requests + 100 one-hour meetings x 24
+    expect(medium.usage.kmsRequests).toBe(3_400);
+    expect(medium.usage.kmsKeys).toBe(1);
+    const unconnected = computeScenario(withAssumptions(model, { connections: { kmsRequestsPerMeetingHour: 0 } }), medium.scenario);
+    expect(medium.perMeeting - unconnected.perMeeting).toBeCloseTo(24 * 0.000003, 12);
+    // Inside the 20,000 free requests a month.
+    expect(medium.monthlyWithFreeTier).toBeCloseTo(unconnected.monthlyWithFreeTier, 12);
   });
 
   it('WAF costs 11 USD a month plus 0.60 USD per million requests; access logs well under a cent per meeting', () => {

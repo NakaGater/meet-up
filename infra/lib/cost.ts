@@ -35,6 +35,7 @@ export const PRICE_KEYS = [
   'cwCustomMetricMonth',
   'dataTransferOutGb',
   'kmsRequest',
+  'kmsKeyMonth',
   'eventBridgeScheduledInvocation',
   'wafWebAclMonth',
   'wafRuleMonth',
@@ -109,7 +110,14 @@ export interface Assumptions {
   };
   webhook: { perMeetingHour: number; lambdaSeconds: number; ddbReadUnits: number };
   sweep: { rateMinutes: number; lambdaSeconds: number; memoryMb: number; ddbReadUnits: number; logKb: number };
-  idle: { sqsEmptyReceivesPerMonth: number; kmsRequestsPerMonth: number; s3StorageGb: number; alarms: number; customMetrics: number };
+  /** `kmsKeys`: customer-managed KMS keys held for the month (the key of the orgs' connections). */
+  idle: { sqsEmptyReceivesPerMonth: number; kmsRequestsPerMonth: number; kmsKeys: number; s3StorageGb: number; alarms: number; customMetrics: number };
+  /**
+   * The orgs' connections (their Notion / Slack tokens, encrypted with the customer-managed key): a
+   * container decrypts a token at most once per 5 minutes per org and provider, so a meeting of an org
+   * with a connection of its own costs `kmsRequestsPerMeetingHour` KMS requests per hour it runs.
+   */
+  connections: { kmsRequestsPerMeetingHour: number };
   storage: { ddbKbPerMeetingHour: number; retentionMonths: number; pointInTimeRecovery: boolean };
   /**
    * AWS WAF in front of CloudFront (`-c wafEnabled`, on by default): one web ACL with `rules` rules
@@ -164,6 +172,8 @@ export interface Usage {
   customMetrics: number;
   dataTransferOutGb: number;
   kmsRequests: number;
+  /** Customer-managed KMS keys held for the month. */
+  kmsKeys: number;
   scheduledInvocations: number;
   /** Web ACLs and rules held for the month, and requests inspected. */
   wafWebAcls: number;
@@ -195,6 +205,7 @@ export const USAGE_KEYS = [
   'customMetrics',
   'dataTransferOutGb',
   'kmsRequests',
+  'kmsKeys',
   'scheduledInvocations',
   'wafWebAcls',
   'wafRules',
@@ -323,6 +334,9 @@ export function meetingUsage(a: Assumptions, meeting: { durationMinutes: number;
   u.cloudFrontGb += (presenceOut * a.presence.messageKb) / KB_PER_GB;
   u.logsGb += (presenceIn * a.presence.logKb) / KB_PER_GB;
 
+  // --- the org's connection: its token is decrypted by KMS, at most once per cache period and container
+  u.kmsRequests += a.connections.kmsRequestsPerMeetingHour * hours;
+
   // --- second audit (N5, N10e): everything that enters through CloudFront is inspected by WAF once
   // (a WebSocket is one request, its frames are not inspected); API Gateway writes one access-log
   // line per HTTP request and per WebSocket route invocation.
@@ -343,6 +357,7 @@ export function idleUsage(a: Assumptions): Usage {
   u.logsGb += (sweeps * a.sweep.logKb) / KB_PER_GB;
   u.sqsRequests += a.idle.sqsEmptyReceivesPerMonth;
   u.kmsRequests += a.idle.kmsRequestsPerMonth;
+  u.kmsKeys += a.idle.kmsKeys;
   u.s3StorageGb += a.idle.s3StorageGb;
   u.alarms += a.idle.alarms;
   u.customMetrics += a.idle.customMetrics;
@@ -436,6 +451,7 @@ export function priceUsage(usage: Usage, model: Pick<CostModel, 'prices' | 'free
     'Other (S3, KMS, egress, EventBridge)':
       usage.s3StorageGb * p('s3StorageGbMonth') +
       billable(usage.kmsRequests, free('kmsRequests')) * p('kmsRequest') +
+      usage.kmsKeys * p('kmsKeyMonth') +
       billable(usage.dataTransferOutGb, free('dataTransferOutGb')) * p('dataTransferOutGb') +
       usage.scheduledInvocations * p('eventBridgeScheduledInvocation'),
   };

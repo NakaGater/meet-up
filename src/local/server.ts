@@ -37,7 +37,16 @@ import { route } from '../app/http.js';
 import { parseNotionPageId } from '../core/notion.js';
 import type { Logger, NotionGateway, Summarizer } from '../core/ports.js';
 import { DemoSummarizer } from './demo-summarizer.js';
-import { FakeNotion, MemoryConfigStore, MemoryConnectionRepository, MemoryMeetingRepository, silentLogger } from './memory.js';
+import {
+  FakeNotion,
+  MemoryConfigStore,
+  MemoryConnectionRepository,
+  MemoryMeetingRepository,
+  MemoryOrgTokenStore,
+  MemoryWorkspaces,
+  memoryOrgConnections,
+  silentLogger,
+} from './memory.js';
 import { SlackSimulator } from './slack-sim.js';
 import type { NotesMode } from './slack-sim.js';
 
@@ -82,6 +91,10 @@ export interface LocalWorld {
   notion: FakeNotion;
   /** The Slack simulator: a workspace with huddles, driven through `/dev/slack/*`; the real Slack gateway talks to it. */
   slack: SlackSimulator;
+  /** The access tokens of the connections of the orgs other than the default one (none until one is stored). */
+  orgTokens: MemoryOrgTokenStore;
+  /** The simulated workspaces those tokens open: one Notion and one Slack workspace per token. */
+  workspaces: MemoryWorkspaces;
   config: MemoryConfigStore;
   log: Logger;
 }
@@ -229,6 +242,8 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     notion: new FakeNotion(),
     // Signing secret and bot token are random per run, like the admin key.
     slack: new SlackSimulator(() => Date.now(), `slk_${randomIds.randomId()}`, `xoxb-${randomIds.randomId()}`),
+    orgTokens: new MemoryOrgTokenStore(),
+    workspaces: new MemoryWorkspaces(() => Date.now(), sleep),
     config: new MemoryConfigStore(),
     log,
   };
@@ -291,8 +306,12 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
         meetings: world.meetings,
         connections: world.connections,
         config: world.config,
-        notion: options.notion ?? simulator,
-        slack: new HttpSlackGateway({ token: slackSim.botToken, fetch: slackSim.fetch, sleep }),
+        orgTokens: world.orgTokens,
+        // The simulators driven through `/dev/*` are the workspaces of the default org; no other org has a connection until one is stored.
+        orgConnections: memoryOrgConnections(
+          { orgTokens: world.orgTokens, workspaces: world.workspaces, clock: systemClock },
+          { notion: options.notion ?? simulator, slack: new HttpSlackGateway({ token: slackSim.botToken, fetch: slackSim.fetch, sleep }) },
+        ),
         summarizer: options.summarizer ?? new DemoSummarizer(),
         clock: systemClock,
         ids: randomIds,

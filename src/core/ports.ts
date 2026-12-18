@@ -263,6 +263,43 @@ export interface SystemConfigStore extends ConfigStore {
   forOrg(orgId: string): ConfigStore;
 }
 
+/** Whose workspace a connection is to. */
+export const CONNECTION_PROVIDERS = ['notion', 'slack'] as const;
+export type ConnectionProvider = (typeof CONNECTION_PROVIDERS)[number];
+
+/**
+ * The access tokens of the orgs' connections (one per org and provider), kept so that nothing but the
+ * token's own org can get it back: an adapter stores ciphertext only, bound to the org and the provider
+ * it was stored for. The tokens of `DEFAULT_ORG_ID` are not kept here (they are the deployment's secrets).
+ * Every method throws `InvalidOrgIdError` for a value that is not an org id.
+ */
+export interface OrgTokenStore {
+  /** Stores the token, replacing the one stored before. */
+  put(orgId: string, provider: ConnectionProvider, token: string): Promise<void>;
+  /**
+   * The stored token; undefined when the org has none for the provider. Rejects (and returns nothing)
+   * when what is stored was not stored for exactly this org and provider, or cannot be read.
+   */
+  get(orgId: string, provider: ConnectionProvider): Promise<string | undefined>;
+  /** Removes the token (no-op when absent). */
+  delete(orgId: string, provider: ConnectionProvider): Promise<void>;
+}
+
+/**
+ * The workspaces of the orgs: for each org, the gateway that acts with THAT org's access token, and with
+ * no other. An org that has no connection to a provider gets undefined: never the gateway of another org,
+ * and never the default org's. Throws `InvalidOrgIdError` for a value that is not an org id.
+ *
+ * A gateway may be remembered for a while (`CONNECTION_CACHE_SECONDS` in the adapter): a connection that
+ * is removed or replaced elsewhere stops being used within that time; `forget` ends it here at once.
+ */
+export interface OrgConnections {
+  notionFor(orgId: string): Promise<NotionGateway | undefined>;
+  slackFor(orgId: string): Promise<SlackGateway | undefined>;
+  /** Drops what is remembered of the org's connection to the provider: the next use reads it afresh. */
+  forget(orgId: string, provider: ConnectionProvider): void;
+}
+
 export interface Logger {
   info(message: string, data?: Record<string, unknown>): void;
   warn(message: string, data?: Record<string, unknown>): void;

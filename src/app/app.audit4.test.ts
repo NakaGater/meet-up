@@ -8,7 +8,7 @@ import { HttpSlackGateway } from '../adapters/slack-http.js';
 import { hashKey } from '../core/auth.js';
 import type { SlackGateway, SlackHuddleRef } from '../core/ports.js';
 import type { Meeting } from '../core/types.js';
-import { createMemoryWorld, FixedClock } from '../local/memory.js';
+import { createMemoryWorld, FixedClock, memoryOrgConnections } from '../local/memory.js';
 import type { HuddleOptions } from '../local/slack-sim.js';
 import { createApp } from './app.js';
 import type { App, Deps, SlackEventResult } from './app.js';
@@ -43,16 +43,17 @@ function setup(overrides: Partial<AppConfig> = {}) {
     await pending[new URL(String(url)).pathname.replace('/api/', '')]?.shift()?.();
     return world.slackSim.fetch(url, init);
   }) as typeof fetch;
-  const deps = { ...world, slack: new HttpSlackGateway({ token: world.slackSim.botToken, fetch: fetchThen, sleep: world.sleep }) as SlackGateway };
+  const slack: SlackGateway = new HttpSlackGateway({ token: world.slackSim.botToken, fetch: fetchThen, sleep: world.sleep });
+  const deps = { ...world, slack, orgConnections: memoryOrgConnections(world, { notion: world.notion, slack }) };
   const during = (method: string, action: () => unknown): void => void (pending[method] ??= []).push(action);
   return { ...deps, appConfig: config, during, app: createApp(deps, config) };
 }
 type World = ReturnType<typeof setup>;
 
 /** Another container of the same deployment: its own process state (the gateway's name cache), the same stores. */
-function otherContainer(w: World, deps: Partial<Deps> = {}): App {
-  const slack = new HttpSlackGateway({ token: w.slackSim.botToken, fetch: w.slackSim.fetch, sleep: w.sleep });
-  return createApp({ ...w, slack, ...deps }, w.appConfig);
+function otherContainer(w: World, deps: Partial<Deps> & { slack?: SlackGateway } = {}): App {
+  const slack = deps.slack ?? new HttpSlackGateway({ token: w.slackSim.botToken, fetch: w.slackSim.fetch, sleep: w.sleep });
+  return createApp({ ...w, orgConnections: memoryOrgConnections(w, { notion: w.notion, slack }), ...deps }, w.appConfig);
 }
 
 function deliver(w: World, body: string): Promise<SlackEventResult> {

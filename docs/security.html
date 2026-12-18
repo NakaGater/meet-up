@@ -258,9 +258,10 @@
 <tr><th>Anthropic API キー</th><td>SSM <code>/meet-up/anthropic-api-key</code></td><td>tick（<code>llmProvider=anthropic</code> のときだけ）</td><td>Bedrock が既定なので、通常は不要です。</td></tr>
 <tr><th>Webhook の秘密のパス</th><td>DynamoDB に<strong>ハッシュだけ</strong>。URL は武装した応答にだけ現れる</td><td>http</td><td>URL を知る人は偽イベントを試せます（署名が必要なので処理はされません）。ログには書かない。</td></tr>
 <tr><th>Notion の検証トークン</th><td>DynamoDB（設定の行）</td><td>http</td><td>武装のたびに消えて、握手のたびに保存されます。</td></tr>
+<tr><th>組織ごとの Notion・Slack のトークン（既定の組織以外）</th><td>DynamoDB に<strong>暗号文だけ</strong>（<code>TOK#&lt;組織ID&gt;</code>）。顧客管理の KMS の鍵 1 本で、暗号化コンテキスト「組織 ID とプロバイダー」を付けて暗号化</td><td>復号：http、tick、sweep（sweep は Notion のみ）。暗号化：http</td><td>別の組織の行に写した暗号文は復号できません。復号した値はコンテナのメモリに最長 5 分。登録の経路（OAuth）はまだありません（<a href="architecture.html#adr-connections">ADR-16</a>、<a href="spec.html#ac-org-connections">SPEC-ORG-08〜14</a>）。</td></tr>
 <tr><th>会議の鍵、push トークン</th><td>SHA-256 のハッシュだけ</td><td>—</td><td>push トークンは作成時に 1 度だけ表示。会議の鍵は鍵の再発行でしか変えられません。</td></tr>
 </tbody></table></div>
-<p>SSM を読む権限は関数ごとに名前で限定し、<code>kms:Decrypt</code> は SSM 経由で <code>alias/aws/ssm</code> に対してだけ許可します。SSM の値は Lambda の起動時に 1 回だけ読みます。</p>
+<p>SSM を読む権限は関数ごとに名前で限定し、<code>kms:Decrypt</code> は SSM 経由で <code>alias/aws/ssm</code> に対してと、組織ごとの接続の鍵に対して（http・tick・sweep。暗号化コンテキストのキーが <code>orgId</code> と <code>provider</code> だけで、<code>provider</code> がその関数の呼ぶもののときに限る）だけ許可します。<code>kms:Encrypt</code> は http だけです。IAM では組織を分けられないので（どの関数もすべての組織のために動く）、関数の役割そのものを奪われた場合は、どの組織のトークンも復号されえます。SSM の値は Lambda の起動時に 1 回だけ読みます。</p>
 </section>
 
 <section class="card">

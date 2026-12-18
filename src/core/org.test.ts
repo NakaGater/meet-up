@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ORG_ID, InvalidOrgIdError, isOrgId, MAX_ORG_ID_LENGTH, orgId } from './org.js';
+import { DEFAULT_ORG_ID, InvalidOrgIdError, isOrgId, MAX_ORG_ID_LENGTH, orgId, OrgNotConnectedError } from './org.js';
 
 describe('org ids', () => {
   it.each([DEFAULT_ORG_ID, 'default', 'a', 'Z', '0', 'org_1', 'org-1', '-', '_', 'AbC-123_xyz', 'x'.repeat(64)])('takes %s for an org id', (value) => {
@@ -54,5 +54,14 @@ describe('org ids', () => {
     }
     expect(thrown).toMatchObject({ name: 'InvalidOrgIdError', message: 'Invalid org id' });
     expect(thrown).toBeInstanceOf(Error);
+  });
+});
+
+describe('OrgNotConnectedError', () => {
+  it('is an error of its own name whose message says what is missing, and names nobody', () => {
+    const error = new OrgNotConnectedError();
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe('OrgNotConnectedError');
+    expect(error.message).toBe('The org has no connection to this workspace');
   });
 });

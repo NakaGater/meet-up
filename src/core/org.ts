@@ -33,3 +33,14 @@ export function orgId(value: unknown): string {
   if (!isOrgId(value)) throw new InvalidOrgIdError();
   return value;
 }
+
+/**
+ * Something needs the workspace of an org that has no connection to it. Like a missing token, it fails
+ * what was about to be done; nobody else's connection is used in its place.
+ */
+export class OrgNotConnectedError extends Error {
+  constructor() {
+    super('The org has no connection to this workspace');
+    this.name = 'OrgNotConnectedError';
+  }
+}

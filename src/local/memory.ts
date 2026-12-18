@@ -13,7 +13,10 @@ import type {
   MeetingPage,
   MeetingRepository,
   NotionGateway,
+  ConnectionProvider,
+  OrgTokenStore,
   PendingDeletion,
+  SlackGateway,
   Summarizer,
   SummarizerInput,
   SystemConfigStore,
@@ -21,6 +24,7 @@ import type {
 } from '../core/ports.js';
 import { cursorPosition, listPosition, pageLimit } from '../core/listing.js';
 import { DEFAULT_ORG_ID, orgId as checkedOrgId } from '../core/org.js';
+import { CachedOrgConnections } from '../adapters/org-connections.js';
 import { HttpSlackGateway } from '../adapters/slack-http.js';
 import { SlackSimulator } from './slack-sim.js';
 import type {
@@ -589,6 +593,81 @@ export class RecordingLogger implements Logger {
 
 export const silentLogger: Logger = { info() {}, warn() {}, error() {} };
 
+/** The tokens of the orgs' connections, kept as they are (there is nothing to protect them from in a test). */
+export class MemoryOrgTokenStore implements OrgTokenStore {
+  private readonly tokens = new Map<string, string>();
+  /** Every `get`, in order: what was read, and when a cached connection was read again. */
+  readonly reads: Array<{ orgId: string; provider: ConnectionProvider }> = [];
+
+  private static key(orgId: string, provider: ConnectionProvider): string {
+    return `${checkedOrgId(orgId)}#${provider}`;
+  }
+
+  async put(orgId: string, provider: ConnectionProvider, token: string): Promise<void> {
+    this.tokens.set(MemoryOrgTokenStore.key(orgId, provider), token);
+  }
+
+  async get(orgId: string, provider: ConnectionProvider): Promise<string | undefined> {
+    const key = MemoryOrgTokenStore.key(orgId, provider);
+    this.reads.push({ orgId, provider });
+    return this.tokens.get(key);
+  }
+
+  async delete(orgId: string, provider: ConnectionProvider): Promise<void> {
+    this.tokens.delete(MemoryOrgTokenStore.key(orgId, provider));
+  }
+}
+
+/**
+ * The workspaces behind the access tokens: every token opens its own simulated Notion workspace and its
+ * own simulated Slack workspace (which, like Slack, refuses every other token), made on first use.
+ */
+export class MemoryWorkspaces {
+  private readonly notions = new Map<string, FakeNotion>();
+  private readonly slacks = new Map<string, SlackSimulator>();
+
+  constructor(
+    private readonly nowMs: () => number,
+    private readonly sleep: (ms: number) => Promise<void>,
+  ) {}
+
+  /** The Notion workspace `token` gives access to (it is its own gateway). */
+  notion(token: string): FakeNotion {
+    let workspace = this.notions.get(token);
+    if (workspace === undefined) this.notions.set(token, (workspace = new FakeNotion()));
+    return workspace;
+  }
+
+  /** The Slack workspace whose bot token is `token`. */
+  slack(token: string): SlackSimulator {
+    let workspace = this.slacks.get(token);
+    if (workspace === undefined) this.slacks.set(token, (workspace = new SlackSimulator(this.nowMs, undefined, token)));
+    return workspace;
+  }
+
+  /** A real Slack gateway that talks to that workspace with `token`. */
+  slackGateway(token: string): SlackGateway {
+    return new HttpSlackGateway({ token, fetch: this.slack(token).fetch, sleep: this.sleep });
+  }
+}
+
+/**
+ * The orgs' connections of a memory world: the real `CachedOrgConnections` over the world's token store
+ * and simulated workspaces, with `defaults` as the gateways of the default org.
+ */
+export function memoryOrgConnections(
+  world: { orgTokens: OrgTokenStore; workspaces: MemoryWorkspaces; clock: Clock },
+  defaults: { notion: NotionGateway; slack: SlackGateway },
+): CachedOrgConnections {
+  const { orgTokens, workspaces, clock } = world;
+  return new CachedOrgConnections({
+    tokens: orgTokens,
+    defaults,
+    create: { notion: (token) => workspaces.notion(token), slack: (token) => workspaces.slackGateway(token) },
+    clock,
+  });
+}
+
 /** One fresh instance of every in-memory port; structurally a `Deps` for `createApp`. */
 export function createMemoryWorld() {
   const connections = new MemoryConnectionRepository();
@@ -602,18 +681,27 @@ export function createMemoryWorld() {
   };
   /** The simulated Slack workspace; `slack` is the real gateway talking to it. */
   const slackSim = new SlackSimulator(() => Date.parse(clock.now()));
+  /** The workspaces of the default org: `notion` and `slack` (the real gateway talking to `slackSim`). */
+  const notion = new FakeNotion();
+  const slack: SlackGateway = new HttpSlackGateway({ token: slackSim.botToken, fetch: slackSim.fetch, sleep });
+  const orgTokens = new MemoryOrgTokenStore();
+  /** The workspaces of every other org, by the token stored for it. */
+  const workspaces = new MemoryWorkspaces(() => Date.parse(clock.now()), sleep);
   return {
     sleeps,
     sleep,
     slackSim,
-    slack: new HttpSlackGateway({ token: slackSim.botToken, fetch: slackSim.fetch, sleep }),
+    slack,
+    orgTokens,
+    workspaces,
+    orgConnections: memoryOrgConnections({ orgTokens, workspaces, clock }, { notion, slack }),
     /** No jitter: always the longest pause. */
     random: (): number => 0.999,
     meetings: new MemoryMeetingRepository(connections),
     connections,
     broadcaster: new RecordingBroadcaster(),
     scheduler: new RecordingScheduler(),
-    notion: new FakeNotion(),
+    notion,
     summarizer: new ScriptedSummarizer(),
     config: new MemoryConfigStore(clock),
     clock,

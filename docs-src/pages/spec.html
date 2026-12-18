@@ -568,7 +568,7 @@
 {{T:src/handlers/http.test.ts|never logs the secret path, whichever way the request fails}}</td></tr>
 </tbody></table></div>
 <h3 id="ac-org">組織の分離の土台（SPEC-ORG）</h3>
-<p>複数の組織（テナント）に提供するための土台です。<strong>今の 1 デプロイの見た目と動きは変わりません</strong>：すべての会議は既定の組織 <code>default</code> に属し、サインイン・組織ごとの接続・課金はまだありません（<a href="#non-goals">対象外</a>）。ここで保証するのは、後の段階の分離が頼る「保存の形」です（設計は <a href="architecture.html#adr-org">ADR-15</a>）。</p>
+<p>複数の組織（テナント）に提供するための土台です。<strong>今の 1 デプロイの見た目と動きは変わりません</strong>：すべての会議は既定の組織 <code>default</code> に属し、サインイン・課金はまだありません（<a href="#non-goals">対象外</a>。組織ごとの接続は<a href="#ac-org-connections">下の SPEC-ORG-08〜14</a>）。ここで保証するのは、後の段階の分離が頼る「保存の形」です（設計は <a href="architecture.html#adr-org">ADR-15</a>）。</p>
 <div class="table-wrap"><table class="trace">
 <thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
 <tbody>
@@ -595,6 +595,29 @@
 {{T:src/app/app.org.test.ts|for a meeting of another org: through ticks that fail, history, rotation, deletion and the sweep that finishes it||for the meetings of the default org as well}}
 {{T:src/core/repositories.contract.test.helper.ts|notes the org of a meeting whose deletion is pending, and keeps it through the calls that carry the deletion on}}</td></tr>
 </tbody></table></div>
+<h3 id="ac-org-connections">組織ごとの接続（SPEC-ORG-08〜14）</h3>
+<p>第 2 段階です。組織ごとに Notion・Slack の<strong>接続</strong>（アクセストークン）を持てるようにし、会議のための呼び出しは必ずその会議の組織の接続で行います。<strong>今の 1 デプロイの見た目と動きは変わりません</strong>：既定の組織 <code>default</code> は、これまでどおり SSM の <code>notion-token</code>・<code>slack-bot-token</code> を使います。接続を保存する API や画面（OAuth）はまだ無く、保存の操作はアプリ層にあるだけです（設計は <a href="architecture.html#adr-connections">ADR-16</a>）。テストは、外から見分けのつかない 3 組のワークスペース（組織 acme・組織 beta・既定の組織に、同じブロック ID・同じハドル・同じ囲みの ID がある）で行い、呼び出しが別の組織に届けばそこで成功して結果に現れる形にしています。</p>
+<div class="table-wrap"><table class="trace">
+<thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
+<tbody>
+<tr><th class="min"><span class="id">SPEC-ORG-08</span></th><td>会議のために Notion・Slack を呼ぶとき（文字起こしの取得、リンクの書き換え・投稿・削除）は、必ず<strong>その会議の組織の接続</strong>を使い、別の組織の接続も既定の組織の接続も使わない。検知（Webhook・定期巡回・管理者によるページ指定・Slack のイベント）は、これまでどおり既定の組織として、既定の組織の接続で動く。</td><td>
+{{T:src/app/app.connections.test.ts|Notion: each org's meeting gets the lines of its own workspace, read with its own gateway, once||Slack: each org's meeting gets the lines of its own workspace, asked for with its own token only||Notion: a rotation rewrites the callout in the workspace of the org, and leaves the same callout of the others alone||Slack: a rotation rewrites the reply in the workspace of the org, with its token, and no other reply||Slack: a link that is owed and was never posted is posted into the huddle of the org, by the tick||Notion: deleting the meeting removes the callout from the workspace of the org only||Slack: deleting the meeting removes the reply from the workspace of the org only||finds a block that is in the default workspace, and none that is only in the workspace of another org}}</td></tr>
+<tr><th><span class="id">SPEC-ORG-09</span></th><td>接続を持たない組織は、<strong>どの接続も借りない</strong>。その呼び出しは、トークンが無いときと同じく失敗として扱う：どのワークスペースにも何も送らず、警告のログ（<code>OrgNotConnectedError</code>。種類だけ）を残し、会議そのものの処理（鍵の再発行、削除、時間切れによる終了）は続く。片方だけ接続している組織は、もう片方のために自分の別の接続も他の組織の接続も使わない。</td><td>
+{{T:src/app/app.connections.test.ts|Notion: its meeting reads nothing, rewrites nothing and removes nothing anywhere; each failure is a warning that names the kind only||Slack: its meeting sends no request to any workspace, whether it reads, posts, rewrites or removes||an org connected to one provider only uses neither its other connection nor that of anybody else for the other}}
+{{T:src/adapters/org-connections.test.ts|gives an org without a connection nothing: neither the default gateway nor that of another org, per provider}}</td></tr>
+<tr><th><span class="id">SPEC-ORG-10</span></th><td>既定の組織の接続は、これまでどおり SSM のトークンで作る。トークンの保存先を読まず、KMS も呼ばない（保存先に <code>default</code> の行があっても使わない）。</td><td>
+{{T:src/adapters/org-connections.test.ts|gives the default org the gateways of the deployment, without reading the store, even if the store held a token for it}}
+{{T:src/handlers/bootstrap.test.ts|acts for the default org with the token from SSM, as before, and asks neither KMS nor the table for one||stores a token as ciphertext made with the key of CONNECTIONS_KMS_ARN, and acts for the org with what KMS decrypts}}</td></tr>
+<tr><th><span class="id">SPEC-ORG-11</span></th><td>他の組織のトークンは、<strong>暗号文だけ</strong>を保存する（組織とプロバイダーごとに 1 行）。暗号化と復号は 1 本の KMS の鍵で、暗号化コンテキスト「組織 ID とプロバイダー」を付けて行う。別の組織の行や、同じ組織の別のプロバイダーの行に写した暗号文、別の鍵の暗号文、書き換えられた暗号文、暗号文でない値は、<strong>復号せずに失敗</strong>する（何も返さない）。失敗の内容は種類だけを伝える。</td><td>
+{{T:src/adapters/org-tokens.test.ts|gives back each token to the org and the provider it was stored for, and to nobody else||stores one row per org and provider that holds the ciphertext and the time, and nothing of the token||encrypts and decrypts under the one key, with the org and the provider as the encryption context||when another org's ciphertext was copied into the org's row: the context does not match||when the org's own ciphertext of the other provider was copied||when the ciphertext was made with another key than the one the store is for||when the ciphertext was altered||when KMS refuses, whatever it throws: only the kind of the failure is passed on}}</td></tr>
+<tr><th><span class="id">SPEC-ORG-12</span></th><td>復号した接続は、コンテナのメモリに<strong>最長 5 分</strong>（読み始めた時点から。組織とプロバイダーの組ごと）だけ覚える。接続を削除・置き換えると、その操作をしたコンテナでは直ちに、他のコンテナでは 5 分以内に、古い接続は使われなくなる。「接続が無い」ことは覚えないので、保存した接続は次の呼び出しから使われる。</td><td>
+{{T:src/adapters/org-connections.test.ts|remembers a gateway for 5 minutes and not a millisecond longer, then reads the token again||counts the five minutes from before the read, however long the read took||stops using a connection that was removed within the five minutes: then the org has none||forgets one connection at once when told to, and only that one||does not remember that an org has none: a connection that is stored works at the next use||keeps the two providers of an org, and orgs whose ids run into each other, apart in what it remembers||drops every gateway whose time is up whenever one is read afresh, and keeps the others}}
+{{T:src/app/app.connections.test.ts|a stored connection is used from the next call on, a replaced one at once, a removed one not at all||in another container, a removed connection goes on being used for at most five minutes}}</td></tr>
+<tr><th><span class="id">SPEC-ORG-13</span></th><td>接続の保存と削除は、アプリ層の操作としてだけある（HTTP の経路は無い）。組織 ID でない値、知らないプロバイダー、空・2,048 文字超・空白や制御文字や ASCII 以外を含むトークンは <code>invalid</code> で拒否し、何も保存しない。既定の組織への保存・削除は <code>forbidden</code>（そのトークンはデプロイの秘密で、ここには置かない）。</td><td>
+{{T:src/app/app.connections.test.ts|refuses %s as invalid, and stores, removes and forgets nothing||refuses the default org: its tokens are the secrets of the deployment, and nothing is kept for it here||refuses a token that is %s, and stores nothing||takes a token of every printable ASCII character, up to the longest length||forgets nothing and logs nothing when the store refuses, and passes the failure on}}</td></tr>
+<tr><th><span class="id">SPEC-ORG-14</span></th><td>ログには、トークンも暗号文も（その一部も、別の符号化でも）出ない。接続の保存・削除のログは組織 ID とプロバイダーだけ、失敗のログはエラーの種類だけ。</td><td>
+{{T:src/app/app.connections.test.ts|through storing, using, failing to read, replacing and removing connections kept encrypted in the table||through the same with the memory store: two orgs, every kind of call, every failure of an org without a connection||logs that a connection was stored or removed, for which org and provider, and never the token}}</td></tr>
+</tbody></table></div>
 </section>
 
 <section class="card">
@@ -605,7 +628,7 @@
 <li><strong>Notion・Slack への書き戻し</strong>：リンクの囲み（Slack ではハドルのスレッドへの返信）を書く（再発行で書き換え、削除で消す）ことだけです。議事録を Notion に自動で戻す機能はありません（Markdown のコピーで持ち出します）。</li>
 <li><strong>Notion 以外の文字起こし</strong>：Slack のハドル（既定で無効。本物では未検証。<a href="#sources">会議の入力元</a>）と、Chrome 拡張（実験的）が Notion の画面を読んで送る経路があるだけです。Microsoft Teams は調べただけで、着手していません（<a href="worklog.html#research-teams">作業記録</a>）。</li>
 <li><strong>Slack のリアルタイムの文字起こし、会議に参加して録音するボット</strong>：Slack にリアルタイムの文字起こしの API がないため、できません。ハドルに参加する録音ボットは、費用・画面操作の不安定さ・規約と同意・資格情報の重さの理由で採りませんでした（<a href="worklog.html#research-slack">作業記録</a>）。</li>
-<li><strong>複数ワークスペース・複数組織</strong>：1 つのデプロイは 1 つの Notion 連携を使います。Slack を有効にした場合も、1 つのワークスペースと 1 つの Slack アプリだけです。保存の形だけは複数組織に備えてあります（<a href="#ac-org">SPEC-ORG</a>）が、サインイン・組織ごとの接続・課金・組織を扱う API や画面はまだ無く、すべての会議は既定の組織 <code>default</code> に属します。</li>
+<li><strong>複数ワークスペース・複数組織</strong>：1 つのデプロイは 1 つの Notion 連携を使います。Slack を有効にした場合も、1 つのワークスペースと 1 つの Slack アプリだけです。保存の形と、組織ごとの接続（トークン）を使い分ける仕組みは備えてあります（<a href="#ac-org">SPEC-ORG</a>・<a href="#ac-org-connections">SPEC-ORG-08〜14</a>）が、サインイン・接続を登録する手段（OAuth）・組織ごとの検知・課金・組織を扱う API や画面はまだ無く、すべての会議は既定の組織 <code>default</code> に属します。</li>
 <li><strong>音声の録音・話者分離</strong>：行いません。発言者は、文字起こしに書かれているときだけ記録されます。</li>
 <li><strong>ネイティブアプリ</strong>：ありません（Web のみ。スマホでは既定がアウトライン表示です）。</li>
 <li><strong>未検証のため保証しないこと</strong>：本物の AWS・Notion・Claude での動作は、まだ確かめていません（<a href="security.html#unverified">セキュリティ</a>・<a href="quality.html#gaps">品質と検証</a>）。</li>

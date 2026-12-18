@@ -10,7 +10,8 @@ import { NOTION_VERSION } from '../adapters/notion-http.js';
 import { defaultConfig, MAX_BODY_BYTES } from '../app/config.js';
 import { verifySignature } from '../core/notion.js';
 import type { NotionGateway } from '../core/ports.js';
-import type { BoardSnapshot, ServerMessage } from '../core/types.js';
+import { meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
+import type { BoardSnapshot, Meeting, ServerMessage } from '../core/types.js';
 import { FakeNotion, RecordingLogger, ScriptedSummarizer } from './memory.js';
 import { isLoopback, MAX_WS_FRAME_BYTES, SECURITY_HEADERS, startLocalServer } from './server.js';
 import type { LocalServer, LocalServerOptions } from './server.js';
@@ -1302,6 +1303,44 @@ describe('local server: the whole loop', () => {
     await vi.waitFor(async () => expect((await snapshot(server, live)).meeting.summary).toBe('scripted'));
     expect(notion.boardLinks).toHaveLength(1);
     expect(server.world.notion.boardLinks).toEqual([]);
+  });
+
+  it('acts for every org but the default one in the workspace its stored token opens, and has none for it before', async () => {
+    const server = await start();
+    const { world, app } = server;
+    const meeting = (id: string, source: Meeting['source'], calloutBlockIds: string[]): Meeting => ({
+      ...fixtureMeeting,
+      id,
+      orgId: 'acme',
+      status: 'ended',
+      source,
+      calloutBlockIds,
+    });
+    await app.storeConnection('acme', 'slack', 'xoxb-acme-dev-token');
+    const sim = world.workspaces.slack('xoxb-acme-dev-token');
+    const huddle = sim.startHuddle();
+    // The workspace runs on the real clock.
+    expect(Math.abs(Number(huddle.messageTs) - Date.now() / 1000)).toBeLessThan(60);
+    const replyTs = await world.workspaces.slackGateway('xoxb-acme-dev-token').postBoardLink(huddle, 'https://old.example');
+    await world.meetings.createMeeting(meeting('acme-slack', { type: 'slack', teamId: 'T0ACME', ...huddle }, [replyTs]), undefined);
+    await world.meetings.createMeeting(meeting('acme-notion', { type: 'notion', pageId: PAGE, blockId: BLOCK }, ['callout-1']), undefined);
+
+    await app.deleteMeeting('acme-slack', ADMIN);
+    expect(sim.replies).toEqual([]);
+    expect(world.slack.requests).toEqual([]);
+    // No Notion connection yet: nothing is removed anywhere, the default org's simulator included.
+    await app.deleteMeeting('acme-notion', ADMIN);
+    expect(world.notion.calls).toEqual([]);
+    expect(server.log.entries.filter((entry) => entry.level === 'warn').map((entry) => entry.data)).toEqual([
+      { meetingId: 'acme-notion', orgId: 'acme', error: 'OrgNotConnectedError' },
+    ]);
+
+    await app.storeConnection('acme', 'notion', 'ntn_acme-dev-token');
+    expect(await world.orgTokens.get('acme', 'notion')).toBe('ntn_acme-dev-token');
+    await world.meetings.createMeeting(meeting('acme-notion-2', { type: 'notion', pageId: PAGE, blockId: BLOCK }, ['callout-1']), undefined);
+    await app.deleteMeeting('acme-notion-2', ADMIN);
+    expect(world.workspaces.notion('ntn_acme-dev-token').calls).toEqual([{ method: 'removeBoardLink', calloutBlockIds: ['callout-1'] }]);
+    expect(world.notion.calls).toEqual([]);
   });
 
   it('waits the scheduled delay, scaled by msPerSecond, between polls', async () => {

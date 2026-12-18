@@ -1,10 +1,14 @@
 import { ApiGatewayManagementApiClient, DeleteConnectionCommand } from '@aws-sdk/client-apigatewaymanagementapi';
+import { DecryptCommand, EncryptCommand, KMSClient } from '@aws-sdk/client-kms';
 import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { GetParametersCommand, SSMClient } from '@aws-sdk/client-ssm';
-import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { BatchWriteCommand, DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { mockClient } from 'aws-sdk-client-mock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeKms } from '../adapters/kms.test.helper.js';
+import { meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
 import type { SummarizerInput } from '../core/ports.js';
+import type { Meeting } from '../core/types.js';
 import { appConfigFromEnv, createRuntimeLoader, lazySummarizer, log, summarizerFromEnv } from './bootstrap.js';
 import { ADMIN_KEY, ORIGIN_SECRET, httpEvent, sqsEvent, wsEvent } from '../local/lambda-world.test.helper.js';
 import { SlackSimulator } from '../local/slack-sim.js';
@@ -15,6 +19,7 @@ import { SlackSimulator } from '../local/slack-sim.js';
 interface Stub {
   resolves(output: unknown): Stub;
   rejects(error: unknown): Stub;
+  callsFake(answer: (input: any) => unknown): Stub;
 }
 interface AwsMock {
   reset(): void;
@@ -27,6 +32,7 @@ const ssm = mockAws(SSMClient);
 const dynamo = mockAws(DynamoDBDocumentClient);
 const sqs = mockAws(SQSClient);
 const gateway = mockAws(ApiGatewayManagementApiClient);
+const kms = mockAws(KMSClient);
 
 const NOTION_TOKEN = 'ntn_secret_token';
 const SECRETS: Record<string, string> = {
@@ -55,7 +61,7 @@ function dynamoIsEmpty(): void {
 }
 
 beforeEach(() => {
-  for (const mock of [ssm, dynamo, sqs, gateway]) mock.reset();
+  for (const mock of [ssm, dynamo, sqs, gateway, kms]) mock.reset();
   ssmHoldsSecrets();
   dynamoIsEmpty();
   sqs.on(SendMessageCommand).resolves({});
@@ -431,6 +437,95 @@ describe('the Lambda entry points, from environment variables to the AWS SDK', (
     const { handler } = await import('./sweep.js');
     await handler();
     expect(authorizations).toEqual(['Bearer ']);
+  });
+
+  describe("the connections of the orgs: ciphertext rows of the table, under the function's KMS key", () => {
+    const KEY_ARN = 'arn:aws:kms:ap-northeast-1:111122223333:key/11111111-2222-3333-4444-555555555555';
+    const ACME_NOTION = 'ntn_acme-token-from-the-table';
+    const ACME_SLACK = 'xoxb-acme-token-from-the-table';
+    const REPLY_TS = '1767225600.000002';
+    const row = (meeting: Partial<Meeting>): Record<string, unknown> => ({
+      writeCount: 0,
+      orgId: 'acme',
+      data: { ...fixtureMeeting, orgId: 'acme', status: 'ended', ...meeting },
+    });
+    const MEETINGS: Record<string, Record<string, unknown>> = {
+      'M#acme-notion': row({ id: 'acme-notion', source: { type: 'notion', pageId: 'page', blockId: 'blk' }, calloutBlockIds: ['11111111-2222-4333-8444-555555555555'] }),
+      'M#acme-slack': row({ id: 'acme-slack', source: { type: 'slack', teamId: 'T0ACME', channelId: 'C0GENERAL', messageTs: '1767225600.000001' }, calloutBlockIds: [REPLY_TS] }),
+    };
+
+    /** The table holds two meetings of org `acme` and whatever is put into it; KMS is the encrypting stand-in. */
+    function world() {
+      const fake = new FakeKms(KEY_ARN);
+      kms.on(EncryptCommand).callsFake((input) => fake.send(new EncryptCommand(input)));
+      kms.on(DecryptCommand).callsFake((input) => fake.send(new DecryptCommand(input)));
+      const rows = new Map<string, Record<string, unknown>>(Object.entries(MEETINGS).map(([pk, item]) => [`${pk}/META`, item]));
+      dynamo.on(PutCommand).callsFake((input) => {
+        rows.set(`${input.Item.pk}/${input.Item.sk}`, input.Item);
+        return {};
+      });
+      dynamo.on(GetCommand).callsFake((input) => ({ Item: rows.get(`${input.Key.pk}/${input.Key.sk}`) }));
+      dynamo.on(BatchWriteCommand).resolves({});
+      const requests: Array<{ url: string; authorization: unknown }> = [];
+      vi.stubGlobal('fetch', async (url: unknown, init: { headers: Record<string, string> }) => {
+        requests.push({ url: String(url), authorization: init.headers.authorization ?? init.headers.Authorization });
+        return new Response(JSON.stringify({ ok: true, results: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      });
+      return { fake, rows, requests };
+    }
+    const SECRET_NAMES = 'admin-key,notion-token,origin-secret';
+
+    it('stores a token as ciphertext made with the key of CONNECTIONS_KMS_ARN, and acts for the org with what KMS decrypts', async () => {
+      const w = world();
+      const { app } = await createRuntimeLoader({ ...WIRING, SECRET_NAMES, CONNECTIONS_KMS_ARN: KEY_ARN })();
+      await app.storeConnection('acme', 'notion', ACME_NOTION);
+      await app.storeConnection('acme', 'slack', ACME_SLACK);
+      expect(w.fake.calls).toEqual([
+        { operation: 'Encrypt', keyId: KEY_ARN, context: { orgId: 'acme', provider: 'notion' } },
+        { operation: 'Encrypt', keyId: KEY_ARN, context: { orgId: 'acme', provider: 'slack' } },
+      ]);
+      const stored = w.rows.get('TOK#acme/notion') as { ct: Uint8Array; updatedAt: string };
+      expect(stored.ct).toBeInstanceOf(Uint8Array);
+      expect(Buffer.from(stored.ct).includes(Buffer.from(ACME_NOTION))).toBe(false);
+      expect(Date.parse(stored.updatedAt)).toBeGreaterThan(Date.now() - 60_000);
+      expect(dynamo.commandCalls(PutCommand).map((call) => call.args[0].input.TableName)).toEqual(['meet-up-table', 'meet-up-table']);
+
+      await app.deleteMeeting('acme-notion', ADMIN_KEY);
+      await app.deleteMeeting('acme-slack', ADMIN_KEY);
+      // Each callout is removed with the token of the org; the deployment's own Notion token is never presented.
+      expect(w.requests.map((request) => [new URL(request.url).host, request.authorization])).toEqual([
+        ['api.notion.com', `Bearer ${ACME_NOTION}`],
+        ['slack.com', `Bearer ${ACME_SLACK}`],
+      ]);
+      expect(w.fake.calls.slice(2)).toEqual([
+        { operation: 'Decrypt', keyId: KEY_ARN, context: { orgId: 'acme', provider: 'notion' } },
+        { operation: 'Decrypt', keyId: KEY_ARN, context: { orgId: 'acme', provider: 'slack' } },
+      ]);
+    });
+
+    it('acts for the default org with the token from SSM, as before, and asks neither KMS nor the table for one', async () => {
+      const w = world();
+      w.rows.set('M#own/META', { ...row({ id: 'own', orgId: 'default', source: { type: 'notion', pageId: 'page', blockId: 'blk' }, calloutBlockIds: ['11111111-2222-4333-8444-555555555555'] }), orgId: 'default' });
+      const { app } = await createRuntimeLoader({ ...WIRING, SECRET_NAMES, CONNECTIONS_KMS_ARN: KEY_ARN })();
+      await app.deleteMeeting('own', ADMIN_KEY);
+      expect(w.requests.map((request) => request.authorization)).toEqual([`Bearer ${NOTION_TOKEN}`]);
+      expect(w.fake.calls).toEqual([]);
+      expect(dynamo.commandCalls(GetCommand).map((call) => call.args[0].input.Key.pk).filter((pk: string) => pk.startsWith('TOK#'))).toEqual([]);
+    });
+
+    it.each([undefined, ''])('a function without CONNECTIONS_KMS_ARN (%j) has no connection of any org: nothing is sent, stored or asked of KMS', async (keyId) => {
+      const w = world();
+      // Even with a ciphertext row in the table.
+      w.rows.set('TOK#acme/notion', { pk: 'TOK#acme', sk: 'notion', ct: new Uint8Array([1, 2, 3]) });
+      const { app } = await createRuntimeLoader({ ...WIRING, SECRET_NAMES, CONNECTIONS_KMS_ARN: keyId })();
+      await expect(app.storeConnection('acme', 'slack', ACME_SLACK)).rejects.toMatchObject({ name: 'ConnectionUnreadableError', reason: 'NoKey' });
+      await app.deleteMeeting('acme-notion', ADMIN_KEY);
+      await app.deleteMeeting('acme-slack', ADMIN_KEY);
+      expect(w.requests).toEqual([]);
+      expect(kms.commandCalls(EncryptCommand)).toEqual([]);
+      expect(kms.commandCalls(DecryptCommand)).toEqual([]);
+      expect(w.rows.has('TOK#acme/slack')).toBe(false);
+    });
   });
 
   it('stores documents without their undefined attributes (the DynamoDB document client is configured so)', async () => {

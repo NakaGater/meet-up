@@ -6,6 +6,7 @@ The main stack, `MeetUpStack`, fully serverless and pay-per-use, plus (by defaul
 | Resource | Notes |
 |---|---|
 | DynamoDB table | `pk`/`sk`, on-demand, TTL attribute `ttl`, **retained** on stack deletion, **deletion protection on**, **PITR on** (`-c pointInTimeRecovery=false`) |
+| KMS key (customer-managed) | symmetric, **rotation on**, **retained** on stack deletion; encrypts the access tokens of the orgs' Notion / Slack connections (ciphertext rows `TOK#<orgId>` of the table), always with the encryption context `{ orgId, provider }`. 1 USD/month |
 | SQS tick queue + DLQ | SSE, visibility 210 s (> tick timeout 180 s and > the app tick lease of 150 s), `maxReceiveCount` 3 |
 | 4 Lambdas (Node.js 22, arm64) | `http` 256 MB/15 s, `ws` 256 MB/10 s, `tick` 512 MB/180 s, `sweep` 256 MB/30 s; esbuild bundles of `../src/handlers/*.ts`; logs kept 2 weeks; reserved concurrency 20 / 20 / 10 / 1 |
 | HTTP API | `ANY /api/{proxy+}`, `ANY /api/admin/{proxy+}`, `POST /webhooks/notion/{token}` -> `http` (the token is the secret of the webhook URL; any other path below `/webhooks` is a 404 from API Gateway itself); one throttling class per route; access logs (30 days) |
@@ -40,7 +41,7 @@ Design notes
 | Security headers on every behaviour | CSP `default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, HSTS (2 years, subdomains), `nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, a minimal `Permissions-Policy`; API/webhook/WebSocket answers additionally `Cache-Control: no-store` | `sends the security headers...` |
 | Throttling per class of route | board API 200 rps / burst 400, webhook 5 / 20, admin 1 / 5, WebSocket 50 / 100 (all configurable). A limit is shared by all callers of a route: a high backstop that caps cost, it is not per client (the per-IP WAF limits bind one address) | `throttles per class of route` |
 | Bounded concurrency | reserved concurrency http 20, ws 20, tick 10, sweep 1; the SQS mapping never delivers more than tick may run | `Lambda functions` |
-| Least-privilege IAM | every function reads **only its own** SSM parameters by name (`ssm:GetParameters`, no listing by path): http `admin-key`, `notion-token`, `origin-secret`; ws `origin-secret`; tick `notion-token` (+ `anthropic-api-key` with `llmProvider=anthropic`); sweep `notion-token`; with Slack huddles on, additionally http `slack-signing-secret`, `slack-bot-token` and tick `slack-bot-token`. Decrypt only through the `aws/ssm` key. `sqs:SendMessage`: http, tick, sweep. `execute-api:ManageConnections`: http, ws, tick. Bedrock: tick only, Anthropic models only, this account, the configured region(s) only | `IAM least privilege` |
+| Least-privilege IAM | every function reads **only its own** SSM parameters by name (`ssm:GetParameters`, no listing by path): http `admin-key`, `notion-token`, `origin-secret`; ws `origin-secret`; tick `notion-token` (+ `anthropic-api-key` with `llmProvider=anthropic`); sweep `notion-token`; with Slack huddles on, additionally http `slack-signing-secret`, `slack-bot-token` and tick `slack-bot-token`. Decrypt only through the `aws/ssm` key. `sqs:SendMessage`: http, tick, sweep. `execute-api:ManageConnections`: http, ws, tick. Bedrock: tick only, Anthropic models only, this account, the configured region(s) only. The key of the orgs' connections: `kms:Decrypt` for http, tick and sweep (ws has no statement on it and is not told its ARN, `CONNECTIONS_KMS_ARN`), `kms:Encrypt` for http only; both only with an encryption context of exactly the keys `orgId` and `provider`, and only for provider `notion` (plus `slack` for http and tick when Slack huddles are on). IAM cannot bind `orgId` to a caller (every function acts for every org): that a ciphertext is only ever usable as the token of the org it was stored for is enforced by KMS through the context | `IAM least privilege`, `the key of the orgs' connections` |
 | Data protection | table: PITR, deletion protection, retained; bucket: private, TLS only; queues: SSE, TLS only | `DynamoDB table`, `tick queue` |
 | No source maps deployed | `*.map` is excluded when the site asset is packaged, whatever the build emitted | `never deploys source maps` |
 | Alarms | see the resource table | `alarms` |
@@ -369,8 +370,10 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
    npx cdk destroy
    ```
 
-   The DynamoDB table is retained on purpose (meeting data) and protected against deletion. Delete it and
-   the SSM parameters by hand if you really want everything gone:
+   The DynamoDB table is retained on purpose (meeting data) and protected against deletion. The KMS key of
+   the orgs' connections is retained as well (without it the stored tokens could never be read again; it
+   goes on costing 1 USD/month until you schedule its deletion with `aws kms schedule-key-deletion`). Delete
+   the table and the SSM parameters by hand if you really want everything gone:
 
    ```sh
    aws dynamodb update-table --table-name <TableName output> --no-deletion-protection-enabled

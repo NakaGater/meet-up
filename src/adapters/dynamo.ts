@@ -15,6 +15,7 @@
  *  PURGE          / <meetingId>          { orgId? } a deletion that began and has not finished (third audit)
  *  CFG            / <key>                { value, ttl? }   or, for an atomic counter, { n, ttl }: system-wide entries, and those of the default org
  *  CFG#<orgId>    / <key>                the same, for the entries of any other org
+ *  TOK#<orgId>    / <provider>           { ct, updatedAt }   an org's Notion / Slack token as KMS ciphertext (written by org-tokens.ts, not here)
  *
  * `ttl` (epoch seconds) is the table's time-to-live attribute: DynamoDB deletes the row
  * some time after it. Connections live 24 h; meeting data lives for the retention period.

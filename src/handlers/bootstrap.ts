@@ -1,5 +1,6 @@
 import { ApiGatewayManagementApiClient } from '@aws-sdk/client-apigatewaymanagementapi';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { KMSClient } from '@aws-sdk/client-kms';
 import { SQSClient } from '@aws-sdk/client-sqs';
 import { SSMClient } from '@aws-sdk/client-ssm';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
@@ -12,6 +13,8 @@ import {
   retentionSeconds,
 } from '../adapters/dynamo.js';
 import { HttpNotionGateway } from '../adapters/notion-http.js';
+import { CachedOrgConnections } from '../adapters/org-connections.js';
+import { KmsOrgTokenStore, noOrgTokens } from '../adapters/org-tokens.js';
 import { HttpSlackGateway } from '../adapters/slack-http.js';
 import { SqsTickScheduler } from '../adapters/sqs.js';
 import { loadSecrets, parseSecretNames } from '../adapters/ssm.js';
@@ -20,7 +23,7 @@ import { jsonLogger, memoizeAsync, randomIds, requireEnv, sleep, systemClock } f
 import { createApp, type App } from '../app/app.js';
 import { defaultConfig, tuningFromEnv } from '../app/config.js';
 import type { AppConfig } from '../app/config.js';
-import type { Logger, Summarizer } from '../core/ports.js';
+import type { Logger, NotionGateway, SlackGateway, Summarizer } from '../core/ports.js';
 
 export const log = jsonLogger((line) => console.log(line));
 
@@ -31,6 +34,7 @@ export const log = jsonLogger((line) => console.log(line));
  *  SECRET_NAMES          comma-separated secrets THIS function loads (SEC-8): http `admin-key,notion-token,origin-secret`,
  *                        ws `origin-secret`, tick `notion-token[,anthropic-api-key]`, sweep `notion-token`;
  *                        with Slack huddles on, http also `slack-signing-secret,slack-bot-token` and tick `slack-bot-token`
+ *  CONNECTIONS_KMS_ARN   ARN of the KMS key of the orgs' connections (http, tick, sweep; unset in ws: no org's connection is readable there)
  *  SLACK_TEAM_ID, SLACK_APP_ID   the one Slack workspace / app whose events are acted on (http; without both the events route answers 404)
  *  PRESENCE_ENABLED      `false` turns the relay of cursors/selections off (default on)
  *  RETENTION_DAYS, LLM_PROVIDER, LLM_MODEL, BEDROCK_REGION, POLL_INTERVAL_SECONDS, SUMMARIZE_MIN_CHARS,
@@ -92,6 +96,11 @@ export async function build(env: NodeJS.ProcessEnv): Promise<Runtime> {
   // Only what this function needs; an admin key or origin secret shorter than 32 characters is a startup error.
   const secrets = await loadSecrets(new SSMClient({}), env.SSM_PREFIX || '/meet-up/', parseSecretNames(env.SECRET_NAMES));
   const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
+  // The orgs' connections: ciphertext rows of the table, under the one key this function was given.
+  // A function that calls neither Notion nor Slack (ws) is given none, and then has no connection of any org.
+  const orgTokens = env.CONNECTIONS_KMS_ARN ? new KmsOrgTokenStore(doc, table, new KMSClient({}), env.CONNECTIONS_KMS_ARN, systemClock) : noOrgTokens;
+  const notionGateway = (token: string): NotionGateway => new HttpNotionGateway({ token, fetch, sleep });
+  const slackGateway = (token: string): SlackGateway => new HttpSlackGateway({ token, fetch, sleep });
   const app = createApp(
     {
       meetings: new DynamoMeetingRepository(doc, table, systemClock, retentionSeconds(env.RETENTION_DAYS)),
@@ -101,14 +110,20 @@ export async function build(env: NodeJS.ProcessEnv): Promise<Runtime> {
         new ApiGatewayManagementApiClient({ endpoint: managementEndpoint(requireEnv(env, 'WS_ENDPOINT')) }),
       ),
       scheduler: new SqsTickScheduler(new SQSClient({}), requireEnv(env, 'TICK_QUEUE_URL')),
-      notion: new HttpNotionGateway({
-        // '' in the ws function, which never calls Notion.
-        token: secrets['notion-token'] ?? '',
-        fetch,
-        sleep,
+      orgTokens,
+      orgConnections: new CachedOrgConnections({
+        tokens: orgTokens,
+        // The default org is this deployment's own workspace: its tokens are the SSM secrets, as before there were orgs.
+        defaults: {
+          // '' in the ws function, which never calls Notion.
+          notion: notionGateway(secrets['notion-token'] ?? ''),
+          // '' wherever Slack is off or never called (ws, sweep): the gateway then refuses to send anything.
+          slack: slackGateway(secrets['slack-bot-token'] ?? ''),
+        },
+        // Every other org: a gateway of its own, made from its own token.
+        create: { notion: notionGateway, slack: slackGateway },
+        clock: systemClock,
       }),
-      // '' wherever Slack is off or never called (ws, sweep): the gateway then refuses to send anything.
-      slack: new HttpSlackGateway({ token: secrets['slack-bot-token'] ?? '', fetch, sleep }),
       summarizer: summarizerFromEnv(env, secrets),
       clock: systemClock,
       ids: randomIds,

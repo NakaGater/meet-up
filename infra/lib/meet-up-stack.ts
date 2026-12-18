@@ -20,6 +20,7 @@ import {
   aws_events as events,
   aws_events_targets as targets,
   aws_iam as iam,
+  aws_kms as kms,
   aws_lambda as lambda,
   aws_lambda_event_sources as eventSources,
   aws_lambda_nodejs as nodejs,
@@ -88,7 +89,7 @@ export interface MeetUpStackProps extends StackProps {
   readonly webAclArn?: string;
 }
 
-type FunctionName = 'http' | 'ws' | 'tick' | 'sweep';
+export type FunctionName = 'http' | 'ws' | 'tick' | 'sweep';
 
 const FUNCTION_SPECS: Record<FunctionName, { memoryMb: number; timeoutSeconds: number; description: string }> = {
   http: { memoryMb: 256, timeoutSeconds: 15, description: 'meet-up REST API + Notion webhook' },
@@ -109,6 +110,25 @@ const FUNCTION_SECRETS: Record<FunctionName, string[]> = {
   tick: ['notion-token'],
   sweep: ['notion-token'],
 };
+
+/**
+ * The connections of the orgs (their Notion and Slack access tokens) are rows of the table that hold only
+ * ciphertext made by ONE customer-managed KMS key, with the encryption context `{ orgId, provider }`
+ * (src/adapters/org-tokens.ts). Which providers' tokens each function may DECRYPT: exactly those of the
+ * workspaces it calls. ws calls neither and gets no access to the key at all (nor its ARN). `slack` is
+ * added to http and tick when Slack huddles are on (the two functions that call Slack), and only then.
+ */
+export const CONNECTION_DECRYPT_PROVIDERS: Record<FunctionName, string[]> = {
+  http: ['notion'],
+  ws: [],
+  tick: ['notion'],
+  sweep: ['notion'],
+};
+export const SLACK_CONNECTION_FUNCTIONS: FunctionName[] = ['http', 'tick'];
+/** A token is stored (encrypted) only where a connection is made: the http function. */
+export const CONNECTION_ENCRYPT_FUNCTIONS: FunctionName[] = ['http'];
+/** The keys of the encryption context, as the adapter sends them. */
+export const CONNECTION_CONTEXT_KEYS = ['orgId', 'provider'];
 
 /** Item-level DynamoDB actions the adapters use. No Scan, no table administration. */
 const TABLE_RW_ACTIONS = [
@@ -136,6 +156,16 @@ export class MeetUpStack extends Stack {
       pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: config.pointInTimeRecovery },
       // The table cannot be deleted (console, CLI or a stack change) until this is switched off by hand.
       deletionProtection: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    // ---------------------------------------------------------------- key of the orgs' connections
+    // One symmetric key for every org's tokens; the encryption context keeps the orgs apart. Rotated yearly
+    // (old ciphertexts stay readable: KMS keeps the earlier key material). Kept when the stack is deleted:
+    // without it the ciphertext rows of the (equally retained) table could never be read again.
+    const connectionsKey = new kms.Key(this, 'ConnectionsKey', {
+      description: "meet-up: encrypts the access tokens of the orgs' connections",
+      enableKeyRotation: true,
       removalPolicy: RemovalPolicy.RETAIN,
     });
 
@@ -376,7 +406,13 @@ export class MeetUpStack extends Stack {
     };
     // Whose Slack events count: only the http function receives events. (Ids, not secrets.)
     const httpEnvironment: Record<string, string> = slack ? { SLACK_TEAM_ID: slack.teamId, SLACK_APP_ID: slack.appId } : {};
-    const functionEnvironment: Record<FunctionName, Record<string, string>> = { http: httpEnvironment, ws: {}, tick: tickEnvironment, sweep: {} };
+    // The key of the orgs' connections is named only to the functions that may use it.
+    const connectionsEnvironment = (name: FunctionName): Record<string, string> =>
+      CONNECTION_DECRYPT_PROVIDERS[name].length > 0 ? { CONNECTIONS_KMS_ARN: connectionsKey.keyArn } : {};
+    const baseEnvironment: Record<FunctionName, Record<string, string>> = { http: httpEnvironment, ws: {}, tick: tickEnvironment, sweep: {} };
+    const functionEnvironment = Object.fromEntries(
+      (Object.keys(baseEnvironment) as FunctionName[]).map((name) => [name, { ...baseEnvironment[name], ...connectionsEnvironment(name) }]),
+    ) as Record<FunctionName, Record<string, string>>;
     const reserved: Record<FunctionName, number> = {
       http: config.httpConcurrency,
       ws: config.wsConcurrency,
@@ -446,6 +482,35 @@ export class MeetUpStack extends Stack {
             StringEquals: { 'kms:ViaService': `ssm.${Aws.REGION}.${Aws.URL_SUFFIX}` },
             'ForAnyValue:StringEquals': { 'kms:ResourceAliases': 'alias/aws/ssm' },
           },
+        }),
+      );
+    }
+    // The orgs' connections: only with the full context `{ orgId, provider }` and no other key in it, and only
+    // for the providers the function calls. (IAM cannot tie `orgId` to a caller: every function acts for every
+    // org. What it does enforce: a ciphertext is only ever used as the token of the org and provider it names.)
+    const connectionContext = (providers: string[]): Record<string, Record<string, unknown>> => ({
+      StringEquals: { 'kms:EncryptionContext:provider': providers },
+      Null: { 'kms:EncryptionContext:orgId': 'false' },
+      'ForAllValues:StringEquals': { 'kms:EncryptionContextKeys': CONNECTION_CONTEXT_KEYS },
+    });
+    for (const [name, fn] of Object.entries(functions) as Array<[FunctionName, nodejs.NodejsFunction]>) {
+      const providers = [...CONNECTION_DECRYPT_PROVIDERS[name], ...(slack && SLACK_CONNECTION_FUNCTIONS.includes(name) ? ['slack'] : [])];
+      if (providers.length === 0) continue;
+      fn.addToRolePolicy(
+        new iam.PolicyStatement({
+          sid: 'DecryptOrgConnections',
+          actions: ['kms:Decrypt'],
+          resources: [connectionsKey.keyArn],
+          conditions: connectionContext(providers),
+        }),
+      );
+      if (!CONNECTION_ENCRYPT_FUNCTIONS.includes(name)) continue;
+      fn.addToRolePolicy(
+        new iam.PolicyStatement({
+          sid: 'EncryptOrgConnections',
+          actions: ['kms:Encrypt'],
+          resources: [connectionsKey.keyArn],
+          conditions: connectionContext(providers),
         }),
       );
     }

@@ -163,7 +163,15 @@
       "verified": true,
       "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/awskms/current/ap-northeast-1/index.json (usagetype ap-northeast-1-KMS-Requests)",
       "asOf": "2026-12-10",
-      "note": "Decrypt calls made by SSM for SecureString parameters (aws/ssm key; the key itself is free)."
+      "note": "Decrypt calls made by SSM for SecureString parameters (aws/ssm key; the key itself is free), and Encrypt / Decrypt calls on the customer-managed key of the orgs' connections (symmetric requests: the same price)."
+    },
+    "kmsKeyMonth": {
+      "value": 1,
+      "unit": "USD per key per month",
+      "verified": true,
+      "source": "AWS Price List Bulk API: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/awskms/current/ap-northeast-1/index.json (usagetype ap-northeast-1-KMS-Keys)",
+      "asOf": "2026-12-10",
+      "note": "The customer-managed key that encrypts the orgs' Notion / Slack tokens (one key for all orgs). Billed per key VERSION: automatic yearly rotation adds a version, and AWS bills the first two rotations only, so the key costs 1 USD/month in its first year, 2 in its second and 3 from then on. The model uses the first-year figure."
     },
     "eventBridgeScheduledInvocation": {
       "value": 0,
@@ -391,11 +399,16 @@
       "logKb": 1,
       "$comment": "EventBridge rate(1 minute) = 43,200 invocations per 30-day month, each ~1 s at 256 MB (one Notion query) and ~10 RRU (source-key lookups for up to 20 recent blocks, eventually consistent). Runs whether or not there are meetings: this is the idle cost."
     },
+    "connections": {
+      "kmsRequestsPerMeetingHour": 24,
+      "$comment": "A meeting of an org with its own Notion / Slack connection: the tick function and the http function each decrypt the org's token at most once per 5 minutes per container (the in-memory cache of src/adapters/org-connections.ts) = up to 12 KMS Decrypt requests per hour each, 24 together. Upper bound applied to EVERY meeting: a meeting of the default org (today's single deployment, whose tokens are SSM parameters) makes none. At 0.000003 USD per request this is 0.00007 USD per meeting-hour, and it stays inside the 20,000 free requests per month up to ~800 meeting-hours."
+    },
     "idle": {
       "sqsEmptyReceivesPerMonth": 648000,
       "kmsRequestsPerMonth": 1000,
+      "kmsKeys": 1,
       "s3StorageGb": 0.005,
-      "$comment": "Always-on usage: the Lambda SQS event source long-polls the (mostly empty) tick queue - modelled as 5 pollers x 3 receives/min = 648,000 requests/month; SSM SecureString decrypts on cold starts (~1,000/month); 5 MB of SPA assets in S3; 7 CloudWatch alarms and 1 custom metric (SEC-6; inside the always-free 10 + 10 when this is the only workload of the account). Not modelled because they are below a hundredth of a cent: the CloudFront Function on /ws (0.10 USD per million, one run per WebSocket connect) and SNS e-mails of alarms. AWS WAF is modelled under assumptions.waf. NOT included because it is opt-in: a custom domain (Route 53 hosted zone 0.50 USD/month; the ACM certificate is free).",
+      "$comment": "Always-on usage: the Lambda SQS event source long-polls the (mostly empty) tick queue - modelled as 5 pollers x 3 receives/min = 648,000 requests/month; SSM SecureString decrypts on cold starts (~1,000/month); 1 customer-managed KMS key (the key of the orgs' connections: a fixed 1 USD/month, whether or not any org has a connection); 5 MB of SPA assets in S3; 7 CloudWatch alarms and 1 custom metric (SEC-6; inside the always-free 10 + 10 when this is the only workload of the account). Not modelled because they are below a hundredth of a cent: the CloudFront Function on /ws (0.10 USD per million, one run per WebSocket connect) and SNS e-mails of alarms. AWS WAF is modelled under assumptions.waf. NOT included because it is opt-in: a custom domain (Route 53 hosted zone 0.50 USD/month; the ACM certificate is free).",
       "alarms": 7,
       "customMetrics": 1
     },

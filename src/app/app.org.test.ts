@@ -203,13 +203,16 @@ describe('a log line that names a meeting names its org', () => {
 
   it('for a meeting of another org: through ticks that fail, history, rotation, deletion and the sweep that finishes it', async () => {
     const w = setup({ deleteRowsPerCall: 1, summarize: { ...defaultConfig().summarize, minChars: 1, maxWaitSeconds: 0 } });
-    w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
-    for (const text of ['budget-figure', 'hiring-plan', 'launch-date']) w.notion.appendTranscript('blk', text, 'Ann');
+    // The meeting's org reads its own Notion workspace, through its own connection.
+    await w.app.storeConnection('acme', 'notion', 'ntn_acme-token');
+    const notion = w.workspaces.notion('ntn_acme-token');
+    notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
+    for (const text of ['budget-figure', 'hiring-plan', 'launch-date']) notion.appendTranscript('blk', text, 'Ann');
     const m = await storeMeeting(w, { source: { type: 'notion', pageId: PAGE, blockId: 'blk' } });
     // The summarizer fails on the transcript (error); then the source cannot be read any more (warn).
     w.summarizer.enqueue(new Error('model down'));
     await w.app.tick(m.id, 0);
-    w.notion.fetchTranscript = async () => {
+    notion.fetchTranscript = async () => {
       throw new Error('unreadable');
     };
     await w.app.tick(m.id, 1);
@@ -224,7 +227,7 @@ describe('a log line that names a meeting names its org', () => {
     // The sweep's line about the deletion it carried on is among them, though the meeting itself was gone by then.
     expect(lines.at(-1)?.data).toEqual({ meetingId: m.id, orgId: 'acme', done: expect.any(Boolean) });
     // And a log line says nothing else of the meeting: neither its key nor a word of its transcript.
-    expect(JSON.stringify(w.log.entries)).not.toMatch(/the-edit-key|budget-figure|hiring-plan|launch-date|Ann/);
+    expect(JSON.stringify(w.log.entries)).not.toMatch(/the-edit-key|budget-figure|hiring-plan|launch-date|Ann|ntn_/);
   });
 
   it('for the meetings of the default org as well', async () => {
