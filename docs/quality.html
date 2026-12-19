@@ -13,7 +13,7 @@
 <header class="site-header">
 <div class="inner">
 <a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>meet-up</span></a>
-<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="ux.html">UX設計</a><a href="architecture.html">設計</a><a href="security.html">セキュリティ</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html" aria-current="page">品質</a><a href="cost.html">コスト</a><a href="worklog.html">作業記録</a></nav>
+<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="ux.html">UX設計</a><a href="architecture.html">設計</a><a href="security.html">セキュリティ</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html" aria-current="page">品質</a><a href="design.html">デザイン</a><a href="cost.html">コスト</a><a href="worklog.html">作業記録</a></nav>
 </div>
 </header>
 <div class="layout">
@@ -194,7 +194,7 @@
 <ul>
 <li><strong>エミュレーターの限界</strong>：dynalite は <code>TransactWriteItems</code> を持たないため、トランザクションは、条件つきの書き込みを順に行い、失敗したら元に戻す形で<strong>エミュレート</strong>しています（1 人の呼び出しでは結果は同じですが、同時書き込みに対する分離は再現しません）。「1 回の書き込みは 1 つのトランザクションである」ことは、SDK のモックを使う<strong>小さなテスト</strong>だけが確かめています。TTL による失効、強い整合性の読み取り、<code>UnprocessedItems</code> もエミュレーターでは確かめられません（TTL はテストの時計で検査しています）。</li>
 <li>メモリの偽物は 1 回のコミットで 90 件まで（実際のトランザクションは 100 件まで）。</li>
-<li><strong>CSS はテストしていません</strong>。状態は <code>data-*</code> 属性で表に出しますが、それが実際に見えるかは <code>web/styles.css</code> によります。E2E は役割ベースで、見た目は確かめません。</li>
+<li><strong>CSS の見た目そのものはテストしていません</strong>。状態は <code>data-*</code> 属性で表に出しますが、それが実際に見えるかは <code>web/styles.css</code> によります。E2E は役割ベースで、見た目は確かめません。ただし、<code>styles.css</code> がトークンだけを使うこと、色の組がコントラストの基準を満たすことは <code>tokens.test.ts</code> が、部品のアクセシビリティ（axe とキーボード操作、ライト・ダーク）は <code>npm run a11y</code> が確かめます（<a href="design.html#a11y">デザインシステム</a>）。</li>
 <li><strong>インフラはミューテーションテストの対象外</strong>で、コスト計算も同様です（合成したテンプレートの検査のみ。CI には入りました）。</li>
 <li><strong>本物の AWS・Notion・Claude に対しては一度も実行していません</strong>。<strong>システムプロンプトは、本物の会議の文字起こしで評価したことがありません</strong>（プロンプトの文言は振る舞いテストの対象外です）。</li>
 <li>ミューテーションの<strong>除外コメント</strong>は残っています（ログの文言、AI 向けの文章、証明できる等価ミュータント、起動・組み立てだけのファイル）。分類と全件は <a href="#disables">除外コメントの全一覧</a> に、コードの原文のまま自動で表示します。</li>
@@ -205,6 +205,7 @@
 
 <section class="card">
 <h2 id="e2e">E2E（ブラウザ通しテスト）<a class="anchor" href="#e2e" aria-label="この見出しへのリンク">#</a></h2>
+<p>部品のアクセシビリティを実ブラウザで確かめる検査（Storybook に対する axe とキーボード操作）は別の CI ジョブです：<a href="design.html#a11y">デザインシステム</a>。</p>
 <p>E2E（End-to-End）テストは、利用者と同じようにブラウザを操作してシステム全体を通しで確かめるテストです。<code>npm run e2e</code>（実体は <code>e2e/run.mjs</code>）が、ローカルサーバー（<code>src/local/server.ts</code>）を起動し、Playwright という自動操作ツールで Chromium ブラウザを動かします。</p>
 <p><strong>34 のシナリオ</strong>（G1a・G1b・G2・G3・G4・G4b・G5a・G5b・G6a・G6b・G7・V1〜V11・H1〜H4・N1・N2・O1・A1・A2・A3・S1・S2）があります。<strong>最初の 19 のシナリオ（G・V1〜V7・S1）は連続 3 回、すべて成功</strong>しました。後から加えた 9 つ（V8〜V11・H1〜H4・S2）に、同じ「連続 3 回」の確認をしたとは記録していません。成否は下の実行結果の表で確かめてください（リードによる実行。結果の件数そのものは下の表が <code>data.js</code> から描画します）。CI（<a href="#ci">下記</a>）でも毎回実行します。</p>
 <p>ローカルサーバーは、本番と<strong>同じ</strong>アプリケーション層（<code>createApp</code>）、<strong>同じ</strong> HTTP ルーターと WebSocket 処理、<strong>同じ</strong>ビルド済みの画面を使います。本番と違うのは外側だけです。データはメモリ上、Notion は模擬（<code>/dev/*</code> の操作用エンドポイントで録音開始や発話を再現）、要約は LLM ではなく規則ベースの <code>DemoSummarizer</code> です。Webhook は模擬 Notion が本物と同じ形式で署名して、本番と同じ <code>/webhooks/notion</code> に送ります。</p>
@@ -442,7 +443,7 @@
 </dl>
 
 </section>
-<nav class="pager" aria-label="前後のページ"><a class="prev" href="guide.html"><span>← 前のページ</span>利用の手引き</a><a class="next" href="cost.html"><span>次のページ →</span>コスト試算</a></nav>
+<nav class="pager" aria-label="前後のページ"><a class="prev" href="guide.html"><span>← 前のページ</span>利用の手引き</a><a class="next" href="design.html"><span>次のページ →</span>デザインシステム</a></nav>
 </main>
 </div>
 <footer class="site-footer">meet-up ドキュメント ・ このドキュメント一式が仕様の正本（SSOT）です ・ 数値データ生成: <span data-field="generatedAt" data-format="datetime">未計測</span> ・ コミット <span data-headline="commit">未計測</span></footer>
