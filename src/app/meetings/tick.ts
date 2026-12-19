@@ -246,8 +246,7 @@ export function createTicks(
           text: text.slice(0, MAX_SEGMENT_TEXT),
         }));
         // S2: where speakers are names looked up at read time, only the text of a line says whether it changed.
-        const speakerCounts = provider.capabilities.speakerLabels === 'stable';
-        ({ meeting, stored } = await recordTranscript(meetingId, bounded, source.title.slice(0, MAX_TITLE), 'ai', sourceState, speakerCounts));
+        ({ meeting, stored } = await recordTranscript(meetingId, bounded, source.title.slice(0, MAX_TITLE), 'ai', sourceState, provider.capabilities.stableSpeakers));
       }
     }
 

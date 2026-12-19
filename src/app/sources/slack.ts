@@ -13,7 +13,7 @@ import { NO_USER } from '../meetings/kernel.js';
 import { displayName } from '../ws.js';
 import type { SourceContext } from './index.js';
 
-export type SlackSource = Extract<MeetingSource, { type: 'slack' }>;
+type SlackSource = Extract<MeetingSource, { type: 'slack' }>;
 
 export function createSlackSource({ k, creation }: SourceContext) {
   const { config, meetings, clock, log, defaultOrgConfig, nowMs, transact, quietly } = k;
@@ -42,7 +42,7 @@ export function createSlackSource({ k, creation }: SourceContext) {
 
   const provider: MeetingSourceProvider<SlackSource, DetectedHuddle> = {
     type: 'slack',
-    capabilities: { speakerLabels: 'resolved', linkPost: 'source-only' },
+    capabilities: { stableSpeakers: false, linkOnlyAtSource: true },
     // Fourth audit, S6: a huddle can run on for longer than any meeting, and each edit of its message would otherwise bring the board back.
     deletedMarkSeconds: SLACK_DELETED_SECONDS,
     sourceOf: ({ teamId, channelId, messageTs }) => ({ type: 'slack', teamId, channelId, messageTs }),

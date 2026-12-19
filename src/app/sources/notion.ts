@@ -57,7 +57,7 @@ export function createNotionSource({ k, creation, accounts, publicConnection }: 
 
   const provider: MeetingSourceProvider<NotionSource, DetectedMeetingBlock> = {
     type: 'notion',
-    capabilities: { speakerLabels: 'stable', linkPost: 'returned' },
+    capabilities: { stableSpeakers: true, linkOnlyAtSource: false },
     // The longest time a block can stay worth tracking.
     deletedMarkSeconds: config.recentlyEndedWindowSeconds + config.lifecycle.maxDurationSeconds,
     sourceOf: ({ pageId, blockId }) => ({ type: 'notion', pageId, blockId }),

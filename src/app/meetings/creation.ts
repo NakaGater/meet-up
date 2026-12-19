@@ -13,10 +13,10 @@ import type { Links } from './links.js';
 import type { Usage } from './usage.js';
 
 /** Where a new meeting's board link goes: the source it is bound to. Absent for a meeting without a source. */
-export interface LinkTarget {
+interface LinkTarget {
   /** The key the board is bound to its source by: a source that is bound already gets no second board. */
   sourceKey: string;
-  /** `SourceCapabilities.linkPost` 'source-only': the link is owed from the start, until it is posted. */
+  /** `SourceCapabilities.linkOnlyAtSource`: the link is owed from the start, until it is posted. */
   owedUntilPosted: boolean;
   /** Posts the board link where the participants of the source will find it, and returns what it posted it as (kept for rewriting / removing it later). */
   post(url: string): Promise<string[]>;
@@ -125,7 +125,7 @@ export function createCreation(k: Kernel, usage: Usage, links: Pick<Links, 'conf
     const source = provider.sourceOf(found);
     return createMeeting(orgId, userId, source, title, {
       sourceKey: provider.sourceKey(orgId, source),
-      owedUntilPosted: provider.capabilities.linkPost === 'source-only',
+      owedUntilPosted: provider.capabilities.linkOnlyAtSource,
       post: (url) => provider.postLink(orgId, userId, found, url),
     });
   }

@@ -21,14 +21,46 @@
 <div class="table-wrap"><table>
 <thead><tr><th>層</th><th>場所</th><th>役割</th><th>依存してよいもの</th></tr></thead>
 <tbody>
-<tr><th>コア</th><td><code>src/core/</code></td><td>入出力を一切行わない純粋な関数とデータ型。ボードの編集ルール（<code>board.ts</code>）、文字起こしの差分と要約・終了の判断（<code>transcript.ts</code>）、Notion のデータの解析（<code>notion.ts</code>）、プロンプトとツール定義（<code>prompt.ts</code>）、キーのハッシュ（<code>auth.ts</code>）、組織 ID の規則（<code>org.ts</code>）と組織の会議一覧の並び・ページの規則（<code>listing.ts</code>）、Slack の署名の検証とペイロードの解析（<code>slack.ts</code>）、ブラウザ向けの整形（<code>wire.ts</code>）、ヒント（<code>nudges.ts</code>）、再生（<code>replay.ts</code>）、Markdown と表示の導出（<code>view.ts</code>）、文字の衛生（<code>text.ts</code>）、型（<code>types.ts</code>）、ポート（<code>ports.ts</code>）</td><td>なし（Node.js 標準の暗号機能のみ）</td></tr>
-<tr><th>アプリケーション</th><td><code>src/app/</code></td><td>すべてのユースケース（<code>app.ts</code>）、HTTP の経路表（<code>http.ts</code>）、WebSocket の接続処理（<code>ws.ts</code>）、設定値と上限（<code>config.ts</code>）、エラー種別（<code>errors.ts</code>）</td><td>コア</td></tr>
+<tr><th>コア</th><td><code>src/core/</code></td><td>入出力を一切行わない純粋な関数とデータ型。ボードの編集ルール（<code>board.ts</code>）、文字起こしの差分と要約・終了の判断（<code>transcript.ts</code>）、Notion のデータの解析（<code>notion.ts</code>）、プロンプトとツール定義（<code>prompt.ts</code>）、キーのハッシュ（<code>auth.ts</code>）、組織 ID の規則（<code>org.ts</code>）と組織の会議一覧の並び・ページの規則（<code>listing.ts</code>）、Slack の署名の検証とペイロードの解析（<code>slack.ts</code>）、ブラウザ向けの整形（<code>wire.ts</code>）、ヒント（<code>nudges.ts</code>）、再生（<code>replay.ts</code>）、Markdown と表示の導出（<code>view.ts</code>）、文字の衛生（<code>text.ts</code>）、アカウントの操作の権限表（<code>authz.ts</code>）、型（<code>types.ts</code>）、ポート（<code>ports.ts</code>。会議の入力元プロバイダーとサインインの提供者の契約もここ）</td><td>なし（Node.js 標準の暗号機能のみ）</td></tr>
+<tr><th>アプリケーション</th><td><code>src/app/</code></td><td>すべてのユースケース。<code>app.ts</code> は<strong>組み立て</strong>（<code>createApp</code>）と <code>App</code> インターフェースだけを持ち、中身は責務ごとのモジュールです（<a href="#modules">下の表</a>）。ほかに HTTP の経路表（<code>http.ts</code>）、WebSocket のフレームの検証（<code>ws.ts</code>）、設定値と上限（<code>config.ts</code>）、エラー種別（<code>errors.ts</code>）</td><td>コア</td></tr>
 <tr><th>アダプター</th><td><code>src/adapters/</code></td><td>DynamoDB（<code>dynamo.ts</code>）、WebSocket 配信（<code>apigw.ts</code>）、SQS（<code>sqs.ts</code>）、SSM（<code>ssm.ts</code>）、Notion の HTTP API（<code>notion-http.ts</code>）、Slack の Web API（<code>slack-http.ts</code>。Slack の形についての未検証の前提は、このファイルの冒頭に 1 件ずつ列挙）、Claude（<code>claude.ts</code>）、時計・乱数・ログ（<code>system.ts</code>）</td><td>コア、AWS SDK、Anthropic SDK</td></tr>
 <tr><th>ハンドラー</th><td><code>src/handlers/</code></td><td>AWS Lambda の入口 4 つ（<code>http</code>・<code>ws</code>・<code>tick</code>・<code>sweep</code>）と、本物のアダプターを組み立てる <code>bootstrap.ts</code></td><td>すべて</td></tr>
 <tr><th>ローカル</th><td><code>src/local/</code></td><td>メモリ上の実装（<code>memory.ts</code>）、ローカルサーバー（<code>server.ts</code>、<code>main.ts</code>）、模擬 Notion、模擬 Slack（<code>slack-sim.ts</code>）、台本どおりに動く要約器（<code>demo-summarizer.ts</code>）</td><td>コア、アプリケーション</td></tr>
 <tr><th>画面</th><td><code>web/</code></td><td>ボードの画面（単一ページアプリ。マップ・フォーカス・アウトラインの 3 つの見方。<a href="ux.html">UX 設計</a>）</td><td>コアの型のみ</td></tr>
 <tr><th>インフラ</th><td><code>infra/</code></td><td>AWS の構成をコードで定義したもの（AWS CDK）とコスト計算</td><td>—</td></tr>
 <tr><th>拡張機能</th><td><code>extension/</code></td><td>Chrome 拡張（実験的。<a href="guide.html#extension">手引き</a>）</td><td>—</td></tr>
+</tbody></table></div>
+<h3 id="modules">アプリケーション層のモジュール</h3>
+<p><code>createApp(deps, config)</code> は下のモジュールを作ってつなぐだけです。会議の流れ（<code>meetings/</code>）は入力元の名前を知らず、<strong>プロバイダーの登録簿</strong>（<code>sources/</code>）に尋ねます（<a href="#adr-providers">ADR-23</a>）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>場所</th><th>モジュール</th><th>役割</th></tr></thead>
+<tbody>
+<tr><th rowspan="10"><code>meetings/</code></th><td><code>kernel.ts</code></td><td>会議の読み取り・鍵の照合・楽観ロックつきの書き込み（<code>tryTransact</code>）・配信。すべての流れの土台で、入力元もアカウントも知りません</td></tr>
+<tr><td><code>creation.ts</code></td><td>会議を作る唯一の関数と、検知（見つかったものにボードを作るかどうか）</td></tr>
+<tr><td><code>manual.ts</code></td><td>手動の作成（push 会議、管理者による Notion ページの指定）</td></tr>
+<tr><td><code>transcript.ts</code></td><td>文字起こしの保存（上限・差分）とページ単位の読み出し、push の取り込み</td></tr>
+<tr><td><code>tick.ts</code></td><td>tick の 1 回分：リンクと結果の清算、入力元の取得、要約、終了</td></tr>
+<tr><td><code>links.ts</code></td><td>入力元に置くボードのリンク：書き込みの確定、未清算の清算、鍵の再発行</td></tr>
+<tr><td><code>results.ts</code></td><td>結果の書き戻し（書ける入力元だけ）</td></tr>
+<tr><td><code>board.ts</code></td><td>鍵を持つ人の操作：スナップショット、履歴、編集、終了の依頼、削除</td></tr>
+<tr><td><code>sweep.ts</code></td><td>定期巡回：鎖の復旧、中断した削除の続き、削除済みアカウントの会議、監視リソースと既定の組織の検知</td></tr>
+<tr><td><code>usage.ts</code></td><td>会議から見た利用量（件数に数える、上限を確かめる）</td></tr>
+<tr><th rowspan="4"><code>sources/</code></th><td><code>index.ts</code></td><td>登録簿（<code>createSourceRegistry</code>）と、プロバイダーを登録する<strong>唯一の場所</strong>（<code>registerSources</code>）</td></tr>
+<tr><td><code>notion.ts</code></td><td>Notion のプロバイダーと、Notion 固有の経路（Webhook、Webhook の設定、<code>detectPage</code>）</td></tr>
+<tr><td><code>notion-pages.ts</code></td><td>監視リソースとしての Notion ページ（ID の解釈、URL、読めるかの確認、保存キー）</td></tr>
+<tr><td><code>slack.ts</code></td><td>Slack ハドルのプロバイダーと、Events API の経路</td></tr>
+<tr><th rowspan="5"><code>accounts/</code></th><td><code>store.ts</code></td><td>アカウントの保存行（メンバー、監視リソースと専有、削除の予定、トークン）</td></tr>
+<tr><td><code>sessions.ts</code></td><td>セッション、CSRF の確認、権限表への問い合わせ（<code>permit</code>）</td></tr>
+<tr><td><code>members.ts</code></td><td>メンバーと招待</td></tr>
+<tr><td><code>watching.ts</code></td><td>監視リソース：専有、読み取り担当、古い専有の解放、自分の会議</td></tr>
+<tr><td><code>lifecycle.ts</code></td><td>サインインと参加、自分のセッションと接続、アカウントの削除</td></tr>
+<tr><th><code>identity/</code></th><td><code>notion.ts</code></td><td>サインインの提供者（Notion の OAuth）：認可 URL と、戻りが証明する人</td></tr>
+<tr><th rowspan="6">直下</th><td><code>accounts.ts</code></td><td>アカウントのユースケースの組み立てと <code>Accounts</code> インターフェース</td></tr>
+<tr><td><code>signin.ts</code></td><td>サインインの往復（state、1 回限り、招待の束縛、戻り先）</td></tr>
+<tr><td><code>admin.ts</code></td><td>プランの設定、接続の保存と削除</td></tr>
+<tr><td><code>push-tokens.ts</code></td><td>push トークン</td></tr>
+<tr><td><code>realtime.ts</code></td><td>WebSocket：認証、フレームの計数、プレゼンスの中継</td></tr>
+<tr><td><code>metering.ts</code>・<code>tokens.ts</code></td><td>利用量の合計、接続トークンの形の検査</td></tr>
 </tbody></table></div>
 <div class="callout why"><span class="label">判断理由</span><p>この分け方の最大の利点は検証のしやすさです。業務ルールの 9 割以上が「入力を渡すと出力が返る」関数なので、AWS や Notion なしで高速に、かつ網羅的にテストできます（<a href="quality.html">品質と検証</a>）。本物の Notion・Claude・AWS で動かせなかった今回の状況では特に重要でした。</p></div>
 </section>
@@ -308,6 +340,29 @@
 <dt>理由</dt><dd>(v3)：Notion の権限が、そのチームがすでに決めた「だれが何を見てよいか」です。(v1)・(v2) は、アカウントに招待しただけで、Notion では見えない会議の題名や存在が見えるようになります（経営会議、人事面談）。オーナーは支払う人であって、全員の会議を読んでよい人とは限りません。ボードの鍵はもともと Notion のページの中にしか無いので、一覧から題名を外せば、アカウントはだれの視野も広げません。(i2)：メールを送るには、アドレスの保管と送信の仕組みと、なりすましへの対策が要ります（<a href="#adr-accounts">ADR-20</a> の「メールを持たない」を保つ）。リンクを渡す経路は、チームがすでに持っています。(s3)：(s1)・(s2) はブラウザが持ち帰る値で、戻りの URL は攻撃者が作れます（別人の招待を付ける、招待を外す）。state の行はサーバーが書き、state は Cookie と一致しなければ通らないので、<strong>「この参加は、このブラウザが、この招待で始めた」</strong>ことがサーバーの記録だけで決まります。<code>POST /api/join</code> に CSRF の条件を付けたのは、別のサイトが被害者のブラウザに「攻撃者のアカウントへの参加」を始めさせ、被害者のページを攻撃者が管理するアカウントに登録させる（ログイン CSRF）のを防ぐためです。(o2)：1 人が複数に属すると、どの経路にも「どのアカウントとして」という引数が要り、セッションだけで対象を決める設計（IDOR が起きない理由）を崩します。(j3)：統合（j1）は、専有・利用量・会議の持ち主を書き換える、失敗の途中状態が多い操作で、「アカウントをまたいでデータが動かない」という分離の性質を捨てます。常に拒否（j2）では、試しにサインインしただけの人が招待に応じられません。(r2)：専有はアカウントのあいだの取り合いを決める行で、条件付きの削除で守っています。引き継ぎのたびに書き換えると、放す・取るとの競合が増えます。担当はアカウントの中のことなので、アカウントのキー空間で足ります。(m2)：(m1) は、進行中の会議の行を、tick の楽観ロックと競合しながら書き換えることになります。読むたびに 1 行引くほうが、引き継ぎがすべての会議に同時に効き、書き損ねがありません。(l3)：(l1) は、チームのページを、去った瞬間に別のアカウントが取れるようにします。(l2) は、Notion でそのページを読めるか分からない人の接続で読もうとすることになり、(v3) にも反します（割り当てられた人の一覧に会議が現れる）。(d2)：1 人の操作（または乗っ取られた 1 つのセッション）でチームの記録が即座に消えるのを防ぎます。猶予のあいだ専有を持つのは、取り消したときに元に戻せるようにするためです。</dd>
 <dt>代償と未検証</dt><dd>(1) <strong>オーナーは、Notion で読めないページの会議を一覧で見られません</strong>。ページの場所（URL）と担当は見えるので、Notion で権限をもらえば開けます。ページごとの利用時間も出していません（カウンターが会議ごと・アカウントごとで、ページごとに無いため）。(2) 「自分の会議」は、会議の作成時の人ではなくいまの担当で絞るので、<strong>引き継ぐと過去の会議も新しい担当の一覧に移ります</strong>（その人は自分の接続でそのページを読めることを確かめた人です）。担当が要るページの会議は、だれの一覧にも出ません。(3) 引き継ぎの確認は、その時点の 1 回です。その後に新しい担当が Notion で権限を失えば、ページは読めなくなり、14 日の時計が動きます。(4) 招待リンクは、持っている人ならだれでも 1 回使えます（宛先を確かめません）。渡し間違えたら、取り消すか、参加した人を外します。参加した人が見られるのは、ページの場所と担当の名前、メンバーの名前だけです。(5) 招待の 20 本の上限は、同時の作成では一時的に超えることがあります（書いたあとの数え直しをしていません）。(6) メンバーが自分 1 人のアカウントからの「退出」は、アカウントの削除で行います。(7) 猶予のあいだにサインインした人のトークンは保存されます（取り消したときに検知を再開するため）。使われるのは取り消しの後だけです。猶予のあいだ、メンバーも（何もできない）サインインはできます。(8) 削除を予約すると、進行中の会議は読まれなくなり、時間切れで終わります。取り消しても、そのあいだの発言は Notion に残っている分だけ読み直されます。(9) 担当が要るページが巡回の順番に来ると、そのアカウントのその回の巡回はそこで終わります（既存の「接続が無い」の扱い。ほかのページは次の回）。(10) 消去の時点で、メンバーごとにその月の利用量を持ち越します（<a href="#adr-metering">ADR-21</a> のまま：アカウントの合計を<strong>各メンバーに</strong>書くので、複数メンバーのアカウントを消したあと全員が別々のアカウントを作ると、合計が人数分に数えられます。少なく数える側には倒れません）。</dd>
 </dl>
+<h3 id="adr-providers">ADR-23：入力元は「プロバイダー」として登録し、流れは登録簿と能力の宣言に尋ねる。サインインの提供者と権限表も 1 か所に置く</h3>
+<dl class="defs">
+<dt>状況</dt><dd>入力元は Notion（<a href="#algo-detect">会議の検知</a>）と Slack ハドル（<a href="#adr-slack">ADR-14</a>）の 2 つで、Zoom・Microsoft Teams・Google Meet を足す予定です。サインインも Notion だけではなくなります。これまで、ユースケースは <code>app.ts</code>（2,394 行）と <code>accounts.ts</code>（988 行）に集まり、入力元の違いは流れの中の <code>source.type === 'slack'</code> のような分岐（十数か所）で、役割の違いは各ユースケースの中の <code>role !== 'owner'</code> で書かれていました。入力元を 1 つ足すには、検知・tick・リンク・結果・削除のすべての流れを書き換える必要がありました。</dd>
+<dt>選択肢</dt><dd>入力元：(p1) 分岐を増やし続ける。(p2) <strong>入力元ごとに 1 つのモジュール（プロバイダー）にまとめ、流れは <code>source.type</code> → プロバイダーの登録簿に尋ねる</strong>。(p3) 入力元ごとに流れそのもの（tick など）を別々に持つ。違いの表し方：(c1) プロバイダーの名前で分岐。(c2) <strong>宣言された能力</strong>と、任意の部品の有無。権限：(z1) 各ユースケースの中で役割を比べる。(z2) <strong>純粋な表 <code>can(role, action, context)</code></strong>。サインイン：(i1) Notion の OAuth を流れに直接書く。(i2) <strong>提供者の継ぎ目</strong>（認可 URL と「戻りが証明する人」）だけを切り出す。</dd>
+<dt>決定</dt><dd>(p2)＋(c2)＋(z2)＋(i2)。<strong>外から見える動作・保存データのキーと形・ログの項目・Notion と Slack への要求は変えていません</strong>（既存のテストは 1 行も変えずに通ります）。<ul>
+<li><strong>プロバイダー</strong>（<code>MeetingSourceProvider</code>、<code>src/core/ports.ts</code>）：入力元についてアプリがすること全部です。検知したものから会議の入力元・題名・束縛キー（<code>sourceKey</code>。古い形も含めた <code>sourceKeys</code>）を出す、もう 1 枚ボードを作ってよいか（<code>hasRoom</code>）、リンクを置く（<code>postLink</code>）・書き直す（<code>writeLink</code>）・消す（<code>removeLink</code>）、文字起こしを読む（<code>fetchTranscript</code>）、削除の印の寿命（<code>deletedMarkSeconds</code>）。<strong>任意の部品</strong>：<code>results</code>（結果の書き戻し。Notion だけ）、<code>poll</code>（デプロイ自身のワークスペースへの問い合わせ。Notion だけ）、<code>resources</code>（アカウントが監視するリソースの種類。Notion のページだけ）。</li>
+<li><strong>能力の宣言</strong>（<code>SourceCapabilities</code>）：操作ではない違いだけを持ちます。<code>stableSpeakers</code>（真＝話者は行の一部で、変われば行が変わった／偽＝読むたびに引く表示名で、本文が変わったときだけ保存し直す。第 4 回監査 S2）と、<code>linkOnlyAtSource</code>（偽＝検知を頼んだ側にもリンクを返し、作成時に 1 回置く／真＝リンクは入力元にしか渡さないので、置かれるまで「未清算」で、tick が後から置ける。S4）。<strong>いまの流れが実際に尋ねるものだけ</strong>を宣言します（使われない項目は置きません）。</li>
+<li><strong>登録簿</strong>（<code>src/app/sources/index.ts</code>）：<code>registerSources</code> がプロバイダーを登録する唯一の場所です。流れは <code>sources.find(source)</code>（push 会議は「なし」）で引きます。<code>meetings/</code> と <code>accounts/</code> の流れのコードに <code>'notion'</code>・<code>'slack'</code> との比較はありません。</li>
+<li><strong>入力元固有の経路</strong>（Notion の Webhook と設定、Slack の Events API）は、署名・重複排除・形の解析が入力元ごとに違うので、それぞれのモジュールに置き、検知した後は共通の <code>creation.ensure</code> に渡します。</li>
+<li><strong>監視リソース</strong>（<code>WatchedResourceKind</code>）：専有・一覧・読み取り担当・古い専有の解放（<code>accounts/watching.ts</code>）と巡回（<code>meetings/sweep.ts</code>）は、リソースの種類（ID の解釈、URL、読めるかの確認、見つける、保存キー）を受け取って動きます。保存キーは<strong>そのまま</strong>です（<code>watch:notion:&lt;ID&gt;</code>、<code>claim:notion:&lt;ID&gt;</code>、<code>watchers:notion:&lt;アカウント&gt;</code>、<code>watch-unreadable:notion:&lt;ID&gt;</code>）。</li>
+<li><strong>サインインの提供者</strong>（<code>IdentityProvider</code>、<code>src/app/identity/notion.ts</code>）：認可 URL と、コードの交換で確かめた人（<code>subject</code>・名前・トークン）または拒否の理由を返します。state・1 回限り・招待の束縛・戻り先は <code>signin.ts</code> の共通の往復です。<strong>人の ID は変えていません</strong>（<code>user:notion:&lt;Notion のユーザー ID&gt;</code> のまま）。</li>
+<li><strong>権限表</strong>（<code>src/core/authz.ts</code>）：アカウントの 19 の操作について、役割（と「自分のものか」）から可否を返す純粋な関数です。すべてのアカウントのユースケースが <code>permit</code>（<code>accounts/sessions.ts</code>）経由でこの表に尋ねます。メンバーに許すのは、参照・サインアウト・一覧・ページの登録・自分の会議・自分の接続の解除・メンバーの一覧・退出と、<strong>自分が担当のページ</strong>の解除・<strong>自分を</strong>担当にする引き継ぎだけで、ほかはオーナーだけです。セッションの有無（401）・CSRF（403）・削除予定中（409）は役割の問題ではないので、表の外です。</li>
+</ul></dd>
+<dt>理由</dt><dd>(p2)：入力元の違いは「どう読むか・どこにリンクを置くか」で、tick の順序・楽観ロック・利用量・終了の判断は共通です。(p3) は共通の流れを入力元の数だけ複製し、監査で直した点（S1〜S7、R1〜R4）をそれぞれに直すことになります。(c2)：名前での分岐は、入力元を足すたびにすべての流れを読み直すことになります。能力なら、新しい入力元は自分のモジュールで値を 1 つ選ぶだけです。(z2)：だれが何をできるかを 1 つの表で読めて、表だけを全組み合わせでテストできます。(i2)：提供者を足すときに触る場所を 1 つにしますが、<strong>人の ID の作り直し</strong>（下記）は別の、動作が変わる変更なので、今回は含めません。</dd>
+<dt>入力元の足し方</dt><dd><ol>
+<li><code>src/core/types.ts</code> の <code>MeetingSource</code> に型を足す（例：<code>{ type: 'zoom'; … }</code>）。純粋な解析（署名の検証、ペイロードの形）は <code>src/core/&lt;名前&gt;.ts</code> に、テストと一緒に置く。</li>
+<li>外部 API のゲートウェイ（ポートとアダプター）を足す：<code>src/core/ports.ts</code> のゲートウェイと <code>CONNECTION_PROVIDERS</code>・<code>OrgConnections</code>、<code>src/adapters/&lt;名前&gt;-http.ts</code>、<code>CachedOrgConnections</code>、<code>bootstrap.ts</code> と <code>src/local/server.ts</code> の <code>defaults</code>／<code>create</code>。</li>
+<li><code>src/app/sources/&lt;名前&gt;.ts</code> に <code>create&lt;名前&gt;Source(context)</code> を書く：<code>MeetingSourceProvider</code> と、その入力元のイベントが届く経路。<code>registerSources</code> に 1 行足す。</li>
+<li>経路があるなら <code>App</code> と <code>http.ts</code> の経路表に足す。設定値は <code>config.ts</code>、インフラ（秘密情報の名前）は <code>infra/</code>。</li>
+<li>テスト：プロバイダーの契約（<code>src/app/sources/sources.contract.test.ts</code>。登録された全プロバイダーに対して走ります）、<code>app.slack.test.ts</code> と同じ形の流れのテスト（検知・tick・リンク・削除）、<code>npx stryker run</code>（100%）。</li>
+</ol>流れ（<code>src/app/meetings/</code>）は触りません。触る必要が出たら、それは新しい<strong>能力</strong>か任意の部品で、この ADR に足します。</dd>
+<dt>代償と、この先に必要なこと</dt><dd>(1) <strong>ゲートウェイのポートは入力元ごとのまま</strong>です（<code>OrgConnections.notionFor</code>／<code>slackFor</code>）。入力元を足すと、ポート・アダプター・テスト用の実装にメソッドが 1 つ増えます。総称的な 1 つのメソッドにするのは、既存のテストの偽物の作り方を変えるので、今回はしていません。(2) <strong>録音後にしか文字起こしが出ない入力元</strong>（Zoom のクラウド録画など）は、「会議中は読めない」ことを表す能力と、終了後の取り込みの流れが要ります。いまの 2 つはどちらも会議中に読めるので、その能力は<strong>まだありません</strong>。(3) <strong>提供者に依存しない人の ID</strong>：2 つめのサインインの提供者を足すには、<code>user:notion:*</code>・<code>member:*</code>・セッション・トークンの行・利用量の持ち越しが持つ「Notion のユーザー ID ＝人」を、内部の人 ID に置き換え、同じ人の 2 つの提供者を結びつける規則（メールアドレスを信じるのか、サインイン済みの状態でだけ結びつけるのか）を決め、既存の行を移行する必要があります。OAuth の state のキー（<code>oauth:notion:state:*</code>）と戻り先のパスも提供者ごとになります。これは動作とデータが変わる変更で、別の ADR にします。(4) アカウントの画面の経路（<code>/api/account/pages</code>、<code>notion: { connected }</code>）は Notion のページを名指ししたままです。2 種類めの監視リソースを足すときに、API の形と一緒に決めます。(5) Slack は既定の組織（デプロイ自身のワークスペース）だけです（ADR-14 のまま）。</dd>
+</dl>
 </section>
 
 <section class="card">
@@ -363,7 +418,7 @@
 
 <h3 id="algo-tick">tick のループ</h3>
 {{fig:seqTick|1 回の tick。これが会議の終了まで繰り返されます。|wide}}
-<p>1 回の tick は次の順で進みます（<code>src/app/app.ts</code> の <code>tick</code>・<code>claimTick</code>・<code>runTick</code>）。</p>
+<p>1 回の tick は次の順で進みます（<code>src/app/meetings/tick.ts</code> の <code>tick</code>・<code>claimTick</code>・<code>runTick</code>）。</p>
 <ol>
 <li><strong>確保</strong>：メッセージの通し番号 <code>seq</code> が会議の <code>tickSeq</code> と一致すれば、<code>tickSeq</code> を 1 増やし <code>tickClaimedAt</code> に現在時刻を保存して処理を始めます。<code>seq</code> が <code>tickSeq − 1</code> で、かつ前回の確保から 150 秒（リース）以上たっていれば、「前回の処理が途中で死んだ」とみなして引き継ぎます。それ以外（重複、古い番号、終了済みの会議）は何もしません。</li>
 <li><strong>リンク</strong>（第 4 回監査）：未払いのリンクがあれば、先に書きます（<a href="#algo-link">下記</a>）。終了した会議では、これだけが tick の仕事です。</li>

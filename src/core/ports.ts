@@ -396,17 +396,17 @@ export interface Detection {
  */
 export interface SourceCapabilities {
   /**
-   * What the speaker of a transcript line is. 'stable': what the source stored for the line; a changed
-   * speaker is a changed line. 'resolved': a display name looked up at read time, which people choose for
+   * Whether the speaker of a transcript line is what the source stored for the line (a changed speaker is
+   * a changed line). False: it is a display name looked up at read time, which people choose for
    * themselves: it is no part of a line's identity (only a changed text stores the line again).
    */
-  speakerLabels: 'stable' | 'resolved';
+  stableSpeakers: boolean;
   /**
-   * Where the board link is known. 'source-only': nobody is handed the link but the source, so it is owed
-   * from the creation of the meeting until it is posted there, and the provider can post it later.
-   * 'returned': whoever asked for the detection is handed the link as well; it is posted once, at creation.
+   * Whether nobody is handed the board link but the source: it is then owed from the creation of the
+   * meeting until it is posted there, and the provider can post it later. False: whoever asked for the
+   * detection is handed the link as well; it is posted once, at creation.
    */
-  linkPost: 'source-only' | 'returned';
+  linkOnlyAtSource: boolean;
 }
 
 /** The config-store keys under which what is watched of one kind of resource is kept (config.ts, WATCH_KEYS). */
@@ -485,7 +485,7 @@ export interface MeetingSourceProvider<S extends MeetingSource = MeetingSource, 
   /* A meeting of this source. */
   /** What the source has for the meeting now. */
   fetchTranscript(meeting: SourcedMeeting<S>): Promise<SourceTranscript>;
-  /** Writes `url` where the meeting's link is at the source: rewrites what was posted (or posts it, 'source-only'). Returns what it is posted as. */
+  /** Writes `url` where the meeting's link is at the source: rewrites what was posted (or posts it, `linkOnlyAtSource`). Returns what it is posted as. */
   writeLink(meeting: SourcedMeeting<S>, url: string): Promise<string[]>;
   /** Removes the posted link. Only for a meeting whose link was posted. */
   removeLink(meeting: SourcedMeeting<S>): Promise<void>;
