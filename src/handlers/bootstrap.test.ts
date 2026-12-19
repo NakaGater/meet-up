@@ -9,7 +9,7 @@ import { FakeKms } from '../adapters/kms.test.helper.js';
 import { meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
 import type { SummarizerInput } from '../core/ports.js';
 import type { Meeting } from '../core/types.js';
-import { appConfigFromEnv, createRuntimeLoader, lazySummarizer, log, summarizerFromEnv } from './bootstrap.js';
+import { appConfigFromEnv, createRuntimeLoader, lazySummarizer, log, notionOAuthFromEnv, summarizerFromEnv } from './bootstrap.js';
 import { ADMIN_KEY, ORIGIN_SECRET, httpEvent, sqsEvent, wsEvent } from '../local/lambda-world.test.helper.js';
 import { SlackSimulator } from '../local/slack-sim.js';
 
@@ -142,6 +142,18 @@ describe('appConfigFromEnv', () => {
     });
   });
 
+  it("takes the deployment's own Notion workspace from the environment, as a dashed lower-case id, and has none for anything else", () => {
+    const workspace = (value: string | undefined) => appConfigFromEnv({ PUBLIC_BASE_URL: 'https://b', NOTION_WORKSPACE_ID: value }, '').notionWorkspaceId;
+    expect(workspace('AAAAAAAA00004000800000000000000A')).toBe('aaaaaaaa-0000-4000-8000-00000000000a');
+    expect(workspace('aaaaaaaa-0000-4000-8000-00000000000a')).toBe('aaaaaaaa-0000-4000-8000-00000000000a');
+    expect([workspace(undefined), workspace(''), workspace('acme')]).toEqual(['', '', '']);
+  });
+
+  it('takes the cap on live boards per org from the environment (default 10)', () => {
+    const cap = (value: string | undefined) => appConfigFromEnv({ PUBLIC_BASE_URL: 'https://b', MAX_LIVE_MEETINGS_PER_ORG: value }, '', { warn: () => undefined }).maxLiveMeetingsPerOrg;
+    expect([cap(undefined), cap('3'), cap('1000'), cap('0'), cap('1001')]).toEqual([10, 3, 1000, 10, 10]);
+  });
+
   it('switches presence off only by the word false', () => {
     const presence = (value: string | undefined) => appConfigFromEnv({ PUBLIC_BASE_URL: 'https://b', PRESENCE_ENABLED: value }, '').presenceEnabled;
     expect([presence('false'), presence('true'), presence(''), presence(undefined), presence('FALSE'), presence('0')]).toEqual([false, true, true, true, true, true]);
@@ -178,6 +190,46 @@ describe('appConfigFromEnv', () => {
       console.log = original;
     }
     expect(lines.map((line) => JSON.parse(line))).toMatchObject([{ level: 'warn', name: 'POLL_INTERVAL_SECONDS', value: '1' }]);
+  });
+});
+
+describe('notionOAuthFromEnv', () => {
+  const CLIENT_ID = '43ad872b-0000-4000-8000-000000000001';
+  const CLIENT_SECRET = 'secret_CLIENT-SECRET-do-not-leak';
+
+  it('is there only when the client id and the client secret both are', () => {
+    const fetcher = vi.fn();
+    expect(notionOAuthFromEnv({}, {}, fetcher)).toBeUndefined();
+    expect(notionOAuthFromEnv({ NOTION_OAUTH_CLIENT_ID: CLIENT_ID }, {}, fetcher)).toBeUndefined();
+    expect(notionOAuthFromEnv({ NOTION_OAUTH_CLIENT_ID: CLIENT_ID }, { 'notion-oauth-client-secret': '' }, fetcher)).toBeUndefined();
+    expect(notionOAuthFromEnv({}, { 'notion-oauth-client-secret': CLIENT_SECRET }, fetcher)).toBeUndefined();
+    expect(notionOAuthFromEnv({ NOTION_OAUTH_CLIENT_ID: '' }, { 'notion-oauth-client-secret': CLIENT_SECRET }, fetcher)).toBeUndefined();
+    expect(notionOAuthFromEnv({ NOTION_OAUTH_CLIENT_ID: CLIENT_ID }, { 'notion-oauth-client-secret': CLIENT_SECRET }, fetcher)).toBeDefined();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("sends the browser to Notion with the client id, and exchanges a code at Notion with the id and the secret", async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ access_token: 'ntn_x', workspace_id: 'aaaaaaaa-0000-4000-8000-00000000000a' }), { status: 200 }));
+    const client = notionOAuthFromEnv({ NOTION_OAUTH_CLIENT_ID: CLIENT_ID }, { 'notion-oauth-client-secret': CLIENT_SECRET }, fetcher as unknown as typeof fetch);
+    const url = new URL(client?.authorizeUrl('https://b/oauth/notion/callback', 'the-state') as string);
+    expect(`${url.origin}${url.pathname}`).toBe('https://api.notion.com/v1/oauth/authorize');
+    expect(url.searchParams.get('client_id')).toBe(CLIENT_ID);
+    expect(url.toString()).not.toContain(CLIENT_SECRET);
+    expect(await client?.exchangeCode('the-code', 'https://b/oauth/notion/callback')).toEqual({ accessToken: 'ntn_x', workspaceId: 'aaaaaaaa-0000-4000-8000-00000000000a' });
+    const [target, init] = fetcher.mock.calls[0] as unknown as [string, { headers: Record<string, string> }];
+    expect(target).toBe('https://api.notion.com/v1/oauth/token');
+    expect(init.headers.authorization).toBe(`Basic ${Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64')}`);
+  });
+
+  it('uses the global fetch unless it is given another', async () => {
+    const fetcher = vi.fn(async () => new Response('{}', { status: 500 }));
+    vi.stubGlobal('fetch', fetcher);
+    // The default is bound when the function is called... which is why the stub must be in place when the module was loaded: ask through a fresh import.
+    vi.resetModules();
+    const fresh = await import('./bootstrap.js');
+    const client = fresh.notionOAuthFromEnv({ NOTION_OAUTH_CLIENT_ID: CLIENT_ID }, { 'notion-oauth-client-secret': CLIENT_SECRET });
+    await expect(client?.exchangeCode('c', 'https://b/cb')).rejects.toMatchObject({ status: 500 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -299,6 +351,40 @@ describe('the Lambda entry points, from environment variables to the AWS SDK', (
     expect(dynamo.commandCalls(TransactWriteCommand).flatMap((call) => call.args[0].input.TransactItems.map((item: any) => item.Put?.TableName))).toContain('meet-up-table');
     const queued = sqs.commandCalls(SendMessageCommand).map((call) => call.args[0].input);
     expect(queued).toMatchObject([{ QueueUrl: WIRING.TICK_QUEUE_URL, MessageBody: JSON.stringify({ meetingId, seq: 0 }) }]);
+  });
+
+  describe('http with the public Notion connection', () => {
+    const CLIENT_ID = '43ad872b-0000-4000-8000-000000000001';
+    const OAUTH_SECRETS = { ...SECRETS, '/meet-up/notion-oauth-client-secret': 'secret_CLIENT-SECRET-do-not-leak' };
+    type Answer = { statusCode: number; headers: Record<string, string>; cookies?: string[]; body: string };
+
+    it('starts an install when the client id and the client secret are configured: a redirect to Notion, the state in a cookie API Gateway sets', async () => {
+      ssmHoldsSecrets(OAUTH_SECRETS);
+      stub({ ...WIRING, NOTION_OAUTH_CLIENT_ID: CLIENT_ID, SECRET_NAMES: 'admin-key,notion-token,origin-secret,notion-oauth-client-secret' });
+      const { handler } = await import('./http.js');
+      const answer = (await handler(httpEvent('GET', '/oauth/notion/start'))) as Answer;
+      expect(answer.statusCode).toBe(302);
+      const target = new URL(answer.headers.location as string);
+      expect(`${target.origin}${target.pathname}`).toBe('https://api.notion.com/v1/oauth/authorize');
+      expect(target.searchParams.get('client_id')).toBe(CLIENT_ID);
+      expect(target.searchParams.get('redirect_uri')).toBe('https://board.example/oauth/notion/callback');
+      const state = target.searchParams.get('state') as string;
+      // 24 random bytes (192 bits), as base64url.
+      expect(state).toMatch(/^[A-Za-z0-9_-]{32}$/);
+      expect(answer.cookies).toEqual([`__Host-meetup-oauth=${state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`]);
+      expect(JSON.stringify(answer)).not.toContain('do-not-leak');
+    });
+
+    it.each([
+      ['without the client id', { SECRET_NAMES: 'admin-key,notion-token,origin-secret,notion-oauth-client-secret' }],
+      ['without the client secret', { NOTION_OAUTH_CLIENT_ID: CLIENT_ID, SECRET_NAMES: 'admin-key,notion-token,origin-secret' }],
+    ])('answers 404 %s', async (_case, env) => {
+      ssmHoldsSecrets(OAUTH_SECRETS);
+      stub({ ...WIRING, ...env });
+      const { handler } = await import('./http.js');
+      expect(((await handler(httpEvent('GET', '/oauth/notion/start'))) as Answer).statusCode).toBe(404);
+      expect(((await handler(httpEvent('GET', '/oauth/notion/callback', { query: { state: 's', code: 'c' } }))) as Answer).statusCode).toBe(404);
+    });
   });
 
   describe('http with Slack huddles on', () => {

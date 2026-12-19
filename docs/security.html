@@ -48,6 +48,7 @@
 <tr><th>リンクを持つ人</th><td>その会議に限り読み書きを信頼</td><td>会議のボードの読み書き、文字起こしの取得、履歴の消去、鍵の再発行、会議の削除。ほかの会議にはアクセスできません。<strong>表示名は自己申告</strong>で、AI を名乗る名前は置き換えられます。</td></tr>
 <tr><th>Notion のページを読める人</th><td>リンクを持つ人と同じ</td><td>ボードのリンクは同じページに書かれるため、ページを読める人はボードを編集できます。信頼の範囲は Notion のページの共有範囲です。</td></tr>
 <tr><th>Slack（任意）とそのチャンネルのメンバー</th><td>署名が正しい配信だけを、自分のワークスペースとアプリのものに限って受け付ける</td><td>Slack からのイベントは、署名シークレットによる署名（HMAC）で確かめます。ワークスペース ID・アプリ ID が設定と違うものは無視します。ボットを招待したチャンネルの<strong>メンバーは、ハドルのスレッドに何でも投稿できる</strong>ので、そこから読むもの（文字起こしのファイル）は、ハドルのメッセージ自身か Slack 自身の返信に付いたものに限ります（S1）。スレッドを読める人は、ボットが返信したボードのリンクを見られます（Notion のページと同じ範囲）。</td></tr>
+<tr><th>公開コネクションでつなぐ人（任意）</th><td>自分のワークスペースの組織に限って信頼</td><td><code>/oauth/notion/start</code> は誰でも開けます（資格なし）。Notion で許可できる人が、そのワークスペースを組織としてつなぎ、その組織の接続を置き換えられます。ほかの組織と既定の組織には触れません：組織はワークスペース ID の対応表で決まり、トークンは Notion がその認可に対して返したものだけを保存します。<strong>誰がつないだかは記録せず、組織の管理者もまだいません</strong>（サインインは後の段階）。</td></tr>
 <tr><th>push トークンの持ち主（拡張機能）</th><td>最小権限</td><td>題名だけの push 会議を作ることだけ（1 日 20 件）。既存の会議の中身には触れません。</td></tr>
 <tr><th>インターネット上の第三者</th><td>信頼しない</td><td>何もできないことを目標にします。会議 ID と鍵（各 192 ビットの乱数）を推測できず、管理 API は管理者キー、Notion の Webhook は秘密のパスと署名、Slack のイベントは署名が必要です。</td></tr>
 <tr><th>文字起こしと画面の入力</th><td>信頼しない（データとして扱う）</td><td>AI への入力に混じる「指示」には従いません。ボードに書ける操作はサーバーが検証し、人の編集を上書きできません。</td></tr>
@@ -259,6 +260,10 @@
 <tr><th>Webhook の秘密のパス</th><td>DynamoDB に<strong>ハッシュだけ</strong>。URL は武装した応答にだけ現れる</td><td>http</td><td>URL を知る人は偽イベントを試せます（署名が必要なので処理はされません）。ログには書かない。</td></tr>
 <tr><th>Notion の検証トークン</th><td>DynamoDB（設定の行）</td><td>http</td><td>武装のたびに消えて、握手のたびに保存されます。</td></tr>
 <tr><th>組織ごとの Notion・Slack のトークン（既定の組織以外）</th><td>DynamoDB に<strong>暗号文だけ</strong>（<code>TOK#&lt;組織ID&gt;</code>）。顧客管理の KMS の鍵 1 本で、暗号化コンテキスト「組織 ID とプロバイダー」を付けて暗号化</td><td>復号：http、tick、sweep（sweep は Notion のみ）。暗号化：http</td><td>別の組織の行に写した暗号文は復号できません。復号した値はコンテナのメモリに最長 5 分。登録の経路（OAuth）はまだありません（<a href="architecture.html#adr-connections">ADR-16</a>、<a href="spec.html#ac-org-connections">SPEC-ORG-08〜14</a>）。</td></tr>
+<tr><th>公開コネクションのクライアントシークレット（任意）</th><td>SSM <code>/meet-up/notion-oauth-client-secret</code>（SecureString）</td><td>http（<code>notionOAuthClientId</code> を設定したときだけ）</td><td>トークンの交換（<code>POST /v1/oauth/token</code>、HTTP Basic）にだけ使う。ログ・応答・リダイレクト先には出さない。</td></tr>
+<tr><th>公開コネクションの Webhook のパスと検証トークン（任意）</th><td>内部インテグレーションのものとは別の行に、同じ形（パスはハッシュだけ）で保存</td><td>http</td><td>武装は <code>POST /api/admin/connection-webhook-arm</code>。一方の URL・トークンでもう一方のイベントは通りません。</td></tr>
+<tr><th>OAuth の state</th><td>ブラウザのクッキー <code>__Host-meetup-oauth</code>（HttpOnly・Secure・SameSite=Lax・10 分）。サーバーには <strong>SHA-256 のハッシュだけ</strong>（10 分で消える）</td><td>http</td><td>192 ビットの乱数。1 回しか使えない（使用済みの印を原子的に付ける）。比較は定数時間。</td></tr>
+<tr><th>組織のリフレッシュトークン（Notion が返した場合）</th><td>DynamoDB に暗号文だけ（プロバイダー <code>notion-refresh</code>）</td><td>暗号化：http。<strong>復号できる関数はありません</strong></td><td>更新の処理はまだなく、保存するだけです。</td></tr>
 <tr><th>会議の鍵、push トークン</th><td>SHA-256 のハッシュだけ</td><td>—</td><td>push トークンは作成時に 1 度だけ表示。会議の鍵は鍵の再発行でしか変えられません。</td></tr>
 </tbody></table></div>
 <p>SSM を読む権限は関数ごとに名前で限定し、<code>kms:Decrypt</code> は SSM 経由で <code>alias/aws/ssm</code> に対してと、組織ごとの接続の鍵に対して（http・tick・sweep。暗号化コンテキストのキーが <code>orgId</code> と <code>provider</code> だけで、<code>provider</code> がその関数の呼ぶもののときに限る）だけ許可します。<code>kms:Encrypt</code> は http だけです。IAM では組織を分けられないので（どの関数もすべての組織のために動く）、関数の役割そのものを奪われた場合は、どの組織のトークンも復号されえます。SSM の値は Lambda の起動時に 1 回だけ読みます。</p>
@@ -297,6 +302,7 @@
 <li><strong>上限内の濫用</strong>：上限内であれば、LLM の費用は 1 会議あたり最悪で約 7.8 米ドルまで増えます（<a href="cost.html#worst-case">費用</a>）。プレゼンスの洪水は、WAF とフレームの計量があっても、鍵を持つ人が 50 接続で起こすと最悪 1 時間あたり約 11.5 米ドルです（<a href="cost.html#worst-case">費用</a>。<code>-c presenceEnabled=false</code> で止められます）。月額の予算アラート（既定 25 米ドル）を設定してください。</li>
 <li><strong>プロンプトインジェクション</strong>：防ぎきれません。誤ったカードがボードに載ることはあり得ます。人が確定するまで決定にならず、人が直したものは AI に上書きされません。</li>
 <li><strong>WAF の反応の遅れ</strong>：レートベースのルールがアドレスに気づくまで数秒かかります。その間は共有の流量制限だけが守ります（I1）。WAF を外した構成では、それが常態です。</li>
+<li><strong>公開コネクションを有効にしたときの上乗せ</strong>：<code>/oauth/notion/start</code> は資格なしで開けるため、誰でも state の行（10 分で消える）を作れます。流量制限（API Gateway の経路別の制限と WAF の既定の種別）だけが歯止めです。ワークスペースで許可できるメンバーは、その組織の接続を置き換えられ、置き換えた人が選んだページだけが読める状態になります（会議の検知が止まり得ます）。Notion 側で接続を取り消されたことを知らせる通知は受け取っておらず、取り消し後は読み取りの失敗としてだけ現れます。接続した組織の数に比例して、巡回の対象の一覧と上限の確認が遅くなります。</li>
 <li><strong>古い TLS</strong>：独自ドメインなしでは最低 TLS バージョンを上げられません。</li>
 <li><strong>AWS アカウントの侵害・管理者キーの漏えい</strong>：本システムの外の問題で、管理 API の全権限が奪われます。管理者キーは定期的に更新してください（<a href="guide.html#ops-keys">キーの更新</a>）。</li>
 <li><strong>パッケージの脆弱性</strong>：第 4 回監査の時点で <code>npm audit --omit=dev</code>（実行時の依存）は 0 件でした。以後は継続して検査する仕組みを入れていません。GitHub Actions はコミット固定です。</li>
@@ -318,6 +324,7 @@
 <li><strong>予約済み同時実行</strong>：新しいアカウントでは同時実行の枠が小さく、予約（合計 51）が失敗することがあります。枠の引き上げを申請するか、<code>-c httpConcurrency=0 -c wsConcurrency=0 -c tickConcurrency=0 -c sweepConcurrency=0</code> でデプロイします。</li>
 <li><strong>Slack との連携のすべて</strong>（任意）：<strong>本物の Slack では一度も動かしていません。</strong>Slack にはハドルの文字起こしをリアルタイムに返す API がなく、文字起こしは Slack の AI ハドルノート（有料プラン）が作ったときだけあり、最中に現れるか終了後かも分かりません。署名の形式、イベントの形（メッセージの編集でも来るか）、ノートの投稿者が <code>USLACKBOT</code> か（<code>slack-http.ts</code> の前提 A0〜A6、B1〜B8）は、最初の本物のハドルで 1 つずつ確かめます（<a href="quality.html#gap-slack">既知のギャップ 8</a>）。</li>
 <li><strong>Slack の経路の WAF・CloudFront</strong>：<code>/webhooks/slack/events</code> がデプロイした WAF と CloudFront を通って署名ごと届くか、発言の多いワークスペースで流量制限に当たらないかは、確かめていません。</li>
+<li><strong>公開コネクション（任意）</strong>：認可の URL とトークンの交換は本物の Notion で確かめました。次は確かめていません。（a）公開コネクションの Webhook 購読が、つないだ全ワークスペースのイベントを 1 つの URL に、本文の最上位の <code>workspace_id</code> つきで届けること。（b）OAuth の接続で、ミーティングノートの開始や変更が <code>page.content_updated</code> として届くこと。（c）トークンの応答に <code>refresh_token</code> が含まれるか、アクセストークンに期限があるか。（d）<code>__Host-</code> のクッキーが CloudFront と API Gateway を通って往復すること（ローカルの E2E では確かめています）。（a）か（b）が成り立たなければ、つないだ組織の検知は見張るページの巡回だけになります。</li>
 <li><strong>Notion のブロック操作</strong>：囲みの書き換え（<code>PATCH /v1/blocks/{id}</code>）と削除（<code>DELETE /v1/blocks/{id}</code>）は API リファレンスから実装したもので、実際には試していません。</li>
 </ol>
 <p>これに加えて、Notion の文字起こしを API で録音中に読めるか、Slack の AI ノートの出方、Bedrock のモデル ID と価格、本物の Claude での要約の質、拡張機能の画面要素の指定（既定の指定は推測）は未検証です（<a href="quality.html#gaps">品質と検証：既知のギャップ</a>）。</p>

@@ -12,7 +12,8 @@ import {
   DynamoMeetingRepository,
   retentionSeconds,
 } from '../adapters/dynamo.js';
-import { HttpNotionGateway } from '../adapters/notion-http.js';
+import { canonicalNotionId, HttpNotionGateway } from '../adapters/notion-http.js';
+import { HttpNotionOAuthClient } from '../adapters/notion-oauth.js';
 import { CachedOrgConnections } from '../adapters/org-connections.js';
 import { KmsOrgTokenStore, noOrgTokens } from '../adapters/org-tokens.js';
 import { HttpSlackGateway } from '../adapters/slack-http.js';
@@ -23,7 +24,7 @@ import { jsonLogger, memoizeAsync, randomIds, requireEnv, sleep, systemClock } f
 import { createApp, type App } from '../app/app.js';
 import { defaultConfig, tuningFromEnv } from '../app/config.js';
 import type { AppConfig } from '../app/config.js';
-import type { Logger, NotionGateway, SlackGateway, Summarizer } from '../core/ports.js';
+import type { Logger, NotionGateway, NotionOAuthClient, SlackGateway, Summarizer } from '../core/ports.js';
 
 export const log = jsonLogger((line) => console.log(line));
 
@@ -36,6 +37,10 @@ export const log = jsonLogger((line) => console.log(line));
  *                        with Slack huddles on, http also `slack-signing-secret,slack-bot-token` and tick `slack-bot-token`
  *  CONNECTIONS_KMS_ARN   ARN of the KMS key of the orgs' connections (http, tick, sweep; unset in ws: no org's connection is readable there)
  *  SLACK_TEAM_ID, SLACK_APP_ID   the one Slack workspace / app whose events are acted on (http; without both the events route answers 404)
+ *  NOTION_OAUTH_CLIENT_ID  client id of the public Notion connection (http). Customers can connect a workspace only when it is set
+ *                        AND the function was given the secret `notion-oauth-client-secret`; otherwise the install routes answer 404
+ *  NOTION_WORKSPACE_ID   the Notion workspace of the deployment's own token (http): it cannot be connected through the public connection as well
+ *  MAX_LIVE_MEETINGS_PER_ORG  most live boards of one org other than the default one (default 10)
  *  PRESENCE_ENABLED      `false` turns the relay of cursors/selections off (default on)
  *  NOTION_RESULTS_ENABLED  `false` turns writing a meeting's results into its Notion page off (default on)
  *  NOTION_EMBED_ENABLED  `true` adds an embed block showing the board to the link in the Notion page (default off)
@@ -74,10 +79,22 @@ export function appConfigFromEnv(
     slackSigningSecret,
     slackTeamId: env.SLACK_TEAM_ID ?? '',
     slackAppId: env.SLACK_APP_ID ?? '',
+    // A value that is not a Notion id names no workspace.
+    notionWorkspaceId: canonicalNotionId(env.NOTION_WORKSPACE_ID) ?? '',
     presenceEnabled: env.PRESENCE_ENABLED !== 'false',
     ...notionSwitchesFromEnv(env),
     ...tuningFromEnv(env, logger),
   });
+}
+
+/**
+ * The public Notion connection of the deployment, or undefined (the install routes are off) unless both
+ * halves are there: the client id (NOTION_OAUTH_CLIENT_ID) and the client secret (`notion-oauth-client-secret`).
+ */
+export function notionOAuthFromEnv(env: NodeJS.ProcessEnv, secrets: Secrets, fetcher: typeof fetch = fetch): NotionOAuthClient | undefined {
+  const clientId = env.NOTION_OAUTH_CLIENT_ID;
+  const clientSecret = secrets['notion-oauth-client-secret'];
+  return clientId && clientSecret ? new HttpNotionOAuthClient({ clientId, clientSecret, fetch: fetcher }) : undefined;
 }
 
 /** A summarizer whose model client is created by `create` on the first `summarize`, then kept. */
@@ -133,6 +150,7 @@ export async function build(env: NodeJS.ProcessEnv): Promise<Runtime> {
         create: { notion: notionGateway, slack: slackGateway },
         clock: systemClock,
       }),
+      notionOAuth: notionOAuthFromEnv(env, secrets),
       summarizer: summarizerFromEnv(env, secrets),
       clock: systemClock,
       ids: randomIds,

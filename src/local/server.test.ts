@@ -13,7 +13,7 @@ import type { NotionGateway } from '../core/ports.js';
 import { meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
 import type { BoardSnapshot, Meeting, ServerMessage } from '../core/types.js';
 import { FakeNotion, RecordingLogger, ScriptedSummarizer } from './memory.js';
-import { isLoopback, MAX_WS_FRAME_BYTES, pageHeaders, SECURITY_HEADERS, startLocalServer } from './server.js';
+import { isLoopback, LOCAL_WORKSPACE_ID, MAX_WS_FRAME_BYTES, OAUTH_SIM_CLIENT_ID, pageHeaders, SECURITY_HEADERS, startLocalServer } from './server.js';
 import type { LocalServer, LocalServerOptions } from './server.js';
 
 const ADMIN = 'local-admin-key-0123456789-0123456789';
@@ -619,7 +619,7 @@ describe('local server: Notion simulator controls (/dev)', () => {
       type: 'page.content_updated',
       entity: { id: pageId, type: 'page' },
       data: { updated_blocks: [{ id: blockId, type: 'block' }] },
-      workspace_id: 'local-workspace',
+      workspace_id: LOCAL_WORKSPACE_ID,
       subscription_id: 'local-subscription',
       integration_id: 'local-integration',
       attempt_number: 1,
@@ -1482,5 +1482,357 @@ describe('local server: the whole loop', () => {
     const late = linkParts((await server.app.createMeetingManually(server.adminKey, { title: 'late' })).url);
     await pause(50);
     expect((await server.world.meetings.getMeeting(late.meetingId))?.tickSeq).toBe(0);
+  });
+});
+
+describe('local server: the public Notion connection against the simulated Notion', () => {
+  const WS_A = 'aaaaaaaa-0000-4000-8000-00000000000a';
+  const WS_B = 'bbbbbbbb-0000-4000-8000-00000000000b';
+  const COOKIE = '__Host-meetup-oauth';
+  /** Path and query of a redirect's target (the server's own address is where every step of the install lives). */
+  const next = (answer: Answer): string => {
+    const target = new URL(String(answer.headers.location));
+    return `${target.pathname}${target.search}`;
+  };
+  const cookieOf = (answer: Answer): string => String((answer.headers['set-cookie'] as string[])[0]).split(';')[0] as string;
+
+  /** A browser begins the install: where it is sent (the simulated Notion's authorize page) and the cookie it was given. */
+  async function begin(server: LocalServer): Promise<{ authorize: string; cookie: string; state: string }> {
+    const started = await send(server, 'GET', '/oauth/notion/start');
+    expect(started.status).toBe(302);
+    const cookie = cookieOf(started);
+    return { authorize: next(started), cookie, state: cookie.slice(cookie.indexOf('=') + 1) };
+  }
+  /** The whole install, as a browser goes through it; resolves with the last redirect. */
+  async function install(server: LocalServer, workspace: string | undefined, more = ''): Promise<Answer> {
+    const { authorize, cookie } = await begin(server);
+    const consent = await send(server, 'GET', `${authorize}${workspace === undefined ? '' : `&workspace=${workspace}`}${more}`);
+    expect(consent.status).toBe(302);
+    return send(server, 'GET', next(consent), { headers: { cookie } });
+  }
+  const orgOf = async (server: LocalServer, workspace: string): Promise<string | undefined> => (await server.world.config.get(`orgmap:notion:${workspace}`)) as string | undefined;
+  /** A recording meeting in a customer's workspace, and Notion's event for it. */
+  async function meet(server: LocalServer, workspace: string): Promise<{ pageId: string; blockId: string; webhook: Answer }> {
+    const { pageId, blockId } = (await call(server, 'POST', '/dev/meetings', { workspace, title: 'Customer sync' })).json as Record<string, string>;
+    const webhook = await call(server, 'POST', '/dev/webhook', { pageId, workspace });
+    return { pageId: pageId as string, blockId: blockId as string, webhook };
+  }
+  const stateOf = async (server: LocalServer, workspace: string) => (await call(server, 'POST', '/dev/workspace/state', { workspace })).json as { boardLinks: Array<Record<string, string>>; pages: Record<string, unknown> };
+
+  it('start sends the browser to the simulated authorize page, with the connection, its callback and a state that is also in the cookie', async () => {
+    const server = await start();
+    const started = await send(server, 'GET', '/oauth/notion/start');
+    const target = new URL(String(started.headers.location));
+    expect(`${target.origin}${target.pathname}`).toBe(`${server.url}/dev/notion/oauth/authorize`);
+    expect(Object.fromEntries(target.searchParams)).toEqual({
+      client_id: 'local-notion-client',
+      response_type: 'code',
+      owner: 'user',
+      redirect_uri: `${server.url}/oauth/notion/callback`,
+      state: expect.stringMatching(/^[\w-]{32}$/),
+    });
+    expect(started.headers['set-cookie']).toEqual([`${COOKIE}=${target.searchParams.get('state')}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`]);
+    expect(started.headers['referrer-policy']).toBe('no-referrer');
+    expect(started.text).toBe('');
+  });
+
+  it('connects a workspace: consent at the simulated Notion, back with a code, the code exchanged for a token that opens that workspace', async () => {
+    const server = await start();
+    const done = await install(server, WS_A);
+    expect(done.status).toBe(302);
+    expect(done.headers.location).toBe(`${server.url}/connected.html`);
+    expect(done.headers['set-cookie']).toEqual([`${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`]);
+    const orgId = (await orgOf(server, WS_A)) as string;
+    expect(orgId).toMatch(/^org_[\w-]{32}$/);
+    const token = (await server.world.orgTokens.get(orgId, 'notion')) as string;
+    expect(token).toMatch(/^ntn_sim_[\w-]{32}$/);
+    const workspace = server.world.notionWorkspaces.get(WS_A);
+    expect(workspace).toBeInstanceOf(FakeNotion);
+    expect(server.world.workspaces.notion(token)).toBe(workspace);
+    expect(workspace).not.toBe(server.world.notion);
+    expect([...server.world.notionWorkspaces.keys()]).toEqual([WS_A]);
+  });
+
+  it('a meeting in the connected workspace gets its board in that org, read and written with that org\'s token; the default org\'s Notion is not touched', async () => {
+    const server = await start();
+    await install(server, WS_A);
+    const orgId = (await orgOf(server, WS_A)) as string;
+    const { pageId, blockId, webhook } = await meet(server, WS_A);
+    expect(webhook.json).toMatchObject({ status: 200, response: { ok: true, result: 'page_changed' }, event: { workspace_id: WS_A, entity: { id: pageId }, data: { updated_blocks: [{ id: blockId, type: 'block' }] } } });
+    const { boardLinks } = await stateOf(server, WS_A);
+    expect(boardLinks).toMatchObject([{ pageId, blockId }]);
+    const { meetingId, key } = linkParts(boardLinks[0]?.url);
+    expect((await server.world.meetings.getMeeting(meetingId))?.orgId).toBe(orgId);
+    expect((await call(server, 'GET', '/dev/state')).json).toEqual({ slackLinks: [], pages: {}, boardLinks: [] });
+
+    // The transcript is read from that workspace, and the recording's end ends the meeting.
+    const line = await call(server, 'POST', '/dev/transcript', { workspace: WS_A, blockId, speaker: '田中', text: TOPIC_LINE });
+    expect(line.json).toEqual({ sourceId: expect.any(String) });
+    await vi.waitFor(async () => expect((await call(server, 'GET', `/api/meetings/${meetingId}/transcript`, undefined, key)).json.segments).toMatchObject([{ text: TOPIC_LINE }]));
+    expect((await call(server, 'POST', '/dev/transcript/edit', { workspace: WS_A, blockId, sourceId: line.json.sourceId, text: '訂正しました。' })).json).toEqual({ ok: true });
+    await vi.waitFor(async () => expect((await call(server, 'GET', `/api/meetings/${meetingId}/transcript`, undefined, key)).json.segments).toMatchObject([{ text: '訂正しました。' }]));
+    expect((await call(server, 'POST', '/dev/end', { workspace: WS_A, blockId })).json).toEqual({ ok: true });
+    await vi.waitFor(async () => expect((await snapshot(server, { meetingId, key })).meeting.status).toBe('ended'));
+  });
+
+  it('the same dev request without `workspace` is about the default org\'s Notion, and one for a workspace nobody authorised is unknown', async () => {
+    const server = await start();
+    await install(server, WS_A);
+    const { blockId } = (await call(server, 'POST', '/dev/meetings', { workspace: WS_A })).json as Record<string, string>;
+    // The block lives in A's workspace only.
+    expect((await call(server, 'POST', '/dev/transcript', { blockId, text: 'x' })).status).toBe(404);
+    expect((await call(server, 'POST', '/dev/transcript', { workspace: WS_A, blockId, text: 'x' })).status).toBe(200);
+    for (const [path, body] of [
+      ['/dev/meetings', {}],
+      ['/dev/transcript', { blockId, text: 'x' }],
+      ['/dev/transcript/edit', { blockId, sourceId: 's', text: 'x' }],
+      ['/dev/end', { blockId }],
+      ['/dev/webhook', { pageId: PAGE }],
+      ['/dev/workspace/state', {}],
+    ] as const) {
+      expect(await call(server, 'POST', path, { ...body, workspace: WS_B }), path).toMatchObject({ status: 404, json: { error: 'unknown workspace' } });
+    }
+    expect(await call(server, 'POST', '/dev/workspace/state', {})).toMatchObject({ status: 400 });
+    expect(await call(server, 'POST', '/dev/workspace/state', { workspace: WS_A })).toMatchObject({ status: 200, json: { boardLinks: [], pages: {} } });
+    expect(server.world.notion.boardLinks).toEqual([]);
+  });
+
+  it("an event of a workspace that is not connected is ignored: no board anywhere, and the connected workspace's meeting is left alone", async () => {
+    const server = await start();
+    await install(server, WS_A);
+    const a = await meet(server, WS_A);
+    // Somebody consented for B at the simulated Notion, but never came back: the workspace exists, no org has it.
+    const { authorize } = await begin(server);
+    await send(server, 'GET', `${authorize}&workspace=${WS_B}`);
+    expect(await orgOf(server, WS_B)).toBeUndefined();
+    // The same page and block ids as A's meeting.
+    await call(server, 'POST', '/dev/meetings', { workspace: WS_B, pageId: a.pageId, blockId: a.blockId });
+    const before = await stateOf(server, WS_A);
+    const ignored = await call(server, 'POST', '/dev/webhook', { pageId: a.pageId, workspace: WS_B });
+    expect(ignored.json).toMatchObject({ status: 200, response: { ok: true, result: 'ignore' }, event: { workspace_id: WS_B } });
+    expect(await stateOf(server, WS_B)).toEqual({ boardLinks: [], pages: {} });
+    expect(await stateOf(server, WS_A)).toEqual(before);
+    expect(await server.world.meetings.listLiveMeetingIds()).toHaveLength(1);
+    expect(server.world.notion.boardLinks).toEqual([]);
+  });
+
+  it("a customer workspace's events come through the subscription of the public connection: its own URL and its own signing secret, armed by its own admin route", async () => {
+    const server = await start();
+    await install(server, WS_A);
+    const own = await detectedMeeting(server);
+    const { webhook } = await meet(server, WS_A);
+    const { json: setup } = await call(server, 'GET', '/api/admin/setup', undefined, ADMIN);
+    expect(setup).toEqual({
+      webhookPathConfigured: true,
+      verificationTokenStored: true,
+      verificationToken: expect.stringMatching(/^secret_.{32}$/),
+      connection: { webhookPathConfigured: true, verificationTokenStored: true, verificationToken: expect.stringMatching(/^secret_.{32}$/) },
+    });
+    expect(setup.connection.verificationToken).not.toBe(setup.verificationToken);
+    // The customer's event was signed with the connection's secret, the default org's with the integration's.
+    expect(verifySignature(JSON.stringify(webhook.json.event), webhook.json.signature, setup.connection.verificationToken)).toBe(true);
+    expect(verifySignature(JSON.stringify(webhook.json.event), webhook.json.signature, setup.verificationToken)).toBe(false);
+    expect(await server.world.config.get('notion.connection.webhookPathHash')).not.toBe(await server.world.config.get('notion.webhookPathHash'));
+    expect(await server.world.config.get('notion.connection.handshakeArmedUntil')).toBeUndefined();
+    // Each handshake happened once: further events reuse the URL they were given.
+    const hashes = [await server.world.config.get('notion.connection.webhookPathHash'), await server.world.config.get('notion.webhookPathHash')];
+    expect((await meet(server, WS_A)).webhook.json).toMatchObject({ status: 200, response: { result: 'page_changed' } });
+    expect((await call(server, 'POST', '/dev/webhook', { pageId: own.pageId })).json).toMatchObject({ status: 200 });
+    expect([await server.world.config.get('notion.connection.webhookPathHash'), await server.world.config.get('notion.webhookPathHash')]).toEqual(hashes);
+  });
+
+  it("leaves a connection webhook that somebody else set up alone: the simulated Notion's event is then refused", async () => {
+    const server = await start();
+    await install(server, WS_A);
+    const armed = await call(server, 'POST', '/api/admin/connection-webhook-arm', undefined, ADMIN);
+    const path = new URL(armed.json.webhookUrl).pathname;
+    expect((await call(server, 'POST', path, { verification_token: 'secret_set_up_by_hand' })).status).toBe(200);
+    const { webhook } = await meet(server, WS_A);
+    expect(webhook.json).toMatchObject({ status: 404 });
+    expect(await server.world.config.get('notion.connection.verificationToken')).toBe('secret_set_up_by_hand');
+  });
+
+  it('two workspaces are two orgs with a workspace each; installing one again gives the same org a new token for the same workspace', async () => {
+    const server = await start();
+    await install(server, WS_A);
+    await install(server, WS_B);
+    const [a, b] = [(await orgOf(server, WS_A)) as string, (await orgOf(server, WS_B)) as string];
+    expect(a).not.toBe(b);
+    const first = (await server.world.orgTokens.get(a, 'notion')) as string;
+    const workspaceA = server.world.notionWorkspaces.get(WS_A);
+    expect((await install(server, WS_A.toUpperCase())).headers.location).toBe(`${server.url}/connected.html`);
+    expect(await orgOf(server, WS_A)).toBe(a);
+    const second = (await server.world.orgTokens.get(a, 'notion')) as string;
+    expect(second).not.toBe(first);
+    // The workspace itself (its pages) is the one it was.
+    expect(server.world.notionWorkspaces.get(WS_A)).toBe(workspaceA);
+    expect(server.world.workspaces.notion(second)).toBe(server.world.notionWorkspaces.get(WS_A));
+    expect(server.world.workspaces.notion((await server.world.orgTokens.get(b, 'notion')) as string)).toBe(server.world.notionWorkspaces.get(WS_B));
+    expect(server.world.notionWorkspaces.get(WS_A)).not.toBe(server.world.notionWorkspaces.get(WS_B));
+  });
+
+  it('consent without a named workspace is for a new workspace', async () => {
+    const server = await start();
+    expect((await install(server, undefined)).headers.location).toBe(`${server.url}/connected.html`);
+    const [workspace] = [...server.world.notionWorkspaces.keys()];
+    expect(workspace).toMatch(UUID);
+    expect(await orgOf(server, workspace as string)).toMatch(/^org_/);
+  });
+
+  it("refuses the simulator's own workspace (the default org's) and a denied consent, and ends on the page that says it did not work", async () => {
+    const server = await start();
+    expect((await install(server, LOCAL_WORKSPACE_ID)).headers.location).toBe(`${server.url}/connect-failed.html`);
+    expect(await orgOf(server, LOCAL_WORKSPACE_ID)).toBeUndefined();
+
+    const { authorize, cookie, state } = await begin(server);
+    const denied = await send(server, 'GET', `${authorize}&workspace=${WS_A}&deny=1`);
+    expect(denied.status).toBe(302);
+    expect(denied.text).toBe('');
+    expect(next(denied)).toBe(`/oauth/notion/callback?state=${state}&error=access_denied`);
+    expect(denied.headers['cache-control']).toBe('no-store');
+    expect((await send(server, 'GET', next(denied), { headers: { cookie } })).headers.location).toBe(`${server.url}/connect-failed.html`);
+    expect(await orgOf(server, WS_A)).toBeUndefined();
+    // No workspace came of a consent that was denied.
+    expect(server.world.notionWorkspaces.has(WS_A)).toBe(false);
+  });
+
+  it('the callback needs the cookie of the browser that began', async () => {
+    const server = await start();
+    const { authorize } = await begin(server);
+    const consent = await send(server, 'GET', `${authorize}&workspace=${WS_A}`);
+    expect((await send(server, 'GET', next(consent))).headers.location).toBe(`${server.url}/connect-failed.html`);
+    const other = await begin(server);
+    expect((await send(server, 'GET', next(consent), { headers: { cookie: other.cookie } })).headers.location).toBe(`${server.url}/connect-failed.html`);
+    expect(await orgOf(server, WS_A)).toBeUndefined();
+  });
+
+  it.each([
+    ['another client id', (q: URLSearchParams) => q.set('client_id', 'someone-else')],
+    ['no client id', (q: URLSearchParams) => q.delete('client_id')],
+    ['a redirect URI that is not the registered one', (q: URLSearchParams) => q.set('redirect_uri', 'https://evil.example/callback')],
+    ['no redirect URI', (q: URLSearchParams) => q.delete('redirect_uri')],
+    ['no state', (q: URLSearchParams) => q.delete('state')],
+    ['an empty state', (q: URLSearchParams) => q.set('state', '')],
+    ['a workspace that is not an id', (q: URLSearchParams) => q.set('workspace', 'acme')],
+  ])('the simulated authorize page answers 400 invalid_request to %s, and redirects nowhere', async (_name, change) => {
+    const server = await start();
+    const { authorize } = await begin(server);
+    const [pathname, search] = authorize.split('?') as [string, string];
+    const query = new URLSearchParams(search);
+    change(query);
+    const answer = await send(server, 'GET', `${pathname}?${query.toString()}`);
+    expect(answer).toMatchObject({ status: 400, json: { error: 'invalid_request' } });
+    expect(answer.headers.location).toBeUndefined();
+    expect(server.world.notionWorkspaces.size).toBe(0);
+  });
+
+  describe('the simulated token endpoint', () => {
+    afterEach(() => void vi.restoreAllMocks());
+
+    /** A server whose connection's credentials (as it sends them to the token endpoint) are known, and a fresh code for WS_A. */
+    async function withCredentials() {
+      // The server sends them with the `fetch` it finds when it starts: watched from before that.
+      const fetched = vi.spyOn(globalThis, 'fetch');
+      const server = await start();
+      await install(server, WS_B);
+      const sent = fetched.mock.calls.find(([target]) => String(target).endsWith('/dev/notion/oauth/token')) as unknown as [string, { headers: Record<string, string>; body: string }];
+      const authorization = sent[1].headers.authorization as string;
+      const redirectUri = (JSON.parse(sent[1].body) as { redirect_uri: string }).redirect_uri;
+      const code = async (): Promise<string> => {
+        const { authorize } = await begin(server);
+        return new URL(String((await send(server, 'GET', `${authorize}&workspace=${WS_A}`)).headers.location)).searchParams.get('code') as string;
+      };
+      /** `auth` null: no Authorization header at all. */
+      const token = (body: unknown, auth: string | null = authorization): Promise<Answer> =>
+        send(server, 'POST', '/dev/notion/oauth/token', { body, headers: auth === null ? {} : { authorization: auth } });
+      return { server, authorization, redirectUri, code, token };
+    }
+
+    it('exchanges a code once, with the redirect URI it was issued for, for a new token that opens the code\'s workspace', async () => {
+      const s = await withCredentials();
+      expect(s.redirectUri).toBe(`${s.server.url}/oauth/notion/callback`);
+      const code = await s.code();
+      const answer = await s.token({ grant_type: 'authorization_code', code, redirect_uri: s.redirectUri });
+      expect(answer.status).toBe(200);
+      expect(answer.json).toEqual({ access_token: expect.stringMatching(/^ntn_sim_[\w-]{32}$/), token_type: 'bearer', bot_id: expect.stringMatching(UUID), workspace_id: WS_A, workspace_name: 'simulated workspace' });
+      expect(s.server.world.workspaces.notion(answer.json.access_token)).toBe(s.server.world.notionWorkspaces.get(WS_A));
+      // A code is good for one exchange.
+      expect(await s.token({ grant_type: 'authorization_code', code, redirect_uri: s.redirectUri })).toMatchObject({ status: 400, json: { error: 'invalid_grant' } });
+      // Another code, another token.
+      const again = await s.token({ code: await s.code(), redirect_uri: s.redirectUri });
+      expect(again.json.access_token).not.toBe(answer.json.access_token);
+    });
+
+    it('answers 401 invalid_client without the connection\'s credentials, and the code stays good', async () => {
+      const s = await withCredentials();
+      const code = await s.code();
+      const body = { code, redirect_uri: s.redirectUri };
+      const [scheme, value] = s.authorization.split(' ') as [string, string];
+      const decoded = Buffer.from(value, 'base64').toString('utf8');
+      expect(scheme).toBe('Basic');
+      expect(decoded.startsWith(`${OAUTH_SIM_CLIENT_ID}:secret_`)).toBe(true);
+      for (const auth of [null, '', `Bearer ${value}`, `Basic ${Buffer.from(`${decoded}x`).toString('base64')}`, `Basic ${Buffer.from(`other:${decoded.split(':')[1]}`).toString('base64')}`]) {
+        expect(await s.token(body, auth), String(auth)).toMatchObject({ status: 401, json: { error: 'invalid_client' } });
+      }
+      expect((await s.token(body)).status).toBe(200);
+    });
+
+    it('answers 400 invalid_grant to an unknown code, to no code, and to a code presented with another redirect URI (which spends it)', async () => {
+      const s = await withCredentials();
+      expect(await s.token({ code: 'never-issued', redirect_uri: s.redirectUri })).toMatchObject({ status: 400, json: { error: 'invalid_grant' } });
+      expect(await s.token({ redirect_uri: s.redirectUri })).toMatchObject({ status: 400, json: { error: 'invalid_grant' } });
+      const code = await s.code();
+      expect(await s.token({ code, redirect_uri: `${s.redirectUri}/` })).toMatchObject({ status: 400, json: { error: 'invalid_grant' } });
+      expect(await s.token({ code })).toMatchObject({ status: 400, json: { error: 'invalid_grant' } });
+      expect(await s.token({ code, redirect_uri: s.redirectUri })).toMatchObject({ status: 400, json: { error: 'invalid_grant' } });
+    });
+
+    it('answers 400 invalid_request to a body that is not JSON', async () => {
+      const s = await withCredentials();
+      expect(await s.token('code=abc')).toMatchObject({ status: 400, json: { error: 'invalid_request' } });
+    });
+  });
+
+  it('the simulated endpoints answer their own method only, and no page of another origin', async () => {
+    const server = await start();
+    const { authorize } = await begin(server);
+    expect((await send(server, 'POST', authorize)).status).toBe(404);
+    expect((await send(server, 'GET', '/dev/notion/oauth/token')).status).toBe(404);
+    expect((await send(server, 'GET', authorize, { headers: { origin: 'https://evil.example' } })).status).toBe(403);
+    expect((await send(server, 'POST', '/dev/notion/oauth/token', { body: {}, headers: { origin: 'https://evil.example' } })).status).toBe(403);
+    expect(server.world.notionWorkspaces.size).toBe(0);
+  });
+
+  it('without /dev there is no simulated Notion and no public connection: the install routes and the simulated endpoints are 404', async () => {
+    const server = await start({ dev: false });
+    for (const path of ['/oauth/notion/start', '/oauth/notion/callback?state=s&code=c', '/dev/notion/oauth/authorize?client_id=x']) {
+      expect((await send(server, 'GET', path)).status, path).toBe(404);
+    }
+    expect((await send(server, 'POST', '/dev/notion/oauth/token', { body: {} })).status).toBe(404);
+  });
+
+  it('uses the public connection it is given instead of the simulated one, with or without /dev', async () => {
+    for (const dev of [true, false]) {
+      const exchanged: string[] = [];
+      const server = await start({
+        dev,
+        notionOAuth: {
+          authorizeUrl: (redirectUri, state) => `https://notion.example/authorize?to=${encodeURIComponent(redirectUri)}&state=${state}`,
+          exchangeCode: async (code) => {
+            exchanged.push(code);
+            return { accessToken: 'ntn_given', workspaceId: WS_A };
+          },
+        },
+      });
+      const started = await send(server, 'GET', '/oauth/notion/start');
+      const target = new URL(String(started.headers.location));
+      expect(`${target.origin}${target.pathname}`).toBe('https://notion.example/authorize');
+      expect(target.searchParams.get('to')).toBe(`${server.url}/oauth/notion/callback`);
+      const state = target.searchParams.get('state') as string;
+      const done = await send(server, 'GET', `/oauth/notion/callback?state=${state}&code=given-code`, { headers: { cookie: cookieOf(started) } });
+      expect(done.headers.location).toBe(`${server.url}/connected.html`);
+      expect(exchanged).toEqual(['given-code']);
+      expect(await server.world.orgTokens.get((await orgOf(server, WS_A)) as string, 'notion')).toBe('ntn_given');
+    }
   });
 });

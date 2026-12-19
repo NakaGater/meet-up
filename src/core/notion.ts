@@ -130,7 +130,7 @@ function blockHints(updatedBlocks: unknown[]): string[] {
 
 export type WebhookAction =
   | { kind: 'verification'; token: string }
-  | { kind: 'page_changed'; eventId: string; timestamp: string; pageId: string; blockIds: string[] }
+  | { kind: 'page_changed'; eventId: string; timestamp: string; pageId: string; blockIds: string[]; workspaceId: string }
   | { kind: 'ignore' };
 
 /**
@@ -144,7 +144,9 @@ export type WebhookAction =
  *    is the event's `timestamp` string verbatim ('' when missing; the caller judges its age).
  *    `blockIds` are the normalised ids of the `data.updated_blocks` entries of type 'block'
  *    (at most MAX_WEBHOOK_BLOCK_HINTS, in order; entries whose id is not a UUID are dropped):
- *    hints where in the page a meeting block may be, even when it is nested.
+ *    hints where in the page a meeting block may be, even when it is nested. `workspaceId` is the
+ *    event's top-level `workspace_id`, normalised like every id ('' when it is missing or not a UUID):
+ *    the workspace the event is about, which decides whose event it is.
  *  - anything else -> ignore
  */
 export function parseWebhook(body: unknown): WebhookAction {
@@ -158,7 +160,7 @@ export function parseWebhook(body: unknown): WebhookAction {
   if (!wanted || entity.type !== 'page' || pageId === undefined || eventId === undefined) return { kind: 'ignore' };
   const updated: unknown = record(b.data).updated_blocks;
   const blockIds = Array.isArray(updated) ? blockHints(updated) : [];
-  return { kind: 'page_changed', eventId, timestamp: str(b.timestamp), pageId, blockIds };
+  return { kind: 'page_changed', eventId, timestamp: str(b.timestamp), pageId, blockIds, workspaceId: uuid(b.workspace_id) ?? '' };
 }
 
 function sha256(value: string): Buffer {

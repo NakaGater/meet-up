@@ -102,6 +102,21 @@ export interface StackConfig {
    */
   slackTeamId?: string;
   slackAppId?: string;
+  /**
+   * The public Notion connection (OAuth): customers connect their own Notion workspace. OFF unless
+   * `-c notionOAuthClientId=…` (the connection's OAuth client id; not a secret) is given. Only then does the
+   * stack get the routes `GET /oauth/notion/start` and `GET /oauth/notion/callback` (and the edge the
+   * path `/oauth/*`), and only then does the http function name and may read the secret
+   * `notion-oauth-client-secret`, which must exist as an SSM SecureString parameter before the deployment.
+   */
+  notionOAuthClientId?: string;
+  /**
+   * The Notion workspace of the deployment's own token (`notion-token`), passed to the http function as
+   * NOTION_WORKSPACE_ID. Optional, recommended with `notionOAuthClientId`: this workspace cannot be
+   * connected through the public connection as well (it would get every board twice, once in each org),
+   * and an event about it at the connection's webhook URL is ignored.
+   */
+  notionWorkspaceId?: string;
   /** Days after which meeting data expires from DynamoDB (TTL). 0 = keep forever. */
   retentionDays: number;
   /**
@@ -118,6 +133,11 @@ export interface StackConfig {
    */
   maxLiveHuddles?: number;
   maxLiveHuddlesPerChannel?: number;
+  /**
+   * How many boards of one org (other than the default org) may be live at once, passed to the Lambdas as
+   * MAX_LIVE_MEETINGS_PER_ORG. A meeting above it gets no board for now (one log line). Unset = the app's own default (10).
+   */
+  maxLiveMeetingsPerOrg?: number;
 }
 
 /** Accepted ranges of the pacing settings and huddle caps (the same ones the app enforces; 900 s is the longest SQS delay). */
@@ -127,6 +147,7 @@ export const TUNING_RANGES = {
   summarizeMaxWaitSeconds: { min: 1, max: 3600 },
   maxLiveHuddles: { min: 1, max: 1000 },
   maxLiveHuddlesPerChannel: { min: 1, max: 1000 },
+  maxLiveMeetingsPerOrg: { min: 1, max: 1000 },
 } as const;
 
 /**
@@ -252,6 +273,9 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SLACK_TEAM_ID = /^T[A-Z0-9]{1,19}$/;
 const SLACK_APP_ID = /^A[A-Z0-9]{1,19}$/;
 
+/** A Notion id (OAuth client id, workspace id): a UUID, with or without dashes. */
+const NOTION_UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+
 /** Comma-separated regions (or an array from cdk.json). Unset or empty = undefined. */
 function regionList(value: unknown, key: string): string[] | undefined {
   const parts = (Array.isArray(value) ? value.map(String) : (optionalString(value) ?? '').split(','))
@@ -344,11 +368,14 @@ export function configFromContext(get: Lookup): StackConfig {
     certificateArn,
     slackTeamId,
     slackAppId,
+    notionOAuthClientId: optionalMatching(get('notionOAuthClientId'), NOTION_UUID, 'the OAuth client id of a Notion connection (a UUID)', 'notionOAuthClientId'),
+    notionWorkspaceId: optionalMatching(get('notionWorkspaceId'), NOTION_UUID, 'a Notion workspace id (a UUID)', 'notionWorkspaceId'),
     retentionDays: nonNegative(get('retentionDays'), d.retentionDays, 'retentionDays'),
     pollIntervalSeconds: optionalTuning(get('pollIntervalSeconds'), 'pollIntervalSeconds'),
     summarizeMinChars: optionalTuning(get('summarizeMinChars'), 'summarizeMinChars'),
     summarizeMaxWaitSeconds: optionalTuning(get('summarizeMaxWaitSeconds'), 'summarizeMaxWaitSeconds'),
     maxLiveHuddles: optionalTuning(get('maxLiveHuddles'), 'maxLiveHuddles'),
     maxLiveHuddlesPerChannel: optionalTuning(get('maxLiveHuddlesPerChannel'), 'maxLiveHuddlesPerChannel'),
+    maxLiveMeetingsPerOrg: optionalTuning(get('maxLiveMeetingsPerOrg'), 'maxLiveMeetingsPerOrg'),
   };
 }

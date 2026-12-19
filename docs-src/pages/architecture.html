@@ -6,7 +6,7 @@
 <dl class="defs">
 <dt>ボード（議論の地図）</dt><dd>1 つの会議に対応する Web ページ。要約、次に決めるべきこと、議題・論点・選択肢・根拠のカードとその関係の線を表示します（<a href="spec.html#board-model">モデル</a>）。</dd>
 <dt>tick（ティック）</dt><dd>進行中の会議 1 つにつき約 15 秒ごとに繰り返される 1 回分の処理。「文字起こしを取りに行く → 必要なら要約する → 次の tick を予約する」を行います。</dd>
-<dt>スイープ（定期巡回）</dt><dd>1 分ごとに動く見回りです。まず、tick が止まっている進行中の会議を見つけて tick を投入し直し、次に Notion 全体から最近のミーティングノートを調べて、Webhook で検知し損ねた会議を拾います（<a href="#algo-recovery">鎖の自動復旧</a>）。</dd>
+<dt>スイープ（定期巡回）</dt><dd>1 分ごとに動く見回りです。まず、tick が止まっている進行中の会議を見つけて tick を投入し直し、次に Notion 全体から最近のミーティングノートを調べて、Webhook で検知し損ねた会議を拾います（<a href="#algo-recovery">鎖の自動復旧</a>）。公開コネクションで接続した組織については、全体を調べる代わりに、その組織の監視ページを読みます（<a href="#adr-oauth">ADR-19</a>）。</dd>
 <dt>Webhook</dt><dd>Notion が「ページが変わった」ことを本システムの URL へ HTTP で知らせてくる仕組みです。</dd>
 <dt>入力元（ソース）</dt><dd>会議が文字起こしを受け取る元。Notion、Slack のハドル（任意）、push（外から送り込む）の 3 種類で、<code>Meeting.source</code> に記録します。Slack では Events API（Slack が署名つきで知らせてくる、Webhook に近い仕組み）で会議を見つけ、Web API で文字起こしを読みます（<a href="spec.html#sources">会議の入力元</a>）。</dd>
 <dt>ケイパビリティ URL（会議のリンク）</dt><dd>URL そのものが鍵になっている URL。知っている人は読み書きでき、ログインは不要です。会議ごとに鍵は 1 つです（<a href="spec.html#access">共有モデル</a>）。</dd>
@@ -41,7 +41,7 @@
 <thead><tr><th>構成要素</th><th>AWS サービス</th><th>役割と主な設定</th></tr></thead>
 <tbody>
 <tr><th>防御の入口</th><td>AWS WAF（CloudFront 用、us-east-1 の別スタック <code>MeetUpWafStack</code>）</td><td>既定で有効（<code>-c wafEnabled=false</code> で無効化）。既知の悪い入力を遮断、IP ごとの経路別の流量制限（5 分あたり：全体 3,000、Webhook 600、WebSocket のハンドシェイク 100、管理 50。超えたアドレスには 429 とリトライ待ち 30 秒）。経路は URL デコードと正規化のあとで分類（<code>/api/%61dmin/x</code> も管理 API の扱い）。CommonRuleSet は検出のみ（誤遮断を避ける）。WAF のログとサンプリングは意図的に無効。固定費は月 11 米ドル（<a href="cost.html">費用</a>）。</td></tr>
-<tr><th>配信の入口</th><td>CloudFront</td><td>画面のファイルと API・WebSocket を<strong>同じドメインの 1 つのオリジン</strong>で配信します（CORS が要らない）。<code>/api/*</code>・<code>/webhooks/*</code>・<code>/ws</code> は API Gateway へ（キャッシュなし）、それ以外は S3 へ。<code>/ws</code> は CloudFront Function が <code>/</code> に書き換え、クエリを捨てます。オリジンへの要求には秘密ヘッダー（OriginSecret）を付け、これが無い要求は Lambda が 403 にします。セキュリティヘッダー（CSP、HSTS、X-Frame-Options: DENY など）を付与。PriceClass_200。</td></tr>
+<tr><th>配信の入口</th><td>CloudFront</td><td>画面のファイルと API・WebSocket を<strong>同じドメインの 1 つのオリジン</strong>で配信します（CORS が要らない）。<code>/api/*</code>・<code>/webhooks/*</code>・<code>/ws</code>（公開コネクションを有効にしたときは <code>/oauth/*</code> も）は API Gateway へ（キャッシュなし）、それ以外は S3 へ。<code>/ws</code> は CloudFront Function が <code>/</code> に書き換え、クエリを捨てます。オリジンへの要求には秘密ヘッダー（OriginSecret）を付け、これが無い要求は Lambda が 403 にします。セキュリティヘッダー（CSP、HSTS、X-Frame-Options: DENY など）を付与。PriceClass_200。</td></tr>
 <tr><th>画面のファイル</th><td>S3</td><td>非公開のバケット。CloudFront からだけ読めます（OAC）。ソースマップは配備しません。<code>config.json</code>（WebSocket の URL）はデプロイ時に生成されます。</td></tr>
 <tr><th>HTTP API</th><td>API Gateway（HTTP API）</td><td><code>/api/{proxy+}</code> と <code>POST /webhooks/notion/{token}</code> を http Lambda へ。経路別の流量制限（API 200/400、Webhook 5/20、管理 1/5。毎秒/瞬間）。全員で共有する備えで、1 アドレスを縛るのは WAF の IP ごとの制限です（<a href="security.html#audit3">第 3 回監査 I1</a>）。</td></tr>
 <tr><th>WebSocket API</th><td>API Gateway（WebSocket API）</td><td>ブラウザとの常時接続（ステージ <code>prod</code>）。接続・切断・メッセージで ws Lambda が動きます。流量制限 50/100（共有の備え）。認証後の接続は 10 秒に 30 フレームまで。</td></tr>
@@ -51,6 +51,7 @@
 <tr><th>sweep</th><td>Lambda（256 MB、30 秒、同時実行 1）</td><td>定期巡回（止まった会議の復旧と、新しい会議の検知）。</td></tr>
 <tr><th>tick キュー</th><td>SQS（標準キュー）</td><td>「この会議の次の tick」を遅延つきメッセージとして保持。可視性タイムアウト 210 秒、保持 1 日、3 回失敗で DLQ（保持 14 日）へ。</td></tr>
 <tr><th>Slack 連携（任意）</th><td>（追加のリソースなし）</td><td>既定で無効。<code>-c slackTeamId=… -c slackAppId=…</code> を両方指定したときだけ、経路 <code>POST /webhooks/slack/events</code>（Webhook と同じ流量クラス）が加わり、SSM の <code>slack-signing-secret</code>・<code>slack-bot-token</code> を http が、<code>slack-bot-token</code> を tick が読めるようになります。ws と sweep は読めません。ワークスペースとアプリの ID（秘密ではない）は http だけに渡されます。<code>slack.com/api/</code> への送信は tick と http から出ます。</td></tr>
+<tr><th>Notion の公開コネクション（任意）</th><td>（追加のリソースなし）</td><td>既定で無効。<code>-c notionOAuthClientId=…</code> を指定したときだけ、経路 <code>GET /oauth/notion/start</code>・<code>GET /oauth/notion/callback</code>（Webhook と同じ流量、経路ごとの枠）と CloudFront のパス <code>/oauth/*</code> が加わり、SSM の <code>notion-oauth-client-secret</code> を http だけが読めるようになります。http は更新トークン（<code>notion-refresh</code>）の暗号化もできるようになります（復号はどの関数もできません）。<a href="#adr-oauth">ADR-19</a>。</td></tr>
 <tr><th>定期実行</th><td>EventBridge</td><td>1 分ごと（<code>sweepRateMinutes</code>）に sweep を起動（<code>sweepEnabled=false</code> で無効化）。</td></tr>
 <tr><th>データ</th><td>DynamoDB</td><td>1 テーブル、オンデマンド課金、<code>ttl</code> による自動削除、ポイントインタイムリカバリ（既定で有効）、削除保護。スタックを削除してもテーブルは残ります（RETAIN）。</td></tr>
 <tr><th>秘密情報</th><td>SSM Parameter Store</td><td><code>/meet-up/</code> 配下の暗号化パラメーター。関数ごとに読める名前を絞っています（<a href="security.html#secrets">秘密の扱い</a>）。</td></tr>
@@ -189,7 +190,7 @@
 </ul></dd>
 <dt>互換性</dt><dd>保存済みのデータを読めなくしないことを優先した。(1) <strong>既定の組織の設定は、これまでのパーティション <code>CFG</code> のまま</strong>（新しい形 <code>CFG#default</code> に移すと、保存済みの push トークン・墓標・回数が見えなくなるため）。つまり既定の組織のキー空間だけはシステム全体のキー空間と同じで、両者の区別はこれまでどおりキーの名前による。他の組織はすべて専用のパーティション。(2) ワークスペース ID の無い以前の Slack のキーで結びついたボードと墓標は、検知のときに以前のキーでも探す（新しいボードは新しいキーで結ぶ）。(3) 組織導入前の会議には索引行が無いので、<code>DynamoMeetingRepository.indexLegacyMeetings()</code>（テーブル全体の走査。何度実行してもよい）を、一覧を使う段階の前に 1 度実行する。</dd>
 <dt>理由</dt><dd>(a) は強い分離だが、組織の数だけ資源と運用が増え、未使用時ほぼゼロの費用という前提が崩れる。(b) は費用が増えず（会議の作成につき索引行 1 行）、GSI も要らない。分離を「毎回正しくフィルターすること」ではなく「キーの形」に持たせられる。</dd>
-<dt>代償</dt><dd>分離はアプリが正しい組織 ID を渡すことに依存する（IAM では分けていない）。だれがどの組織かを決める認証は次の段階。既定の組織とシステム全体のキー空間が同じパーティションに残る。Notion のブロック ID の結びつき（<code>SRC#notion:…</code>）は組織を含まないので、2 つの組織が同じブロックを見る場合の扱いは未決定。</dd>
+<dt>代償</dt><dd>分離はアプリが正しい組織 ID を渡すことに依存する（IAM では分けていない）。だれがどの組織かを決める認証は次の段階。既定の組織とシステム全体のキー空間が同じパーティションに残る。Notion のブロック ID の結びつき（<code>SRC#notion:…</code>）は、この段階では組織を含まなかった（第 3 段階で、既定の組織以外のキーに組織 ID を入れた：<a href="#adr-oauth">ADR-19</a>）。</dd>
 </dl>
 <h3 id="adr-connections">ADR-16：組織ごとの接続（Notion・Slack のトークン）は、KMS で直接暗号化して DynamoDB に置き、会議の組織で引く（第 2 段階）</h3>
 <dl class="defs">
@@ -202,7 +203,7 @@
 <li><strong>インフラ</strong>：顧客管理の KMS の鍵 1 本（自動更新あり、スタックを消しても残す）。<code>kms:Decrypt</code> は Notion・Slack を呼ぶ http・tick・sweep だけ、<code>kms:Encrypt</code> はトークンを保存する http だけ。どちらも「コンテキストのキーが <code>orgId</code> と <code>provider</code> だけ」「<code>provider</code> がその関数の呼ぶもの」という条件付き。ws には権限も鍵の ARN も渡しません。</li>
 </ul></dd>
 <dt>理由</dt><dd>(a) は組織の数だけ資源が増え（Secrets Manager は 1 件ごとに月額）、関数の権限を名前で絞る今の方式（SEC-8）とも合いません。(b1) はトークンが 4 KB より十分小さいので可能で、データキーの保管と取り回しという (b2) の部品が要りません。(k1) は固定費が鍵 1 本ぶん（月 1 米ドル）で済み、組織の分離は暗号化コンテキストで得られます。(k2) は組織ごとに月 1 米ドルかかり、未使用時ほぼゼロという前提に合いません。</dd>
-<dt>代償</dt><dd>(1) 分離は、アプリが正しい組織 ID でトークンを引くことと、KMS がコンテキストを確かめることに依存します。IAM では組織を分けられません（どの関数もすべての組織のために動くため、<code>orgId</code> の値を条件にできない）。関数の役割を奪った者は、コンテキストを正しく付ければどの組織のトークンも復号できます。(2) 接続の削除・置き換えは、他のコンテナでは最長 5 分遅れて効きます。(3) 5 分に 1 回、会議ごとに復号のリクエストが発生します（<a href="cost.html#kms-key">コスト</a>）。(4) ws の関数もテーブルの行（暗号文）は読めます（復号はできません）。(5) 接続を登録する経路（OAuth）と、組織ごとの検知は次の段階で、今は既定の組織以外の会議を作る手段がありません。Notion の結びつきのキー（<code>SRC#notion:…</code>）が組織を含まない点も未解決のままです（ADR-15）。</dd>
+<dt>代償</dt><dd>(1) 分離は、アプリが正しい組織 ID でトークンを引くことと、KMS がコンテキストを確かめることに依存します。IAM では組織を分けられません（どの関数もすべての組織のために動くため、<code>orgId</code> の値を条件にできない）。関数の役割を奪った者は、コンテキストを正しく付ければどの組織のトークンも復号できます。(2) 接続の削除・置き換えは、他のコンテナでは最長 5 分遅れて効きます。(3) 5 分に 1 回、会議ごとに復号のリクエストが発生します（<a href="cost.html#kms-key">コスト</a>）。(4) ws の関数もテーブルの行（暗号文）は読めます（復号はできません）。(5) この段階では、接続を登録する経路と組織ごとの検知が無く、Notion の結びつきのキーも組織を含みませんでした。どちらも第 3 段階で加えました（<a href="#adr-oauth">ADR-19</a>）。</dd>
 </dl>
 <h3 id="adr-results">ADR-17：会議の結果は Notion のページにネイティブのブロックとして書き戻す</h3>
 <dl class="defs">
@@ -234,6 +235,24 @@
 <dt>鍵の漏れと保存領域</dt><dd>鍵は URL のフラグメント（<code>#</code> 以降）にあり、ブラウザはフラグメントをサーバーにも Referer にも送りません。加えて <code>Referrer-Policy: no-referrer</code> と <code>&lt;meta name="referrer"&gt;</code> があり、画面は外部のサイトを一切読み込みません（CSP）。認証は鍵だけで、Cookie を使いません。そのため、他サイトの枠の中での Cookie の遮断や保存領域の分割は、認証に影響しません。<code>localStorage</code> に置くのは端末ごとの好み（表示名、表示、テーマ、タイムライン、閉じたヒント）だけです。枠の中では保存領域が Notion ごとに分かれるので、<strong>表示名は埋め込みの中でもう一度聞かれます</strong>。第三者の保存領域を遮断するブラウザでは <code>localStorage</code> に触れただけで例外になるため、起動時に触れないように直しました（<code>web/src/main.tsx</code>。E2E の N2 が確かめます）。その場合、好みはそのページのあいだだけ有効です。</dd>
 <dt>代償と未検証</dt><dd>(1) Notion 自身（と、Notion のオリジンで動くもの）を信頼することになります。(2) 許可しているのは Web 版のオリジン <code>https://www.notion.so</code> だけです。<strong>デスクトップアプリのオリジンは確かめられていないので、入れていません</strong>（同じオリジンを読み込むと考えられますが、違えば埋め込みは表示されません）。Notion が埋め込みを別のオリジンの枠で包む場合も表示されません。(3) 埋め込みブロックが URL のフラグメントを保ったまま枠に渡すか、(4) 枠の中でクリップボードへの書き込み（リンクのコピー、Markdown のコピー）が許されるか（許されなければ「コピーできませんでした」と出ます）は、本物の Notion でしか分かりません。(5) 既存の会議に、あとから埋め込みブロックを足すことはしません（有効にしたあとに作られた会議からです）。</dd>
 </dl>
+<h3 id="adr-oauth">ADR-19：顧客の Notion は公開コネクション（OAuth）で接続し、検知は Webhook と監視ページで組織ごとに行う（第 3 段階・既定で無効）</h3>
+<dl class="defs">
+<dt>状況</dt><dd>組織ごとの接続を使い分ける仕組み（<a href="#adr-connections">ADR-16</a>）はあっても、顧客がトークンを登録する手段と、顧客のワークスペースの会議を見つける手段がありませんでした。Notion の公開コネクション（OAuth）で得たトークンには、内部コネクションのトークンと違う制約があります（本物の Notion で確認）：<strong>ワークスペース全体の議事録を調べる問い合わせ（<code>POST /v1/blocks/meeting_notes/query</code>）は拒否されます</strong>（HTTP 400、<code>permission_denied</code>）。一方、利用者が許可したページの子ブロックを読むとミーティングノートのブロックは見つかり、文字起こしも読めます。認可 URL とトークンの交換（HTTP Basic 認証＋ JSON）は、本物の Notion で動くことを確かめてあります。</dd>
+<dt>選択肢</dt><dd>state の扱い：(s1) Cookie だけ（署名つきの値をブラウザに持たせ、サーバーは何も保存しない）。(s2) サーバーだけ（state を保存し、ブラウザとは結びつけない）。(s3) Cookie とサーバーの両方（Cookie でブラウザに結びつけ、サーバーにはハッシュだけを保存する）。検知：(d1) Webhook だけ。(d2) Webhook ＋ 組織が登録したページを巡回で読む。(d3) 検索 API でワークスペースを探す。Webhook の受け口：(w1) 組織ごとに別の URL。(w2) 公開コネクションの購読 1 つにつき 1 つの URL にし、イベントが名乗るワークスペースで振り分ける（デプロイ自身のインテグレーションの購読の URL は、これまでのまま別に持つ）。</dd>
+<dt>決定</dt><dd>(s3)＋(d2)＋(w2)。<ul>
+<li><strong>有効化</strong>：クライアント ID（<code>NOTION_OAUTH_CLIENT_ID</code>）とクライアントシークレット（SSM の <code>notion-oauth-client-secret</code>、http だけが読める）の両方があるときだけ。無ければ 2 つの経路は 404 で、インフラにも経路・エッジのパス（<code>/oauth/*</code>）・権限がありません。</li>
+<li><strong>開始</strong>（<code>GET /oauth/notion/start</code>）：state は 192 ビットの乱数。同じ値を Cookie <code>__Host-meetup-oauth</code>（<code>HttpOnly</code>・<code>Secure</code>・<code>SameSite=Lax</code>・<code>Path=/</code>・<code>Max-Age=600</code>）でブラウザに渡し、サーバーには SHA-256 のハッシュだけを 10 分の期限つきで保存して（<code>oauth:notion:state:&lt;ハッシュ&gt;</code>）、Notion の認可画面へ 302。</li>
+<li><strong>戻り</strong>（<code>GET /oauth/notion/callback</code>）：(1) URL の state と Cookie の state を定数時間で比べる。(2) そのハッシュが発行済みで期限内であることを確かめる。(3) 使用済みの印（<code>oauth:notion:used:&lt;ハッシュ&gt;</code>）を「無ければ書く」条件付き書き込みで取る（取れなければ 2 回目）。ここまで通って初めてコードを交換します（8 秒の期限、リダイレクトに従わない）。結果がどうであれ Cookie は消し、ブラウザは静的ページ <code>connected.html</code> か <code>connect-failed.html</code> へ送ります（URL には何も付けない）。</li>
+<li><strong>組織との対応</strong>：システム全体のキー空間の <code>orgmap:notion:&lt;ワークスペース ID&gt;</code> → 組織 ID（プロバイダー名がキーに入っているので、別のプロバイダーの同じ ID と交わらない）。初めてのワークスペースには <code>org_</code>＋乱数の組織を「無ければ書く」で作り（同時に 2 つ届いても組織は 1 つ）、組織のキー空間に <code>notion.workspaceId</code> を書きます。トークンは <a href="#adr-connections">ADR-16</a> の保存先へ（更新トークンは種類 <code>notion-refresh</code> の別の行。今は誰も復号しません）。同じワークスペースの再接続は同じ組織のトークンを置き換えます。デプロイ自身のワークスペース（<code>NOTION_WORKSPACE_ID</code>。任意の設定）は接続を拒否します（同じ会議に、既定の組織と新しい組織の 2 つのボードができるのを防ぐため）。</li>
+<li><strong>Webhook の振り分け</strong>：Notion は購読ごとに別のトークンで署名するので、受け口は<strong>購読ごとに 1 つ</strong>です。デプロイ自身のインテグレーションの購読は今までの URL（<code>webhook-arm</code>）のままで、そこに届くイベントはすべて既定の組織のものです（今までと同じ。ワークスペースの名乗りは見ません）。公開コネクションの購読には、別の秘密のパス・検証トークン・握手の窓（<code>notion.connection.*</code>。<code>POST /api/admin/connection-webhook-arm</code> で作る）があり、署名を確かめた後、イベントの <code>workspace_id</code> の対応づけで組織を決めます。対応づけが無い・名乗らない・デプロイ自身のワークスペース（<code>NOTION_WORKSPACE_ID</code>）のイベントは、<strong>重複排除の行を書く前に</strong>無視します（Notion を呼ばない）。公開コネクションが無効なら、2 つ目の URL は存在しません（404）。</li>
+<li><strong>結びつきのキー</strong>：既定の組織は <code>notion:&lt;ブロック&gt;</code> のまま、他の組織は <code>org:&lt;組織 ID&gt;:notion:&lt;ブロック&gt;</code>。組織 ID にも UUID にも <code>:</code> は現れないので、キーは一意に分解でき、別の組織のブロックを先取りできません。</li>
+<li><strong>監視ページと巡回</strong>：組織ごとに最大 20 ページ（<code>watch:notion:&lt;ページ ID&gt;</code>、1 ページ 1 行）。監視ページを持つ組織はシステム全体の索引（<code>watchers:notion:&lt;組織 ID&gt;</code>）に載ります。巡回は、索引を前回の続きから回り、1 回に<strong>合計 16 ページ・1 組織 4 ページ・16 組織まで</strong>を、その組織の接続で 1 ページずつ読みます（<code>findMeetingBlocks</code>。1 ページにつき Notion への要求はおよそ 2 回なので、1 回の巡回で最大およそ 32 回）。読めないページでその組織の順番は終わり、次の回はその次のページから始めます。</li>
+<li><strong>費用の歯止め</strong>：既定の組織以外は、同時に動くボードを組織ごとに 10 まで（<code>MAX_LIVE_MEETINGS_PER_ORG</code>）。数えるのはその組織の会議だけです。</li>
+<li><strong>解除</strong>：アプリ層の操作 <code>disconnectNotion</code> が、対応づけ・監視ページ・索引・トークンを消します。Notion がトークンの取り消しをイベントで知らせるかどうかは確認できていないので、自動では呼びません。</li>
+</ul></dd>
+<dt>理由</dt><dd>(s1) は「1 回だけ使える」を保証できません（Cookie を持つブラウザは同じ戻りを何度でも送れる）。(s2) はブラウザに結びつかないので、攻撃者が自分で始めた接続の戻りの URL を被害者に踏ませることを止められません。(s3) は両方を止め、サーバーに残るのはハッシュだけなので、設定の行が読まれても state は使えません。<code>__Host-</code> は、Cookie がこのホストの HTTPS だけに限られ、サブドメインから上書きできないことをブラウザに強制させます。<code>SameSite=Lax</code> は、Notion からの戻り（別サイトからのトップレベルの遷移）で Cookie が送られるために必要です（<code>Strict</code> では送られません）。(d3) の検索は、議事録のブロックを直接は返さず、許可されたページの数に比例して要求が増えます。(d1) だけでは、Webhook を取りこぼした会議を拾えません。(w1) は顧客ごとに Notion 側で購読を作る必要がありますが、公開コネクションの購読はコネクションに 1 つで、接続したすべてのワークスペースのイベントがそこに届きます。2 つの購読（自分のインテグレーションと公開コネクション）は署名のトークンが違うので、1 つの URL・1 つのトークンにはまとめられません。</dd>
+<dt>代償と未検証</dt><dd>(1) <strong>Webhook のイベントが <code>workspace_id</code> を持つこと、OAuth で接続したワークスペースの議事録の変更がイベントとして届くことは、本物では未確認</strong>です。届かなければ、検知は監視ページの巡回だけになり、登録していないページの会議は見つかりません。(2) <code>workspace_id</code> は署名された本文の中にありますが、署名の鍵は公開コネクションの購読 1 つのもので、すべての顧客に共通です。「どのワークスペースのイベントか」は Notion の言うことを信じています（顧客が自分で署名を作ることはできません）。(3) ワークスペースを認可できるメンバーなら誰でも、そのワークスペースの接続を置き換えられます（組織は変わらず、トークンだけが替わる）。誰が組織の管理者かを決める認証は第 4 段階です。(4) 監視ページを登録する経路がまだ無い（認証が無いため）ので、今はアプリ層の操作を直接呼ぶしかありません。(5) 更新トークンは保存するだけで、使っていません。トークンが失効したら再接続が必要です。(6) 解除してから再接続すると新しい組織になり、前の組織の会議は残りますが、新しい組織からは見えません。(7) 監視ページが多い組織の 1 ページは、最悪で 5 回の巡回に 1 回（20 ページ÷4）、組織が 4 を超えるとさらに間隔が延びます（予算 16 を分け合うため）。(8) 既定の組織のトークン（<code>notion-token</code>）は今も必須で、公開コネクションだけのデプロイという形はまだありません。(9) 組織ごとの上限の確認は進行中の会議を数える（会議の数に比例する読み取り）ので、進行中の会議が数百を超える規模では索引が要ります。</dd>
+</dl>
 </section>
 
 <section class="card">
@@ -245,8 +264,8 @@
 <li><strong>文字起こしは追記のみ</strong>：同じ発話の文面が後から修正されたら、新しい通し番号（<code>seq</code>）で追記します。「どこまで要約したか」を番号 1 つ（<code>summarizedSeq</code>）で表せ、修正された発話は自然に「未要約」に戻ります。</li>
 <li><strong>削除は墓標</strong>：項目の行は消さず <code>deleted: true</code> にします。AI に「これは意図的に消された」と伝えるためです。墓標は 300 件までで、超えた分は古い順に本当に消えます（<a href="spec.html#limits">制限値</a>）。</li>
 <li><strong>関係の線も項目の行</strong>：線（<code>link</code>）は <code>from</code>・<code>to</code> を持つ項目で、カードの数には入りません。</li>
-<li><strong>入力元の索引と設定の行</strong>：1 つの Notion ブロック、または 1 つの Slack ハドルから会議が二重に作られないよう、<code>SRC#notion:&lt;ブロック ID&gt;</code> と <code>SRC#slack:&lt;チーム&gt;-&lt;チャンネル&gt;-&lt;時刻&gt;</code> の行を会議の作成と同じトランザクションで書きます（ワークスペース ID を含むので、別のワークスペースの同じチャンネル・時刻とは衝突しません。以前の <code>SRC#slack:&lt;チャンネル&gt;-&lt;時刻&gt;</code> の行も検知のときに探します）。設定の行には、Slack の配信の重複排除（<code>slk:&lt;イベント ID&gt;</code>、1 時間）と、削除した会議の墓標（<code>deleted-source:…</code>。Notion は最長の会議の長さ＋30 分、Slack は 30 日）があります。</li>
-<li><strong>組織</strong>：会議は作成時に組織 ID（<code>orgId</code>）を持ち、以後変わりません（今はすべて <code>default</code>）。組織の会議の一覧（<code>ORG#&lt;組織ID&gt;</code>）と、組織ごとの設定（<code>CFG#&lt;組織ID&gt;</code>。既定の組織だけは従来の <code>CFG</code>）は、組織 ID を含むパーティションにあり、別の組織からは届きません（<a href="#adr-org">ADR-15</a>）。組織ごとの Notion・Slack のトークンは、<code>TOK#&lt;組織ID&gt;</code> の行に KMS の暗号文だけを置きます（<a href="#adr-connections">ADR-16</a>）。</li>
+<li><strong>入力元の索引と設定の行</strong>：1 つの Notion ブロック、または 1 つの Slack ハドルから会議が二重に作られないよう、<code>SRC#notion:&lt;ブロック ID&gt;</code>（既定の組織。ほかの組織は <code>SRC#org:&lt;組織 ID&gt;:notion:&lt;ブロック ID&gt;</code>：<a href="#adr-oauth">ADR-19</a>）と <code>SRC#slack:&lt;チーム&gt;-&lt;チャンネル&gt;-&lt;時刻&gt;</code> の行を会議の作成と同じトランザクションで書きます（ワークスペース ID を含むので、別のワークスペースの同じチャンネル・時刻とは衝突しません。以前の <code>SRC#slack:&lt;チャンネル&gt;-&lt;時刻&gt;</code> の行も検知のときに探します）。設定の行には、Slack の配信の重複排除（<code>slk:&lt;イベント ID&gt;</code>、1 時間）と、削除した会議の墓標（<code>deleted-source:…</code>。Notion は最長の会議の長さ＋30 分、Slack は 30 日）があります。</li>
+<li><strong>組織</strong>：会議は作成時に組織 ID（<code>orgId</code>）を持ち、以後変わりません（公開コネクションで接続したワークスペースの会議を除き、すべて <code>default</code>）。組織の会議の一覧（<code>ORG#&lt;組織ID&gt;</code>）と、組織ごとの設定（<code>CFG#&lt;組織ID&gt;</code>。既定の組織だけは従来の <code>CFG</code>）は、組織 ID を含むパーティションにあり、別の組織からは届きません（<a href="#adr-org">ADR-15</a>）。組織ごとの Notion・Slack のトークンは、<code>TOK#&lt;組織ID&gt;</code> の行に KMS の暗号文だけを置きます（<a href="#adr-connections">ADR-16</a>）。Notion のワークスペースと組織の対応づけ（<code>orgmap:notion:…</code>）、接続の途中の state のハッシュ、監視ページの索引はシステム全体の設定の行に、組織のワークスペース ID と監視ページは組織の設定の行にあります（<a href="#adr-oauth">ADR-19</a>）。</li>
 <li><strong>進行中の会議の索引</strong>：図にはありませんが、進行中の会議の ID を並べた <code>LIVE</code> という行の集まりがあります。定期巡回が「止まった会議」を探すために、テーブル全体を走査せずに済むようにするものです。</li>
 <li><strong>キーは保存しない</strong>：会議の鍵は SHA-256 のハッシュだけを保存します。データベースが漏れてもリンクは復元できません。リンクは Notion のページに書かれるほか、鍵を持つ人は「リンクを再発行」できます（<a href="guide.html#share">手引き</a>）。</li>
 <li><strong>変更記録（イベント）</strong>：コミットのたびに <code>EVT#&lt;revision&gt;</code> の行を同じトランザクションで書きます（再生用。上限は<a href="#events">下記</a>）。</li>
@@ -266,11 +285,12 @@
 <ol>
 <li>URL のパスのハッシュが、武装時に保存したものと一致しなければ、何も言わず 404（武装されていないときもすべて 404）。</li>
 <li>本文に <code>verification_token</code> があれば握手です。<strong>管理者が武装した 10 分の窓が開いていて、トークンが未保存のときだけ</strong>保存します（それ以外は 401）。</li>
-<li>それ以外は、保存済みトークンで署名（HMAC-SHA256、本文そのまま）を検証します。不一致は 401。イベントの日時が 48 時間より古い場合、または 10 分より先の場合は覚えずに無視します（N10a）。イベント ID は一度処理したら再処理しません（重複排除）。</li>
+<li>それ以外は、保存済みトークンで署名（HMAC-SHA256、本文そのまま）を検証します。不一致は 401。イベントの日時が 48 時間より古い場合、または 10 分より先の場合は覚えずに無視します（N10a）。イベント ID は一度処理したら再処理しません（重複排除）。公開コネクションの購読の URL（別の秘密のパスとトークンを持つ）に届いたイベントは、その前に、名乗るワークスペースで組織を決めます（接続済みのワークスペース＝その組織、それ以外は何も保存せずに無視：<a href="#adr-oauth">ADR-19</a>）。以下の手順は、その組織の接続で、その組織の会議として行います。自分のインテグレーションの購読の URL に届いたイベントは、これまでどおり既定の組織のものです。</li>
 <li><code>page.created</code>／<code>page.content_updated</code> なら、そのページのミーティングノートを探します。探す場所は 3 つ：ページ直下の子ブロック、ページそのもの（全画面のミーティングノートはページ自身がブロックです）、Webhook が「更新された」と名指ししたブロック（入れ子の中でも見つけるため。20 件まで）。</li>
 <li>各ブロックについて、録音中、または終了から 30 分以内なら、「このブロックに会議がまだない」ことを条件に会議を作ります。条件付きの書き込みなので、同時に検知が走っても 1 つしか作られません。</li>
 <li>会議のリンク 1 つを「ライブ議事ボード」の囲みにして Notion のミーティングノートの直後に書き込み（失敗しても続行。ブロック ID は会議に記録。埋め込みが有効なら、同じリンクの埋め込みブロックを直後に足す：<a href="#adr-embed">ADR-18</a>）、最初の tick を遅延 0 で投入します。Notion 側で削除された会議のブロックには墓標（<code>deleted-source:&lt;鍵&gt;</code>）が残り、再検知されません。</li>
 </ol>
+<p>定期巡回による検知は、既定の組織ではワークスペース全体の問い合わせ（最近のミーティングノート）で、公開コネクションで接続した組織では<strong>監視ページ</strong>を 1 ページずつ読むことで行います（1 回の巡回で合計 16 ページ・1 組織 4 ページ・16 組織まで。順番は前回の続きから。<a href="#adr-oauth">ADR-19</a>）。見つけたブロックの扱いは上の 5・6 と同じで、接続した組織には同時に動くボードの上限（既定 10）があります。</p>
 
 <h3 id="algo-slack">Slack ハドルの検知と取り込み（任意・未検証）</h3>
 <div class="callout unverified"><span class="label">未検証</span><p>この節の Slack の挙動の前提は、本物の Slack で確かめていません。一覧は <code>src/adapters/slack-http.ts</code> の冒頭にあります（<a href="quality.html#gap-slack">品質と検証</a>）。</p></div>

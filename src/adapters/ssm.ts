@@ -5,7 +5,19 @@ import { GetParametersCommand, type SSMClient } from '@aws-sdk/client-ssm';
  * `slack-signing-secret` (the Slack app's signing secret) and `slack-bot-token` (its bot token, `xoxb-…`) exist only
  * in a deployment with Slack huddles turned on; no function names them otherwise.
  */
-export const SECRET_NAMES = ['notion-token', 'admin-key', 'anthropic-api-key', 'origin-secret', 'slack-signing-secret', 'slack-bot-token'] as const;
+/**
+ * `notion-oauth-client-secret` (the client secret of the public Notion connection) exists only in a deployment that
+ * lets customers connect their own workspace; only the http function names it then.
+ */
+export const SECRET_NAMES = [
+  'notion-token',
+  'admin-key',
+  'anthropic-api-key',
+  'origin-secret',
+  'slack-signing-secret',
+  'slack-bot-token',
+  'notion-oauth-client-secret',
+] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 export type Secrets = Partial<Record<SecretName, string>>;
 

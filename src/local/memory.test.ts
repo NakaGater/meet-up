@@ -1121,6 +1121,15 @@ describe('MemoryWorkspaces', () => {
     expect(await workspaces.notion('ntn_beta').findMeetingBlocks('p')).toEqual([]);
   });
 
+  it('lets a second token open a workspace that exists already, without closing it to the first', () => {
+    const { workspaces } = setup();
+    const acme = workspaces.notion('ntn_acme');
+    workspaces.attachNotion('ntn_acme_again', acme);
+    expect(workspaces.notion('ntn_acme_again')).toBe(acme);
+    expect(workspaces.notion('ntn_acme')).toBe(acme);
+    expect(workspaces.notion('ntn_other')).not.toBe(acme);
+  });
+
   it('opens one Slack workspace per token, on the clock it was given, whose bot token is that token', () => {
     const { workspaces } = setup();
     const acme = workspaces.slack('xoxb-acme');

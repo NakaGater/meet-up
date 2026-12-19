@@ -13,8 +13,8 @@ import type {
   MeetingPage,
   MeetingRepository,
   NotionGateway,
-  ConnectionProvider,
   OrgTokenStore,
+  TokenKind,
   PendingDeletion,
   SlackGateway,
   Summarizer,
@@ -649,23 +649,23 @@ export const silentLogger: Logger = { info() {}, warn() {}, error() {} };
 export class MemoryOrgTokenStore implements OrgTokenStore {
   private readonly tokens = new Map<string, string>();
   /** Every `get`, in order: what was read, and when a cached connection was read again. */
-  readonly reads: Array<{ orgId: string; provider: ConnectionProvider }> = [];
+  readonly reads: Array<{ orgId: string; provider: TokenKind }> = [];
 
-  private static key(orgId: string, provider: ConnectionProvider): string {
+  private static key(orgId: string, provider: TokenKind): string {
     return `${checkedOrgId(orgId)}#${provider}`;
   }
 
-  async put(orgId: string, provider: ConnectionProvider, token: string): Promise<void> {
+  async put(orgId: string, provider: TokenKind, token: string): Promise<void> {
     this.tokens.set(MemoryOrgTokenStore.key(orgId, provider), token);
   }
 
-  async get(orgId: string, provider: ConnectionProvider): Promise<string | undefined> {
+  async get(orgId: string, provider: TokenKind): Promise<string | undefined> {
     const key = MemoryOrgTokenStore.key(orgId, provider);
     this.reads.push({ orgId, provider });
     return this.tokens.get(key);
   }
 
-  async delete(orgId: string, provider: ConnectionProvider): Promise<void> {
+  async delete(orgId: string, provider: TokenKind): Promise<void> {
     this.tokens.delete(MemoryOrgTokenStore.key(orgId, provider));
   }
 }
@@ -688,6 +688,11 @@ export class MemoryWorkspaces {
     let workspace = this.notions.get(token);
     if (workspace === undefined) this.notions.set(token, (workspace = new FakeNotion()));
     return workspace;
+  }
+
+  /** Makes `token` open `workspace` (a workspace that exists already, e.g. one that got a new token). */
+  attachNotion(token: string, workspace: FakeNotion): void {
+    this.notions.set(token, workspace);
   }
 
   /** The Slack workspace whose bot token is `token`. */

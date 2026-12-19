@@ -272,7 +272,7 @@ describe('parseWebhook', () => {
     ...more,
   });
   const page = { id: PAGE, type: 'page' };
-  const changed = { kind: 'page_changed', eventId: EVENT, timestamp: '2026-01-01T00:00:00.000Z', pageId: PAGE, blockIds: [] };
+  const changed = { kind: 'page_changed', eventId: EVENT, timestamp: '2026-01-01T00:00:00.000Z', pageId: PAGE, blockIds: [], workspaceId: '' };
   const ignore = { kind: 'ignore' };
 
   it('recognises the verification handshake', () => {
@@ -300,6 +300,17 @@ describe('parseWebhook', () => {
       expect(parseWebhook(event('page.created', { id, type: 'page' }))).toEqual(ignore);
       expect(parseWebhook(event('page.created', page, {}, { id }))).toEqual(ignore);
     }
+  });
+
+  it('passes on the workspace the event is about, normalised; one that is missing or not a UUID is no workspace', () => {
+    const WORKSPACE = 'cccccccc-0000-4000-8000-00000000000c';
+    expect(parseWebhook(event('page.created', page, {}, { workspace_id: WORKSPACE }))).toEqual({ ...changed, workspaceId: WORKSPACE });
+    expect(parseWebhook(event('page.content_updated', page, {}, { workspace_id: WORKSPACE.replaceAll('-', '').toUpperCase() }))).toEqual({ ...changed, workspaceId: WORKSPACE });
+    for (const workspace_id of [undefined, null, '', 'local-workspace', 7, { id: WORKSPACE }, [WORKSPACE], `${WORKSPACE}/x`, '../../orgmap']) {
+      expect(parseWebhook(event('page.created', page, {}, { workspace_id }))).toEqual(changed);
+    }
+    // Only the top-level field counts: a workspace named anywhere else is not the event's.
+    expect(parseWebhook(event('page.created', { ...page, workspace_id: WORKSPACE }, { workspace_id: WORKSPACE }))).toEqual(changed);
   });
 
   it('passes the timestamp on verbatim, and an unusable one as empty', () => {

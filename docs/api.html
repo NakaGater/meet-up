@@ -19,7 +19,7 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#conventions">共通の決まり</a><ol><li><a href="#errors">エラーの形式</a></li></ol></li><li><a href="#http">HTTP エンドポイント</a><ol><li><a href="#ep-snapshot">GET /api/meetings/{id}</a></li><li><a href="#ep-transcript">GET /api/meetings/{id}/transcript</a></li><li><a href="#ep-events">GET /api/meetings/{id}/events</a></li><li><a href="#ep-events-delete">DELETE /api/meetings/{id}/events</a></li><li><a href="#ep-ops">POST /api/meetings/{id}/ops</a></li><li><a href="#ep-segments">POST /api/meetings/{id}/segments</a></li><li><a href="#ep-end">POST /api/meetings/{id}/end</a></li><li><a href="#ep-rotate">POST /api/meetings/{id}/rotate-keys</a></li><li><a href="#ep-delete">DELETE /api/meetings/{id}</a></li><li><a href="#ep-create">POST /api/meetings</a></li><li><a href="#ep-setup">GET /api/admin/setup</a></li><li><a href="#ep-arm">POST /api/admin/webhook-arm</a></li><li><a href="#ep-push">push トークン</a></li><li><a href="#ep-webhook">POST /webhooks/notion/{token}</a></li><li><a href="#ep-slack">POST /webhooks/slack/events</a></li></ol></li><li><a href="#ws">WebSocket</a><ol><li><a href="#ws-patch">メッセージ：BoardPatch</a></li></ol></li><li><a href="#types">データ型</a><ol><li><a href="#type-item">BoardItem（カード）</a></li><li><a href="#humanop">HumanOp（人の編集操作）</a></li></ol></li><li><a href="#notion">Notion との連携</a><ol><li><a href="#notion-calls">本システムが呼ぶ Notion API</a></li><li><a href="#notion-block">読み取るブロックの形</a></li><li><a href="#notion-webhook">Webhook の処理</a></li></ol></li><li><a href="#llm-tool">LLM のツールスキーマ</a></li><li><a href="#config">設定</a><ol><li><a href="#cdk-context">デプロイ設定（CDK のコンテキスト）</a></li><li><a href="#env">Lambda の環境変数</a></li><li><a href="#ssm">SSM パラメーター</a></li><li><a href="#app-config">アプリケーションの既定値</a></li></ol></li><li><a href="#ddb-rows">DynamoDB の行形式</a></li><li><a href="#local-api">ローカルサーバーだけのエンドポイント</a></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#conventions">共通の決まり</a><ol><li><a href="#errors">エラーの形式</a></li></ol></li><li><a href="#http">HTTP エンドポイント</a><ol><li><a href="#ep-snapshot">GET /api/meetings/{id}</a></li><li><a href="#ep-transcript">GET /api/meetings/{id}/transcript</a></li><li><a href="#ep-events">GET /api/meetings/{id}/events</a></li><li><a href="#ep-events-delete">DELETE /api/meetings/{id}/events</a></li><li><a href="#ep-ops">POST /api/meetings/{id}/ops</a></li><li><a href="#ep-segments">POST /api/meetings/{id}/segments</a></li><li><a href="#ep-end">POST /api/meetings/{id}/end</a></li><li><a href="#ep-rotate">POST /api/meetings/{id}/rotate-keys</a></li><li><a href="#ep-delete">DELETE /api/meetings/{id}</a></li><li><a href="#ep-create">POST /api/meetings</a></li><li><a href="#ep-setup">GET /api/admin/setup</a></li><li><a href="#ep-arm">POST /api/admin/webhook-arm</a></li><li><a href="#ep-push">push トークン</a></li><li><a href="#ep-webhook">POST /webhooks/notion/{token}</a></li><li><a href="#ep-slack">POST /webhooks/slack/events</a></li><li><a href="#ep-oauth">GET /oauth/notion/start、GET /oauth/notion/callback</a></li></ol></li><li><a href="#ws">WebSocket</a><ol><li><a href="#ws-patch">メッセージ：BoardPatch</a></li></ol></li><li><a href="#types">データ型</a><ol><li><a href="#type-item">BoardItem（カード）</a></li><li><a href="#humanop">HumanOp（人の編集操作）</a></li></ol></li><li><a href="#notion">Notion との連携</a><ol><li><a href="#notion-calls">本システムが呼ぶ Notion API</a></li><li><a href="#notion-block">読み取るブロックの形</a></li><li><a href="#notion-webhook">Webhook の処理</a></li></ol></li><li><a href="#llm-tool">LLM のツールスキーマ</a></li><li><a href="#config">設定</a><ol><li><a href="#cdk-context">デプロイ設定（CDK のコンテキスト）</a></li><li><a href="#env">Lambda の環境変数</a></li><li><a href="#ssm">SSM パラメーター</a></li><li><a href="#app-config">アプリケーションの既定値</a></li></ol></li><li><a href="#ddb-rows">DynamoDB の行形式</a></li><li><a href="#local-api">ローカルサーバーだけのエンドポイント</a></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">API・イベント・データ リファレンス</li></ol></nav>
@@ -29,7 +29,7 @@
 <h2 id="conventions">共通の決まり<a class="anchor" href="#conventions" aria-label="この見出しへのリンク">#</a></h2>
 <dl class="defs">
 <dt>基底 URL</dt><dd>AWS ではスタック出力 <code>SiteUrl</code>（CloudFront の URL、または独自ドメイン）。ローカルでは <code>http://localhost:8787</code>。以下のパスはこの後ろに付けます。画面・API・WebSocket・Webhook はすべて同じ origin です。</dd>
-<dt>認証</dt><dd><code>Authorization: Bearer &lt;キー&gt;</code>。キーは、会議の API では<strong>会議の鍵</strong>（リンクの最後の部分。1 種類だけ）、管理 API では<strong>管理者キー</strong>、会議の作成だけは <strong>push トークン</strong>（<code>&lt;id&gt;.&lt;secret&gt;</code>）も使えます。Cookie やセッションはありません。会議の鍵は管理者キーでも代用できる経路があります（下の表）。Notion の Webhook は秘密のパスと署名、<strong>Slack のイベントは署名だけ</strong>で認証します（キーは使いません）。</dd>
+<dt>認証</dt><dd><code>Authorization: Bearer &lt;キー&gt;</code>。キーは、会議の API では<strong>会議の鍵</strong>（リンクの最後の部分。1 種類だけ）、管理 API では<strong>管理者キー</strong>、会議の作成だけは <strong>push トークン</strong>（<code>&lt;id&gt;.&lt;secret&gt;</code>）も使えます。認証に Cookie やセッションは使いません（Cookie を使うのは、Notion の公開コネクションの接続の途中で state をブラウザに結びつける 10 分間だけです：<a href="#ep-oauth">下記</a>）。会議の鍵は管理者キーでも代用できる経路があります（下の表）。Notion の Webhook は秘密のパスと署名、<strong>Slack のイベントは署名だけ</strong>で認証します（キーは使いません）。</dd>
 <dt>リンクの形式</dt><dd><code>&lt;基底 URL&gt;/#/m/&lt;会議ID&gt;/&lt;鍵&gt;[/&lt;表示&gt;]</code>。鍵は <code>#</code> 以降にあるので、HTTP 要求や Referer には含まれません。表示は <code>map</code> / <code>focus</code> / <code>outline</code>。</dd>
 <dt>本文</dt><dd>要求・応答とも JSON（UTF-8）。要求の本文は 256 KB まで（超えると 413）。</dd>
 <dt>CORS</dt><dd><strong>CORS ヘッダーは一切返しません</strong>。<code>OPTIONS</code> は常に空の 204 で、<code>Access-Control-*</code> は付きません。</dd>
@@ -71,10 +71,11 @@
 <tr><th><a href="#ep-delete"><code>DELETE /api/meetings/{id}</code></a></th><td>会議の鍵、または管理者キー</td><td>会議の完全削除</td></tr>
 <tr><th><a href="#ep-create"><code>POST /api/meetings</code></a></th><td>管理者キー、または push トークン</td><td>会議の手動作成</td></tr>
 <tr><th><a href="#ep-setup"><code>GET /api/admin/setup</code></a></th><td>管理者キー</td><td>Webhook の設定状態の確認</td></tr>
-<tr><th><a href="#ep-arm"><code>POST /api/admin/webhook-arm</code></a></th><td>管理者キー</td><td>Webhook の武装（秘密の URL の作成）</td></tr>
+<tr><th><a href="#ep-arm"><code>POST /api/admin/webhook-arm</code></a>、<a href="#ep-arm"><code>POST /api/admin/connection-webhook-arm</code></a></th><td>管理者キー</td><td>Webhook の武装（秘密の URL の作成）。後者は公開コネクションの購読用（有効にしたときだけ存在）</td></tr>
 <tr><th><a href="#ep-push"><code>POST/GET /api/admin/push-tokens</code>、<code>DELETE /api/admin/push-tokens/{id}</code></a></th><td>管理者キー</td><td>push トークンの発行・一覧・失効</td></tr>
 <tr><th><a href="#ep-webhook"><code>POST /webhooks/notion/{token}</code></a></th><td>秘密のパスと Notion の署名</td><td>Notion からの Webhook の受け口</td></tr>
 <tr><th><a href="#ep-slack"><code>POST /webhooks/slack/events</code></a></th><td>Slack の署名（Slack を有効にしたときだけ存在）</td><td>Slack の Events API の受け口（ハドルの検知）</td></tr>
+<tr><th><a href="#ep-oauth"><code>GET /oauth/notion/start</code>、<code>GET /oauth/notion/callback</code></a></th><td>なし（start）／state とその Cookie（callback）。公開コネクションを有効にしたときだけ存在</td><td>顧客の Notion ワークスペースの接続（OAuth）</td></tr>
 </tbody></table></div>
 <p>書き込み系（<code>ops</code>・<code>segments</code>・<code>end</code>・<code>DELETE …/events</code>）は、1 会議・1 秒 20 件の制限を受けます（鍵の再発行と削除は受けません。ただし再発行には、次の 30 秒の間隔があります）。鍵が違う場合と会議がない場合は、どの経路でも同じ 404 です。</p>
 
@@ -161,12 +162,14 @@
 <h3 id="ep-setup">GET /api/admin/setup<a class="anchor" href="#ep-setup" aria-label="この見出しへのリンク">#</a></h3>
 <pre><code>200 OK
 { "webhookPathConfigured": true, "verificationTokenStored": false, "verificationToken": "secret_…" }</code></pre>
-<p>Webhook を武装済みか、Notion からの検証トークンが保存済みか。<code>verificationToken</code>（Notion の購読画面に貼る値）は、保存済みのときだけ含まれます。エラー：401。</p>
+<p>Webhook を武装済みか、Notion からの検証トークンが保存済みか。<code>verificationToken</code>（Notion の購読画面に貼る値）は、保存済みのときだけ含まれます。公開コネクションを有効にしたデプロイでは、その購読について同じ 3 項目を <code>"connection": { … }</code> として加えます（無効なら <code>connection</code> はありません）。エラー：401。</p>
 
 <h3 id="ep-arm">POST /api/admin/webhook-arm<a class="anchor" href="#ep-arm" aria-label="この見出しへのリンク">#</a></h3>
 <p>Webhook を武装します（本文は不要）。新しい秘密のパスを作り（192 ビットの乱数。ハッシュだけ保存）、保存済みの検証トークンを消し、<strong>10 分</strong>の握手の窓を開きます。再び呼ぶと以前のパスは無効になります。</p>
 <pre><code>200 OK
 { "webhookUrl": "https://dxxxx.cloudfront.net/webhooks/notion/<秘密のパス>", "armedUntil": "2026-12-15T01:10:00.000Z" }</code></pre>
+
+<p><code>POST /api/admin/connection-webhook-arm</code> は、同じことを<strong>公開コネクションの Webhook の購読</strong>について行います（応答の形も同じ）。2 つの購読は、秘密のパス・検証トークン・握手の窓をそれぞれ持ち、片方を武装し直しても、もう片方の URL とトークンは変わりません。公開コネクションが無効なデプロイでは 404（管理者キーが違えば 401）。</p>
 
 <h3 id="ep-push">push トークン<a class="anchor" href="#ep-push" aria-label="この見出しへのリンク">#</a></h3>
 <div class="table-wrap"><table>
@@ -194,6 +197,19 @@
 </tbody></table></div>
 <p>呼び出し先の Slack Web API は <code>https://slack.com/api/&lt;メソッド&gt;</code> だけで、リダイレクトは辿りません。使うのは <code>conversations.replies</code>・<code>files.info</code>・<code>users.info</code>（tick）と、<code>chat.postMessage</code>・<code>chat.update</code>・<code>chat.delete</code>（リンクの返信。待たず 1 回だけ、5 秒で打ち切り）で、ボットトークンを <code>Authorization: Bearer</code> で送ります。URL・ホスト・パスは、受け取った本文からは決して取りません（ファイルは ID で <code>files.info</code> を引き、<code>url_private</code> はダウンロードしません）。ID は、Slack の ID／時刻の形に合うものだけを送ります。エラーの記録には、メソッド名と Slack のエラーコードだけを書き、本文もトークンも書きません。</p>
 
+<h3 id="ep-oauth">GET /oauth/notion/start、GET /oauth/notion/callback<a class="anchor" href="#ep-oauth" aria-label="この見出しへのリンク">#</a></h3>
+<div class="callout unverified"><span class="label">一部未検証</span><p>認可 URL の形とトークンの交換（HTTP Basic 認証＋ JSON、応答の <code>access_token</code> と <code>workspace_id</code>）は、本物の Notion で動くことを確かめました。API Gateway と CloudFront を通した Cookie の受け渡し、更新トークンが返るかどうかは、本物では確かめていません。</p></div>
+<p>顧客が自分の Notion ワークスペースを接続するための、ブラウザで開く 2 つの経路です。<strong>公開コネクションを有効にしたデプロイにだけ存在します</strong>（<code>notionOAuthClientId</code> を指定し、SSM に <code>notion-oauth-client-secret</code> を置いたとき。ほかは 404）。JSON は返さず、どちらも 302 で答えます（設計は <a href="architecture.html#adr-oauth">ADR-19</a>、受け入れ基準は <a href="spec.html#ac-org-install">SPEC-ORG-15〜26</a>）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>項目</th><th>内容</th></tr></thead>
+<tbody>
+<tr><th><code>GET /oauth/notion/start</code></th><td>302。<code>Location</code> は <code>https://api.notion.com/v1/oauth/authorize?client_id=…&amp;response_type=code&amp;owner=user&amp;redirect_uri=&lt;基底 URL&gt;/oauth/notion/callback&amp;state=&lt;state&gt;</code>。<code>Set-Cookie: __Host-meetup-oauth=&lt;state&gt;; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax</code>。state は 192 ビットの乱数（base64url 32 文字）で、サーバーはその SHA-256 ハッシュだけを 10 分間保存します。</td></tr>
+<tr><th><code>GET /oauth/notion/callback?code=…&amp;state=…</code></th><td>Notion が利用者のブラウザを戻す先。クエリの <code>state</code> が Cookie の値と一致し、ここで発行されて 10 分以内で、未使用のときだけ、<code>code</code> をトークンに交換します（<code>POST https://api.notion.com/v1/oauth/token</code>、<code>Authorization: Basic &lt;client_id:client_secret&gt;</code>、本文 <code>{"grant_type":"authorization_code","code","redirect_uri"}</code>、8 秒で打ち切り、リダイレクトに従わない）。成功すれば、ワークスペースの組織（無ければ新しく作る）の接続としてトークンを保存します。</td></tr>
+<tr><th>応答</th><td>常に 302 で、<code>Location</code> は <code>&lt;サイト&gt;/connected.html</code>（接続できた）か <code>&lt;サイト&gt;/connect-failed.html</code>（できなかった。理由は URL にも画面にも出さず、ログにだけ種類を残す）。どちらの場合も Cookie を消します（<code>Max-Age=0</code>）。<code>Referrer-Policy: no-referrer</code>・<code>Cache-Control: no-store</code> つき。URL にトークン・コード・state は付きません。</td></tr>
+<tr><th>接続しない場合</th><td>state が無い・Cookie が無い・一致しない・未発行・期限切れ・使用済み（ログの <code>reason</code>：<code>state</code>／<code>unknown_state</code>／<code>replayed</code>）、利用者が認可しなかった（<code>denied</code>）、コードが無い（<code>no_code</code>）、交換の失敗（<code>exchange</code>。HTTP ステータスと OAuth のエラーコードつき）、返ってきた内容が使えない（<code>grant</code>）、デプロイ自身のワークスペース（<code>own_workspace</code>）。</td></tr>
+<tr><th>エラー</th><td>404（公開コネクションが無効、または <code>GET</code> 以外）。それ以外の失敗は、上の「できなかった」ページへの 302 です。</td></tr>
+</tbody></table></div>
+<p>接続の解除と、監視ページ（定期巡回が読むページ）の追加・削除・一覧には、<strong>HTTP の経路がありません</strong>（サインインがまだ無く、誰の要求かを確かめられないため）。アプリ層の操作 <code>disconnectNotion</code>・<code>addWatchedPage</code>・<code>removeWatchedPage</code>・<code>listWatchedPages</code> としてだけあります。</p>
 </section>
 
 <section class="card">
@@ -261,7 +277,8 @@
 <tbody>
 <tr><th><code>GET /v1/blocks/{id}/children?page_size=100</code></th><td>ページ直下のブロックの列挙（検知）。文字起こしの子ブロックの取得（tick）。<code>has_more</code> と <code>next_cursor</code> がある限り続きを取得</td></tr>
 <tr><th><code>GET /v1/blocks/{id}</code></th><td>ミーティングノートの状態の取得（tick）。ページ自身や名指しされたブロックの確認（検知）</td></tr>
-<tr><th><code>POST /v1/blocks/meeting_notes/query</code> 本文 <code>{"limit":20}</code></th><td>定期巡回</td></tr>
+<tr><th><code>POST /v1/blocks/meeting_notes/query</code> 本文 <code>{"limit":20}</code></th><td>定期巡回（既定の組織だけ。公開コネクション（OAuth）のトークンでは Notion に拒否されるので、接続した組織には使わず、監視ページを上の 2 つの呼び出しで読む）</td></tr>
+<tr><th><code>POST /v1/oauth/token</code>（<code>Authorization: Basic</code>。トークンは付けない）</th><td>公開コネクションの接続で、認可コードをアクセストークンに交換（http の関数。8 秒で打ち切り、再試行なし）</td></tr>
 <tr><th><code>PATCH /v1/blocks/{id}</code>、<code>DELETE /v1/blocks/{id}</code></th><td>囲みの書き換え（鍵の再発行）と削除（会議の削除）。すでにないブロックの削除は成功として扱う</td></tr>
 <tr><th><code>DELETE /v1/blocks/{id}</code>（前回の欄のブロックごと）、<code>PATCH /v1/blocks/{ページ}/children</code>（位置なし＝ページの末尾）</th><td>会議の結果の欄の書き込み（終了時と、終了後にボードが変わったとき。tick の中）。前回自分が作ったブロックだけを消し（404 と 400 は「もう無い」として続行、それ以外の失敗では何も追記しない）、新しい欄を 1 回で追記する。子は最大 100 個</td></tr>
 <tr><th><code>PATCH /v1/blocks/{親}/children</code></th><td>ボードのリンクの書き込み。本文は下記のコールアウト 1 個（埋め込みが有効なら、続けて埋め込みブロック 1 個）と、挿入位置 <code>{"type":"after_block","after_block":{"id":"&lt;ブロック&gt;"}}</code>（全画面のミーティングノートでは位置なし＝末尾）</td></tr>
@@ -293,7 +310,8 @@
 <thead><tr><th>届いた本文</th><th>処理</th><th><code>result</code></th></tr></thead>
 <tbody>
 <tr><th><code>{"verification_token":"secret_…"}</code></th><td>秘密のパスが合い、管理者が武装した 10 分の窓が開いていて、トークンが未保存のときだけ保存（署名は確認しない）。それ以外は 401</td><td><code>verification</code></td></tr>
-<tr><th><code>type</code> が <code>page.created</code>／<code>page.content_updated</code>、<code>entity.type</code> が <code>page</code></th><td>署名を検証し、イベント ID が処理済み、日時が 48 時間より古い、または 10 分より先の未来なら無視。それ以外は <code>entity.id</code> のページを調べる。<code>data.updated_blocks</code> のうち <code>type</code> が <code>block</code> のものの <code>id</code> も、20 件まで調べる。ID は UUID として正規化でき、できないものは捨てる</td><td><code>page_changed</code></td></tr>
+<tr><th><code>type</code> が <code>page.created</code>／<code>page.content_updated</code>、<code>entity.type</code> が <code>page</code></th><td>署名を検証し、イベント ID が処理済み、日時が 48 時間より古い、または 10 分より先の未来なら無視。それ以外は <code>entity.id</code> のページを調べる。<code>data.updated_blocks</code> のうち <code>type</code> が <code>block</code> のものの <code>id</code> も、20 件まで調べる。ID は UUID として正規化でき、できないものは捨てる。この URL（<code>webhook-arm</code> で作った、デプロイ自身のインテグレーションの購読のもの）に届いたイベントは、すべて既定の組織のもの</td><td><code>page_changed</code></td></tr>
+<tr><th>上と同じ種類が、<strong>公開コネクションの購読の URL</strong>（<code>connection-webhook-arm</code> で作る。握手・署名・日時・重複の扱いは同じで、パスとトークンは別）に届いた場合</th><td><strong>どの組織のイベントか</strong>を、本文の最上位の <code>workspace_id</code> で決める。組織が接続したワークスペースなら、その組織の接続でページを調べ、その組織に会議を作る（<code>page_changed</code>）。どの組織のものでもない（無い・UUID でない・デプロイ自身のワークスペース）なら、<strong>何も保存せず、Notion も呼ばずに</strong>無視する</td><td><code>ignore</code></td></tr>
 <tr><th>その他</th><td>署名を検証し、何もしない</td><td><code>ignore</code></td></tr>
 </tbody></table></div>
 <p>署名は <code>X-Notion-Signature: sha256=&lt;16 進小文字&gt;</code> で、値は「受け取った本文そのもの（1 バイトも変えない）を、検証トークンを鍵として HMAC-SHA256 したもの」です。</p>
@@ -363,6 +381,9 @@
 <tr><th><code>wafRateLimit</code>／<code>wafWebhookRateLimit</code>／<code>wafWsRateLimit</code>／<code>wafAdminRateLimit</code></th><td><code>3000</code>／<code>600</code>／<code>100</code>／<code>50</code></td><td>WAF の IP ごとのレート制限（5 分あたりのリクエスト数）。順に、一般（画面と会議の API）、Webhook、WebSocket のハンドシェイク、管理 API。超えたアドレスには 429（<code>{"error":"rate_limited"}</code>、<code>Retry-After: 30</code>）を返します。経路は URL デコードと正規化のあとで分類します（<code>/api/%61dmin/x</code>、<code>/api//admin/x</code> も管理 API の扱い）。大文字小文字は区別します（<code>/api/Admin/x</code> は管理 API ではなく 404）</td></tr>
 <tr><th><code>slackTeamId</code>＋<code>slackAppId</code></th><td>（なし。Slack は<strong>無効</strong>）</td><td>Slack のハドルを使う場合の、ワークスペース ID（<code>T…</code>）と Slack アプリ ID（<code>A…</code>）。<strong>両方指定したときだけ</strong>、経路 <code>POST /webhooks/slack/events</code> ができ（Webhook と同じ流量クラス）、SSM の <code>slack-signing-secret</code>・<code>slack-bot-token</code> を http が、<code>slack-bot-token</code> を tick が読めるようになる。ID は秘密ではなく、http に環境変数 <code>SLACK_TEAM_ID</code>・<code>SLACK_APP_ID</code> として渡す。片方だけ・形が違う値は、デプロイの前にエラー（<a href="guide.html#slack-setup">手順</a>）</td></tr>
 <tr><th><code>maxLiveHuddles</code>／<code>maxLiveHuddlesPerChannel</code></th><td>（アプリの既定 <code>20</code>／<code>3</code>）</td><td>同時に動く Slack ハドルのボードの上限（デプロイ全体／1 チャンネル）。1〜1,000 の整数。超えたハドルにはボードを作らない</td></tr>
+<tr><th><code>notionOAuthClientId</code></th><td>（なし。公開コネクションは<strong>無効</strong>）</td><td>Notion の公開コネクション（OAuth）のクライアント ID（UUID。秘密ではない）。<strong>指定したときだけ</strong>、経路 <code>GET /oauth/notion/start</code>・<code>GET /oauth/notion/callback</code> と CloudFront のパス <code>/oauth/*</code> ができ、http の関数が SSM の <code>notion-oauth-client-secret</code> を読めるようになる（<a href="#ep-oauth">接続の経路</a>）</td></tr>
+<tr><th><code>notionWorkspaceId</code></th><td>（なし）</td><td>デプロイ自身の Notion トークン（<code>notion-token</code>）のワークスペース ID（UUID）。任意（公開コネクションを有効にするときに勧める）。指定すると、このワークスペースを公開コネクションで接続することを拒否し、公開コネクションの Webhook に届いたこのワークスペースのイベントを無視する（同じ会議にボードが 2 つできるのを防ぐ）</td></tr>
+<tr><th><code>maxLiveMeetingsPerOrg</code></th><td>（アプリの既定 <code>10</code>）</td><td>既定の組織以外の 1 組織が同時に動かせるボードの上限。1〜1,000 の整数。超えた会議にはボードを作らない</td></tr>
 <tr><th><code>accessLogs</code></th><td><code>true</code></td><td>API Gateway のアクセスログ（30 日保持。経路名だけ）</td></tr>
 <tr><th><code>domainName</code>／<code>certificateArn</code></th><td>（なし）</td><td>独自ドメインと、us-east-1 の ACM 証明書（最低 TLS 1.2_2021）。2 つ一緒に指定</td></tr>
 <tr><th><code>allowMissingWeb</code></th><td><code>false</code></td><td>画面をビルドしていなくてもデプロイを許す（テスト用）</td></tr>
@@ -388,6 +409,8 @@
 <tr><th><code>POLL_INTERVAL_SECONDS</code>、<code>SUMMARIZE_MIN_CHARS</code>、<code>SUMMARIZE_MAX_WAIT_SECONDS</code></th><td>tick の間隔と要約の条件。対応するデプロイ設定を指定したときだけ設定されます。未設定・空なら既定値。整数でない値や範囲外の値は既定値に置き換えられ、警告（<code>invalid setting ignored, using the default</code>）が記録されます</td></tr>
 <tr><th><code>SLACK_TEAM_ID</code>、<code>SLACK_APP_ID</code></th><td>Slack のイベントを処理するワークスペースとアプリ（http の関数のみ。両方なければ Slack の経路は 404）</td></tr>
 <tr><th><code>MAX_LIVE_HUDDLES</code>、<code>MAX_LIVE_HUDDLES_PER_CHANNEL</code></th><td>同時に動くハドルのボードの上限。対応するデプロイ設定を指定したときだけ設定され、範囲外・整数でない値は既定値に置き換えられます（警告つき）</td></tr>
+<tr><th><code>NOTION_OAUTH_CLIENT_ID</code>、<code>NOTION_WORKSPACE_ID</code></th><td>公開コネクションのクライアント ID（これと SSM のクライアントシークレットの両方があるときだけ、接続の経路が有効）と、デプロイ自身のワークスペース ID（http の関数のみ。どちらも秘密ではない）</td></tr>
+<tr><th><code>MAX_LIVE_MEETINGS_PER_ORG</code></th><td>既定の組織以外の 1 組織が同時に動かせるボードの上限。対応するデプロイ設定を指定したときだけ設定され、範囲外・整数でない値は既定値（10）に置き換えられます（警告つき）</td></tr>
 <tr><th><code>API_BASE_URL</code></th><td>（任意。スタックは設定しません）API を画面と別のドメインに置く場合の Webhook URL 表示用</td></tr>
 </tbody></table></div>
 
@@ -401,6 +424,7 @@
 <tr><th><code>/meet-up/anthropic-api-key</code></th><td><code>llmProvider=anthropic</code> のときだけ</td><td>Anthropic の API キー</td></tr>
 <tr><th><code>/meet-up/slack-signing-secret</code></th><td>Slack を有効にしたときだけ</td><td>Slack アプリの Signing Secret。http だけが読む。すべてのイベントはこれで署名されていなければ 401</td></tr>
 <tr><th><code>/meet-up/slack-bot-token</code></th><td>Slack を有効にしたときだけ</td><td>Slack アプリの Bot User OAuth Token。http と tick が読む（<code>slack.com/api/</code> にだけ使う）</td></tr>
+<tr><th><code>/meet-up/notion-oauth-client-secret</code></th><td>公開コネクションを有効にしたときだけ</td><td>Notion の公開コネクションの OAuth クライアントシークレット。http だけが読む（<code>api.notion.com/v1/oauth/token</code> への Basic 認証にだけ使う）</td></tr>
 </tbody></table></div>
 
 <h3 id="app-config">アプリケーションの既定値<a class="anchor" href="#app-config" aria-label="この見出しへのリンク">#</a></h3>
@@ -427,6 +451,11 @@
 <tr><th><code>presenceEnabled</code></th><td>true</td><td>プレゼンスの中継</td></tr>
 <tr><th><code>notionResultsEnabled</code>／<code>notionEmbedEnabled</code></th><td>true／false</td><td>Notion のページへの結果の書き戻し／ボードの埋め込みブロック</td></tr>
 <tr><th><code>maxLiveHuddles</code>／<code>maxLiveHuddlesPerChannel</code></th><td>20／3</td><td>同時に動く Slack ハドルのボードの上限（全体／1 チャンネル）</td></tr>
+<tr><th><code>maxLiveMeetingsPerOrg</code></th><td>10</td><td>既定の組織以外の 1 組織が同時に動かせるボードの上限（<code>MAX_LIVE_MEETINGS_PER_ORG</code> で変更可）</td></tr>
+<tr><th><code>notionWorkspaceId</code></th><td>空</td><td>デプロイ自身の Notion ワークスペース（公開コネクションでは接続させない）</td></tr>
+<tr><th><code>OAUTH_STATE_SECONDS</code></th><td>600</td><td>接続の state と、その Cookie・保存したハッシュの寿命</td></tr>
+<tr><th><code>MAX_WATCHED_PAGES</code></th><td>20</td><td>1 組織の監視ページの上限</td></tr>
+<tr><th><code>SWEEP_WATCH_READS</code>／<code>SWEEP_WATCH_READS_PER_ORG</code>／<code>SWEEP_WATCH_ORGS</code></th><td>16／4／16</td><td>定期巡回 1 回が読む監視ページの上限（合計／1 組織）と、順番を回す組織の数の上限</td></tr>
 <tr><th><code>slackSigningSecret</code>／<code>slackTeamId</code>／<code>slackAppId</code></th><td>空（無効）</td><td>3 つとも設定されたときだけ Slack のイベントの経路が有効</td></tr>
 <tr><th><code>chainStaleSeconds</code></th><td>300</td><td>tick の間隔にこの秒数を足した時間だけ tick が確保されていない会議を、定期巡回が「止まった」とみなす</td></tr>
 </tbody></table></div>
@@ -444,12 +473,12 @@
 <tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>EVT#&lt;リビジョンを 8 桁にゼロ埋め&gt;</code></td><td><code>data</code>（BoardEvent）</td><td>会議の作成＋保存期間</td></tr>
 <tr><th><code>M#&lt;会議ID&gt;</code></th><td><code>CONN#&lt;接続ID&gt;</code></td><td><code>connectionId</code></td><td>24 時間</td></tr>
 <tr><th><code>CONN#&lt;接続ID&gt;</code></th><td><code>META</code></td><td><code>meetingId</code></td><td>24 時間</td></tr>
-<tr><th><code>SRC#notion:&lt;ブロックID&gt;</code>、<code>SRC#slack:&lt;チームID&gt;-&lt;チャンネル&gt;-&lt;時刻（点は -）&gt;</code>（以前の形 <code>SRC#slack:&lt;チャンネル&gt;-&lt;時刻&gt;</code> も読む）</th><td><code>META</code></td><td><code>meetingId</code></td><td>会議の作成＋保存期間</td></tr>
+<tr><th><code>SRC#notion:&lt;ブロックID&gt;</code>（既定の組織）、<code>SRC#org:&lt;組織ID&gt;:notion:&lt;ブロックID&gt;</code>（それ以外の組織）、<code>SRC#slack:&lt;チームID&gt;-&lt;チャンネル&gt;-&lt;時刻（点は -）&gt;</code>（以前の形 <code>SRC#slack:&lt;チャンネル&gt;-&lt;時刻&gt;</code> も読む）</th><td><code>META</code></td><td><code>meetingId</code></td><td>会議の作成＋保存期間</td></tr>
 <tr><th><code>LIVE</code></th><td><code>&lt;会議ID&gt;</code></td><td>（キーのみ）進行中の会議の索引。会議の作成時に追加、終了時に削除</td><td>会議の作成＋保存期間</td></tr>
 <tr><th><code>ORG#&lt;組織ID&gt;</code></th><td><code>&lt;会議の作成時刻（ISO）&gt;#&lt;会議ID&gt;</code></td><td>（キーのみ）組織の会議の一覧。会議の作成と同じトランザクションで追加、削除の最初のトランザクションで削除。逆順に読むと新しい順</td><td>会議の作成＋保存期間</td></tr>
-<tr><th><code>TOK#&lt;組織ID&gt;</code></th><td><code>notion</code> または <code>slack</code></td><td><code>ct</code>（バイナリ。その組織の Notion・Slack のアクセストークンを KMS で暗号化した<strong>暗号文だけ</strong>）、<code>updatedAt</code>。暗号化コンテキスト <code>{ orgId, provider }</code> は保存せず、読むたびに行のキーから作る（別の行に写した暗号文は復号できない）。既定の組織 <code>default</code> の行は無い（トークンは SSM）</td><td>なし</td></tr>
+<tr><th><code>TOK#&lt;組織ID&gt;</code></th><td><code>notion</code>、<code>slack</code>、または <code>notion-refresh</code>（Notion が返した更新トークン。保存するだけで、どの関数も復号できない）</td><td><code>ct</code>（バイナリ。その組織の Notion・Slack のアクセストークンを KMS で暗号化した<strong>暗号文だけ</strong>）、<code>updatedAt</code>。暗号化コンテキスト <code>{ orgId, provider }</code> は保存せず、読むたびに行のキーから作る（別の行に写した暗号文は復号できない）。既定の組織 <code>default</code> の行は無い（トークンは SSM）</td><td>なし</td></tr>
 <tr><th><code>PURGE</code></th><td><code>&lt;会議ID&gt;</code></td><td><code>orgId</code>（無ければ <code>default</code>）。始まったが終わっていない削除の目印</td><td>なし</td></tr>
-<tr><th><code>CFG</code>（システム全体と既定の組織 <code>default</code>）、<code>CFG#&lt;組織ID&gt;</code>（それ以外の組織）</th><td><code>&lt;キー&gt;</code></td><td><code>value</code>（原子的なカウンターは <code>n</code>）。システム全体のキー：<code>notion.verificationToken</code>、Webhook の武装（パスのハッシュ・握手の窓）、<code>whk:&lt;イベントID&gt;</code>（重複排除、48 時間）。組織のキー空間に置くキー：<code>deleted-source:&lt;鍵&gt;</code>（削除した Notion・Slack 会議の墓標。Notion は最長の会議の長さ＋30 分、Slack は 30 日）、<code>slk:&lt;イベントID&gt;</code>（Slack の配信の重複排除、1 時間）、push トークンのハッシュと <code>pushuse:&lt;id&gt;</code>、<code>pushcount:&lt;id&gt;:&lt;UTC の日付&gt;</code>（1 日の作成数。原子的な加算、2 日で消える）</td><td>キーによる</td></tr>
+<tr><th><code>CFG</code>（システム全体と既定の組織 <code>default</code>）、<code>CFG#&lt;組織ID&gt;</code>（それ以外の組織）</th><td><code>&lt;キー&gt;</code></td><td><code>value</code>（原子的なカウンターは <code>n</code>）。システム全体のキー：<code>notion.verificationToken</code>、Webhook の武装（パスのハッシュ・握手の窓）、<code>whk:&lt;イベントID&gt;</code>（重複排除、48 時間）、公開コネクションの購読の武装（<code>notion.connection.webhookPathHash</code>・<code>notion.connection.verificationToken</code>・<code>notion.connection.handshakeArmedUntil</code>）、<code>orgmap:notion:&lt;ワークスペースID&gt;</code>（Notion のワークスペース → 組織 ID）、<code>oauth:notion:state:&lt;state のハッシュ&gt;</code>・<code>oauth:notion:used:&lt;同&gt;</code>（接続の途中。各 10 分）、<code>watchers:notion:&lt;組織ID&gt;</code>（監視ページを持つ組織の索引）、<code>sweep.notion.orgCursor</code>（巡回が次に回る組織）。組織のキー空間に置くキー：<code>notion.workspaceId</code>（その組織の Notion ワークスペース）、<code>watch:notion:&lt;ページID&gt;</code>（監視ページ、1 ページ 1 行）、<code>notion.watchCursor</code>（巡回が次に読むページ）、<code>deleted-source:&lt;鍵&gt;</code>（削除した Notion・Slack 会議の墓標。Notion は最長の会議の長さ＋30 分、Slack は 30 日）、<code>slk:&lt;イベントID&gt;</code>（Slack の配信の重複排除、1 時間）、push トークンのハッシュと <code>pushuse:&lt;id&gt;</code>、<code>pushcount:&lt;id&gt;:&lt;UTC の日付&gt;</code>（1 日の作成数。原子的な加算、2 日で消える）</td><td>キーによる</td></tr>
 </tbody></table></div>
 <p>例（会議の行）：</p>
 <pre><code>{ "pk": "M#Zk3…", "sk": "META", "writeCount": 57, "ttl": 1805000000,
@@ -480,6 +509,7 @@
 <tr><th><code>POST /dev/transcript</code></th><td><code>{"blockId","speaker","text"}</code></td><td>発話を 1 行追加する</td></tr>
 <tr><th><code>POST /dev/transcript/edit</code></th><td><code>{"blockId","sourceId","text"}</code></td><td>過去の発話の文面を修正する</td></tr>
 <tr><th><code>POST /dev/end</code></th><td><code>{"blockId"}</code></td><td>録音を終了する</td></tr>
+<tr><th>（上の 5 つに共通）</th><td>任意で <code>"workspace"</code>（UUID）</td><td>付けると、既定の組織の模擬 Notion ではなく、公開コネクションで接続した<strong>その顧客のワークスペース</strong>の模擬 Notion を操作する（<code>/dev/webhook</code> は、公開コネクションの購読を武装して、その URL へ、その購読のトークンで署名し、<code>workspace_id</code> をその値にしたイベントを送る）。認可されたことのないワークスペースは 404</td></tr>
 <tr><th><code>POST /dev/disconnect</code></th><td>—</td><td>すべての WebSocket を切断する（再接続の確認用）</td></tr>
 <tr><th><code>POST /dev/chain/kill</code></th><td><code>{"meetingId"}</code></td><td>その会議の待機中の tick を失わせる（鎖が切れた状態の再現）。<code>{"dropped"}</code> を返す</td></tr>
 <tr><th><code>POST /dev/sweep</code></th><td>—</td><td>定期巡回を 1 回実行する。<code>{"created"}</code>（新しく作られた会議の数）を返す</td></tr>
@@ -487,6 +517,9 @@
 <tr><th><code>POST /dev/slack/huddles</code></th><td><code>{"name"?, "notes"?, "late"?}</code></td><td>模擬 Slack でハドルを始め、署名つきのイベントを本物の経路（<code>/webhooks/slack/events</code>）へ配信する。<code>notes</code> は文字起こしの見つかり方（<code>file</code>（既定）・<code>canvas</code>・<code>canvas_info</code>・<code>off</code>（AI ノートなし））、<code>late: true</code> は終了後に初めて文字起こしが現れる。<code>channelId</code> と <code>messageTs</code> を返す</td></tr>
 <tr><th><code>POST /dev/slack/transcript</code></th><td><code>{"channelId","messageTs","text","speaker"?}</code></td><td>ハドルの文字起こしに 1 行足す（<code>index</code> を返す）</td></tr>
 <tr><th><code>POST /dev/slack/end</code></th><td><code>{"channelId","messageTs"}</code></td><td>ハドルを終わらせ、その編集のイベントを配信する</td></tr>
+<tr><th><code>GET /dev/notion/oauth/authorize</code></th><td>（クエリ）<code>client_id</code>・<code>redirect_uri</code>・<code>state</code>、任意で <code>workspace</code>（UUID）・<code>deny</code></td><td>模擬 Notion の認可画面。すぐに同意したことにして、<code>workspace</code> のワークスペース（無ければ新しいもの）のコードを付けて <code>/oauth/notion/callback</code> へ 302。<code>deny</code> があれば <code>error=access_denied</code>。接続の経路 <code>/oauth/notion/start</code> はここへ送る</td></tr>
+<tr><th><code>POST /dev/notion/oauth/token</code></th><td><code>{"code","redirect_uri"}</code>＋ Basic 認証</td><td>模擬 Notion のトークン URL。コードを 1 回だけ、そのワークスペースを開く新しいトークンに交換する（<code>invalid_client</code> 401、<code>invalid_grant</code> 400）</td></tr>
+<tr><th><code>POST /dev/workspace/state</code></th><td><code>{"workspace"}</code></td><td>接続した顧客のワークスペース（模擬 Notion）に書き込まれたボードのリンクと、ページの末尾のブロック</td></tr>
 </tbody></table></div>
 </section>
 <nav class="pager" aria-label="前後のページ"><a class="prev" href="security.html"><span>← 前のページ</span>セキュリティ</a><a class="next" href="guide.html"><span>次のページ →</span>利用の手引き</a></nav>

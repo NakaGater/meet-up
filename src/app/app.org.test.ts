@@ -173,7 +173,8 @@ describe("what is kept for a meeting's source is kept in the key space of the me
     w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk', title: 'Weekly sync' });
     const m = await storeMeeting(w, { source: { type: 'notion', pageId: PAGE, blockId: 'blk' } });
     await w.app.deleteMeeting(m.id, ADMIN);
-    expect(await w.config.forOrg('acme').list('')).toEqual([{ key: 'deleted-source:notion:blk', value: w.clock.now() }]);
+    // (The source key of a block of an org other than the default one names the org.)
+    expect(await w.config.forOrg('acme').list('')).toEqual([{ key: 'deleted-source:org:acme:notion:blk', value: w.clock.now() }]);
     expect(await w.config.list('')).toEqual([]);
     expect(await w.config.forOrg('beta').list('')).toEqual([]);
     // Detection (which acts for the default org) is not held back by another org's mark.

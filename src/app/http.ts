@@ -4,7 +4,17 @@
  */
 import { validateHumanOp } from '../core/board.js';
 import type { App, IngestSegment } from './app.js';
-import { MAX_BODY_BYTES, MAX_SEQ, MAX_TOKEN_LABEL, RETRY_AFTER_SECONDS, TRANSCRIPT_MAX_PAGE_SIZE } from './config.js';
+import { OAUTH_COOKIE, cookieValue, stateCookie } from '../core/oauth.js';
+import {
+  MAX_BODY_BYTES,
+  MAX_SEQ,
+  MAX_TOKEN_LABEL,
+  NOTION_OAUTH_CALLBACK_PATH,
+  NOTION_OAUTH_START_PATH,
+  OAUTH_STATE_SECONDS,
+  RETRY_AFTER_SECONDS,
+  TRANSCRIPT_MAX_PAGE_SIZE,
+} from './config.js';
 import { AppError, STATUS_BY_CODE } from './errors.js';
 
 export interface HttpRequest {
@@ -33,7 +43,19 @@ interface Reply {
   status: number;
   /** Absent = empty body. */
   data?: unknown;
+  /** Headers of this answer, in addition to those every answer carries. */
+  headers?: Record<string, string>;
 }
+
+/**
+ * Sends the browser on to `location` and sets (or, with `maxAgeSeconds` 0, removes) the state cookie of
+ * the Notion install. The address the browser leaves may carry a code and a state: it is not passed on as
+ * a referrer.
+ */
+const redirect = (location: string, state: string, maxAgeSeconds: number): Reply => ({
+  status: 302,
+  headers: { location, 'set-cookie': stateCookie(state, maxAgeSeconds), 'referrer-policy': 'no-referrer' },
+});
 
 const NO_CONTENT: Reply = { status: 204 };
 
@@ -106,6 +128,26 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
       return ok('challenge' in answer ? answer : { ok: true, ...answer });
     },
   ],
+  [
+    'GET',
+    // The install of the public Notion connection begins here: on to Notion, with the state in a cookie of this browser.
+    NOTION_OAUTH_START_PATH,
+    async (app) => {
+      const { url, state } = await app.startNotionInstall();
+      return redirect(url, state, OAUTH_STATE_SECONDS);
+    },
+  ],
+  [
+    'GET',
+    // ... and ends here, where Notion sends the browser back to. Whatever became of it, the cookie has done its work.
+    NOTION_OAUTH_CALLBACK_PATH,
+    async (app, _id, _key, request) => {
+      const { state, code, error } = request.query;
+      const cookieState = cookieValue(request.headers.cookie, OAUTH_COOKIE);
+      const { redirectUrl } = await app.completeNotionInstall({ state, cookieState, code, error });
+      return redirect(redirectUrl, '', 0);
+    },
+  ],
   ['GET', '/api/meetings/:id', async (app, id, key) => ok(await app.getSnapshot(id, key))],
   [
     'GET',
@@ -167,6 +209,7 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
   ['DELETE', '/api/meetings/:id/events', async (app, id, key) => ok(await app.clearHistory(id, key))],
   ['GET', '/api/admin/setup', async (app, _id, key) => ok(await app.setupInfo(key))],
   ['POST', '/api/admin/webhook-arm', async (app, _id, key) => ok(await app.armWebhook(key))],
+  ['POST', '/api/admin/connection-webhook-arm', async (app, _id, key) => ok(await app.armConnectionWebhook(key))],
   [
     'POST',
     '/api/admin/push-tokens',
@@ -221,6 +264,7 @@ export async function route(app: App, request: HttpRequest, onError?: (error: un
   let headers = JSON_HEADERS;
   try {
     reply = await dispatch(app, request);
+    headers = { ...JSON_HEADERS, ...reply.headers };
   } catch (error) {
     if (error instanceof AppError) {
       reply = { status: STATUS_BY_CODE[error.code], data: { error: error.code, message: error.message } };

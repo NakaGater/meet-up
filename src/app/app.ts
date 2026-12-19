@@ -33,6 +33,7 @@ import type { BoardState } from '../core/board.js';
 import { stripInvisible } from '../core/text.js';
 import { parseNotionPageId, parseWebhook, verifySignature } from '../core/notion.js';
 import { resultsBlocks } from '../core/results.js';
+import { OAuthExchangeError, oauthErrorCode } from '../core/oauth.js';
 import { DEFAULT_ORG_ID, isOrgId, OrgNotConnectedError } from '../core/org.js';
 import { legacySlackSourceKey, parseSlackEvent, slackSourceKey, verifySlackSignature } from '../core/slack.js';
 import type {
@@ -46,6 +47,8 @@ import type {
   Logger,
   MeetingRepository,
   NotionGateway,
+  NotionGrant,
+  NotionOAuthClient,
   OrgConnections,
   OrgTokenStore,
   ConnectionProvider,
@@ -97,9 +100,8 @@ import {
   PUSH_COUNT_PREFIX,
   PUSH_COUNT_TTL_SECONDS,
   WEBHOOK_FUTURE_SECONDS,
-  WEBHOOK_PATH_HASH_KEY,
-  HANDSHAKE_ARMED_KEY,
   HANDSHAKE_WINDOW_SECONDS,
+  WEBHOOK_KEYS,
   ID_FORMAT,
   LINK_CONFIRM_SECONDS,
   LINK_RETRY_SECONDS,
@@ -132,14 +134,30 @@ import {
   TRANSCRIPT_PAGE_CHARS,
   TRANSCRIPT_PAGE_SIZE,
   SWEEP_PURGES,
-  VERIFICATION_TOKEN_KEY,
   WS_FRAME_BUDGET,
   WS_FRAME_WINDOW_MS,
   WS_MALFORMED_WEIGHT,
   WEBHOOK_REPLAY_SECONDS,
   WEBHOOK_SEEN_PREFIX,
+  CONNECTED_PATH,
+  CONNECT_FAILED_PATH,
+  MAX_WATCHED_PAGES,
+  NEW_ORG_PREFIX,
+  NOTION_OAUTH_CALLBACK_PATH,
+  NOTION_ORG_PREFIX,
+  OAUTH_STATE_PREFIX,
+  OAUTH_STATE_SECONDS,
+  OAUTH_USED_PREFIX,
+  ORG_WORKSPACE_KEY,
+  SWEEP_ORG_CURSOR_KEY,
+  SWEEP_WATCH_ORGS,
+  SWEEP_WATCH_READS,
+  SWEEP_WATCH_READS_PER_ORG,
+  WATCHERS_PREFIX,
+  WATCH_CURSOR_KEY,
+  WATCH_PREFIX,
 } from './config.js';
-import type { AppConfig } from './config.js';
+import type { AppConfig, WebhookSubscription } from './config.js';
 import { AppError } from './errors.js';
 import { displayName, parseClientMessage, RelayLimiter } from './ws.js';
 import type { ParsedFrame } from './ws.js';
@@ -153,6 +171,11 @@ export interface Deps {
   orgConnections: OrgConnections;
   /** Where the access tokens of the orgs' connections are kept (see `App.storeConnection`). */
   orgTokens: OrgTokenStore;
+  /**
+   * The deployment's public Notion connection (see `App.startNotionInstall`). Absent = customers cannot
+   * connect a workspace: the install routes do not exist.
+   */
+  notionOAuth?: NotionOAuthClient;
   summarizer: Summarizer;
   config: SystemConfigStore;
   clock: Clock;
@@ -184,6 +207,15 @@ export type WebhookResult = 'verification' | 'page_changed' | 'ignore';
 /** What the Slack events route answers: the challenge of a URL verification, or what became of the event. */
 export type SlackEventResult = { challenge: string } | { result: 'huddle' | 'ignore' };
 
+/** What Notion sent the browser back with (the query of the callback), and the state cookie the browser presented. */
+export interface NotionInstallCallback {
+  state?: string | undefined;
+  cookieState?: string | undefined;
+  code?: string | undefined;
+  /** Set by Notion instead of `code` when the user did not authorise (e.g. `access_denied`). */
+  error?: string | undefined;
+}
+
 export interface App {
   /**
    * Notion webhook (SEC-5; second audit N4, N10a). `pathToken` is the last segment of the URL the
@@ -195,6 +227,18 @@ export interface App {
    * (`unauthorized` otherwise). Events that are older than 48 h, dated more than 10 minutes ahead
    * (or carry no usable timestamp), and events whose id was already seen within 48 h, are ignored.
    * Throws `invalid` for a body that is not JSON.
+   *
+   * Whose event it is. Notion signs the events of each subscription with that subscription's own token, so
+   * there are (at most) two secret URLs, each with its own token and handshake (`WEBHOOK_KEYS`):
+   *  - the URL made by `armWebhook`, for the subscription of the deployment's own integration: every
+   *    event that arrives there is the default org's, as it always was;
+   *  - the URL made by `armConnectionWebhook`, for the ONE subscription of the public connection, which
+   *    receives the events of every workspace that installed it. The event names its workspace
+   *    (`workspace_id`): a workspace an org connected (`completeNotionInstall`) makes it that org's (its
+   *    page is read with that org's connection and its meetings are created in that org); any other
+   *    workspace, none, or the deployment's own (`AppConfig.notionWorkspaceId`) makes it nobody's, ignored
+   *    before anything is stored or sent anywhere. This URL does not exist (`not_found`) while the public
+   *    connection is not configured.
    */
   handleWebhook(pathToken: string, rawBody: string, signatureHeader: string | undefined): Promise<WebhookResult>;
   /**
@@ -326,7 +370,7 @@ export interface App {
    * path is shown only once, by `armWebhook`, and never again), and the verification token Notion
    * sent in the handshake, for pasting into Notion.
    */
-  setupInfo(adminKey: string | undefined): Promise<{ webhookPathConfigured: boolean; verificationTokenStored: boolean; verificationToken?: string }>;
+  setupInfo(adminKey: string | undefined): Promise<WebhookSetup & { connection?: WebhookSetup }>;
   /**
    * Creates a NEW webhook URL with a secret random path (N4; only its hash is stored, the previous URL
    * stops working at once), forgets the stored verification token and opens the window
@@ -334,6 +378,12 @@ export interface App {
    * right before creating / re-verifying the subscription in Notion, and enter the returned URL there.
    */
   armWebhook(adminKey: string | undefined): Promise<{ webhookUrl: string; armedUntil: string }>;
+  /**
+   * The same for the webhook subscription of the public Notion connection: its own secret URL, token and
+   * handshake window, apart from those of `armWebhook` (arming one leaves the other as it is).
+   * `not_found` while the public connection is not configured.
+   */
+  armConnectionWebhook(adminKey: string | undefined): Promise<{ webhookUrl: string; armedUntil: string }>;
   /** A new revocable push token (SEC-4). `token` is shown this once; only its hash is stored. */
   createPushToken(adminKey: string | undefined, label: string): Promise<{ id: string; token: string }>;
   listPushTokens(adminKey: string | undefined): Promise<{ tokens: PushTokenInfo[] }>;
@@ -353,12 +403,69 @@ export interface App {
   storeConnection(orgId: string, provider: string, token: string): Promise<void>;
   /** Removes an org's connection (idempotent). Same rules, and as little a route, as `storeConnection`. */
   removeConnection(orgId: string, provider: string): Promise<void>;
+
+  /**
+   * Begins the install of the public Notion connection (`GET /oauth/notion/start`): makes a random
+   * `state`, remembers its hash as issued for OAUTH_STATE_SECONDS, and returns Notion's authorize URL
+   * carrying it. The caller hands `state` to the browser as a cookie and to nobody else. `not_found`
+   * while the public connection is not configured.
+   */
+  startNotionInstall(): Promise<{ url: string; state: string }>;
+  /**
+   * Completes it (`GET /oauth/notion/callback`). `not_found` while the public connection is not
+   * configured. Otherwise it never throws for what the browser brought: it returns the page of the site
+   * to send the browser to, and `orgId` only when a workspace was connected. The steps, each refusing
+   * (one log line with the reason, nothing else changed) before the next is taken:
+   *  1. `state` must be the one in the browser's cookie (compared in constant time), must have been
+   *     issued here less than OAUTH_STATE_SECONDS ago, and must not have been used: it is marked as used
+   *     atomically, whatever follows. So a callback forged for another browser, a replayed one and a late
+   *     one are all refused before Notion is called.
+   *  2. Notion must have sent a code (not an error), and must exchange it for a token and a workspace.
+   *  3. The workspace must not be the deployment's own (`AppConfig.notionWorkspaceId`).
+   *  4. The org of the workspace: the one it is mapped to, else a new org (a random id that begins with
+   *     NEW_ORG_PREFIX) that it is mapped to from now on. The access token replaces the org's connection;
+   *     a refresh token, when Notion sent one, is stored as a token of its own kind (`notion-refresh`).
+   * Whoever can authorise the connection for a workspace therefore replaces that workspace's
+   * connection: there is no org administration before sign-in exists (stage 4).
+   * No token, code or state is ever logged or put into the returned URL.
+   */
+  completeNotionInstall(callback: NotionInstallCallback): Promise<{ orgId?: string; redirectUrl: string }>;
+  /**
+   * Ends an org's Notion connection: its workspace maps to no org any more (events of the workspace are
+   * nobody's), its watched pages and its tokens are removed. Its meetings stay; a live one can no longer
+   * read its source and ends like any meeting whose source is unreachable. Idempotent. NOT a route (see
+   * `storeConnection`); `invalid` / `forbidden` as there. A workspace that is connected again afterwards
+   * becomes a NEW org.
+   */
+  disconnectNotion(orgId: string): Promise<void>;
+  /**
+   * The watched pages of an org: the Notion pages the sweep reads for it (an OAuth connection cannot ask
+   * Notion for the workspace's recent meeting notes). `page` is a page id or a Notion URL. NOT routes
+   * (there is no sign-in yet to authorise them with). `invalid` for a value that is not an org id or not
+   * a page, `forbidden` for the default org, `not_found` (adding) for an org without a Notion workspace,
+   * `full` beyond MAX_WATCHED_PAGES. Adding a watched page again and removing one that is not watched
+   * change nothing. Each returns the org's watched pages afterwards (dashed lower-case ids, sorted).
+   */
+  addWatchedPage(orgId: string, page: string): Promise<{ pages: string[] }>;
+  removeWatchedPage(orgId: string, page: string): Promise<{ pages: string[] }>;
+  listWatchedPages(orgId: string): Promise<{ pages: string[] }>;
+}
+
+/** The state of one webhook subscription's set-up (see `App.setupInfo`). `connection`: that of the public connection's subscription, only where it is configured. */
+export interface WebhookSetup {
+  webhookPathConfigured: boolean;
+  verificationTokenStored: boolean;
+  verificationToken?: string;
 }
 
 /** Longest access token of a connection (AWS KMS encrypts at most 4096 bytes directly; a token is far shorter). */
 export const MAX_CONNECTION_TOKEN_LENGTH = 2048;
 /** Printable ASCII without the space: one character is one byte, and nothing a header could be split with. */
 const CONNECTION_TOKEN = /^[\x21-\x7e]+$/;
+/** Whether `value` may be stored as a token (see `App.storeConnection`). */
+function isConnectionToken(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_CONNECTION_TOKEN_LENGTH && CONNECTION_TOKEN.test(value);
+}
 
 /** What one optimistic write wants to store. */
 interface Change {
@@ -468,6 +575,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
     if (gateway === undefined) throw new OrgNotConnectedError();
     return gateway;
   }
+
+  /** The public Notion connection (undefined = off), and where Notion sends the browser back to. */
+  const oauth = deps.notionOAuth;
+  const redirectUri = (config.apiBaseUrl || config.publicBaseUrl) + NOTION_OAUTH_CALLBACK_PATH;
 
   const boardUrl = (meetingId: string, key: string): string => `${config.publicBaseUrl}/#/m/${meetingId}/${key}`;
   const nowMs = (): number => Date.parse(clock.now());
@@ -868,21 +979,27 @@ export function createApp(deps: Deps, config: AppConfig): App {
     );
   }
 
-  const notionSourceKey = (blockId: string): string => `notion:${blockId}`;
-  const sourceKeyOf = (block: DetectedMeetingBlock): string => notionSourceKey(block.blockId);
+  /**
+   * The key a Notion block is bound to its board by. The default org's is `notion:<block>`, as before
+   * there were orgs. Every other org's names the org and begins differently (`org:<org>:notion:<block>`):
+   * the same block id in two orgs is two keys, no org can bind (or find a board by) a key of another, and
+   * no key of the default org can read as one of these.
+   */
+  const notionSourceKey = (orgId: string, blockId: string): string =>
+    orgId === DEFAULT_ORG_ID ? `notion:${blockId}` : `org:${orgId}:notion:${blockId}`;
   /** The source key a meeting was bound to when it was detected (push meetings have none). */
-  function boundSourceKey(source: MeetingSource): string | undefined {
-    if (source.type === 'notion') return notionSourceKey(source.blockId);
+  function boundSourceKey({ orgId, source }: Pick<Meeting, 'orgId' | 'source'>): string | undefined {
+    if (source.type === 'notion') return notionSourceKey(orgId, source.blockId);
     return source.type === 'slack' ? slackSourceKey(source) : undefined;
   }
 
-  async function createForBlock(block: DetectedMeetingBlock, title: string): Promise<CreatedMeeting | undefined> {
+  async function createForBlock(orgId: string, block: DetectedMeetingBlock, title: string): Promise<CreatedMeeting | undefined> {
     const { pageId, blockId } = block;
     // A full-page meeting note is its own page: the link goes into it. Otherwise next to
     // the block, falling back to the top level of the page when the parent is unknown.
     const linkParentId = blockId === pageId ? blockId : block.parentId || pageId;
-    return createMeeting(DEFAULT_ORG_ID, { type: 'notion', pageId, blockId }, title, sourceKeyOf(block), async (url) =>
-      (await (await notionOf(DEFAULT_ORG_ID)).postBoardLink(linkParentId, blockId, url, config.notionEmbedEnabled)).slice(0, MAX_CALLOUT_BLOCKS),
+    return createMeeting(orgId, { type: 'notion', pageId, blockId }, title, notionSourceKey(orgId, blockId), async (url) =>
+      (await (await notionOf(orgId)).postBoardLink(linkParentId, blockId, url, config.notionEmbedEnabled)).slice(0, MAX_CALLOUT_BLOCKS),
     );
   }
 
@@ -913,8 +1030,31 @@ export function createApp(deps: Deps, config: AppConfig): App {
     return create();
   }
 
+  /** Whether one more board of org `orgId` may go live (see `AppConfig.maxLiveMeetingsPerOrg`): only that org's boards count. */
+  async function hasRoomForOrg(orgId: string): Promise<boolean> {
+    let live = 0;
+    for (const meetingId of await meetings.listLiveMeetingIds()) {
+      if ((await meetings.getMeeting(meetingId))?.orgId === orgId) live += 1;
+    }
+    return live < config.maxLiveMeetingsPerOrg;
+  }
+
+  /** The meeting of a Notion block detected for org `orgId`. */
+  async function ensureBlock(orgId: string, block: DetectedMeetingBlock): Promise<CreatedMeeting | undefined> {
+    return ensureMeeting(orgId, block, [notionSourceKey(orgId, block.blockId)], async () => {
+      // The default org is the deployment's own: it has no cap, as before there were orgs.
+      if (orgId !== DEFAULT_ORG_ID && !(await hasRoomForOrg(orgId))) {
+        // Nothing is sent to Notion. A later event or sweep gets the meeting its board once there is room.
+        // Stryker disable next-line StringLiteral: log text
+        log.warn('too many live boards of the org: this meeting gets none for now', { orgId });
+        return undefined;
+      }
+      return createForBlock(orgId, block, block.title);
+    });
+  }
+
   async function ensureMeetingForBlock(block: DetectedMeetingBlock): Promise<CreatedMeeting | undefined> {
-    return ensureMeeting(DEFAULT_ORG_ID, block, [sourceKeyOf(block)], () => createForBlock(block, block.title));
+    return ensureBlock(DEFAULT_ORG_ID, block);
   }
 
   /** Fourth audit, S7: whether one more huddle of the channel may get a board (see `AppConfig.maxLiveHuddles`). */
@@ -976,17 +1116,142 @@ export function createApp(deps: Deps, config: AppConfig): App {
     return { state: huddle.state, title: huddle.title, segments: segments.map((segment) => ({ ...segment, speaker: displayName(segment.speaker) })) };
   }
 
-  async function ensureAll(blocks: DetectedMeetingBlock[]): Promise<CreatedMeeting[]> {
+  async function ensureAll(orgId: string, blocks: DetectedMeetingBlock[]): Promise<CreatedMeeting[]> {
     const created: CreatedMeeting[] = [];
     for (const block of blocks) {
-      const meeting = await ensureMeetingForBlock(block);
+      const meeting = await ensureBlock(orgId, block);
       if (meeting) created.push(meeting);
     }
     return created;
   }
 
+  /** The meetings created for the meeting blocks of a page of org `orgId`, read with that org's connection. */
+  async function detectPageOf(orgId: string, pageId: string, blockIds?: string[]): Promise<CreatedMeeting[]> {
+    return ensureAll(orgId, await (await notionOf(orgId)).findMeetingBlocks(pageId, blockIds));
+  }
+
   async function detectPage(pageId: string, blockIds?: string[]): Promise<CreatedMeeting[]> {
-    return ensureAll(await (await notionOf(DEFAULT_ORG_ID)).findMeetingBlocks(pageId, blockIds));
+    return detectPageOf(DEFAULT_ORG_ID, pageId, blockIds);
+  }
+
+  /**
+   * Whose an event of the public connection's subscription about workspace `workspaceId` ('' = it names
+   * none) is: the org that connected the workspace, or nobody's (see `App.handleWebhook`).
+   */
+  async function orgOfWorkspace(workspaceId: string): Promise<string | undefined> {
+    // The deployment's own workspace is the default org's, whose events come through its own subscription.
+    if (workspaceId === '' || workspaceId === config.notionWorkspaceId) return undefined;
+    return deps.config.get(NOTION_ORG_PREFIX + workspaceId);
+  }
+
+  /** The webhook subscription whose secret URL ends in `pathToken`, if any (compared by hash, in constant time). */
+  async function subscriptionOf(pathToken: string): Promise<WebhookSubscription | undefined> {
+    const hash = hashKey(pathToken);
+    for (const subscription of webhookSubscriptions()) {
+      const stored = await deps.config.get(WEBHOOK_KEYS[subscription].pathHash);
+      if (stored !== undefined && safeEqual(hash, stored)) return subscription;
+    }
+    return undefined;
+  }
+
+  /** The subscriptions this deployment has: the public connection's only while that connection is configured. */
+  const webhookSubscriptions = (): WebhookSubscription[] => (oauth === undefined ? ['integration'] : ['integration', 'connection']);
+
+  /** A NEW secret URL for the subscription, and the window for its one handshake (see `App.armWebhook`). */
+  async function arm(subscription: WebhookSubscription): Promise<{ webhookUrl: string; armedUntil: string }> {
+    const keys = WEBHOOK_KEYS[subscription];
+    const pathToken = ids.randomId();
+    const armedUntil = new Date(nowMs() + HANDSHAKE_WINDOW_SECONDS * 1000).toISOString();
+    // The new path first: from here on the old URL is dead, whatever else fails.
+    await deps.config.set(keys.pathHash, hashKey(pathToken));
+    await deps.config.delete(keys.token);
+    await deps.config.set(keys.armed, armedUntil, HANDSHAKE_WINDOW_SECONDS);
+    // The path token is a secret: it is returned once, and never logged.
+    // Stryker disable next-line StringLiteral: log text
+    log.info('webhook url renewed, handshake armed', subscription === 'integration' ? { armedUntil } : { armedUntil, subscription });
+    return { webhookUrl: `${config.apiBaseUrl || config.publicBaseUrl}/webhooks/notion/${pathToken}`, armedUntil };
+  }
+
+  /** What an admin needs to finish the set-up of a subscription (see `App.setupInfo`). */
+  async function subscriptionInfo(subscription: WebhookSubscription): Promise<WebhookSetup> {
+    const keys = WEBHOOK_KEYS[subscription];
+    const verificationToken = await deps.config.get(keys.token);
+    const webhookPathConfigured = (await deps.config.get(keys.pathHash)) !== undefined;
+    const info = { webhookPathConfigured, verificationTokenStored: verificationToken !== undefined };
+    return verificationToken === undefined ? info : { ...info, verificationToken };
+  }
+
+  /** The key space of an org whose Notion workspace may be managed (see `App.storeConnection` for what is refused). */
+  function notionSpaceOf(orgId: string): ConfigStore {
+    connectionOf(orgId, 'notion');
+    return orgConfig(orgId);
+  }
+
+  /** The page a caller named (an id or a Notion URL), as a dashed lower-case id. */
+  function watchedPageId(page: string): string {
+    const pageId = typeof page === 'string' ? parseNotionPageId(page) : undefined;
+    if (pageId === undefined) throw new AppError('invalid');
+    return pageId;
+  }
+
+  async function watchedPages(orgId: string): Promise<string[]> {
+    const entries = await orgConfig(orgId).list(WATCH_PREFIX);
+    return entries.slice(0, MAX_WATCHED_PAGES).map(({ key }) => key.slice(WATCH_PREFIX.length));
+  }
+
+  /** Where a round-robin goes on: the number stored by the turn before (0 for the first). */
+  const cursorOf = (stored: string | undefined): number => Number(stored ?? 0);
+
+  /**
+   * One org's turn in the sweep: reads up to `budget` of its watched pages, starting where its last turn
+   * stopped, and creates the meetings found. Returns how many pages it read. A page that cannot be read
+   * ends the turn (it is logged and counted, so the next turn starts after it): an org whose connection
+   * is dead costs one request per turn, and one unreadable page does not keep the others from being read.
+   */
+  async function sweepOrg(orgId: string, budget: number, created: CreatedMeeting[]): Promise<number> {
+    const pages = await watchedPages(orgId);
+    const count = Math.min(budget, pages.length);
+    if (count === 0) return 0;
+    const space = orgConfig(orgId);
+    const from = cursorOf(await space.get(WATCH_CURSOR_KEY));
+    let read = 0;
+    try {
+      const notion = await notionOf(orgId);
+      while (read < count) {
+        const pageId = pages[(from + read) % pages.length] as string;
+        read += 1;
+        created.push(...(await ensureAll(orgId, await notion.findMeetingBlocks(pageId))));
+      }
+    } catch (error) {
+      // Stryker disable next-line StringLiteral: log text
+      log.warn('reading a watched page failed', { orgId, error: errorName(error) });
+    }
+    await space.set(WATCH_CURSOR_KEY, String((from + read) % pages.length));
+    return read;
+  }
+
+  /**
+   * The sweep for the orgs that connected a workspace through OAuth: Notion refuses such a connection the
+   * workspace-wide query the default org's sweep uses, so their watched pages are read one by one, within
+   * a budget per sweep (see config.ts): SWEEP_WATCH_READS pages in all and SWEEP_WATCH_READS_PER_ORG per
+   * org, the orgs taking turns from where the last sweep stopped. So no org can use up the sweep: with
+   * more orgs than one sweep serves, each is served every few sweeps instead.
+   */
+  async function sweepWatchedPages(): Promise<CreatedMeeting[]> {
+    const created: CreatedMeeting[] = [];
+    const orgs = (await deps.config.list(WATCHERS_PREFIX)).map(({ key }) => key.slice(WATCHERS_PREFIX.length));
+    const turns = Math.min(orgs.length, SWEEP_WATCH_ORGS);
+    if (turns === 0) return created;
+    const first = cursorOf(await deps.config.get(SWEEP_ORG_CURSOR_KEY));
+    let reads = 0;
+    let turn = 0;
+    while (turn < turns && reads < SWEEP_WATCH_READS) {
+      const orgId = orgs[(first + turn) % orgs.length] as string;
+      reads += await sweepOrg(orgId, Math.min(SWEEP_WATCH_READS_PER_ORG, SWEEP_WATCH_READS - reads), created);
+      turn += 1;
+    }
+    await deps.config.set(SWEEP_ORG_CURSOR_KEY, String((first + turn) % orgs.length));
+    return created;
   }
 
   /**
@@ -1407,8 +1672,9 @@ export function createApp(deps: Deps, config: AppConfig): App {
   return {
     async handleWebhook(pathToken, rawBody, signatureHeader) {
       // N4: the path is the first secret. Whoever does not know it learns nothing, not even that this is a webhook.
-      const pathHash = await deps.config.get(WEBHOOK_PATH_HASH_KEY);
-      if (pathHash === undefined || !safeEqual(hashKey(pathToken), pathHash)) throw new AppError('not_found');
+      const subscription = await subscriptionOf(pathToken);
+      if (subscription === undefined) throw new AppError('not_found');
+      const keys = WEBHOOK_KEYS[subscription];
       let body: unknown;
       try {
         body = JSON.parse(rawBody);
@@ -1420,18 +1686,18 @@ export function createApp(deps: Deps, config: AppConfig): App {
       if (action.kind === 'verification') {
         // SEC-5: no trust on first use. A handshake counts only inside the window an admin opened,
         // and only once: the first one takes the (empty) slot, atomically; a second one is refused.
-        const armedUntil = await deps.config.get(HANDSHAKE_ARMED_KEY);
-        if (!(Date.parse(String(armedUntil)) > now) || !(await deps.config.setIfAbsent(VERIFICATION_TOKEN_KEY, action.token))) {
+        const armedUntil = await deps.config.get(keys.armed);
+        if (!(Date.parse(String(armedUntil)) > now) || !(await deps.config.setIfAbsent(keys.token, action.token))) {
           // Stryker disable next-line StringLiteral: log text
           log.warn('webhook handshake refused: not armed, or already verified');
           throw new AppError('unauthorized');
         }
-        await deps.config.delete(HANDSHAKE_ARMED_KEY);
+        await deps.config.delete(keys.armed);
         // Stryker disable next-line StringLiteral: log text
         log.info('webhook verification token stored');
         return action.kind;
       }
-      const token = await deps.config.get(VERIFICATION_TOKEN_KEY);
+      const token = await deps.config.get(keys.token);
       if (token === undefined || !verifySignature(rawBody, signatureHeader, token)) throw new AppError('unauthorized');
       // Stryker disable next-line ConditionalExpression: equivalent, any other action has no timestamp and is therefore ignored by the age check below
       // Stryker disable next-line ConditionalExpression: the replacement `false` is equivalent (an ignored action has no timestamp, so its age is NaN and it is ignored below); the replacement `true` is killed by the webhook tests, but Stryker cannot disable one replacement only
@@ -1440,10 +1706,17 @@ export function createApp(deps: Deps, config: AppConfig): App {
       // N10a: nor is an event from the future accepted, which would otherwise stay replayable for as long as it is "young".
       const ageSeconds = (now - Date.parse(action.timestamp)) / 1000;
       if (!(ageSeconds <= WEBHOOK_REPLAY_SECONDS && ageSeconds >= -WEBHOOK_FUTURE_SECONDS)) return 'ignore';
+      // Whose event: nobody's is ignored here, before anything is stored for it or sent to Notion.
+      const orgId = subscription === 'integration' ? DEFAULT_ORG_ID : await orgOfWorkspace(action.workspaceId);
+      if (orgId === undefined) {
+        // Stryker disable next-line StringLiteral: log text
+        log.info('webhook event of a workspace that is not connected ignored');
+        return 'ignore';
+      }
       const seenKey = WEBHOOK_SEEN_PREFIX + action.eventId;
       if (!(await deps.config.setIfAbsent(seenKey, clock.now(), WEBHOOK_REPLAY_SECONDS))) return 'ignore';
       try {
-        await detectPage(action.pageId, action.blockIds);
+        await detectPageOf(orgId, action.pageId, action.blockIds);
       } catch (error) {
         // Not processed: Notion's retry of this event must not be taken for a replay.
         await deps.config.delete(seenKey);
@@ -1494,7 +1767,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
       // Repairs first: they must not depend on Notion being reachable.
       await recoverChains();
       await resumeDeletions();
-      return ensureAll(await (await notionOf(DEFAULT_ORG_ID)).listRecentMeetingBlocks(SWEEP_LIMIT));
+      // The orgs' watched pages before the default org's query: a failure there (it fails the sweep, as
+      // before) must not keep the orgs from being served, and a failure of an org never fails the sweep.
+      const watched = await sweepWatchedPages();
+      return [...watched, ...(await ensureAll(DEFAULT_ORG_ID, await (await notionOf(DEFAULT_ORG_ID)).listRecentMeetingBlocks(SWEEP_LIMIT)))];
     },
 
     ensureMeetingForBlock,
@@ -1519,15 +1795,15 @@ export function createApp(deps: Deps, config: AppConfig): App {
       // Only what detection itself would pick up: in progress or ended recently, and without a board yet.
       const eligible: DetectedMeetingBlock[] = [];
       for (const block of blocks) {
-        if (isWorthTracking(block) && (await meetings.findMeetingIdBySource(sourceKeyOf(block))) === undefined) eligible.push(block);
+        if (isWorthTracking(block) && (await meetings.findMeetingIdBySource(notionSourceKey(DEFAULT_ORG_ID, block.blockId))) === undefined) eligible.push(block);
       }
       const block = eligible.find((b) => b.state === 'in_progress') ?? eligible[0];
-      const created = block && (await createForBlock(block, title || block.title));
+      const created = block && (await createForBlock(DEFAULT_ORG_ID, block, title || block.title));
       // The key of an existing board is not recoverable (only its hash is stored): rotate it instead.
       if (!created) throw new AppError('conflict');
       // The admin wants a board for this block (again): detection may track it like any other from now on.
       // (A meeting was created, so there is a block.)
-      await defaultOrgConfig.delete(DELETED_SOURCE_PREFIX + sourceKeyOf(block as DetectedMeetingBlock));
+      await defaultOrgConfig.delete(DELETED_SOURCE_PREFIX + notionSourceKey(DEFAULT_ORG_ID, (block as DetectedMeetingBlock).blockId));
       return created;
     },
 
@@ -1724,7 +2000,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
       if (!meeting) return;
       const connected = await connections.listConnections(meetingId);
       const { source, calloutBlockIds } = meeting;
-      const sourceKey = boundSourceKey(source);
+      const sourceKey = boundSourceKey(meeting);
       if (sourceKey !== undefined) {
         // A block or huddle that is still running (or ended a moment ago) would be detected again and get a
         // new board. The tombstone outlives the longest time it can stay worth tracking; it
@@ -1785,24 +2061,20 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
     async setupInfo(adminKey) {
       requireAdmin(adminKey);
-      const verificationToken = await deps.config.get(VERIFICATION_TOKEN_KEY);
-      const webhookPathConfigured = (await deps.config.get(WEBHOOK_PATH_HASH_KEY)) !== undefined;
-      const info = { webhookPathConfigured, verificationTokenStored: verificationToken !== undefined };
-      return verificationToken === undefined ? info : { ...info, verificationToken };
+      const info = await subscriptionInfo('integration');
+      // The public connection's subscription is shown only where there is one: elsewhere the answer is what it always was.
+      return oauth === undefined ? info : { ...info, connection: await subscriptionInfo('connection') };
     },
 
     async armWebhook(adminKey) {
       requireAdmin(adminKey);
-      const pathToken = ids.randomId();
-      const armedUntil = new Date(nowMs() + HANDSHAKE_WINDOW_SECONDS * 1000).toISOString();
-      // The new path first: from here on the old URL is dead, whatever else fails.
-      await deps.config.set(WEBHOOK_PATH_HASH_KEY, hashKey(pathToken));
-      await deps.config.delete(VERIFICATION_TOKEN_KEY);
-      await deps.config.set(HANDSHAKE_ARMED_KEY, armedUntil, HANDSHAKE_WINDOW_SECONDS);
-      // The path token is a secret: it is returned once, and never logged.
-      // Stryker disable next-line StringLiteral: log text
-      log.info('webhook url renewed, handshake armed', { armedUntil });
-      return { webhookUrl: `${config.apiBaseUrl || config.publicBaseUrl}/webhooks/notion/${pathToken}`, armedUntil };
+      return arm('integration');
+    },
+
+    async armConnectionWebhook(adminKey) {
+      requireAdmin(adminKey);
+      if (oauth === undefined) throw new AppError('not_found');
+      return arm('connection');
     },
 
     async createPushToken(adminKey, label) {
@@ -1843,7 +2115,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
     async storeConnection(orgId, provider, token) {
       const connection = connectionOf(orgId, provider);
-      if (typeof token !== 'string' || token.length > MAX_CONNECTION_TOKEN_LENGTH || !CONNECTION_TOKEN.test(token)) throw new AppError('invalid');
+      if (!isConnectionToken(token)) throw new AppError('invalid');
       await orgTokens.put(orgId, connection, token);
       orgConnections.forget(orgId, connection);
       // Stryker disable next-line StringLiteral: log text
@@ -1856,6 +2128,104 @@ export function createApp(deps: Deps, config: AppConfig): App {
       orgConnections.forget(orgId, connection);
       // Stryker disable next-line StringLiteral: log text
       log.info('connection removed', { orgId, provider: connection });
+    },
+
+    async startNotionInstall() {
+      if (oauth === undefined) throw new AppError('not_found');
+      const state = ids.randomId();
+      // Only the hash is kept: whoever reads the store cannot complete an install that somebody began.
+      await deps.config.set(OAUTH_STATE_PREFIX + hashKey(state), clock.now(), OAUTH_STATE_SECONDS);
+      return { url: oauth.authorizeUrl(redirectUri, state), state };
+    },
+
+    async completeNotionInstall(callback) {
+      if (oauth === undefined) throw new AppError('not_found');
+      /** `reason` (and at most a status and an error code) is all that is said of a refusal: nothing the browser brought. */
+      const refused = (reason: string, data: Record<string, unknown> = {}): { redirectUrl: string } => {
+        // Stryker disable next-line StringLiteral: log text
+        log.warn('notion install refused', { reason, ...data });
+        return { redirectUrl: config.publicBaseUrl + CONNECT_FAILED_PATH };
+      };
+      const { state, cookieState, code } = callback;
+      // The browser that comes back must be the one that began: only it holds the cookie with this state.
+      if (state === undefined || cookieState === undefined || !safeEqual(state, cookieState)) return refused('state');
+      const stateHash = hashKey(state);
+      if ((await deps.config.get(OAUTH_STATE_PREFIX + stateHash)) === undefined) return refused('unknown_state');
+      // Single use: the first callback with this state takes it, atomically; it is spent whatever follows.
+      if (!(await deps.config.setIfAbsent(OAUTH_USED_PREFIX + stateHash, clock.now(), OAUTH_STATE_SECONDS))) return refused('replayed');
+      if (callback.error !== undefined) return refused('denied', { code: oauthErrorCode(callback.error) });
+      if (!code) return refused('no_code');
+      let grant: NotionGrant;
+      try {
+        grant = await oauth.exchangeCode(code, redirectUri);
+      } catch (error) {
+        const failure = error instanceof OAuthExchangeError ? { status: error.status, code: error.code } : {};
+        return refused('exchange', { error: errorName(error), ...failure });
+      }
+      const workspaceId = typeof grant.workspaceId === 'string' ? parseNotionPageId(grant.workspaceId) : undefined;
+      if (workspaceId === undefined || !isConnectionToken(grant.accessToken)) return refused('grant');
+      // The deployment's own workspace is the default org's: it is not made another org's as well.
+      if (workspaceId === config.notionWorkspaceId) return refused('own_workspace');
+      // The org of the workspace: the one it is mapped to; a new one for a workspace seen for the first
+      // time (taken atomically: two installs of one new workspace at once end up in the same org).
+      const mapKey = NOTION_ORG_PREFIX + workspaceId;
+      const fresh = NEW_ORG_PREFIX + ids.randomId();
+      const created = await deps.config.setIfAbsent(mapKey, fresh);
+      const orgId = created ? fresh : ((await deps.config.get(mapKey)) as string);
+      await orgTokens.put(orgId, 'notion', grant.accessToken);
+      // A refresh token is kept as a token of its own kind; one that came with an earlier grant is not kept beyond it.
+      if (isConnectionToken(grant.refreshToken)) await orgTokens.put(orgId, 'notion-refresh', grant.refreshToken);
+      else await orgTokens.delete(orgId, 'notion-refresh');
+      orgConnections.forget(orgId, 'notion');
+      await orgConfig(orgId).set(ORG_WORKSPACE_KEY, workspaceId);
+      // Stryker disable next-line StringLiteral: log text
+      log.info('notion workspace connected', { orgId, created });
+      return { orgId, redirectUrl: config.publicBaseUrl + CONNECTED_PATH };
+    },
+
+    async disconnectNotion(orgId) {
+      const space = notionSpaceOf(orgId);
+      // The mapping first: from here on the workspace's events are nobody's.
+      const workspaceId = await space.get(ORG_WORKSPACE_KEY);
+      // Stryker disable next-line ConditionalExpression: equivalent, no org is mapped under the key of "no workspace", so nothing is deleted for it either way
+      if (workspaceId !== undefined) {
+        const mapKey = NOTION_ORG_PREFIX + workspaceId;
+        // (Only its own mapping: a workspace that meanwhile belongs to another org stays that org's.)
+        if ((await deps.config.get(mapKey)) === orgId) await deps.config.delete(mapKey);
+      }
+      await space.delete(ORG_WORKSPACE_KEY);
+      await deps.config.delete(WATCHERS_PREFIX + orgId);
+      for (const { key } of await space.list(WATCH_PREFIX)) await space.delete(key);
+      await orgTokens.delete(orgId, 'notion');
+      await orgTokens.delete(orgId, 'notion-refresh');
+      orgConnections.forget(orgId, 'notion');
+      // Stryker disable next-line StringLiteral: log text
+      log.info('notion workspace disconnected', { orgId });
+    },
+
+    async addWatchedPage(orgId, page) {
+      const space = notionSpaceOf(orgId);
+      const pageId = watchedPageId(page);
+      if ((await space.get(ORG_WORKSPACE_KEY)) === undefined) throw new AppError('not_found');
+      const pages = await watchedPages(orgId);
+      if (!pages.includes(pageId)) {
+        if (pages.length >= MAX_WATCHED_PAGES) throw new AppError('full');
+        // One entry per page: two pages added at the same moment are both kept.
+        await space.set(WATCH_PREFIX + pageId, clock.now());
+      }
+      // From now on the sweep gives the org its turns.
+      await deps.config.set(WATCHERS_PREFIX + orgId, clock.now());
+      return { pages: await watchedPages(orgId) };
+    },
+
+    async removeWatchedPage(orgId, page) {
+      await notionSpaceOf(orgId).delete(WATCH_PREFIX + watchedPageId(page));
+      return { pages: await watchedPages(orgId) };
+    },
+
+    async listWatchedPages(orgId) {
+      notionSpaceOf(orgId);
+      return { pages: await watchedPages(orgId) };
     },
   };
 }

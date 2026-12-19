@@ -281,6 +281,14 @@ export const CONNECTION_PROVIDERS = ['notion', 'slack'] as const;
 export type ConnectionProvider = (typeof CONNECTION_PROVIDERS)[number];
 
 /**
+ * What a row of the token store may hold: the access token of a connection, or the refresh token Notion
+ * hands out next to an access token (`notion-refresh`). A refresh token is a token of its own, in a row
+ * of its own, bound to its own kind: it is never read as an access token, and no gateway is made from it.
+ */
+export const TOKEN_KINDS = [...CONNECTION_PROVIDERS, 'notion-refresh'] as const;
+export type TokenKind = (typeof TOKEN_KINDS)[number];
+
+/**
  * The access tokens of the orgs' connections (one per org and provider), kept so that nothing but the
  * token's own org can get it back: an adapter stores ciphertext only, bound to the org and the provider
  * it was stored for. The tokens of `DEFAULT_ORG_ID` are not kept here (they are the deployment's secrets).
@@ -288,14 +296,14 @@ export type ConnectionProvider = (typeof CONNECTION_PROVIDERS)[number];
  */
 export interface OrgTokenStore {
   /** Stores the token, replacing the one stored before. */
-  put(orgId: string, provider: ConnectionProvider, token: string): Promise<void>;
+  put(orgId: string, provider: TokenKind, token: string): Promise<void>;
   /**
    * The stored token; undefined when the org has none for the provider. Rejects (and returns nothing)
    * when what is stored was not stored for exactly this org and provider, or cannot be read.
    */
-  get(orgId: string, provider: ConnectionProvider): Promise<string | undefined>;
+  get(orgId: string, provider: TokenKind): Promise<string | undefined>;
   /** Removes the token (no-op when absent). */
-  delete(orgId: string, provider: ConnectionProvider): Promise<void>;
+  delete(orgId: string, provider: TokenKind): Promise<void>;
 }
 
 /**
@@ -311,6 +319,30 @@ export interface OrgConnections {
   slackFor(orgId: string): Promise<SlackGateway | undefined>;
   /** Drops what is remembered of the org's connection to the provider: the next use reads it afresh. */
   forget(orgId: string, provider: ConnectionProvider): void;
+}
+
+/** What Notion grants when a user authorises the public connection for a workspace. Every field is as Notion sent it. */
+export interface NotionGrant {
+  accessToken: string;
+  /** Absent when Notion sent none. */
+  refreshToken?: string;
+  /** The workspace the token is for (`workspace_id`). */
+  workspaceId: string;
+}
+
+/**
+ * The public (OAuth) connection of the deployment at Notion: the one integration every customer's
+ * workspace installs. It knows the client id and the client secret; nothing else does.
+ */
+export interface NotionOAuthClient {
+  /** The page at Notion on which a user authorises the connection; Notion sends the browser back to `redirectUri` with `state`. */
+  authorizeUrl(redirectUri: string, state: string): string;
+  /**
+   * Exchanges an authorization code for the grant. `redirectUri` is the one the code was issued for.
+   * Rejects with `OAuthExchangeError` (core/oauth.ts) when Notion refuses, does not answer in time or
+   * answers without a token or a workspace: its fields are a status and a short code, never a secret.
+   */
+  exchangeCode(code: string, redirectUri: string): Promise<NotionGrant>;
 }
 
 export interface Logger {

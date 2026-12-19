@@ -6,7 +6,7 @@ import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { configFromContext, type StackConfig } from '../lib/config.js';
-import { ACCESS_LOG_FORMAT, CONTENT_SECURITY_POLICY, MeetUpStack, NOTION_FRAME_ANCESTORS, PERMISSIONS_POLICY, framableContentSecurityPolicy } from '../lib/meet-up-stack.js';
+import { ACCESS_LOG_FORMAT, CONTENT_SECURITY_POLICY, MeetUpStack, NOTION_FRAME_ANCESTORS, OAUTH_ENCRYPT_ONLY_PROVIDERS, OAUTH_PATH, OAUTH_ROUTES, PERMISSIONS_POLICY, framableContentSecurityPolicy } from '../lib/meet-up-stack.js';
 import { MeetUpWafStack, WAF_PATH_CLASSES } from '../lib/waf-stack.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1358,6 +1358,141 @@ describe('MeetUpStack configuration flags', () => {
     });
   });
 
+  describe('the public Notion connection (OAuth)', () => {
+    const CLIENT_ID = '43ad872b-0000-4000-8000-000000000001';
+    const WORKSPACE = 'aaaaaaaa-0000-4000-8000-00000000000a';
+    const ON = { notionOAuthClientId: CLIENT_ID, notionWorkspaceId: WORKSPACE };
+    const START = 'GET /oauth/notion/start';
+    const CALLBACK = 'GET /oauth/notion/callback';
+    const parameter = (name: string) => `arn:\${AWS::Partition}:ssm:ap-northeast-1:111111111111:parameter/meet-up/${name}`;
+    const readable = (template: Template, fn: Resource): string[] =>
+      asArray(statementsFor(template, fn).find((s) => asArray(s.Action).includes('ssm:GetParameters'))!.Resource).map(render);
+    const routeKeys = (template: Template): string[] =>
+      Object.values(template.findResources('AWS::ApiGatewayV2::Route') as Record<string, Resource>)
+        .map((r) => r.Properties.RouteKey as string)
+        .filter((key) => !key.startsWith('$'))
+        .sort();
+    const behaviors = (template: Template): Array<Record<string, any>> =>
+      Object.values(template.findResources('AWS::CloudFront::Distribution') as Record<string, Resource>)[0]!.Properties.DistributionConfig.CacheBehaviors;
+    const providers = (template: Template, fn: Resource, action: string): unknown[] =>
+      statementsFor(template, fn)
+        .filter((s) => asArray(s.Action).includes(action) && render(s.Resource) === '${ConnectionsKey.Arn}')
+        .map((s) => (s.Condition as Record<string, Record<string, unknown>>).StringEquals!['kms:EncryptionContext:provider']);
+
+    it('is off by default: no route, no path at the edge, no function names or may read its secret, nothing is told a client or a workspace', () => {
+      const template = synth();
+      expect(routeKeys(template)).toEqual(['ANY /api/admin/{proxy+}', 'ANY /api/{proxy+}', 'POST /webhooks/notion/{token}']);
+      expect(behaviors(template).map((b) => b.PathPattern)).not.toContain(OAUTH_PATH);
+      for (const { fn } of Object.values(appFunctions(template))) {
+        expect(JSON.stringify(fn.Properties.Environment.Variables)).not.toMatch(/oauth|NOTION_WORKSPACE_ID/i);
+        expect(JSON.stringify(statementsFor(template, fn))).not.toMatch(/oauth|notion-refresh/i);
+      }
+      expect(JSON.stringify(template.toJSON())).not.toMatch(/oauth/i);
+    });
+
+    it('with a client id: the two install routes go to the http Lambda by GET alone, each throttled like a webhook with a bucket of its own', () => {
+      const template = synth({ ...ON, webhookRateLimit: 3, webhookBurstLimit: 7 });
+      const fns = appFunctions(template);
+      expect(OAUTH_ROUTES.map((route) => `GET ${route}`)).toEqual([START, CALLBACK]);
+      expect(routeKeys(template)).toEqual(['ANY /api/admin/{proxy+}', 'ANY /api/{proxy+}', CALLBACK, START, 'POST /webhooks/notion/{token}']);
+      const routes = template.findResources('AWS::ApiGatewayV2::Route') as Record<string, Resource>;
+      const stage = Object.values(template.findResources('AWS::ApiGatewayV2::Stage', { Properties: { StageName: '$default' } }) as Record<string, Resource>)[0]!;
+      for (const key of [START, CALLBACK]) {
+        const [routeId, route] = Object.entries(routes).find(([, r]) => r.Properties.RouteKey === key)!;
+        const integrationId = JSON.stringify(route.Properties.Target).match(/"Ref":"([^"]+)"/)![1]!;
+        expect((template.findResources('AWS::ApiGatewayV2::Integration') as Record<string, Resource>)[integrationId]!.Properties).toMatchObject({
+          IntegrationType: 'AWS_PROXY',
+          // 2.0: the function is handed the cookies as a list, and returns the cookie to set as one.
+          PayloadFormatVersion: '2.0',
+          IntegrationUri: { 'Fn::GetAtt': [fns.http.id, 'Arn'] },
+        });
+        // A browser that follows a link carries no credential: the state and its cookie are checked by the function.
+        expect(route.Properties.AuthorizationType).toBe('NONE');
+        expect(stage.DependsOn).toContain(routeId);
+      }
+      expect(stage.Properties.RouteSettings).toEqual({
+        'ANY /api/admin/{proxy+}': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 5 },
+        'POST /webhooks/notion/{token}': { ThrottlingRateLimit: 3, ThrottlingBurstLimit: 7 },
+        [START]: { ThrottlingRateLimit: 3, ThrottlingBurstLimit: 7 },
+        [CALLBACK]: { ThrottlingRateLimit: 3, ThrottlingBurstLimit: 7 },
+      });
+    });
+
+    it('sends /oauth/* to the API at the edge: never cached, with the query string and the cookie, HTTPS only', () => {
+      const behavior = behaviors(synth(ON)).find((b) => b.PathPattern === OAUTH_PATH)!;
+      const api = behaviors(synth(ON)).find((b) => b.PathPattern === '/api/*')!;
+      expect(OAUTH_PATH).toBe('/oauth/*');
+      // The same behaviour as the API's: CachingDisabled and AllViewerExceptHostHeader (AWS managed policies; the latter forwards cookies and query strings).
+      expect(behavior).toEqual({ ...api, PathPattern: OAUTH_PATH });
+      expect(behavior.CachePolicyId).toBe('4135ea2d-6df8-44a3-9df3-4b5a84be39ad');
+      expect(behavior.OriginRequestPolicyId).toBe('b689b0a8-53d0-40ab-baf2-68738e2966ac');
+      expect(behavior.ViewerProtocolPolicy).toBe('https-only');
+      for (const route of OAUTH_ROUTES) expect(route.startsWith(OAUTH_PATH.slice(0, -1))).toBe(true);
+    });
+
+    it('gives the client secret to the http function alone (SEC-8), and tells it alone the client id and the own workspace', () => {
+      const template = synth(ON);
+      const fns = appFunctions(template);
+      const names = (name: keyof typeof fns) => fns[name].fn.Properties.Environment.Variables.SECRET_NAMES;
+      expect(names('http')).toBe('admin-key,notion-token,origin-secret,notion-oauth-client-secret');
+      expect(names('tick')).toBe('notion-token');
+      expect(names('ws')).toBe('origin-secret');
+      expect(names('sweep')).toBe('notion-token');
+      expect(readable(template, fns.http.fn)).toEqual(['admin-key', 'notion-token', 'origin-secret', 'notion-oauth-client-secret'].map(parameter));
+      expect(fns.http.fn.Properties.Environment.Variables).toMatchObject({ NOTION_OAUTH_CLIENT_ID: CLIENT_ID, NOTION_WORKSPACE_ID: WORKSPACE });
+      for (const name of ['ws', 'tick', 'sweep'] as const) {
+        expect(JSON.stringify(statementsFor(template, fns[name].fn))).not.toMatch(/oauth/i);
+        expect(Object.keys(fns[name].fn.Properties.Environment.Variables).filter((key) => /OAUTH|NOTION_WORKSPACE/.test(key))).toEqual([]);
+      }
+      // The secret is read at run time: it is in no environment and not in the template.
+      for (const { fn } of Object.values(fns)) {
+        expect(Object.keys(fn.Properties.Environment.Variables as Record<string, unknown>).filter((key) => /KEY|TOKEN|PASSWORD|SECRET(?!_NAMES)/i.test(key))).toEqual([]);
+      }
+      expect(Object.keys(template.findResources('AWS::SSM::Parameter'))).toEqual([]);
+      expect(JSON.stringify(template.toJSON())).not.toMatch(/resolve:ssm/);
+    });
+
+    it('goes together with Slack huddles: each adds its own secrets to http', () => {
+      const fns = appFunctions(synth({ ...ON, slackTeamId: 'T012ABCDE', slackAppId: 'A0XYZ9' }));
+      expect(fns.http.fn.Properties.Environment.Variables.SECRET_NAMES).toBe('admin-key,notion-token,origin-secret,slack-signing-secret,slack-bot-token,notion-oauth-client-secret');
+      expect(fns.http.fn.Properties.Environment.Variables).toMatchObject({ SLACK_TEAM_ID: 'T012ABCDE', NOTION_OAUTH_CLIENT_ID: CLIENT_ID });
+    });
+
+    it('lets http store a refresh token (encrypt, provider notion-refresh) and nobody read one', () => {
+      const template = synth(ON);
+      const fns = appFunctions(template);
+      expect(OAUTH_ENCRYPT_ONLY_PROVIDERS).toEqual(['notion-refresh']);
+      expect(providers(template, fns.http.fn, 'kms:Encrypt')).toEqual([['notion', 'notion-refresh']]);
+      expect(providers(template, fns.http.fn, 'kms:Decrypt')).toEqual([['notion']]);
+      expect(providers(template, fns.tick.fn, 'kms:Decrypt')).toEqual([['notion']]);
+      expect(providers(template, fns.sweep.fn, 'kms:Decrypt')).toEqual([['notion']]);
+      for (const name of ['tick', 'sweep', 'ws'] as const) expect(providers(template, fns[name].fn, 'kms:Encrypt')).toEqual([]);
+      // Without the public connection nobody stores one either.
+      const off = synth();
+      expect(providers(off, appFunctions(off).http.fn, 'kms:Encrypt')).toEqual([['notion']]);
+    });
+
+    it('each of the two settings works on its own: the workspace alone names the workspace that is not to be connected, and opens nothing', () => {
+      const template = synth({ notionWorkspaceId: WORKSPACE });
+      const env = appFunctions(template).http.fn.Properties.Environment.Variables;
+      expect(env.NOTION_WORKSPACE_ID).toBe(WORKSPACE);
+      expect(env).not.toHaveProperty('NOTION_OAUTH_CLIENT_ID');
+      expect(env.SECRET_NAMES).toBe('admin-key,notion-token,origin-secret');
+      expect(routeKeys(template)).toEqual(['ANY /api/admin/{proxy+}', 'ANY /api/{proxy+}', 'POST /webhooks/notion/{token}']);
+      expect(behaviors(template).map((b) => b.PathPattern)).not.toContain(OAUTH_PATH);
+      const alone = appFunctions(synth({ notionOAuthClientId: CLIENT_ID })).http.fn.Properties.Environment.Variables;
+      expect(alone.NOTION_OAUTH_CLIENT_ID).toBe(CLIENT_ID);
+      expect(alone).not.toHaveProperty('NOTION_WORKSPACE_ID');
+    });
+  });
+
+  it('the cap on live boards per org is passed to the functions when given', () => {
+    for (const { fn } of Object.values(appFunctions(synth({ maxLiveMeetingsPerOrg: 25 })))) {
+      expect(fn.Properties.Environment.Variables).toMatchObject({ MAX_LIVE_MEETINGS_PER_ORG: '25' });
+    }
+    expect(appFunctions(synth()).http.fn.Properties.Environment.Variables).not.toHaveProperty('MAX_LIVE_MEETINGS_PER_ORG');
+  });
+
   it('the retention period is passed to the functions, 0 included', () => {
     for (const [retentionDays, expected] of [[30, '30'], [0, '0']] as const) {
       for (const { fn } of Object.values(appFunctions(synth({ retentionDays })))) {
@@ -1504,12 +1639,16 @@ describe('configFromContext', () => {
       // Slack huddles are off unless a workspace and an app are named.
       slackTeamId: undefined,
       slackAppId: undefined,
+      // The public Notion connection is off unless its client id is given.
+      notionOAuthClientId: undefined,
+      notionWorkspaceId: undefined,
       retentionDays: 90,
       pollIntervalSeconds: undefined,
       summarizeMinChars: undefined,
       summarizeMaxWaitSeconds: undefined,
       maxLiveHuddles: undefined,
       maxLiveHuddlesPerChannel: undefined,
+      maxLiveMeetingsPerOrg: undefined,
     });
   });
 
@@ -1631,6 +1770,18 @@ describe('configFromContext', () => {
     expect(() => from({ certificateArn })).toThrow('must be given together');
   });
 
+  it('takes the client id of the public Notion connection and the own workspace as UUIDs (with or without dashes), and the cap per org as a whole number from 1 to 1000', () => {
+    const CLIENT_ID = '43ad872b-0000-4000-8000-000000000001';
+    expect(from({ notionOAuthClientId: CLIENT_ID, notionWorkspaceId: 'AAAAAAAA00004000800000000000000A' })).toMatchObject({
+      notionOAuthClientId: CLIENT_ID,
+      notionWorkspaceId: 'AAAAAAAA00004000800000000000000A',
+    });
+    expect(from({ notionOAuthClientId: ` ${CLIENT_ID} `, notionWorkspaceId: '' })).toMatchObject({ notionOAuthClientId: CLIENT_ID, notionWorkspaceId: undefined });
+    expect(from({ maxLiveMeetingsPerOrg: '1' }).maxLiveMeetingsPerOrg).toBe(1);
+    expect(from({ maxLiveMeetingsPerOrg: 1000 }).maxLiveMeetingsPerOrg).toBe(1000);
+    expect(from({ maxLiveMeetingsPerOrg: '' }).maxLiveMeetingsPerOrg).toBeUndefined();
+  });
+
   it('wants slackTeamId and slackAppId together (there is no Slack for "any workspace" or "any app")', () => {
     expect(from({ slackTeamId: 'T012ABCDE', slackAppId: 'A0XYZ9' })).toMatchObject({ slackTeamId: 'T012ABCDE', slackAppId: 'A0XYZ9' });
     expect(() => from({ slackTeamId: 'T012ABCDE' })).toThrow('context "slackTeamId" and "slackAppId" must be given together');
@@ -1696,6 +1847,16 @@ describe('configFromContext', () => {
     ['certificateArn', 'arn:aws:acm:ap-northeast-1:111111111111:certificate/abc'],
     ['bedrockRegion', 'us-west-2; rm -rf'],
     ['bedrockRegions', 'us-west-2,*'],
+    ['notionOAuthClientId', 'my-client'],
+    ['notionOAuthClientId', '43ad872b-0000-4000-8000-00000000000'],
+    ['notionOAuthClientId', '43ad872b-0000-4000-8000-000000000001,x'],
+    ['notionOAuthClientId', 'x43ad872b-0000-4000-8000-000000000001'],
+    ['notionOAuthClientId', '*'],
+    ['notionWorkspaceId', 'acme'],
+    ['notionWorkspaceId', 'aaaaaaaa-0000-4000-8000-00000000000g'],
+    ['maxLiveMeetingsPerOrg', '0'],
+    ['maxLiveMeetingsPerOrg', '1001'],
+    ['maxLiveMeetingsPerOrg', '2.5'],
     ['slackTeamId', 'A012ABCDE'],
     ['slackTeamId', 't012abcde'],
     ['slackTeamId', 'T'],

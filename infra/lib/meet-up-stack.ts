@@ -111,7 +111,8 @@ const FUNCTION_SPECS: Record<FunctionName, { memoryMb: number; timeoutSeconds: n
 /**
  * The secrets each function loads (its `SECRET_NAMES`) and may read (its SSM policy): nothing more (SEC-8).
  * `anthropic-api-key` is added to tick when the Anthropic API is the provider; with Slack huddles on,
- * `slack-signing-secret` and `slack-bot-token` to http and `slack-bot-token` to tick.
+ * `slack-signing-secret` and `slack-bot-token` to http and `slack-bot-token` to tick; with the public Notion
+ * connection on, `notion-oauth-client-secret` to http (the only function that exchanges a code).
  */
 const FUNCTION_SECRETS: Record<FunctionName, string[]> = {
   http: ['admin-key', 'notion-token', 'origin-secret'],
@@ -133,9 +134,17 @@ export const CONNECTION_DECRYPT_PROVIDERS: Record<FunctionName, string[]> = {
   tick: ['notion'],
   sweep: ['notion'],
 };
+/** The install routes of the public Notion connection (src/app/config.ts), and the path the edge sends to the API for them. */
+export const OAUTH_ROUTES = ['/oauth/notion/start', '/oauth/notion/callback'];
+export const OAUTH_PATH = '/oauth/*';
 export const SLACK_CONNECTION_FUNCTIONS: FunctionName[] = ['http', 'tick'];
 /** A token is stored (encrypted) only where a connection is made: the http function. */
 export const CONNECTION_ENCRYPT_FUNCTIONS: FunctionName[] = ['http'];
+/**
+ * With the public Notion connection on, the http function also stores the refresh token Notion may hand out
+ * with an access token, as a token of its own kind. No function may decrypt it: nothing uses it yet.
+ */
+export const OAUTH_ENCRYPT_ONLY_PROVIDERS = ['notion-refresh'];
 /** The keys of the encryption context, as the adapter sends them. */
 export const CONNECTION_CONTEXT_KEYS = ['orgId', 'provider'];
 
@@ -364,6 +373,8 @@ export class MeetUpStack extends Stack {
       additionalBehaviors: {
         '/api/*': apiBehavior,
         '/webhooks/*': apiBehavior,
+        // The install of the public Notion connection (only when it is on; otherwise the path is the site's, a 403/404 of the bucket).
+        ...(config.notionOAuthClientId !== undefined ? { [OAUTH_PATH]: apiBehavior } : {}),
         [WS_PATH]: wsBehavior,
       },
     });
@@ -396,6 +407,8 @@ export class MeetUpStack extends Stack {
       ...(config.maxLiveHuddlesPerChannel !== undefined
         ? { MAX_LIVE_HUDDLES_PER_CHANNEL: String(config.maxLiveHuddlesPerChannel) }
         : {}),
+      // The cap on live boards of one org, likewise only when given.
+      ...(config.maxLiveMeetingsPerOrg !== undefined ? { MAX_LIVE_MEETINGS_PER_ORG: String(config.maxLiveMeetingsPerOrg) } : {}),
     };
 
     // How the model is asked: only the tick function calls it.
@@ -413,9 +426,15 @@ export class MeetUpStack extends Stack {
     const slack = config.slackTeamId !== undefined && config.slackAppId !== undefined
       ? { teamId: config.slackTeamId, appId: config.slackAppId }
       : undefined;
+    // The public Notion connection (off by default): on only when its client id is given (see StackConfig).
+    const notionOAuth = config.notionOAuthClientId !== undefined;
     const secretNames: Record<FunctionName, string[]> = {
       ...FUNCTION_SECRETS,
-      http: [...FUNCTION_SECRETS.http, ...(slack ? ['slack-signing-secret', 'slack-bot-token'] : [])],
+      http: [
+        ...FUNCTION_SECRETS.http,
+        ...(slack ? ['slack-signing-secret', 'slack-bot-token'] : []),
+        ...(notionOAuth ? ['notion-oauth-client-secret'] : []),
+      ],
       tick: [
         ...FUNCTION_SECRETS.tick,
         ...(config.llmProvider === 'anthropic' ? ['anthropic-api-key'] : []),
@@ -423,7 +442,12 @@ export class MeetUpStack extends Stack {
       ],
     };
     // Whose Slack events count: only the http function receives events. (Ids, not secrets.)
-    const httpEnvironment: Record<string, string> = slack ? { SLACK_TEAM_ID: slack.teamId, SLACK_APP_ID: slack.appId } : {};
+    // Likewise the public Notion connection and the deployment's own workspace: only http installs, and only http routes webhook events.
+    const httpEnvironment: Record<string, string> = {
+      ...(slack ? { SLACK_TEAM_ID: slack.teamId, SLACK_APP_ID: slack.appId } : {}),
+      ...(config.notionOAuthClientId !== undefined ? { NOTION_OAUTH_CLIENT_ID: config.notionOAuthClientId } : {}),
+      ...(config.notionWorkspaceId !== undefined ? { NOTION_WORKSPACE_ID: config.notionWorkspaceId } : {}),
+    };
     // The key of the orgs' connections is named only to the functions that may use it.
     const connectionsEnvironment = (name: FunctionName): Record<string, string> =>
       CONNECTION_DECRYPT_PROVIDERS[name].length > 0 ? { CONNECTIONS_KMS_ARN: connectionsKey.keyArn } : {};
@@ -528,7 +552,7 @@ export class MeetUpStack extends Stack {
           sid: 'EncryptOrgConnections',
           actions: ['kms:Encrypt'],
           resources: [connectionsKey.keyArn],
-          conditions: connectionContext(providers),
+          conditions: connectionContext([...providers, ...(notionOAuth ? OAUTH_ENCRYPT_ONLY_PROVIDERS : [])]),
         }),
       );
     }
@@ -598,16 +622,23 @@ export class MeetUpStack extends Stack {
     // It is throttled like the Notion webhook, with a bucket of its own: one cannot starve the other.
     const SLACK_ROUTE = '/webhooks/slack/events';
     const webhookRoutes = [WEBHOOK_ROUTE, ...(slack ? [SLACK_ROUTE] : [])];
+    // The install of the public Notion connection (only when it is on). Anybody may open these two pages:
+    // they are throttled like the webhooks, each with a bucket of its own.
+    const oauthRoutes = notionOAuth ? OAUTH_ROUTES : [];
     const classRoutes = [
       ...httpApi.addRoutes({ path: ADMIN_ROUTE, methods: [apigwv2.HttpMethod.ANY], integration: httpIntegration }),
       ...webhookRoutes.flatMap((route) => httpApi.addRoutes({ path: route, methods: [apigwv2.HttpMethod.POST], integration: httpIntegration })),
+      ...oauthRoutes.flatMap((route) => httpApi.addRoutes({ path: route, methods: [apigwv2.HttpMethod.GET], integration: httpIntegration })),
     ];
     httpApi.addRoutes({ path: '/api/{proxy+}', methods: [apigwv2.HttpMethod.ANY], integration: httpIntegration });
     const cfnHttpStage = httpStage.node.defaultChild as apigwv2.CfnStage;
     cfnHttpStage.routeSettings = {
       [`ANY ${ADMIN_ROUTE}`]: { ThrottlingRateLimit: config.adminRateLimit, ThrottlingBurstLimit: config.adminBurstLimit },
       ...Object.fromEntries(
-        webhookRoutes.map((route) => [`POST ${route}`, { ThrottlingRateLimit: config.webhookRateLimit, ThrottlingBurstLimit: config.webhookBurstLimit }]),
+        [...webhookRoutes.map((route) => `POST ${route}`), ...oauthRoutes.map((route) => `GET ${route}`)].map((key) => [
+          key,
+          { ThrottlingRateLimit: config.webhookRateLimit, ThrottlingBurstLimit: config.webhookBurstLimit },
+        ]),
       ),
     };
     // Route settings may only name routes that exist.

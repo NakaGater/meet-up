@@ -85,6 +85,20 @@ export interface AppConfig {
    * allow exactly that (infra: `notionEmbed`), and the two are switched together.
    */
   notionEmbedEnabled: boolean;
+  /**
+   * The Notion workspace (`workspace_id`, a dashed lower-case UUID) of the default org, i.e. of the
+   * deployment's own token ('' = not named). Its meetings are the default org's (found through the
+   * integration's own webhook and sweep): it cannot be connected through the public connection as well,
+   * and an event about it at the connection's webhook URL is nobody's (see `App.handleWebhook`).
+   */
+  notionWorkspaceId: string;
+  /**
+   * Most live boards one org other than the default one may have at once: a meeting detected beyond it
+   * gets no board (a log line, no call to Notion) until one of the org's others ended. Counted per org,
+   * so one org at its cap never keeps another from getting a board. Checked right before the board is
+   * created, without a lock (see `maxLiveHuddles`).
+   */
+  maxLiveMeetingsPerOrg: number;
 }
 
 export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -116,6 +130,8 @@ export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     maxLiveHuddlesPerChannel: 3,
     notionResultsEnabled: true,
     notionEmbedEnabled: false,
+    notionWorkspaceId: '',
+    maxLiveMeetingsPerOrg: 10,
     ...overrides,
   };
 }
@@ -130,6 +146,7 @@ export const TUNING_LIMITS = {
   SUMMARIZE_MAX_WAIT_SECONDS: { min: 1, max: 3600 },
   MAX_LIVE_HUDDLES: { min: 1, max: 1000 },
   MAX_LIVE_HUDDLES_PER_CHANNEL: { min: 1, max: 1000 },
+  MAX_LIVE_MEETINGS_PER_ORG: { min: 1, max: 1000 },
 } as const;
 
 export type TuningVariable = keyof typeof TUNING_LIMITS;
@@ -137,7 +154,8 @@ export type TuningVariable = keyof typeof TUNING_LIMITS;
 /**
  * The settings that can be tuned per deployment without a code change: the pacing, read from
  * `POLL_INTERVAL_SECONDS`, `SUMMARIZE_MIN_CHARS` and `SUMMARIZE_MAX_WAIT_SECONDS`, and the caps on live
- * boards of Slack huddles, from `MAX_LIVE_HUDDLES` and `MAX_LIVE_HUDDLES_PER_CHANNEL` (fourth audit, S7).
+ * boards of Slack huddles, from `MAX_LIVE_HUDDLES` and `MAX_LIVE_HUDDLES_PER_CHANNEL` (fourth audit, S7),
+ * and the cap on live boards per org, from `MAX_LIVE_MEETINGS_PER_ORG`.
  * A variable that is unset or empty means the default. A value that is not a whole number
  * within `TUNING_LIMITS` is ignored with a warning: a typo must not take the service down
  * (or make it poll every millisecond).
@@ -145,7 +163,7 @@ export type TuningVariable = keyof typeof TUNING_LIMITS;
 export function tuningFromEnv(
   env: Partial<Record<TuningVariable, string>>,
   log: Pick<Logger, 'warn'>,
-): Pick<AppConfig, 'pollIntervalSeconds' | 'summarize' | 'maxLiveHuddles' | 'maxLiveHuddlesPerChannel'> {
+): Pick<AppConfig, 'pollIntervalSeconds' | 'summarize' | 'maxLiveHuddles' | 'maxLiveHuddlesPerChannel' | 'maxLiveMeetingsPerOrg'> {
   const defaults = defaultConfig();
   const read = (name: TuningVariable, fallback: number): number => {
     const raw = env[name];
@@ -165,6 +183,7 @@ export function tuningFromEnv(
     },
     maxLiveHuddles: read('MAX_LIVE_HUDDLES', defaults.maxLiveHuddles),
     maxLiveHuddlesPerChannel: read('MAX_LIVE_HUDDLES_PER_CHANNEL', defaults.maxLiveHuddlesPerChannel),
+    maxLiveMeetingsPerOrg: read('MAX_LIVE_MEETINGS_PER_ORG', defaults.maxLiveMeetingsPerOrg),
   };
 }
 
@@ -195,12 +214,69 @@ export const OP_WINDOW_MS = 1000;
 export const RETRY_AFTER_SECONDS = 1;
 /** How many blocks one sweep asks Notion for. */
 export const SWEEP_LIMIT = 20;
+/**
+ * The OAuth install of the public Notion connection.
+ * NOTION_OAUTH_CALLBACK_PATH: the path Notion sends the browser back to (the redirect URI registered at
+ * Notion is the site's URL plus this path). CONNECTED_PATH / CONNECT_FAILED_PATH: the static pages of the
+ * site the browser ends up on.
+ * OAUTH_STATE_SECONDS: how long an install that was begun may be completed (and how long its `state` is
+ * remembered as issued, and as used). OAUTH_STATE_PREFIX / OAUTH_USED_PREFIX: system-wide config-store
+ * keys `<prefix><SHA-256 of the state>`: the state was issued; the state was used.
+ */
+export const NOTION_OAUTH_START_PATH = '/oauth/notion/start';
+export const NOTION_OAUTH_CALLBACK_PATH = '/oauth/notion/callback';
+export const CONNECTED_PATH = '/connected.html';
+export const CONNECT_FAILED_PATH = '/connect-failed.html';
+export const OAUTH_STATE_SECONDS = 600;
+export const OAUTH_STATE_PREFIX = 'oauth:notion:state:';
+export const OAUTH_USED_PREFIX = 'oauth:notion:used:';
+/**
+ * Whose workspace is whose. NOTION_ORG_PREFIX: system-wide config-store key `<prefix><workspace id>` whose
+ * value is the id of the org of that NOTION workspace (the provider is part of the key: an id of another
+ * provider's workspace is never looked up here). ORG_WORKSPACE_KEY: in the org's own key space, the id of
+ * its Notion workspace. NEW_ORG_PREFIX: how the id of an org made by an install begins (so it is never `default`).
+ */
+export const NOTION_ORG_PREFIX = 'orgmap:notion:';
+export const ORG_WORKSPACE_KEY = 'notion.workspaceId';
+export const NEW_ORG_PREFIX = 'org_';
+/**
+ * Watched pages: the Notion pages an org asked to have looked at by the sweep (an OAuth connection may
+ * not ask Notion for "the recent meeting notes of the workspace", so the sweep reads these pages one by one).
+ * WATCH_PREFIX: in the org's key space, one entry `<prefix><page id>` per page, at most MAX_WATCHED_PAGES.
+ * WATCHERS_PREFIX: system-wide, one entry `<prefix><org id>` per org that has (or had) watched pages:
+ * what the sweep goes through. WATCH_CURSOR_KEY (org) / SWEEP_ORG_CURSOR_KEY (system): where the sweep
+ * goes on next time, among the org's pages and among the orgs.
+ * The budget of one sweep: SWEEP_WATCH_READS pages read in all, SWEEP_WATCH_READS_PER_ORG of one org,
+ * and at most SWEEP_WATCH_ORGS orgs given a turn. Reading a page is two requests to Notion (its children,
+ * and the page itself as a block), more only for a page with over 100 top-level blocks.
+ */
+export const WATCH_PREFIX = 'watch:notion:';
+export const WATCHERS_PREFIX = 'watchers:notion:';
+export const WATCH_CURSOR_KEY = 'notion.watchCursor';
+export const SWEEP_ORG_CURSOR_KEY = 'sweep.notion.orgCursor';
+export const MAX_WATCHED_PAGES = 20;
+export const SWEEP_WATCH_READS = 16;
+export const SWEEP_WATCH_READS_PER_ORG = 4;
+export const SWEEP_WATCH_ORGS = 16;
 /** Config-store key of the Notion webhook verification token. */
 export const VERIFICATION_TOKEN_KEY = 'notion.verificationToken';
 /** Config-store key holding the ISO time until which a webhook handshake is accepted (SEC-5). */
 export const HANDSHAKE_ARMED_KEY = 'notion.handshakeArmedUntil';
 /** Config-store key of the SHA-256 of the secret path token of the webhook URL (second audit, N4). */
 export const WEBHOOK_PATH_HASH_KEY = 'notion.webhookPathHash';
+/**
+ * Notion signs the events of each webhook subscription with that subscription's own token, so each
+ * subscription has its own secret URL, its own stored token and its own handshake window:
+ *  - `integration`: the subscription of the deployment's own (internal) integration. Its events are the
+ *    default org's, as they always were. The keys above are its keys.
+ *  - `connection`: the subscription of the public connection (OAuth). Its events are those of the
+ *    workspaces customers connected, and are handled for the org of the workspace each one names.
+ */
+export type WebhookSubscription = 'integration' | 'connection';
+export const WEBHOOK_KEYS: Record<WebhookSubscription, { pathHash: string; token: string; armed: string }> = {
+  integration: { pathHash: WEBHOOK_PATH_HASH_KEY, token: VERIFICATION_TOKEN_KEY, armed: HANDSHAKE_ARMED_KEY },
+  connection: { pathHash: 'notion.connection.webhookPathHash', token: 'notion.connection.verificationToken', armed: 'notion.connection.handshakeArmedUntil' },
+};
 /** Config-store key prefix of the Slack event deliveries seen, and how long one is remembered (Slack retries for minutes). */
 export const SLACK_SEEN_PREFIX = 'slk:';
 export const SLACK_SEEN_SECONDS = 3600;

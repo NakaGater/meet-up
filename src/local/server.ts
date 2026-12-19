@@ -4,6 +4,7 @@
  *   GET  /*            the built web board (dist/web) + a generated /config.json (same-origin endpoints)
  *   *    /api/*        the production HTTP router (`route`)
  *   POST /webhooks/*   the production HTTP router (`route`)
+ *   GET  /oauth/*      the production HTTP router (`route`): the install of the public Notion connection
  *   WS   /ws           WebSocket protocol v2: every frame goes to `app.wsMessage`, a closed socket to `app.disconnect`
  *   *    /dev/*        dev-only controls driving the Notion and Slack simulators, the tick queue and the sweep (see `devRoutes`)
  *
@@ -27,15 +28,17 @@ import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { NOTION_VERSION } from '../adapters/notion-http.js';
+import { HttpNotionOAuthClient } from '../adapters/notion-oauth.js';
 import { HttpSlackGateway } from '../adapters/slack-http.js';
 import { randomIds, sleep, systemClock } from '../adapters/system.js';
 import { createApp } from '../app/app.js';
 import type { App } from '../app/app.js';
-import { defaultConfig, MAX_BODY_BYTES, VERIFICATION_TOKEN_KEY } from '../app/config.js';
+import { defaultConfig, MAX_BODY_BYTES, NOTION_OAUTH_CALLBACK_PATH, WEBHOOK_KEYS } from '../app/config.js';
+import type { WebhookSubscription } from '../app/config.js';
 import type { AppConfig } from '../app/config.js';
 import { route } from '../app/http.js';
 import { parseNotionPageId } from '../core/notion.js';
-import type { Logger, NotionGateway, Summarizer } from '../core/ports.js';
+import type { Logger, NotionGateway, NotionOAuthClient, Summarizer } from '../core/ports.js';
 import { DemoSummarizer } from './demo-summarizer.js';
 import {
   FakeNotion,
@@ -72,6 +75,11 @@ export interface LocalServerOptions {
   summarizer?: Summarizer;
   /** Default: the Notion simulator (`world.notion`), driven through `/dev/*`. */
   notion?: NotionGateway;
+  /**
+   * The public Notion connection. Default: the simulated Notion's (`/dev/notion/oauth/*`) while `/dev/*`
+   * is served, none otherwise (the install routes then answer 404).
+   */
+  notionOAuth?: NotionOAuthClient;
   /** Default: silent. */
   log?: Logger;
   /** Whether `/dev/*` is served. Default: unless `NODE_ENV` is `production`. */
@@ -97,6 +105,12 @@ export interface LocalWorld {
   notion: FakeNotion;
   /** The Slack simulator: a workspace with huddles, driven through `/dev/slack/*`; the real Slack gateway talks to it. */
   slack: SlackSimulator;
+  /**
+   * The simulated Notion workspaces of customers, by workspace id: one comes into being when somebody
+   * authorises the public connection for it (`/dev/notion/oauth/authorize`), and every token issued for
+   * it opens it.
+   */
+  notionWorkspaces: Map<string, FakeNotion>;
   /** The access tokens of the connections of the orgs other than the default one (none until one is stored). */
   orgTokens: MemoryOrgTokenStore;
   /** The simulated workspaces those tokens open: one Notion and one Slack workspace per token. */
@@ -189,6 +203,13 @@ export function isLoopback(address: string | undefined): boolean {
   return address === '::1' || /^(::ffff:)?127\./.test(String(address));
 }
 
+/** The workspace id the simulated Notion of the default org sends in its webhook events (the deployment's own workspace). */
+export const LOCAL_WORKSPACE_ID = '00000000-0000-4000-8000-000000000000';
+/** The simulated Notion's OAuth endpoints, and the client id of the public connection registered with it. */
+export const OAUTH_SIM_AUTHORIZE_PATH = '/dev/notion/oauth/authorize';
+export const OAUTH_SIM_TOKEN_PATH = '/dev/notion/oauth/token';
+export const OAUTH_SIM_CLIENT_ID = 'local-notion-client';
+
 const NOTES_MODES: readonly string[] = ['file', 'canvas', 'canvas_info', 'off'];
 
 /** A dev request the caller got wrong (400). */
@@ -275,6 +296,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     notion: new FakeNotion(),
     // Signing secret and bot token are random per run, like the admin key.
     slack: new SlackSimulator(() => Date.now(), `slk_${randomIds.randomId()}`, `xoxb-${randomIds.randomId()}`),
+    notionWorkspaces: new Map(),
     orgTokens: new MemoryOrgTokenStore(),
     workspaces: new MemoryWorkspaces(() => Date.now(), sleep),
     config: new MemoryConfigStore(),
@@ -310,7 +332,24 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
   // A key per run: nothing a web page or another local user could know in advance.
   // Slack huddles are on, for the simulated workspace and app only.
   const slackConfig = { slackSigningSecret: slackSim.signingSecret, slackTeamId: slackSim.teamId, slackAppId: slackSim.appId };
-  const config = defaultConfig({ publicBaseUrl: url, adminKey: randomIds.randomId(), ...slackConfig, ...options.config });
+  // The simulated Notion of the default org is the deployment's own workspace: its events name it.
+  const config = defaultConfig({ publicBaseUrl: url, adminKey: randomIds.randomId(), notionWorkspaceId: LOCAL_WORKSPACE_ID, ...slackConfig, ...options.config });
+
+  /**
+   * The simulated Notion behind the public connection: the client secret it gave the connection (random
+   * per run), the one redirect URI registered for it, and the authorization codes it issued (code -> workspace).
+   */
+  const oauthSecret = `secret_${randomIds.randomId()}`;
+  const oauthRedirect = `${url}${NOTION_OAUTH_CALLBACK_PATH}`;
+  const oauthCodes = new Map<string, string>();
+  const simulatedOAuth = new HttpNotionOAuthClient({
+    clientId: OAUTH_SIM_CLIENT_ID,
+    clientSecret: oauthSecret,
+    fetch,
+    authorizeUrl: `${url}${OAUTH_SIM_AUTHORIZE_PATH}`,
+    tokenUrl: `${url}${OAUTH_SIM_TOKEN_PATH}`,
+  });
+  const notionOAuth = options.notionOAuth ?? (devEnabled ? simulatedOAuth : undefined);
 
   /** The tick messages waiting in the queue. */
   const queued = new Set<{ meetingId: string; timer: ReturnType<typeof setTimeout> }>();
@@ -345,6 +384,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
           { orgTokens: world.orgTokens, workspaces: world.workspaces, clock: systemClock },
           { notion: options.notion ?? simulator, slack: new HttpSlackGateway({ token: slackSim.botToken, fetch: slackSim.fetch, sleep }) },
         ),
+        notionOAuth,
         summarizer: options.summarizer ?? new DemoSummarizer(),
         clock: systemClock,
         ids: randomIds,
@@ -376,9 +416,17 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     throw error;
   }
 
-  /** Path of the webhook URL the simulated Notion posts to; a URL someone else made is unknown to it (its events are answered 404). */
-  // Stryker disable next-line StringLiteral: equivalent, every path without the secret token is answered 404
-  let webhookPath = '/webhooks/notion/unknown';
+  /**
+   * What the simulated Notion knows of each of its two webhook subscriptions (that of the default org's
+   * integration, and that of the public connection): the URL path it posts to (a URL someone else made is
+   * unknown to it: its events are answered 404), the secret it signs with, and the admin route that makes the URL.
+   */
+  // Stryker disable next-line StringLiteral: equivalent, every path without a secret token is answered 404
+  const UNKNOWN_PATH = '/webhooks/notion/unknown';
+  const subscriptions: Record<WebhookSubscription, { path: string; secret: string; armRoute: string }> = {
+    integration: { path: UNKNOWN_PATH, secret: webhookSecret, armRoute: '/api/admin/webhook-arm' },
+    connection: { path: UNKNOWN_PATH, secret: `secret_${randomIds.randomId()}`, armRoute: '/api/admin/connection-webhook-arm' },
+  };
 
   const onRouteError = (error: unknown): void => {
     // Stryker disable next-line StringLiteral: log text
@@ -404,15 +452,19 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
    * takes an admin who arms the webhook through the admin route, which makes the webhook URL. A
    * webhook that someone else set up is left alone (the event is then refused, and reported as such).
    */
-  async function deliverWebhook(pageId: string): Promise<unknown> {
-    if ((await world.config.get(VERIFICATION_TOKEN_KEY)) === undefined) {
-      // Stryker disable next-line StringLiteral: equivalent, the arm route does not read its body
-      const armed = await post('/api/admin/webhook-arm', { authorization: `Bearer ${config.adminKey}` }, '');
+  async function deliverWebhook(pageId: string, workspace: string | undefined): Promise<unknown> {
+    const notion = workspaceOf(workspace);
+    // A customer's workspace reports through the subscription of the public connection, with that subscription's secret.
+    const name: WebhookSubscription = workspace === undefined ? 'integration' : 'connection';
+    const subscription = subscriptions[name];
+    if ((await world.config.get(WEBHOOK_KEYS[name].token)) === undefined) {
+      // Stryker disable next-line StringLiteral: equivalent, the arm routes do not read their body
+      const armed = await post(subscription.armRoute, { authorization: `Bearer ${config.adminKey}` }, '');
       // Arming makes a new webhook URL with a secret path (second audit, N4): "Notion" is given that URL.
       // (Without an admin key nothing is armed: the event below is then answered 404.)
       const { webhookUrl } = JSON.parse(armed.body) as { webhookUrl?: string };
-      if (webhookUrl !== undefined) webhookPath = new URL(webhookUrl).pathname;
-      await post(webhookPath, {}, JSON.stringify({ verification_token: webhookSecret }));
+      if (webhookUrl !== undefined) subscription.path = new URL(webhookUrl).pathname;
+      await post(subscription.path, {}, JSON.stringify({ verification_token: subscription.secret }));
     }
     const event = {
       id: randomUUID(),
@@ -420,18 +472,73 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
       type: 'page.content_updated',
       entity: { id: pageId, type: 'page' },
       data: {
-        updated_blocks: (await simulator.findMeetingBlocks(pageId)).map((block) => ({ id: block.blockId, type: 'block' })),
+        updated_blocks: (await notion.findMeetingBlocks(pageId)).map((block) => ({ id: block.blockId, type: 'block' })),
       },
-      workspace_id: 'local-workspace',
+      // ONE subscription for every workspace that installed the public connection: the event says which one it is about.
+      workspace_id: workspace ?? LOCAL_WORKSPACE_ID,
       subscription_id: 'local-subscription',
       integration_id: 'local-integration',
       attempt_number: 1,
       api_version: NOTION_VERSION,
     };
     const body = JSON.stringify(event);
-    const signature = `sha256=${createHmac('sha256', webhookSecret).update(body).digest('hex')}`;
-    const delivered = await post(webhookPath, { 'x-notion-signature': signature }, body);
+    const signature = `sha256=${createHmac('sha256', subscription.secret).update(body).digest('hex')}`;
+    const delivered = await post(subscription.path, { 'x-notion-signature': signature }, body);
     return { event, signature, status: delivered.status, response: JSON.parse(delivered.body) as unknown };
+  }
+
+  /** The simulated Notion a dev request is about: the customer's workspace it names, else the default org's. */
+  function workspaceOf(workspace: string | undefined): FakeNotion {
+    const found = workspace === undefined ? simulator : world.notionWorkspaces.get(workspace);
+    if (!found) throw new Error('unknown workspace');
+    return found;
+  }
+  const notionOf = (body: Record<string, unknown>): FakeNotion => workspaceOf(field(body, 'workspace'));
+
+  /**
+   * Plays Notion's authorize page: the user consents at once, for the workspace named in `workspace` (a
+   * new one when none is named), and the browser is sent back to the registered redirect URI with a code
+   * for it; with `deny`, with `error=access_denied` instead. A request that does not name the connection
+   * and its registered redirect URI goes nowhere.
+   */
+  function simAuthorize(query: URLSearchParams): Reply {
+    const state = query.get('state');
+    if (query.get('client_id') !== OAUTH_SIM_CLIENT_ID || query.get('redirect_uri') !== oauthRedirect || !state) return json(400, { error: 'invalid_request' });
+    const back = new URLSearchParams({ state });
+    if (query.has('deny')) back.set('error', 'access_denied');
+    else {
+      const workspaceId = notionId({ workspace: query.get('workspace') ?? undefined }, 'workspace');
+      if (!world.notionWorkspaces.has(workspaceId)) world.notionWorkspaces.set(workspaceId, new FakeNotion());
+      const code = randomIds.randomId();
+      oauthCodes.set(code, workspaceId);
+      back.set('code', code);
+    }
+    return { status: 302, headers: { location: `${oauthRedirect}?${back.toString()}`, 'cache-control': 'no-store' }, body: '' };
+  }
+
+  /**
+   * Plays Notion's token endpoint: the connection must present its client id and secret (401
+   * `invalid_client` otherwise); a code is exchanged once, with the redirect URI it was issued for (400
+   * `invalid_grant` otherwise), for a NEW access token that opens the code's workspace.
+   */
+  function simToken(authorization: string | undefined, raw: string): Reply {
+    if (authorization !== `Basic ${Buffer.from(`${OAUTH_SIM_CLIENT_ID}:${oauthSecret}`).toString('base64')}`) return json(401, { error: 'invalid_client' });
+    const { code, redirect_uri: redirectUri } = devBody(raw);
+    const workspaceId = oauthCodes.get(String(code));
+    oauthCodes.delete(String(code));
+    if (workspaceId === undefined || redirectUri !== oauthRedirect) return json(400, { error: 'invalid_grant' });
+    const accessToken = `ntn_sim_${randomIds.randomId()}`;
+    world.workspaces.attachNotion(accessToken, workspaceOf(workspaceId));
+    return json(200, { access_token: accessToken, token_type: 'bearer', bot_id: randomUUID(), workspace_id: workspaceId, workspace_name: 'simulated workspace' });
+  }
+
+  /** The answer of a simulated OAuth endpoint; a request it cannot make sense of is answered 400. */
+  function simulated(answer: () => Reply): Reply {
+    try {
+      return answer();
+    } catch {
+      return json(400, { error: 'invalid_request' });
+    }
   }
 
   const devRoutes = new Map<string, (body: Record<string, unknown>) => unknown>([
@@ -442,7 +549,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
         const pageId = notionId(body, 'pageId');
         const blockId = notionId(body, 'blockId');
         const title = field(body, 'title') || 'ミーティング';
-        simulator.addMeetingBlock({ pageId, blockId, title, state: 'in_progress', lastActivityAt: systemClock.now() });
+        notionOf(body).addMeetingBlock({ pageId, blockId, title, state: 'in_progress', lastActivityAt: systemClock.now() });
         return { pageId, blockId };
       },
     ],
@@ -450,14 +557,14 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     [
       'POST /dev/transcript',
       (body) => ({
-        sourceId: simulator.appendTranscript(required(body, 'blockId'), required(body, 'text'), field(body, 'speaker')),
+        sourceId: notionOf(body).appendTranscript(required(body, 'blockId'), required(body, 'text'), field(body, 'speaker')),
       }),
     ],
     /** Rewrites a transcript line (Notion refines text while recording). */
     [
       'POST /dev/transcript/edit',
       (body) => {
-        simulator.editTranscript(required(body, 'blockId'), required(body, 'sourceId'), required(body, 'text'));
+        notionOf(body).editTranscript(required(body, 'blockId'), required(body, 'sourceId'), required(body, 'text'));
         return { ok: true };
       },
     ],
@@ -465,12 +572,20 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     [
       'POST /dev/end',
       (body) => {
-        simulator.updateBlock(required(body, 'blockId'), { state: 'ended', lastActivityAt: systemClock.now() });
+        notionOf(body).updateBlock(required(body, 'blockId'), { state: 'ended', lastActivityAt: systemClock.now() });
         return { ok: true };
       },
     ],
     /** Notion notifies the app that the page changed (through the real webhook route). */
-    ['POST /dev/webhook', (body) => deliverWebhook(required(body, 'pageId'))],
+    ['POST /dev/webhook', (body) => deliverWebhook(required(body, 'pageId'), field(body, 'workspace'))],
+    /** What is in a customer's simulated Notion workspace right now: the callouts of its pages and the blocks written to their ends. */
+    [
+      'POST /dev/workspace/state',
+      (body) => {
+        const notion = workspaceOf(required(body, 'workspace'));
+        return { boardLinks: notion.boardLinks, pages: notion.allPages() };
+      },
+    ],
     /**
      * Somebody starts a Slack huddle (optionally named; `notes`: how its transcript is found, 'off' = no AI
      * notes; `late`: the notes only show up after the end), and Slack delivers the event: the meeting is detected.
@@ -556,7 +671,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     const method = request.method as string;
     const body = await readBody(request, MAX_BODY_BYTES);
     if (body === undefined) return json(413, { error: 'too_large' });
-    if (method === 'OPTIONS' || pathname.startsWith('/api/') || pathname.startsWith('/webhooks/')) {
+    if (method === 'OPTIONS' || pathname.startsWith('/api/') || pathname.startsWith('/webhooks/') || pathname.startsWith('/oauth/')) {
       const headers = request.headers as Record<string, string | undefined>;
       const query = Object.fromEntries(new URLSearchParams(search));
       return route(app, { method, path: pathname, query, headers, body }, onRouteError);
@@ -567,6 +682,9 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
       if (!devEnabled || !local) return json(404, { error: 'not_found' });
       // No web page of another origin drives the simulator (such requests need no preflight).
       if (fromElsewhere(request, host)) return json(403, { error: 'forbidden' });
+      // The simulated Notion's OAuth endpoints: where the install routes send the browser, and ask for the token.
+      if (method === 'GET' && pathname === OAUTH_SIM_AUTHORIZE_PATH) return simulated(() => simAuthorize(new URLSearchParams(search)));
+      if (method === 'POST' && pathname === OAUTH_SIM_TOKEN_PATH) return simulated(() => simToken(request.headers.authorization, body));
       return dev(method, pathname, body);
     }
     if (method !== 'GET') return json(405, { error: 'method_not_allowed' });

@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import type { NotionOAuthClient } from '../core/ports.js';
 import { createMemoryWorld } from '../local/memory.js';
 import { createApp } from './app.js';
 import { defaultConfig, MAX_BODY_BYTES } from './config.js';
@@ -1037,5 +1038,175 @@ describe('POST /webhooks/slack/events', () => {
     await w.post('{oops');
     await w.post('{}', {});
     expect(w.errors).toEqual([]);
+  });
+});
+
+describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
+  const WORKSPACE = 'aaaaaaaa-0000-4000-8000-00000000000a';
+  const ACCESS_TOKEN = 'ntn_ACCESS-TOKEN-do-not-leak';
+  const COOKIE = '__Host-meetup-oauth';
+
+  function oauthSetup(configured = true) {
+    const world = createMemoryWorld();
+    const exchanged: string[] = [];
+    const notionOAuth: NotionOAuthClient = {
+      authorizeUrl: (redirectUri, state) => `https://notion.example/authorize?redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`,
+      exchangeCode: async (code) => {
+        exchanged.push(code);
+        return { accessToken: ACCESS_TOKEN, workspaceId: WORKSPACE };
+      },
+    };
+    const app = createApp({ ...world, ...(configured ? { notionOAuth } : {}) }, defaultConfig({ publicBaseUrl: 'https://board.example', adminKey: ADMIN }));
+    const errors: unknown[] = [];
+    const get = (path: string, query: Record<string, string | undefined> = {}, headers: Record<string, string | undefined> = {}, method = 'GET'): Promise<HttpResponse> =>
+      route(app, { method, path, query, headers, body: '' }, (error) => errors.push(error));
+    return { ...world, app, get, errors, exchanged };
+  }
+  /** The browser's first step: the state it was given (in the cookie and in the URL it is sent to). */
+  async function start(w: ReturnType<typeof oauthSetup>): Promise<{ state: string; response: HttpResponse }> {
+    const response = await w.get('/oauth/notion/start');
+    return { response, state: new URL(response.headers.location as string).searchParams.get('state') as string };
+  }
+
+  it('start: sends the browser to Notion with a state, and gives the same state to this browser alone in a short-lived cookie', async () => {
+    const w = oauthSetup();
+    const { response, state } = await start(w);
+    expect(response.status).toBe(302);
+    expect(response.body).toBe('');
+    expect(response.headers).toEqual({
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      location: `https://notion.example/authorize?redirect_uri=${encodeURIComponent('https://board.example/oauth/notion/callback')}&state=${state}`,
+      // __Host-: only this host, only over HTTPS, for every path. Not readable by scripts, sent when Notion navigates the browser back (Lax), gone after ten minutes.
+      'set-cookie': `${COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`,
+      'referrer-policy': 'no-referrer',
+    });
+    expect(state).not.toBe('');
+    // Another browser gets another state.
+    expect((await start(w)).state).not.toBe(state);
+    expect(w.errors).toEqual([]);
+  });
+
+  it('callback: with the state in the query and in the cookie, connects the workspace and sends the browser to the page that says so, with nothing in its URL', async () => {
+    const w = oauthSetup();
+    const { state } = await start(w);
+    const response = await w.get('/oauth/notion/callback', { state, code: 'the-code' }, { cookie: `theme=dark; ${COOKIE}=${state}; other=1` });
+    expect(response.status).toBe(302);
+    expect(response.body).toBe('');
+    expect(response.headers).toEqual({
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      location: 'https://board.example/connected.html',
+      // The cookie has done its work: it is removed.
+      'set-cookie': `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
+      'referrer-policy': 'no-referrer',
+    });
+    expect(w.exchanged).toEqual(['the-code']);
+    const orgId = (await w.config.get(`orgmap:notion:${WORKSPACE}`)) as string;
+    expect(await w.orgTokens.get(orgId, 'notion')).toBe(ACCESS_TOKEN);
+    expect(w.errors).toEqual([]);
+  });
+
+  it.each([
+    ['without the cookie', (state: string) => ({ query: { state, code: 'c' }, headers: {} })],
+    ['with the cookie of another browser', (state: string) => ({ query: { state, code: 'c' }, headers: { cookie: `${COOKIE}=${state}x` } })],
+    ['with the state under another cookie name', (state: string) => ({ query: { state, code: 'c' }, headers: { cookie: `meetup-oauth=${state}` } })],
+    ['with the state in a header that is not the cookie', (state: string) => ({ query: { state, code: 'c' }, headers: { 'x-cookie': `${COOKIE}=${state}`, authorization: `Bearer ${state}` } })],
+    ['without the state in the query', (state: string) => ({ query: { code: 'c' }, headers: { cookie: `${COOKIE}=${state}` } })],
+    ['with an error from Notion', (state: string) => ({ query: { state, code: 'c', error: 'access_denied' }, headers: { cookie: `${COOKIE}=${state}` } })],
+    ['without a code', (state: string) => ({ query: { state }, headers: { cookie: `${COOKIE}=${state}` } })],
+  ])('callback %s: connects nothing, and sends the browser to the page that says so, removing the cookie', async (_name, request) => {
+    const w = oauthSetup();
+    const { state } = await start(w);
+    const { query, headers } = request(state);
+    const response = await w.get('/oauth/notion/callback', query, headers);
+    expect(response.status).toBe(302);
+    expect(response.headers.location).toBe('https://board.example/connect-failed.html');
+    expect(response.headers['set-cookie']).toBe(`${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
+    expect(response.body).toBe('');
+    expect(w.exchanged).toEqual([]);
+    expect(await w.config.get(`orgmap:notion:${WORKSPACE}`)).toBeUndefined();
+    expect(w.errors).toEqual([]);
+  });
+
+  it('callback: a second use of the same link connects nothing', async () => {
+    const w = oauthSetup();
+    const { state } = await start(w);
+    const request = [{ state, code: 'the-code' }, { cookie: `${COOKIE}=${state}` }] as const;
+    expect((await w.get('/oauth/notion/callback', ...request)).headers.location).toBe('https://board.example/connected.html');
+    expect((await w.get('/oauth/notion/callback', ...request)).headers.location).toBe('https://board.example/connect-failed.html');
+    expect(w.exchanged).toEqual(['the-code']);
+  });
+
+  it('are plain 404s while the public connection is not configured, and for any other method', async () => {
+    const off = oauthSetup(false);
+    const unknown = await off.get('/nothing/here');
+    for (const path of ['/oauth/notion/start', '/oauth/notion/callback']) {
+      // Exactly what a path that does not exist answers.
+      expect(await off.get(path, { state: 's', code: 'c' }, { cookie: `${COOKIE}=s` })).toEqual(unknown);
+    }
+    expect(unknown.status).toBe(404);
+    expect(unknown.headers).toEqual({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    expect(await off.config.list('')).toEqual([]);
+    const on = oauthSetup();
+    const others: Array<[string, string]> = [
+      ['POST', '/oauth/notion/start'],
+      ['PUT', '/oauth/notion/start'],
+      ['POST', '/oauth/notion/callback'],
+      ['DELETE', '/oauth/notion/callback'],
+      ['GET', '/oauth/notion'],
+      ['GET', '/oauth/notion/start/'],
+      ['GET', '/oauth/slack/start'],
+      ['GET', '/api/oauth/notion/start'],
+    ];
+    for (const [method, path] of others) expect((await on.get(path, {}, {}, method)).status, `${method} ${path}`).toBe(404);
+    expect(await on.config.list('')).toEqual([]);
+  });
+
+  it('POST /api/admin/connection-webhook-arm: lets the admin, and only the admin, make the webhook URL of the public connection, which takes its own handshake', async () => {
+    const w = oauthSetup();
+    const arm = (key?: string): Promise<HttpResponse> =>
+      route(w.app, { method: 'POST', path: '/api/admin/connection-webhook-arm', query: {}, headers: key === undefined ? {} : { authorization: `Bearer ${key}` }, body: '' }, (error) => w.errors.push(error));
+    const post = (path: string, body: unknown): Promise<HttpResponse> =>
+      route(w.app, { method: 'POST', path, query: {}, headers: {}, body: JSON.stringify(body) }, (error) => w.errors.push(error));
+    expect((await arm('guess')).status).toBe(401);
+    expect((await arm()).status).toBe(401);
+    expect(await w.config.list('')).toEqual([]);
+
+    const armed = await arm(ADMIN);
+    expect(armed.status).toBe(200);
+    const { webhookUrl, armedUntil } = json(armed) as { webhookUrl: string; armedUntil: string };
+    expect(armedUntil).toBe('2026-01-01T00:10:00.000Z');
+    const path = webhookUrl.slice(webhookUrl.lastIndexOf('/') + 1);
+    expect(webhookUrl).toBe(`https://board.example/webhooks/notion/${path}`);
+    // It is not the URL of the deployment's own integration, which has none yet.
+    expect(await w.config.get('notion.webhookPathHash')).toBeUndefined();
+    expect((await post(`/webhooks/notion/${path}`, { verification_token: 'secret_of_the_connection' })).status).toBe(200);
+    const setup = await route(w.app, { method: 'GET', path: '/api/admin/setup', query: {}, headers: { authorization: `Bearer ${ADMIN}` }, body: '' }, (error) => w.errors.push(error));
+    expect(json(setup)).toEqual({
+      webhookPathConfigured: false,
+      verificationTokenStored: false,
+      connection: { webhookPathConfigured: true, verificationTokenStored: true, verificationToken: 'secret_of_the_connection' },
+    });
+    expect(w.errors).toEqual([]);
+  });
+
+  it('POST /api/admin/connection-webhook-arm: is a 404 for the admin while the public connection is not configured, and 401 for anybody else', async () => {
+    const w = oauthSetup(false);
+    const arm = (key: string): Promise<HttpResponse> =>
+      route(w.app, { method: 'POST', path: '/api/admin/connection-webhook-arm', query: {}, headers: { authorization: `Bearer ${key}` }, body: '' }, (error) => w.errors.push(error));
+    expect((await arm(ADMIN)).status).toBe(404);
+    expect((await arm('guess')).status).toBe(401);
+    expect((await route(w.app, { method: 'GET', path: '/api/admin/connection-webhook-arm', query: {}, headers: { authorization: `Bearer ${ADMIN}` }, body: '' }, () => undefined)).status).toBe(404);
+    expect(await w.config.list('')).toEqual([]);
+  });
+
+  it('no other answer carries a cookie, a location or a referrer policy', async () => {
+    const w = oauthSetup();
+    await start(w);
+    const response = await w.get('/api/meetings/nope');
+    expect(response.headers).toEqual({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
   });
 });

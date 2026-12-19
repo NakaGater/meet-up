@@ -146,6 +146,9 @@ variable); expect 403s during the few minutes in between.
 | `wafRateLimit` / `wafWebhookRateLimit` / `wafWsRateLimit` / `wafAdminRateLimit` | `3000` / `600` / `100` / `50` | requests per 5 minutes from one IP above which WAF answers that IP 429 (`{"error":"rate_limited"}`, `Retry-After: 30`); paths are URL-decoded and normalised before they are classed: everything else (board API, site) / `/webhooks/*` / WebSocket handshakes (`/ws`) / `/api/admin/*`. 10 to 2,000,000,000 |
 | `accessLogs` | `true` | API Gateway access logs of the HTTP API and the WebSocket stage (see "Access logs" below); `false` to switch off |
 | `slackTeamId` + `slackAppId` | unset (Slack huddles **off**) | the one Slack workspace (`T…`) and the one Slack app (`A…`) whose events are acted on. Both or neither. Only with them: the route `POST /webhooks/slack/events` (throttled like the Notion webhook, own bucket), `SLACK_TEAM_ID` / `SLACK_APP_ID` on the http function, and the Slack secrets named for and readable by http (`slack-signing-secret`, `slack-bot-token`) and tick (`slack-bot-token`). See "Slack huddles" in the runbook |
+| `notionOAuthClientId` | unset (Notion OAuth install **off**) | the OAuth client id of the public Notion connection. Only with it: the routes `GET /oauth/notion/start` and `GET /oauth/notion/callback` (throttled like the webhooks), the CloudFront behaviour `/oauth/*`, `NOTION_OAUTH_CLIENT_ID` on the http function, the secret `notion-oauth-client-secret` named for and readable by http, and `kms:Encrypt` for the provider `notion-refresh` (http only; no function may decrypt it). See "Other Notion workspaces" in the runbook |
+| `notionWorkspaceId` | unset | the id (UUID) of the deployment's own Notion workspace: an OAuth install of it is refused and its events at the connection webhook are ignored. Optional |
+| `maxLiveMeetingsPerOrg` | unset (app default `10`) | `MAX_LIVE_MEETINGS_PER_ORG`: live boards one connected org (never the default org) may have at a time. 1 to 1000 |
 | `domainName` + `certificateArn` | unset | custom domain with an ACM certificate from us-east-1; minimum TLS 1.2 (`TLSv1.2_2021`). Both or neither |
 | `bedrockRegions` | unset (= `bedrockRegion`, else the stack region) | comma-separated regions the tick role may call Bedrock in |
 | `allowMissingWeb` | `false` | synthesize with a placeholder page when `dist/web` is not built |
@@ -263,6 +266,7 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
    | `/meet-up/admin-key` | http | required, **at least 32 characters** (the function refuses to start otherwise). It never leaves the operator: the browser extension uses revocable push tokens (`POST /api/admin/push-tokens`) |
    | `/meet-up/origin-secret` | http, ws | required, at least 32 characters of `A-Z a-z 0-9 _ -`; the same value goes into the stack parameter `OriginSecret` |
    | `/meet-up/anthropic-api-key` | tick | only with `llmProvider=anthropic` |
+   | `/meet-up/notion-oauth-client-secret` | http | only with `notionOAuthClientId`; used for `POST https://api.notion.com/v1/oauth/token` and nothing else |
 
    Lambdas read these once per container; after changing a value, redeploy or wait for containers to recycle.
    A missing, empty or too short value is a startup error that names the parameter (never the value).
@@ -358,7 +362,30 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
      that trips the blocking WAF rule group (known exploit strings) is answered 403 and never reaches the
      function; a throttled or refused delivery is retried by Slack up to three times.
 
-7. **Operate**: tick failures land in the `TickDlq` queue after 3 attempts (alarm `TickDlqNotEmptyAlarm`;
+7. **Other Notion workspaces (optional, off by default; partly UNVERIFIED against the real Notion)**
+   - Create a PUBLIC Notion connection with the same three capabilities; register the redirect URI
+     `$SITE_URL/oauth/notion/callback` exactly. Store its client secret and deploy with its client id:
+
+     ```sh
+     read -rs V && aws ssm put-parameter --type SecureString --name /meet-up/notion-oauth-client-secret --value "$V"
+     npx cdk deploy ... -c notionOAuthClientId=<client id> [-c notionWorkspaceId=<uuid of your own workspace>]
+     ```
+
+     Without the client id the routes do not exist (404) and no function may read the secret.
+   - Notion signs every subscription with its own token, so the connection has a webhook URL of its own:
+     `curl -s -X POST -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/connection-webhook-arm"`,
+     subscribe the public connection to it (`page.created`, `page.content_updated`) and paste
+     `connection.verificationToken` of `GET /api/admin/setup` into Notion. Events at this URL are routed
+     by their `workspace_id` to the org that connected the workspace; any other is ignored.
+   - A member of the other workspace opens `$SITE_URL/oauth/notion/start`. Anyone who can authorise the
+     connection for a workspace replaces that workspace's connection (no sign-in or org admin yet).
+   - An OAuth connection may not query the workspace's meeting notes: such an org is detected by its
+     webhook events and by its watched pages (at most 20; the sweep reads 16 per run, 4 per org, for at
+     most 16 orgs, round robin). Watched pages and disconnecting are app-layer use cases without a route.
+   - UNVERIFIED: that the connection's subscription delivers every connected workspace's events with a
+     top-level `workspace_id`, and that meeting-note changes of an OAuth connection produce events.
+
+8. **Operate**: tick failures land in the `TickDlq` queue after 3 attempts (alarm `TickDlqNotEmptyAlarm`;
    the sweep then restarts that meeting's tick chain by itself; look for `tick chain silent` in the sweep log);
    each function logs to its own log group created by the stack (`MeetUpStack-HttpLogs...` etc., 2-week
    retention). `AdminRefusedAlarm` fires on 5 admin requests answered 401/403 within 5 minutes (the http
@@ -366,7 +393,7 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
    one. To erase one meeting completely: `DELETE $SITE_URL/api/meetings/<id>` (meeting key or admin key).
    Restoring the table to a point in time (PITR) creates a NEW table: point `TABLE_NAME` at it or copy rows back.
 
-8. **Destroy**
+9. **Destroy**
 
    ```sh
    npx cdk destroy

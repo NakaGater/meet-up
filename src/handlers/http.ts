@@ -51,7 +51,9 @@ export function lowerCaseHeaders(headers: Record<string, string | undefined> | n
  */
 export function makeHttpHandler(app: () => Promise<App>, logger: Pick<Logger, 'error' | 'warn'>, originSecret: () => Promise<string>) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> => {
-    const { [ORIGIN_HEADER]: presented, ...headers } = lowerCaseHeaders(event.headers);
+    const { [ORIGIN_HEADER]: presented, ...received } = lowerCaseHeaders(event.headers);
+    // Payload format 2.0 takes the cookies out of the headers and hands them over as a list.
+    const headers = event.cookies ? { ...received, cookie: event.cookies.join('; ') } : received;
     if (!cameThroughCloudFront({ [ORIGIN_HEADER]: presented }, await originSecret())) return FORBIDDEN;
     // Stryker disable next-line StringLiteral: equivalent, routes that read the body answer 400 to '' and to any other non-JSON text, the rest ignore it
     const rawBody = event.body ?? '';
@@ -71,7 +73,9 @@ export function makeHttpHandler(app: () => Promise<App>, logger: Pick<Logger, 'e
     if (event.rawPath.startsWith(ADMIN_PREFIX) && (response.status === 401 || response.status === 403)) {
       logger.warn(ADMIN_REFUSED, { status: response.status });
     }
-    return { statusCode: response.status, headers: response.headers, body: response.body };
+    // ... and wants a cookie to set in a list of its own, not among the headers.
+    const { 'set-cookie': cookie, ...sent } = response.headers;
+    return { statusCode: response.status, headers: sent, ...(cookie === undefined ? {} : { cookies: [cookie] }), body: response.body };
   };
 }
 

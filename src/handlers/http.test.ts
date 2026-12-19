@@ -1,7 +1,9 @@
 import { createHmac } from 'node:crypto';
 import type { APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import { describe, expect, it } from 'vitest';
-import { MAX_BODY_BYTES } from '../app/config.js';
+import { createApp } from '../app/app.js';
+import { MAX_BODY_BYTES, defaultConfig } from '../app/config.js';
+import type { NotionOAuthClient } from '../core/ports.js';
 import { ADMIN_REFUSED, ORIGIN_HEADER, cameThroughCloudFront, loggablePath, lowerCaseHeaders, makeHttpHandler } from './http.js';
 import { ADMIN_KEY, ORIGIN_SECRET, PAGE, createWorld, httpEvent, notionMeeting, type World } from '../local/lambda-world.test.helper.js';
 
@@ -619,5 +621,62 @@ describe('cameThroughCloudFront / lowerCaseHeaders / loggablePath', () => {
   it('shows only the prefix of a webhook path', () => {
     expect(loggablePath('/api/meetings/m1/ops')).toBe('/api/meetings/m1/ops');
     expect(loggablePath('/webhooks/notion/abc')).toBe('/webhooks/*');
+  });
+});
+
+describe('http handler: cookies (payload format 2.0)', () => {
+  const WORKSPACE = 'aaaaaaaa-0000-4000-8000-00000000000a';
+  const COOKIE = '__Host-meetup-oauth';
+
+  /** The HTTP Lambda on an app that has the public Notion connection. */
+  function oauthSetup() {
+    const w = createWorld();
+    const notionOAuth: NotionOAuthClient = {
+      authorizeUrl: (redirectUri, state) => `https://notion.example/authorize?redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`,
+      exchangeCode: async () => ({ accessToken: 'ntn_ACCESS-TOKEN', workspaceId: WORKSPACE }),
+    };
+    const app = createApp({ ...w, notionOAuth }, defaultConfig({ publicBaseUrl: 'https://board.example', adminKey: ADMIN_KEY }));
+    const run = makeHttpHandler(async () => app, w.log, async () => ORIGIN_SECRET);
+    const call = async (path: string, query: Record<string, string> = {}, more: { cookies?: string[]; headers?: Record<string, string> } = {}) =>
+      (await run({ ...httpEvent('GET', path, { query, headers: more.headers }), ...(more.cookies ? { cookies: more.cookies } : {}) })) as APIGatewayProxyStructuredResultV2;
+    return { w, call };
+  }
+
+  it('hands a cookie to set to API Gateway in the list of cookies, not among the headers', async () => {
+    const { call } = oauthSetup();
+    const started = await call('/oauth/notion/start');
+    const state = new URL(started.headers?.location as string).searchParams.get('state');
+    expect(started.statusCode).toBe(302);
+    expect(started.cookies).toEqual([`${COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`]);
+    expect(Object.keys(started.headers ?? {}).sort()).toEqual(['cache-control', 'content-type', 'location', 'referrer-policy', 'x-content-type-options']);
+    expect(started.body).toBe('');
+  });
+
+  it('reads the cookies API Gateway took out of the headers: the install is completed by the browser that holds the state cookie', async () => {
+    const { w, call } = oauthSetup();
+    const state = new URL((await call('/oauth/notion/start')).headers?.location as string).searchParams.get('state') as string;
+    const done = await call('/oauth/notion/callback', { state, code: 'the-code' }, { cookies: ['theme=dark', `${COOKIE}=${state}`] });
+    expect([done.statusCode, done.headers?.location]).toEqual([302, 'https://board.example/connected.html']);
+    expect(done.cookies).toEqual([`${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`]);
+    expect(await w.config.get(`orgmap:notion:${WORKSPACE}`)).toMatch(/^org_/);
+  });
+
+  it('takes the cookies from that list alone: a cookie header of the event is not what the browser sent', async () => {
+    const { w, call } = oauthSetup();
+    const state = new URL((await call('/oauth/notion/start')).headers?.location as string).searchParams.get('state') as string;
+    // The list wins over a header ...
+    const other = await call('/oauth/notion/callback', { state, code: 'c' }, { cookies: [`${COOKIE}=another-browser`], headers: { cookie: `${COOKIE}=${state}` } });
+    expect(other.headers?.location).toBe('https://board.example/connect-failed.html');
+    // ... and without cookies there is no state.
+    const none = await call('/oauth/notion/callback', { state, code: 'c' });
+    expect(none.headers?.location).toBe('https://board.example/connect-failed.html');
+    expect(await w.config.get(`orgmap:notion:${WORKSPACE}`)).toBeUndefined();
+  });
+
+  it('sets no cookie with any other answer', async () => {
+    const { call } = oauthSetup();
+    const answer = await call('/api/meetings/nope', {}, { cookies: [`${COOKIE}=x`] });
+    expect(answer.statusCode).toBe(404);
+    expect('cookies' in answer).toBe(false);
   });
 });

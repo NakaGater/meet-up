@@ -60,6 +60,25 @@ describe('KmsOrgTokenStore', () => {
     expect(s.kms.calls.filter((call) => call.operation === 'Decrypt')).toHaveLength(3);
   });
 
+  it("keeps a refresh token as a kind of its own: its own row and context, apart from the access token it came with", async () => {
+    const s = await setup();
+    await s.store.put('acme', 'notion', ACME_NOTION);
+    await s.store.put('acme', 'notion-refresh', 'nrt_acme-refresh-0003');
+    expect(await s.store.get('acme', 'notion-refresh')).toBe('nrt_acme-refresh-0003');
+    expect(await s.store.get('acme', 'notion')).toBe(ACME_NOTION);
+    expect(await s.store.get('beta', 'notion-refresh')).toBeUndefined();
+    expect(s.kms.calls.filter((call) => call.operation === 'Encrypt').map((call) => call.context)).toEqual([
+      { orgId: 'acme', provider: 'notion' },
+      { orgId: 'acme', provider: 'notion-refresh' },
+    ]);
+    // The refresh token's ciphertext is no access token: in the access token's row it does not decrypt.
+    const refresh = (await s.raw('TOK#acme', 'notion-refresh')) as Record<string, unknown>;
+    await s.write({ ...refresh, sk: 'notion' });
+    expect((await failure(s.store.get('acme', 'notion'))).message).toContain('InvalidCiphertextException');
+    await s.store.delete('acme', 'notion-refresh');
+    expect(await s.raw('TOK#acme', 'notion-refresh')).toBeUndefined();
+  });
+
   it('stores one row per org and provider that holds the ciphertext and the time, and nothing of the token', async () => {
     const s = await setup();
     await s.store.put('acme', 'notion', ACME_NOTION);

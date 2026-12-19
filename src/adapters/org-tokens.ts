@@ -5,6 +5,9 @@
  *
  *  TOK#<orgId> / <provider>   { ct: binary, updatedAt }
  *
+ * `<provider>` is a token kind (`TOKEN_KINDS`): `notion` / `slack` for the access token of a connection,
+ * `notion-refresh` for the refresh token Notion hands out with one. Each is a row and a context of its own.
+ *
  * ONE customer-managed key encrypts every token; what keeps the orgs apart is the encryption context
  * `{ orgId, provider }`, which is part of what KMS authenticates: the context is never stored, it is
  * rebuilt from the row's own key when the row is read. A ciphertext copied into the row of another org
@@ -16,8 +19,8 @@
 import { DecryptCommand, EncryptCommand, type KMSClient } from '@aws-sdk/client-kms';
 import { DeleteCommand, GetCommand, PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { orgId as checkedOrgId } from '../core/org.js';
-import { CONNECTION_PROVIDERS } from '../core/ports.js';
-import type { Clock, ConnectionProvider, OrgTokenStore } from '../core/ports.js';
+import { TOKEN_KINDS } from '../core/ports.js';
+import type { Clock, OrgTokenStore, TokenKind } from '../core/ports.js';
 
 const TOKENS = 'TOK';
 
@@ -51,13 +54,13 @@ export class KmsOrgTokenStore implements OrgTokenStore {
   ) {}
 
   /** The row of the connection and the encryption context of its token: both from the same two checked values. */
-  private address(orgId: string, provider: ConnectionProvider): { key: { pk: string; sk: string }; context: { orgId: string; provider: string } } {
+  private address(orgId: string, provider: TokenKind): { key: { pk: string; sk: string }; context: { orgId: string; provider: string } } {
     const org = checkedOrgId(orgId);
-    if (!CONNECTION_PROVIDERS.includes(provider)) throw new InvalidProviderError();
+    if (!TOKEN_KINDS.includes(provider)) throw new InvalidProviderError();
     return { key: { pk: `${TOKENS}#${org}`, sk: provider }, context: { orgId: org, provider } };
   }
 
-  async put(orgId: string, provider: ConnectionProvider, token: string): Promise<void> {
+  async put(orgId: string, provider: TokenKind, token: string): Promise<void> {
     const { key, context } = this.address(orgId, provider);
     const out = await this.kms.send(
       new EncryptCommand({ KeyId: this.keyId, Plaintext: new TextEncoder().encode(token), EncryptionContext: context }),
@@ -66,7 +69,7 @@ export class KmsOrgTokenStore implements OrgTokenStore {
     await this.doc.send(new PutCommand({ TableName: this.table, Item: { ...key, ct: out.CiphertextBlob, updatedAt: this.clock.now() } }));
   }
 
-  async get(orgId: string, provider: ConnectionProvider): Promise<string | undefined> {
+  async get(orgId: string, provider: TokenKind): Promise<string | undefined> {
     const { key, context } = this.address(orgId, provider);
     const { Item } = await this.doc.send(new GetCommand({ TableName: this.table, Key: key, ConsistentRead: true }));
     if (Item === undefined) return undefined;
@@ -83,7 +86,7 @@ export class KmsOrgTokenStore implements OrgTokenStore {
     return new TextDecoder().decode(plaintext);
   }
 
-  async delete(orgId: string, provider: ConnectionProvider): Promise<void> {
+  async delete(orgId: string, provider: TokenKind): Promise<void> {
     const { key } = this.address(orgId, provider);
     await this.doc.send(new DeleteCommand({ TableName: this.table, Key: key }));
   }
