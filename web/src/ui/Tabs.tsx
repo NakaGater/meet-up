@@ -32,7 +32,7 @@ export function TabList<Id extends string>({ tabs, selected, onSelect, idPrefix,
     event.preventDefault();
     const next = tabs[to] as TabSpec<Id>;
     onSelect(next.id);
-    (list.current as HTMLElement).querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
+    ((list.current as HTMLElement).querySelectorAll<HTMLElement>('[role="tab"]')[to] as HTMLElement).focus();
   };
   return (
     <div class="ptabs">

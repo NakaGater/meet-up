@@ -9,7 +9,7 @@ export type Rgb = readonly [number, number, number];
 /** Custom property name (with the leading dashes) to its value as written. */
 export type TokenMap = ReadonlyMap<string, string>;
 
-const DECLARATION = /(--[a-z0-9-]+)\s*:\s*([^;]+);/g;
+const DECLARATION = /(--[a-z0-9-]+)\s*:([^;]+);/g;
 
 const withoutComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
