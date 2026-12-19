@@ -24,23 +24,23 @@ import { DEMO_SCRIPT } from '../src/local/demo-script.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ISSUE1 = cardText(LINE.issue1);
 
-interface PageBlock {
+export interface PageBlock {
   id: string;
   block: NoteBlock;
   ours: boolean;
 }
 
 /** The blocks at the end of a simulated Notion page (what the app wrote there, and what others did). */
-async function pageBlocks(baseUrl: string, pageId: string): Promise<PageBlock[]> {
+export async function pageBlocks(baseUrl: string, pageId: string): Promise<PageBlock[]> {
   const { body } = await http('GET', `${baseUrl}/dev/state`);
   return ((body.pages as Record<string, PageBlock[]>)[pageId] ?? []) as PageBlock[];
 }
 
-const textsOf = (blocks: PageBlock[]): string[] => blocks.map((entry) => entry.block.text);
-const sections = (blocks: PageBlock[]): number => blocks.filter((entry) => entry.block.type === 'heading' && entry.block.text === RESULTS_HEADING).length;
+export const textsOf = (blocks: PageBlock[]): string[] => blocks.map((entry) => entry.block.text);
+export const sections = (blocks: PageBlock[]): number => blocks.filter((entry) => entry.block.type === 'heading' && entry.block.text === RESULTS_HEADING).length;
 
 /** A page on its own origin that shows `src()` in a frame, like a Notion page shows an embed block. */
-async function framingServer(src: () => string): Promise<{ origin: string; close(): Promise<void> }> {
+export async function framingServer(src: () => string): Promise<{ origin: string; close(): Promise<void> }> {
   const server: Server = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     response.end(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>framing page</title></head><body><h1>meeting note</h1><iframe title="board" src="${src()}" width="1200" height="800"></iframe></body></html>`);
@@ -51,7 +51,7 @@ async function framingServer(src: () => string): Promise<{ origin: string; close
 }
 
 /** Whether the frame of the framing page was refused by the browser (it shows the browser's error page, not the board). */
-async function frameRefused(page: Page): Promise<boolean> {
+export async function frameRefused(page: Page): Promise<boolean> {
   const [, frame] = page.frames() as Array<{ url(): string }>;
   return frame !== undefined && frame.url().startsWith('chrome-error://');
 }

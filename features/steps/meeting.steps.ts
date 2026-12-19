@@ -44,10 +44,6 @@ When('デモ会議の{int}行目から{int}行目が話され、AIが整理し�
   await speak(this.current, lines(from, to), cardOf(shown));
 });
 
-Then('AIが{int}行目のカードまでボードに出し終える', async function (this: MeetUpWorld, shown: number) {
-  await boardWhere(this.current, `the AI digested line ${shown}`, cardOf(shown));
-});
-
 /* The transcript panel. */
 const transcript = (world: MeetUpWorld, name: string) => world.page(name).getByRole('tabpanel', { name: '文字起こし' });
 
@@ -83,6 +79,3 @@ Then('{person}の画面は一度も再読み込みされていない', async fun
   equal(await this.page(name).evaluate(() => (window as unknown as { __stillHere?: boolean }).__stillHere), true, 'the page was never reloaded');
 });
 
-Then('保存されたボードにカードは1枚もない', async function (this: MeetUpWorld) {
-  check(live(await snapshot(this.current)).length === 0, 'the board holds no cards');
-});

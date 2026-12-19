@@ -9,7 +9,7 @@ const header = (world: MeetUpWorld, name: string) => world.page(name).getByRole(
 /** A participant opens the board link (a fresh browser: the name form is filled in with `name`). */
 async function openBoard(world: MeetUpWorld, name: string, view?: ViewName, extra: { device?: typeof PHONE; colorScheme?: 'dark'; handle?: string } = {}): Promise<void> {
   const { handle, ...options } = extra;
-  world.pages.set(handle ?? name, await world.env.open(world.current, { name, ...(view ? { view } : {}), ...options }));
+  world.pages.set(handle ?? name, await world.env.open(world.target, { name, ...(view ? { view } : {}), ...options }));
 }
 
 Given('{person}が会議のボードを開く', async function (this: MeetUpWorld, name: string) {
@@ -70,5 +70,5 @@ Then('{person}の画面から{text}の表示が消える', async function (this:
 });
 
 Given('{person}が再接続の表示を見張りながら会議のボードを{view}表示で開く', async function (this: MeetUpWorld, name: string, view: ViewName) {
-  this.pages.set(name, await this.env.open(this.current, { name, view, watchReconnect: true }));
+  this.pages.set(name, await this.env.open(this.target, { name, view, watchReconnect: true }));
 });

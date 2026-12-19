@@ -14,7 +14,7 @@ export const DEMO_CARDS: Record<string, number> = {
   B案: LINE.optionB,
   A案の利点: LINE.proA,
   A案の懸念: LINE.conA,
-  決済APIの事実: LINE.fact,
+  売上データの事実: LINE.fact,
   返金対応のリスク: LINE.risk,
   テスト増員のアクション: LINE.action1,
   告知手段の問い: LINE.issue2,

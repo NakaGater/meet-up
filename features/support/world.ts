@@ -15,7 +15,8 @@ export class MeetUpWorld extends World {
   meeting?: Meeting;
   /** Meetings by the name the feature gave them (for scenarios with more than one). */
   readonly meetings = new Map<string, Meeting>();
-  readonly huddles = new Map<string, Huddle>();
+  /** The Slack huddle under test (its board is a meeting too). */
+  huddle?: Huddle;
   /** The pages of the participants, by the name of the person (or the handle the opening step gave). */
   readonly pages = new Map<string, Page>();
   /** The note the last "recording started" step made: not yet announced to the app. */
@@ -27,6 +28,13 @@ export class MeetUpWorld extends World {
 
   constructor(options: IWorldOptions) {
     super(options);
+  }
+
+  /** The board a participant opens: the Slack huddle's when the scenario is about a huddle, else the Notion meeting's. */
+  get target(): { url: string; meetingId: string; key: string } {
+    const board = this.huddle ?? this.meeting;
+    check(board, 'a meeting or a huddle has been started in this scenario');
+    return board;
   }
 
   /** The meeting under test; fails with a clear message when the scenario has not started one. */
