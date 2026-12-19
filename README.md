@@ -39,13 +39,13 @@ npm run dev -- --transcript 会議.txt [--speed 20] [--names 名前.json]
 | --- | --- |
 | `npm run dev [-- --demo | --demo-slack | --transcript <file>]` | ローカルサーバー（模擬 Notion・模擬 Slack つき） |
 | `npm test` | テスト（Vitest） |
-| `npm run verify` | 型検査＋テスト（カバレッジ）＋画面のビルド＋ E2E |
+| `npm run verify` | 型検査＋テスト（カバレッジ）＋画面のビルド＋受け入れシナリオ（Gherkin） |
 | `npm run mutation` | ミューテーションテスト（Stryker） |
-| `npm run e2e` | ブラウザ通しテスト（Playwright） |
+| `npm run bdd` | 受け入れシナリオ（Gherkin・Cucumber・Playwright。`npm run e2e` も同じ） |
 | `cd infra && npm test` | インフラ（CDK）とコストモデルのテスト |
 | `cd infra && npm run cost` | コスト試算 |
 | `cd infra && npx cdk deploy --all -c budgetEmail=you@example.com --parameters MeetUpStack:OriginSecret=…` | AWS へのデプロイ（手順は `docs/guide.html`、`infra/README.md`） |
-| `node scripts/docs-data.mjs --collect --e2e` | ドキュメントに表示する数値（`docs/assets/data.js`）の再生成 |
+| `node scripts/docs-data.mjs --collect --bdd` | ドキュメントに表示する数値（`docs/assets/data.js`）の再生成 |
 | `node docs-src/build.mjs` | ドキュメントの生成（`docs-src/` → `docs/*.html`。引用したテスト名の実在も検査） |
 | `node docs-src/check.mjs` | ドキュメントのリンク・アンカー・廃止用語・スクリーンショットの参照と未使用ファイルの検査 |
 
@@ -144,7 +144,8 @@ NOTION_TOKEN=secret_xxx NOTION_ONLY_PAGE=0123456789abcdef0123456789abcdef npm ru
 | `web/` | ボードの画面（マップ・フォーカス・アウトライン） |
 | `infra/` | AWS の構成定義（CDK）、コスト計算 |
 | `extension/` | Chrome 拡張（任意・実験的） |
-| `e2e/` | ブラウザ通しテスト |
+| `features/` | 受け入れシナリオ（Gherkin。`steps/` はステップ定義、`support/` は World と部品） |
+| `bdd/` | シナリオの実行（`run.mjs`）と、その相手のローカルサーバー（`server.ts`） |
 | `docs-src/` | ドキュメントの原稿（`pages/`）、図（`defs.mjs`）、ビルド・検査スクリプト |
 | `docs/` | ドキュメント（生成された HTML。直接は編集しない）、コストモデル |
 

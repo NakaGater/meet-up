@@ -1,7 +1,7 @@
 /** Steps about presence and hostile display names. */
 import { Then, When } from '@cucumber/cucumber';
-import { equal } from '../../e2e/harness.js';
-import { byText, issueFrame, snapshot } from '../../e2e/world.js';
+import { equal } from '../support/harness.js';
+import { byText, issueFrame, snapshot } from '../support/app.js';
 import type { MeetUpWorld } from '../support/world.js';
 
 When('{person}がマップで論点の枠{text}の決定の確認で{text}を押す', async function (this: MeetUpWorld, name: string, question: string, button: string) {

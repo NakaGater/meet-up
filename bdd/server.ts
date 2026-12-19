@@ -1,11 +1,11 @@
 /**
- * The server the E2E suite runs against: the local runtime of src/local/server.ts (in-memory fakes,
+ * The server the Gherkin scenarios run against: the local runtime of src/local/server.ts (in-memory fakes,
  * Notion simulator, offline DemoSummarizer) with fast pacing, started as its own process so that the
  * runner can stop it by pid. Environment:
  *   PORT           port to listen on (the runner passes a free one)
  *   ADMIN_KEY      admin bearer key (>= 32 characters)
  *   MS_PER_SECOND  real milliseconds per scheduled "second" (tick interval; default 200)
- * Logs go to stdout as JSON lines (the runner stores them for the suite).
+ * Logs go to stdout as JSON lines (the runner stores them for the scenarios).
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,7 +33,7 @@ const server = await startLocalServer({
     tickLeaseSeconds: 1,
   },
 });
-console.log(JSON.stringify({ level: 'info', message: 'e2e-server-ready', url: server.url }));
+console.log(JSON.stringify({ level: 'info', message: 'local-server-ready', url: server.url }));
 
 const stop = (): void => {
   void server.close().then(() => process.exit(0));

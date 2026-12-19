@@ -5,7 +5,7 @@
  */
 import { defineParameterType } from '@cucumber/cucumber';
 import { DEMO_SCRIPT } from '../../src/local/demo-script.js';
-import { LINE, VIEW_LABEL, cardText, type ViewName } from '../../e2e/world.js';
+import { LINE, VIEW_LABEL, cardText, type ViewName } from './app.js';
 
 /** Short names of the cards of the demo meeting -> the demo line they come from. */
 export const DEMO_CARDS: Record<string, number> = {

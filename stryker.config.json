@@ -45,7 +45,7 @@
   "_comment_tsconfigFile": "TypeScript 7 ships no JS API, which Stryker uses to rewrite tsconfig in its sandbox. Pointing at a non-existent file skips that step (vitest/esbuild do not need it).",
   "ignorePatterns": [
     "infra",
-    "e2e",
+    "bdd",
     "features",
     "dist",
     "docs",

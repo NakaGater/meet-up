@@ -1,7 +1,7 @@
 /** Steps about decisions, locks, suggestions and conflicts: what the AI may and may not change, and what a person is told. */
 import { Then, When } from '@cucumber/cucumber';
-import { absent, check, equal, visible } from '../../e2e/harness.js';
-import { boardWhere, byText, card, cardOf, issueBlock, snapshot } from '../../e2e/world.js';
+import { absent, check, equal, visible } from '../support/harness.js';
+import { boardWhere, byText, card, cardOf, issueBlock, snapshot } from '../support/app.js';
 import { STATUS } from './board.steps.js';
 import type { MeetUpWorld } from '../support/world.js';
 

@@ -1,7 +1,7 @@
 /** Steps about keys and refusals: what the browsers requested, what the API answers to a wrong or missing key. */
 import { Then, When } from '@cucumber/cucumber';
-import { ADMIN_KEY, BASE, authHeader, snapshot } from '../../e2e/world.js';
-import { check, equal, http, visible, type Json } from '../../e2e/harness.js';
+import { ADMIN_KEY, BASE, authHeader, snapshot } from '../support/app.js';
+import { check, equal, http, visible, type Json } from '../support/harness.js';
 import { DEMO_TITLE } from '../support/parameters.js';
 import type { MeetUpWorld } from '../support/world.js';
 

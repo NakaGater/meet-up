@@ -1,8 +1,8 @@
 /** Steps about the life of a meeting: ending it, the periodic repair, dropped connections, throttled writes, the Markdown export. */
 import { Then, When } from '@cucumber/cucumber';
 import { readFileSync } from 'node:fs';
-import { absent, check, equal, eventually, visible } from '../../e2e/harness.js';
-import { boardWhere, byText, card, cardText, clipboardText, LINE, live, op, sim, snapshot, topicBlock } from '../../e2e/world.js';
+import { absent, check, equal, eventually, visible } from '../support/harness.js';
+import { boardWhere, byText, card, cardText, clipboardText, LINE, live, op, sim, snapshot, topicBlock } from '../support/app.js';
 import type { BoardSnapshot } from '../../src/core/types.js';
 import { DEMO_TITLE } from '../support/parameters.js';
 import { STATUS } from './board.steps.js';

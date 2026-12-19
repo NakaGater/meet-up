@@ -3,8 +3,8 @@
  * deleting and restoring a card, confirming a decision. Cards are named by kind and text.
  */
 import { Then, When } from '@cucumber/cucumber';
-import { absent, equal, eventually, visible } from '../../e2e/harness.js';
-import { boardWhere, byText, card, issueBlock, snapshot, topicBlock } from '../../e2e/world.js';
+import { absent, equal, eventually, visible } from '../support/harness.js';
+import { boardWhere, byText, card, issueBlock, snapshot, topicBlock } from '../support/app.js';
 import type { BoardItem } from '../../src/core/types.js';
 import { KIND_LABEL } from '../../web/src/labels.js';
 import type { MeetUpWorld } from '../support/world.js';

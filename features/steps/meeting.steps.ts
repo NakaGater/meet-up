@@ -1,8 +1,8 @@
 /** Steps about what is said in the meeting (the Notion meeting note's transcript) and what the AI makes of it. */
 import { Given, Then, When } from '@cucumber/cucumber';
-import { check, equal, visible } from '../../e2e/harness.js';
-import { boardWhere, cardOf, decisionMade, lines, live, sim, snapshot, speak } from '../../e2e/world.js';
-import { eventually } from '../../e2e/harness.js';
+import { check, equal, visible } from '../support/harness.js';
+import { boardWhere, cardOf, decisionMade, lines, live, sim, snapshot, speak } from '../support/app.js';
+import { eventually } from '../support/harness.js';
 import type { MeetUpWorld } from '../support/world.js';
 
 /* A line of the demo meeting is said; the AI picks it up with the next poll. */

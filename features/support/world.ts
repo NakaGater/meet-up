@@ -5,9 +5,9 @@
  * about: the meeting under test, the participants' pages by name, a scratch memory for values read earlier.
  */
 import { World, type IWorldOptions } from '@cucumber/cucumber';
-import type { Page } from '../../e2e/harness.js';
-import { check } from '../../e2e/harness.js';
-import { Env, type Huddle, type Meeting } from '../../e2e/world.js';
+import type { Page } from './harness.js';
+import { check } from './harness.js';
+import { Env, type Huddle, type Meeting } from './app.js';
 
 export class MeetUpWorld extends World {
   env!: Env;

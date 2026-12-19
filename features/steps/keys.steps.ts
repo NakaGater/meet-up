@@ -1,7 +1,7 @@
 /** Steps about re-issuing the link and deleting the meeting. */
 import { Then, When } from '@cucumber/cucumber';
-import { check, equal, eventually, http, visible } from '../../e2e/harness.js';
-import { BASE, authHeader, op, parseBoardUrl, sim, snapshot, type Meeting } from '../../e2e/world.js';
+import { check, equal, eventually, http, visible } from '../support/harness.js';
+import { BASE, authHeader, op, parseBoardUrl, sim, snapshot, type Meeting } from '../support/app.js';
 import type { MeetUpWorld } from '../support/world.js';
 
 const refusal = (status: number): boolean => [401, 403, 404].includes(status);

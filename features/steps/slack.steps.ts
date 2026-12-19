@@ -1,8 +1,8 @@
 /** Steps about Slack huddles as a meeting source (played by the Slack simulator of the local server). */
 import { Given, Then, When } from '@cucumber/cucumber';
-import { absent, check, equal, http } from '../../e2e/harness.js';
-import { BASE, boardWhere, cardOf, endHuddle, huddleSay, lines, live, slackLinks, snapshot, startHuddle } from '../../e2e/world.js';
-import type { Huddle } from '../../e2e/world.js';
+import { absent, check, equal, http } from '../support/harness.js';
+import { BASE, boardWhere, cardOf, endHuddle, huddleSay, lines, live, slackLinks, snapshot, startHuddle } from '../support/app.js';
+import type { Huddle } from '../support/app.js';
 import type { MeetUpWorld } from '../support/world.js';
 
 const huddleOf = (world: MeetUpWorld): Huddle => {

@@ -1,6 +1,6 @@
-/** Small browser helpers of the keyboard and focus steps (the old suite keeps the same helpers privately in e2e/v2.ts). */
-import { check, eventually } from '../../e2e/harness.js';
-import type { Page } from '../../e2e/harness.js';
+/** Small browser helpers of the keyboard, focus and map steps. */
+import { check, eventually } from './harness.js';
+import type { Page } from './harness.js';
 
 /** The editor takes the focus a moment after it appears; keys pressed before that would go to the card behind it. */
 export async function focusInEditor(page: Page): Promise<void> {

@@ -2,11 +2,11 @@
 import { Then, When } from '@cucumber/cucumber';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { check, equal, eventually, http, visible } from '../../e2e/harness.js';
-import type { BoardLink } from '../../e2e/harness.js';
-import { dev, SESSION } from '../../e2e/oauth.js';
-import { SHOTS } from '../../e2e/shots.js';
-import { BASE, parseBoardUrl, snapshot } from '../../e2e/world.js';
+import { check, equal, eventually, http, visible } from '../support/harness.js';
+import type { BoardLink } from '../support/harness.js';
+import { dev, SESSION } from '../support/tenant.js';
+import { SHOTS } from '../support/app.js';
+import { BASE, parseBoardUrl, snapshot } from '../support/app.js';
 import { cookiesOf, pageOf, tenant } from '../support/tenant.js';
 import type { MeetUpWorld } from '../support/world.js';
 

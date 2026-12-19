@@ -2,9 +2,9 @@
 import { Then, When } from '@cucumber/cucumber';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { absent, visible } from '../../e2e/harness.js';
-import { byText, card, issueFrame, settled, snapshot } from '../../e2e/world.js';
-import { SHOTS } from '../../e2e/shots.js';
+import { absent, visible } from '../support/harness.js';
+import { byText, card, issueFrame, settled, snapshot } from '../support/app.js';
+import { SHOTS } from '../support/app.js';
 import { focusInEditor } from '../support/page-helpers.js';
 import type { MeetUpWorld } from '../support/world.js';
 

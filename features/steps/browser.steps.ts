@@ -1,7 +1,7 @@
 /** Steps about a participant's browser: opening a board, what the header and the page show, views, reloading. */
 import { Given, Then, When } from '@cucumber/cucumber';
-import { PHONE, viewButton, viewLabel, type ViewName } from '../../e2e/world.js';
-import { absent, equal, visible } from '../../e2e/harness.js';
+import { PHONE, viewButton, viewLabel, type ViewName } from '../support/app.js';
+import { absent, equal, visible } from '../support/harness.js';
 import type { MeetUpWorld } from '../support/world.js';
 
 const header = (world: MeetUpWorld, name: string) => world.page(name).getByRole('banner');

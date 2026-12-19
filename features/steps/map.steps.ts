@@ -1,8 +1,8 @@
 /** Steps about the map: its camera, dragging, notes, relations between cards, undo and redo. */
 import { Given, Then, When } from '@cucumber/cucumber';
-import { absent, check, equal, eventually, visible } from '../../e2e/harness.js';
-import type { Locator, Page } from '../../e2e/harness.js';
-import { byText, card, issueFrame, live, settled, snapshot, viewLabel } from '../../e2e/world.js';
+import { absent, check, equal, eventually, visible } from '../support/harness.js';
+import type { Locator, Page } from '../support/harness.js';
+import { byText, card, issueFrame, live, settled, snapshot, viewLabel } from '../support/app.js';
 import { emptyPoint } from '../support/page-helpers.js';
 import type { MeetUpWorld } from '../support/world.js';
 

@@ -4,7 +4,8 @@
 // Macros in page sources:
 //   {{fig:name|caption|cls}}        a diagram from defs.mjs
 //   {{T:test-file|name||name}}      a list of test names; {{t:test-file|name}} one inline
-// Every cited test name must literally exist in the cited test file, otherwise the build fails.
+// Every cited test name must literally exist in the cited test file, otherwise the build fails. A test file may be a
+// Gherkin feature (features/**/*.feature): the name is then the title of one of its scenarios.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import D from './defs.mjs';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +31,7 @@ function testRef(file, name) {
   if (!testCache.has(file)) testCache.set(file, existsSync(path) ? readFileSync(path, 'utf8') : null);
   const src = testCache.get(file);
   if (src === null) problems.push(`missing test file ${file}`);
-  else if (!src.includes(`'${name}'`) && !src.includes(`"${name}"`) && !src.includes('`' + name + '`')) problems.push(`test not found: ${file} :: ${name}`);
+  else if (file.endsWith('.feature') ? !src.includes(`Scenario: ${name}\n`) : !src.includes(`'${name}'`) && !src.includes(`"${name}"`) && !src.includes('`' + name + '`')) problems.push(`test not found: ${file} :: ${name}`);
   return `<code class="wrap">${esc(name)}</code>`;
 }
 const LOGO = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';

@@ -1,18 +1,20 @@
 /**
- * The world a scenario runs in: the server (started by e2e/run.mjs), the Notion simulator, the demo
- * meeting, and `Env` - one per scenario - which owns the browser contexts of that scenario and fails it on
- * anything unexpected: console errors, uncaught page exceptions, JavaScript dialogs, server-side errors.
+ * What the steps talk to: the server (started by bdd/run.mjs), the Notion simulator, the demo meeting, the
+ * locators of the board, and `Env` - one per scenario - which owns the browser contexts of that scenario and
+ * fails it on anything unexpected: console errors, uncaught page exceptions, JavaScript dialogs, server errors.
  */
 import { readFileSync } from 'node:fs';
-import type { BoardItem, BoardSnapshot, HumanOp } from '../src/core/types.js';
-import { DEMO_SCRIPT } from '../src/local/demo-script.js';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { BoardItem, BoardSnapshot, HumanOp } from '../../src/core/types.js';
+import { DEMO_SCRIPT } from '../../src/local/demo-script.js';
 import { NotionSimulator, check, equal, eventually, http, visible } from './harness.js';
 import type { Browser, BrowserContext, Json, Line, Locator, Page } from './harness.js';
 
 export const BASE = process.env.E2E_BASE_URL as string;
 export const ADMIN_KEY = process.env.E2E_ADMIN_KEY as string;
 const SERVER_LOG = process.env.E2E_SERVER_LOG as string;
-check(BASE && ADMIN_KEY && SERVER_LOG, 'E2E_BASE_URL, E2E_ADMIN_KEY and E2E_SERVER_LOG are set (run through `npm run e2e`)');
+check(BASE && ADMIN_KEY && SERVER_LOG, 'E2E_BASE_URL, E2E_ADMIN_KEY and E2E_SERVER_LOG are set (run through `npm run bdd`)');
 
 export const sim = new NotionSimulator(BASE);
 
@@ -322,10 +324,5 @@ export async function clipboardText(page: Page): Promise<string> {
   return page.evaluate(() => navigator.clipboard.readText());
 }
 
-/* ---------- scenarios ---------- */
-
-export interface Scenario {
-  id: string;
-  title: string;
-  run(env: Env): Promise<void>;
-}
+/** Where the documentation screenshots go (E2E_SHOTS_DIR overrides, so that CI does not rewrite tracked files). */
+export const SHOTS = process.env.E2E_SHOTS_DIR ?? path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), 'docs/assets/screenshots');

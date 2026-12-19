@@ -3,16 +3,14 @@
 //
 //   node scripts/docs-data.mjs            # read whatever reports exist
 //   node scripts/docs-data.mjs --collect  # first (re)run the fast test suites with the JSON reporter
-//   node scripts/docs-data.mjs --e2e      # first run the E2E suite (`node e2e/run.mjs`), keeping its output in reports/e2e.log
+//   node scripts/docs-data.mjs --bdd      # first run the Gherkin scenarios (`node bdd/run.mjs`), which writes reports/bdd.json
 //
 // Sources (every one is optional; a missing source becomes `null` and the pages show "未計測"):
 //   reports/vitest.json                     `npx vitest run --reporter=json --outputFile=reports/vitest.json`
 //   reports/vitest-infra.json               `cd infra && npx vitest run --reporter=json --outputFile=../reports/vitest-infra.json`
 //   reports/coverage/coverage-summary.json  `npm run test:coverage`
 //   reports/mutation/mutation.json          `npm run mutation` (fallback: reports/stryker-inc*.json incremental caches)
-//   reports/e2e.json                        written by `npm run e2e` ({scenarios:[{id,name,status,durationMs}]})
-//   reports/e2e.log                         fallback: output of `npm run e2e` (its `PASS  G1  title  (123 ms)` / `FAIL  G1  title` lines);
-//                                           written by `--e2e`, or by `npm run e2e | tee reports/e2e.log`. A reports/e2e.json wins if present.
+//   reports/bdd.json                        written by `npm run bdd` (the Cucumber JSON formatter); gives data.e2e, the result of every scenario
 //   docs/cost-model.json + `tsx scripts/cost.mjs --json`
 //   `// Stryker disable` comments in src/, web/src/, extension/src/
 //   git (commit hash)
@@ -86,12 +84,11 @@ if (args.includes('--collect')) {
   }
 }
 
-if (args.includes('--e2e')) {
+if (args.includes('--bdd')) {
   mkdirSync(at('reports'), { recursive: true });
-  console.error('[docs-data] running the E2E suite ...');
-  // The suite writes reports/e2e.json itself; its console output is kept as a fallback source.
-  const output = run(process.execPath, [at('e2e', 'run.mjs')]);
-  if (typeof output === 'string') writeFileSync(at('reports', 'e2e.log'), output);
+  console.error('[docs-data] running the Gherkin scenarios ...');
+  // The runner writes reports/bdd.json itself.
+  run(process.execPath, [at('bdd', 'run.mjs')]);
 }
 
 /* ------------------------------------------------------------------ git */
@@ -232,59 +229,27 @@ function mutationReport() {
   };
 }
 
-/* ------------------------------------------------------------------ e2e (Playwright JSON reporter, or a simple {tests:[...]} list) */
-/** The E2E suite prints one `PASS  <id>  <title>  (<n> ms)` or `FAIL  <id>  <title>` line per scenario. */
-function e2eLog(path) {
-  if (!existsSync(path)) return undefined;
+/* ------------------------------------------------------------------ the run of the Gherkin scenarios (Cucumber JSON formatter) */
+/** One entry per scenario: `@A3` style tag + name, passed only when every step passed, duration summed from the steps (nanoseconds in the report). */
+function bddReport(jsonPath) {
+  const json = readJson(jsonPath);
+  if (!Array.isArray(json)) return null;
   const tests = [];
-  for (const line of readFileSync(path, 'utf8').split('\n')) {
-    const m = /^(PASS|FAIL)\s+(\S+)\s+(.*?)(?:\s+\((\d+) ms\))?\s*$/.exec(line);
-    if (m) tests.push({ name: `${m[2]} ${m[3]}`, status: m[1] === 'PASS' ? 'passed' : 'failed', durationMs: m[4] ? Number(m[4]) : null });
-  }
-  return tests.length ? { tests } : undefined;
-}
-
-function e2eReport(jsonPath) {
-  let path = jsonPath;
-  let json = readJson(path);
-  if (!json) {
-    path = jsonPath.replace(/\.json$/, '.log');
-    json = e2eLog(path);
-  }
-  if (!json) return null;
-  const tests = [];
-  const walk = (suite, trail) => {
-    for (const spec of suite.specs ?? []) {
-      const results = (spec.tests ?? []).flatMap((t) => t.results ?? []);
-      const last = results.at(-1);
+  for (const feature of json) {
+    for (const scenario of feature.elements ?? []) {
+      if (scenario.type !== 'scenario') continue;
+      const steps = [...(scenario.before ?? []), ...(scenario.steps ?? []), ...(scenario.after ?? [])];
+      const id = (scenario.tags ?? []).map((tag) => tag.name).find((name) => /^@[A-Z]\d+[a-z]?$/.test(name))?.slice(1);
       tests.push({
-        name: [...trail, spec.title].filter(Boolean).join(' › '),
-        status: spec.ok === true ? 'passed' : (last?.status ?? 'failed'),
-        durationMs: results.reduce((n, r) => n + (r.duration ?? 0), 0),
+        name: [id, scenario.name].filter(Boolean).join(' '),
+        status: steps.every((step) => step.result?.status === 'passed') ? 'passed' : 'failed',
+        durationMs: Math.round(steps.reduce((total, step) => total + (step.result?.duration ?? 0), 0) / 1e6),
       });
     }
-    for (const child of suite.suites ?? []) walk(child, [...trail, child.title]);
-  };
-  if (Array.isArray(json.suites)) {
-    for (const suite of json.suites) walk(suite, []);
-  } else {
-    const list = Array.isArray(json.scenarios) ? json.scenarios.map((t) => ({ ...t, name: [t.id, t.name].filter(Boolean).join(' ') })) : Array.isArray(json.tests) ? json.tests : Array.isArray(json.results) ? json.results : Array.isArray(json) ? json : [];
-    for (const t of list) {
-      const status = t.status ?? (t.ok === true || t.passed === true ? 'passed' : t.ok === false || t.passed === false ? 'failed' : 'unknown');
-      tests.push({ name: String(t.name ?? t.title ?? t.id ?? '?'), status: status === 'pass' || status === 'ok' ? 'passed' : status === 'fail' ? 'failed' : status, durationMs: t.durationMs ?? t.duration ?? null });
-    }
   }
-  const count = (status) => tests.filter((t) => t.status === status).length;
-  if (tests.length === 0 && typeof json.passed !== 'number') return null;
-  return {
-    source: rel(path),
-    measuredAt: mtime(path),
-    tests: tests.length || (json.passed ?? 0) + (json.failed ?? 0),
-    passed: tests.length ? count('passed') : (json.passed ?? 0),
-    failed: tests.length ? tests.length - count('passed') - count('skipped') : (json.failed ?? 0),
-    skipped: count('skipped'),
-    list: tests,
-  };
+  if (tests.length === 0) return null;
+  const passed = tests.filter((test) => test.status === 'passed').length;
+  return { source: rel(jsonPath), measuredAt: mtime(jsonPath), tests: tests.length, passed, failed: tests.length - passed, skipped: 0, list: tests };
 }
 
 /* ------------------------------------------------------------------ Gherkin features (static; no run needed) */
@@ -410,7 +375,7 @@ const data = {
   },
   coverage: coverageReport(at('reports', 'coverage', 'coverage-summary.json')),
   mutation: mutationReport(),
-  e2e: e2eReport(at('reports', 'e2e.json')),
+  e2e: bddReport(at('reports', 'bdd.json')),
   bdd: featureReport(),
   strykerDisables: strykerDisables(),
   cost: costReport(),

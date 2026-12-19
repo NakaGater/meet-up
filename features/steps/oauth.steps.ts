@@ -4,10 +4,10 @@
  */
 import { Given, Then, When } from '@cucumber/cucumber';
 import { randomUUID } from 'node:crypto';
-import { BASE, boardWhere, cardOf, lines, parseBoardUrl, sim, snapshot } from '../../e2e/world.js';
-import { check, equal, eventually, http, visible } from '../../e2e/harness.js';
-import type { BoardLink, Line } from '../../e2e/harness.js';
-import { COOKIE, SESSION, api, dev, linksIn, notify } from '../../e2e/oauth.js';
+import { BASE, boardWhere, cardOf, lines, parseBoardUrl, sim, snapshot } from '../support/app.js';
+import { check, equal, eventually, http, visible } from '../support/harness.js';
+import type { BoardLink, Line } from '../support/harness.js';
+import { COOKIE, SESSION, api, dev, linksIn, notify } from '../support/tenant.js';
 import { cookiesOf, newTenant, pageOf, signIn, tenant } from '../support/tenant.js';
 import type { MeetUpWorld } from '../support/world.js';
 

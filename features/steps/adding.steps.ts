@@ -1,7 +1,7 @@
 /** Steps about adding a card under another card: the selection bar of the map, the add button of the focus view. */
 import { Then, When } from '@cucumber/cucumber';
-import { absent, equal, eventually, visible } from '../../e2e/harness.js';
-import { byText, card, snapshot, viewLabel } from '../../e2e/world.js';
+import { absent, equal, eventually, visible } from '../support/harness.js';
+import { byText, card, snapshot, viewLabel } from '../support/app.js';
 import { KIND_LABEL } from '../../web/src/labels.js';
 import { focusInEditor } from '../support/page-helpers.js';
 import type { MeetUpWorld } from '../support/world.js';

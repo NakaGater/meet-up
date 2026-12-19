@@ -1,11 +1,27 @@
 /** Steps about the results section that the app writes into the Notion page of a meeting. */
 import { Then, When } from '@cucumber/cucumber';
-import { RESULTS_HEADING } from '../../src/core/results.js';
-import { check, equal, eventually } from '../../e2e/harness.js';
-import { BASE, byText, op, sim, snapshot } from '../../e2e/world.js';
-import { pageBlocks, sections, textsOf, type PageBlock } from '../../e2e/notion.js';
+import { RESULTS_HEADING, type NoteBlock } from '../../src/core/results.js';
+import { BASE, byText, op, sim, snapshot } from '../support/app.js';
+import { check, equal, eventually, http } from '../support/harness.js';
 import type { BoardSnapshot } from '../../src/core/types.js';
 import type { MeetUpWorld } from '../support/world.js';
+
+/* ---------- the blocks at the end of the Notion page ---------- */
+
+export interface PageBlock {
+  id: string;
+  block: NoteBlock;
+  ours: boolean;
+}
+
+/** The blocks at the end of a simulated Notion page (what the app wrote there, and what others did). */
+export async function pageBlocks(baseUrl: string, pageId: string): Promise<PageBlock[]> {
+  const { body } = await http('GET', `${baseUrl}/dev/state`);
+  return ((body.pages as Record<string, PageBlock[]>)[pageId] ?? []) as PageBlock[];
+}
+
+export const textsOf = (blocks: PageBlock[]): string[] => blocks.map((entry) => entry.block.text);
+export const sections = (blocks: PageBlock[]): number => blocks.filter((entry) => entry.block.type === 'heading' && entry.block.text === RESULTS_HEADING).length;
 
 const written = (world: MeetUpWorld): PageBlock[] => world.recall<PageBlock[]>('written');
 const latest = (world: MeetUpWorld): PageBlock[] => world.recall<PageBlock[]>('rewritten');

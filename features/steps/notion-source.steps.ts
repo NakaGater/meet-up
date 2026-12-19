@@ -1,7 +1,7 @@
 /** Steps about Notion as the source of a meeting: a note being recorded, its webhook, the periodic sweep, the link in the page. */
 import { Given, Then, When } from '@cucumber/cucumber';
-import { BASE, parseBoardUrl, sim, snapshot, detectedMeeting, type Meeting } from '../../e2e/world.js';
-import { check, equal, eventually, http } from '../../e2e/harness.js';
+import { BASE, parseBoardUrl, sim, snapshot, detectedMeeting, type Meeting } from '../support/app.js';
+import { check, equal, eventually, http } from '../support/harness.js';
 import { DEMO_TITLE } from '../support/parameters.js';
 import type { MeetUpWorld } from '../support/world.js';
 

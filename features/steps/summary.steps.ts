@@ -1,8 +1,8 @@
 /** Steps about the summary of the meeting and the catch-up panel. */
 import { Then, When } from '@cucumber/cucumber';
-import { absent, check, equal, eventually, visible } from '../../e2e/harness.js';
-import type { Locator, Page } from '../../e2e/harness.js';
-import { boardWhere, card, snapshot } from '../../e2e/world.js';
+import { absent, check, equal, eventually, visible } from '../support/harness.js';
+import type { Locator, Page } from '../support/harness.js';
+import { boardWhere, card, snapshot } from '../support/app.js';
 import { activeLabel } from '../support/page-helpers.js';
 import type { MeetUpWorld } from '../support/world.js';
 

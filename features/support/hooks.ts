@@ -7,8 +7,8 @@ import { After, AfterAll, Before, BeforeAll, Status, setDefaultTimeout, setWorld
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launchChromium, type Browser } from '../../e2e/harness.js';
-import { Env } from '../../e2e/world.js';
+import { launchChromium, type Browser } from './harness.js';
+import { Env } from './app.js';
 import { MeetUpWorld } from './world.js';
 
 setWorldConstructor(MeetUpWorld);

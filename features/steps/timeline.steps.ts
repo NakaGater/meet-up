@@ -1,8 +1,8 @@
 /** Steps about the timeline (replay) and the share dialog (clearing the history, re-issuing the link, deleting the meeting). */
 import { Then, When } from '@cucumber/cucumber';
-import { absent, check, equal, http, visible } from '../../e2e/harness.js';
-import { BASE, authHeader, live, snapshot } from '../../e2e/world.js';
-import type { Page } from '../../e2e/harness.js';
+import { absent, check, equal, http, visible } from '../support/harness.js';
+import { BASE, authHeader, live, snapshot } from '../support/app.js';
+import type { Page } from '../support/harness.js';
 import type { MeetUpWorld } from '../support/world.js';
 
 const slider = (page: Page) => page.getByRole('slider', { name: /^会議の時間/ });
