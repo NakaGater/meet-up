@@ -29,6 +29,7 @@ import { InvalidPageError } from '../core/listing.js';
 import { parseNotionPageId } from '../core/notion.js';
 import type { ConfigStore } from '../core/ports.js';
 import { CONNECTION_PROVIDERS, TOKEN_KINDS } from '../core/ports.js';
+import type { PlanId, UsageView } from '../core/plans.js';
 import { stripInvisible } from '../core/text.js';
 import type { Meeting } from '../core/types.js';
 import type { Deps } from './app.js';
@@ -41,18 +42,20 @@ import {
   MY_MEETINGS_PAGE,
   NEW_ORG_PREFIX,
   ORG_PURGE_PREFIX,
-  PLAN,
   SESSION_IDLE_SECONDS,
   SESSION_PREFIX,
   SESSION_SECONDS,
   SESSION_SEEN_PREFIX,
+  STALE_CLAIM_SECONDS,
   USER_PREFIX,
   WATCHERS_PREFIX,
   WATCH_CURSOR_KEY,
   WATCH_PREFIX,
+  WATCH_UNREADABLE_PREFIX,
 } from './config.js';
 import type { AppConfig } from './config.js';
 import { AppError } from './errors.js';
+import type { Metering } from './metering.js';
 
 /** What a request says of who sent it: the session cookie's value, and the two headers the CSRF defence reads. */
 export interface SessionCaller {
@@ -103,7 +106,8 @@ export interface MyMeeting {
 }
 
 export interface Me {
-  account: { id: string; plan: string; role: string };
+  /** `usage`: what the account used of its plan in the current month (only the limits the plan has). */
+  account: { id: string; plan: PlanId; role: string; usage: UsageView };
   user: { id: string; name: string };
   notion: { connected: boolean };
 }
@@ -160,6 +164,22 @@ export interface Accounts {
 
   /** Who watches page `pageId`, if any account does. */
   claimOf(pageId: string): Promise<PageClaim | undefined>;
+  /** Whether account `orgId` exists (has a member). */
+  exists(orgId: string): Promise<boolean>;
+  /**
+   * Stale claims. The pages of org `orgId` that the sweep found unreadable for the holder of their claim,
+   * each with the ISO time since which that has been so without one successful read in between.
+   */
+  unreadablePages(orgId: string): Promise<Map<string, string>>;
+  /** The sweep read page `pageId` of org `orgId`, which was marked unreadable: it is not any more. */
+  pageRead(orgId: string, pageId: string): Promise<void>;
+  /**
+   * The sweep found page `pageId` definitely unreadable for org `orgId` (its user has no connection, or
+   * Notion says the page is not there for it); `since` is what `unreadablePages` said of the page. The
+   * first time, that is noted. Once it has been so for STALE_CLAIM_SECONDS, the claim is released (only
+   * if the org still holds it) and the page taken off the org's list.
+   */
+  pageUnreadable(orgId: string, pageId: string, since: string | undefined): Promise<void>;
   /** The ids of the pages listed as watched by org `orgId`, sorted. */
   watchedPageIds(orgId: string): Promise<string[]>;
   /** The ids of the deleted accounts whose meetings are still to be deleted. */
@@ -189,6 +209,7 @@ export function createAccounts(
   deps: Pick<Deps, 'config' | 'orgTokens' | 'orgConnections' | 'meetings' | 'clock' | 'ids' | 'log'>,
   config: Pick<AppConfig, 'publicBaseUrl'>,
   enabled: boolean,
+  metering: Metering,
 ): Accounts {
   const { orgTokens, orgConnections, meetings, clock, ids, log } = deps;
   const system = deps.config;
@@ -225,6 +246,8 @@ export function createAccounts(
     return stored === undefined ? undefined : (JSON.parse(stored) as PageClaim);
   }
 
+  const memberIds = async (orgId: string): Promise<string[]> => (await spaceOf(orgId).list(MEMBER_PREFIX)).map(({ key }) => key.slice(MEMBER_PREFIX.length));
+
   async function entriesOf(orgId: string): Promise<WatchEntry[]> {
     const entries = await spaceOf(orgId).list(WATCH_PREFIX);
     return entries.map(({ key, value }) => ({ ...(JSON.parse(value) as Omit<WatchEntry, 'pageId'>), pageId: key.slice(WATCH_PREFIX.length) }));
@@ -237,9 +260,13 @@ export function createAccounts(
   /** Frees page `pageId` if org `orgId` holds its claim, and takes it off the org's list. */
   async function unwatch(orgId: string, pageId: string): Promise<void> {
     // The claim first: a page is never held by an account that does not list it.
-    // (The store has no conditional delete: the claim is read, then removed. Only the holder removes it.)
-    if ((await claimOf(pageId))?.orgId === orgId) await system.delete(CLAIM_PREFIX + pageId);
-    await spaceOf(orgId).delete(WATCH_PREFIX + pageId);
+    // Only the holder removes it, and only the claim it read: the delete is conditional on exactly that
+    // value, so a claim another account took in between (this one having been released meanwhile) stays.
+    const stored = await system.get(CLAIM_PREFIX + pageId);
+    if (stored !== undefined && (JSON.parse(stored) as PageClaim).orgId === orgId) await system.deleteIfEquals(CLAIM_PREFIX + pageId, stored);
+    const space = spaceOf(orgId);
+    await space.delete(WATCH_PREFIX + pageId);
+    await space.delete(WATCH_UNREADABLE_PREFIX + pageId);
   }
 
   /** Removes every token of a user of an org, and what is remembered of the user's connections. */
@@ -250,6 +277,32 @@ export function createAccounts(
 
   return {
     claimOf,
+
+    async exists(orgId) {
+      return (await memberIds(orgId)).length > 0;
+    },
+
+    async unreadablePages(orgId) {
+      const marks = await spaceOf(orgId).list(WATCH_UNREADABLE_PREFIX);
+      return new Map(marks.map(({ key, value }) => [key.slice(WATCH_UNREADABLE_PREFIX.length), value]));
+    },
+
+    async pageRead(orgId, pageId) {
+      await spaceOf(orgId).delete(WATCH_UNREADABLE_PREFIX + pageId);
+    },
+
+    async pageUnreadable(orgId, pageId, since) {
+      const now = clock.now();
+      if (since === undefined) {
+        await spaceOf(orgId).set(WATCH_UNREADABLE_PREFIX + pageId, now);
+        return;
+      }
+      // (A time that cannot be read is never long ago: nothing is released on its account.)
+      if (!(Date.parse(now) - Date.parse(since) >= STALE_CLAIM_SECONDS * 1000)) return;
+      await unwatch(orgId, pageId);
+      // Stryker disable next-line StringLiteral: log text
+      log.info('stale claim released: the page was unreadable for its account for too long', { orgId });
+    },
 
     async watchedPageIds(orgId) {
       return (await entriesOf(orgId)).map((entry) => entry.pageId);
@@ -280,6 +333,8 @@ export function createAccounts(
       if (person.refreshToken === undefined) await orgTokens.delete(orgId, userId, 'notion-refresh');
       else await orgTokens.put(orgId, userId, 'notion-refresh', person.refreshToken);
       orgConnections.forget(orgId, userId, 'notion');
+      // Deleting an account does not reset the month: what the person's deleted account used counts here.
+      await metering.carryIn(orgId, userId);
       // Rotation: a session id from before the sign-in is worth nothing after it, and the new one is made
       // here, never taken from the browser (no fixation).
       if (presentedSession !== undefined) await endSession(presentedSession);
@@ -296,7 +351,8 @@ export function createAccounts(
     async me(caller) {
       const { orgId, userId, role, name } = await sessionOf(caller, false);
       const connected = (await orgTokens.get(orgId, userId, 'notion')) !== undefined;
-      return { account: { id: orgId, plan: PLAN, role }, user: { id: userId, name }, notion: { connected } };
+      const { plan, usage } = await metering.usageOf(orgId);
+      return { account: { id: orgId, plan, role, usage }, user: { id: userId, name }, notion: { connected } };
     },
 
     async signOut(caller) {
@@ -336,6 +392,8 @@ export function createAccounts(
       }
       if (readable !== true) throw new AppError('not_found');
       const space = spaceOf(orgId);
+      // The page was just read: whatever was noted of it before (it may have been registered before) is over.
+      await space.delete(WATCH_UNREADABLE_PREFIX + pageId);
       await space.set(WATCH_PREFIX + pageId, JSON.stringify({ userId, createdAt: clock.now() }));
       // The claim: the first account takes it, atomically; everybody else is refused, and told nothing more.
       if (!(await system.setIfAbsent(CLAIM_PREFIX + pageId, JSON.stringify({ orgId, userId }))) && !(await mine())) {
@@ -389,12 +447,14 @@ export function createAccounts(
     async deleteAccount(caller) {
       const { orgId } = await sessionOf(caller, true);
       const space = spaceOf(orgId);
+      const members = await memberIds(orgId);
+      // 0. What the account used this month stays with its people (a new account does not start the month afresh).
+      await metering.carryOut(orgId, members);
       // 1. The pages: from here on nothing is detected for the account, and its pages are free.
       for (const { pageId } of await entriesOf(orgId)) await unwatch(orgId, pageId);
       await system.delete(WATCHERS_PREFIX + orgId);
       await space.delete(WATCH_CURSOR_KEY);
       // 2. The connections of its members. 3. Its meetings: the sweep deletes them, a few per run.
-      const members = (await space.list(MEMBER_PREFIX)).map(({ key }) => key.slice(MEMBER_PREFIX.length));
       for (const member of members) await removeTokens(orgId, member);
       await system.set(ORG_PURGE_PREFIX + orgId, clock.now());
       // 4. Its sessions. 5. Its members, and last what leads a person to it: until then signing in again
@@ -405,6 +465,7 @@ export function createAccounts(
         await system.delete(SESSION_SEEN_PREFIX + hash);
         await space.delete(key);
       }
+      await metering.forget(orgId);
       for (const member of members) {
         await space.delete(MEMBER_PREFIX + member);
         await system.delete(USER_PREFIX + member);

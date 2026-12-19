@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AccountPage } from './AccountPage.js';
 import type { AccountClient, MyMeeting, Result, WatchedPage } from './client.js';
+import { MEETING_LIMIT_NOTICE, TIME_LIMIT_NOTICE } from './account.js';
 import type { Me } from './account.js';
 
 afterEach(cleanup);
@@ -133,6 +134,37 @@ describe('not signed in', () => {
     expect(screen.getByText('読み込み中…')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     await h.release();
+  });
+});
+
+describe('signed in: the usage of the month', () => {
+  const END = '2026-01-31T15:00:00.000Z';
+  const facts = (): string[] => [...section('サインイン中').querySelectorAll('dt, dd')].map((node) => node.textContent ?? '');
+
+  it('shows nothing of usage when the server said nothing of it', async () => {
+    await open();
+    expect(facts()).toEqual(['名前', '田中 花子', 'プラン', '無料プラン']);
+    expect(within(section('サインイン中')).queryByRole('status')).toBeNull();
+  });
+
+  it('free plan: the meetings used of five, the time used, and the day the counts start again', async () => {
+    await open(fake({ me: { ok: true, data: { ...ME, usage: { usedSeconds: 4800, meetingsUsed: 3, meetingsLimit: 5, periodEnd: END } } } }));
+    expect(facts()).toEqual(['名前', '田中 花子', 'プラン', '無料プラン', '今月の会議', '3 / 5 回', '今月の AI 利用時間', '1時間20分', '次のリセット', '2月1日（日本時間）']);
+    expect(within(section('サインイン中')).queryByRole('status')).toBeNull();
+  });
+
+  it('paid plan: the time used of the limit', async () => {
+    await open(fake({ me: { ok: true, data: { ...ME, plan: 'team', usage: { usedSeconds: 3600, limitSeconds: 144_000, periodEnd: END } } } }));
+    expect(facts()).toEqual(['名前', '田中 花子', 'プラン', 'チームプラン', '今月の AI 利用時間', '1時間 / 40時間', '次のリセット', '2月1日（日本時間）']);
+    expect(within(section('サインイン中')).queryByRole('status')).toBeNull();
+  });
+
+  it('says in the card when the limit of the month is reached', async () => {
+    await open(fake({ me: { ok: true, data: { ...ME, plan: 'personal', usage: { usedSeconds: 36_000, limitSeconds: 36_000, periodEnd: END } } } }));
+    expect(within(section('サインイン中')).getByRole('status').textContent).toBe(TIME_LIMIT_NOTICE);
+    cleanup();
+    await open(fake({ me: { ok: true, data: { ...ME, usage: { usedSeconds: 0, meetingsUsed: 5, meetingsLimit: 5, periodEnd: END } } } }));
+    expect(within(section('サインイン中')).getByRole('status').textContent).toBe(MEETING_LIMIT_NOTICE);
   });
 });
 

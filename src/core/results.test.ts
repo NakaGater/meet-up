@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { USAGE_LIMIT_NOTICE } from './plans.js';
 import { card } from './fixture.test.helper.js';
 import {
   MAX_NOTE_BLOCKS,
@@ -72,6 +73,16 @@ describe('resultsBlocks', () => {
       NONE,
       paragraph(RESULTS_BOARD),
     ]);
+  });
+
+  it('says first, in the block of the notice, that the AI was stopped at the usage limit when it was: once, and without one block more', () => {
+    const plain = resultsBlocks({ summary: 'まとめ', usageLimited: false }, []);
+    const limited = resultsBlocks({ summary: 'まとめ', usageLimited: true }, []);
+    expect(plain).toEqual(resultsBlocks({ summary: 'まとめ' }, []));
+    expect(limited).toHaveLength(plain.length);
+    expect(limited[1]).toEqual(paragraph(`${USAGE_LIMIT_NOTICE}。${RESULTS_NOTICE}`));
+    expect(limited.filter((block, index) => index !== 1)).toEqual(plain.filter((block, index) => index !== 1));
+    expect(plain.some((block) => block.text.includes(USAGE_LIMIT_NOTICE))).toBe(false);
   });
 
   it('says in Japanese what the section is, and that the board is reached through the link on the page', () => {

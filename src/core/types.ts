@@ -239,6 +239,19 @@ export interface Meeting {
    * changed after the end, and the section does not say so yet ('' = nothing is owed). The tick settles it.
    */
   resultsPendingSince: string;
+  /**
+   * Usage metering (core/plans.ts; only meetings of metered accounts, i.e. of every org but the default one).
+   * `planOrdinal`: which of its account's meetings of the month it was created in this meeting is (1 = the
+   * first; 0 = not counted: the default org's, or not counted yet).
+   * `usage`: the metered seconds of the meeting, per usage period (`YYYY-MM`) they were counted in.
+   * `meteredAt`: ISO time up to which the meeting's time is counted ('' = nothing was counted yet).
+   * `usageLimited`: the AI is stopped for this meeting because a limit of its account's plan (or the
+   * operator's cap) is reached; people go on editing, the transcript goes on being stored.
+   */
+  planOrdinal: number;
+  usage: Record<string, number>;
+  meteredAt: string;
+  usageLimited: boolean;
 }
 
 export type MeetingSource =
@@ -414,8 +427,11 @@ export interface BoardSnapshot {
     summary: string;
     summaryLocked: boolean;
     nextUp: string;
-    /** '' normally; 'budget' when the per-meeting LLM call budget is exhausted and the AI stopped updating. */
-    aiPaused: '' | 'budget';
+    /**
+     * '' normally; 'budget' when the per-meeting LLM call budget is exhausted and the AI stopped updating;
+     * 'plan' when it stopped because the account reached the usage limit of its plan for the month.
+     */
+    aiPaused: '' | 'budget' | 'plan';
     revision: number;
     createdAt: string;
     endedAt: string;

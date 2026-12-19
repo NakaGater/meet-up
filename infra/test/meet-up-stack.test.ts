@@ -198,6 +198,8 @@ describe('MeetUpStack (default configuration)', () => {
         expect(env).not.toHaveProperty('POLL_INTERVAL_SECONDS');
         expect(env).not.toHaveProperty('SUMMARIZE_MIN_CHARS');
         expect(env).not.toHaveProperty('SUMMARIZE_MAX_WAIT_SECONDS');
+        // No system-wide cap on metered AI hours unless one is given.
+        expect(env).not.toHaveProperty('MONTHLY_AI_HOURS_CAP');
         // https management endpoint of the WebSocket API's `prod` stage
         expect(render(env.WS_ENDPOINT)).toBe(`https://\${WsApi}.${EXECUTE_API}/prod`);
         // https://<cloudfront domain>
@@ -1501,6 +1503,15 @@ describe('MeetUpStack configuration flags', () => {
     }
   });
 
+  it('the monthly cap on metered AI hours is passed to every function when given, and only then', () => {
+    for (const { fn } of Object.values(appFunctions(synth({ monthlyAiHoursCap: 500 })))) {
+      expect(fn.Properties.Environment.Variables.MONTHLY_AI_HOURS_CAP).toBe('500');
+    }
+    for (const { fn } of Object.values(appFunctions(synth({ pollIntervalSeconds: 30 })))) {
+      expect(fn.Properties.Environment.Variables).not.toHaveProperty('MONTHLY_AI_HOURS_CAP');
+    }
+  });
+
   it('pacing settings are passed to the functions when given, each on its own', () => {
     const all = synth({ pollIntervalSeconds: 30, summarizeMinChars: 800, summarizeMaxWaitSeconds: 90 });
     for (const { fn } of Object.values(appFunctions(all))) {
@@ -1649,7 +1660,15 @@ describe('configFromContext', () => {
       maxLiveHuddles: undefined,
       maxLiveHuddlesPerChannel: undefined,
       maxLiveMeetingsPerOrg: undefined,
+      monthlyAiHoursCap: undefined,
     });
+  });
+
+  it('reads the monthly cap on metered AI hours as a whole number from 1 to 1000000, ends included', () => {
+    expect(from({ monthlyAiHoursCap: '500' }).monthlyAiHoursCap).toBe(500);
+    expect(from({ monthlyAiHoursCap: 1 }).monthlyAiHoursCap).toBe(1);
+    expect(from({ monthlyAiHoursCap: '1000000' }).monthlyAiHoursCap).toBe(1_000_000);
+    expect(from({ monthlyAiHoursCap: '' }).monthlyAiHoursCap).toBeUndefined();
   });
 
   it('S7: reads the caps on live huddle boards as whole numbers from 1 to 1000, ends included', () => {
@@ -1816,6 +1835,9 @@ describe('configFromContext', () => {
     ['summarizeMinChars', '3601'],
     ['summarizeMaxWaitSeconds', '0'],
     ['summarizeMaxWaitSeconds', '3601'],
+    ['monthlyAiHoursCap', '0'],
+    ['monthlyAiHoursCap', '1000001'],
+    ['monthlyAiHoursCap', '2.5'],
     ['maxLiveHuddles', '0'],
     ['maxLiveHuddles', '1001'],
     ['maxLiveHuddlesPerChannel', '0'],

@@ -87,7 +87,24 @@ describe('the account client: requests', () => {
 
 describe('the account client: answers', () => {
   it('reads who is signed in', async () => {
-    expect(await createAccountClient(server([200, ME]).fetch).me()).toEqual({ ok: true, data: { name: '田中', plan: 'free', notionConnected: true } });
+    expect(await createAccountClient(server([200, ME]).fetch).me()).toStrictEqual({ ok: true, data: { name: '田中', plan: 'free', notionConnected: true } });
+  });
+  it('reads the usage of the month with the limits the plan has', async () => {
+    const me = async (usage: unknown) => {
+      const result = await createAccountClient(server([200, { ...ME, account: { ...ME.account, usage } }]).fetch).me();
+      return result.ok ? result.data.usage : 'refused';
+    };
+    const END = '2026-01-31T15:00:00.000Z';
+    expect(await me({ usedSeconds: 120, meetingsUsed: 2, meetingsLimit: 5, periodEnd: END })).toStrictEqual({ usedSeconds: 120, meetingsUsed: 2, meetingsLimit: 5, periodEnd: END });
+    expect(await me({ usedSeconds: 0, limitSeconds: 36_000, periodEnd: END, more: 'x' })).toStrictEqual({ usedSeconds: 0, limitSeconds: 36_000, periodEnd: END });
+    expect(await me({ usedSeconds: 7, periodEnd: END })).toStrictEqual({ usedSeconds: 7, periodEnd: END });
+    // A limit that is not a count is left out; the rest is shown.
+    expect(await me({ usedSeconds: 7, limitSeconds: '10', meetingsUsed: -1, meetingsLimit: Number.NaN, periodEnd: END })).toStrictEqual({ usedSeconds: 7, periodEnd: END });
+    expect(await me({ usedSeconds: 7, limitSeconds: null, meetingsUsed: null, meetingsLimit: '5', periodEnd: END })).toStrictEqual({ usedSeconds: 7, periodEnd: END });
+    // Usage that cannot be read is no usage: who is signed in is shown all the same.
+    for (const usage of [undefined, null, 'x', 7, [], { periodEnd: END }, { usedSeconds: '7', periodEnd: END }, { usedSeconds: -1, periodEnd: END }, { usedSeconds: 7 }, { usedSeconds: 7, periodEnd: 5 }]) {
+      expect(await me(usage)).toBeUndefined();
+    }
   });
   it('reads the pages, keeping what the screen shows', async () => {
     const result = await createAccountClient(server([200, { pages: [PAGE] }]).fetch).watchedPages();

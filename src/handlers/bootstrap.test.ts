@@ -157,6 +157,11 @@ describe('appConfigFromEnv', () => {
     expect([cap(undefined), cap('3'), cap('1000'), cap('0'), cap('1001')]).toEqual([10, 3, 1000, 10, 10]);
   });
 
+  it('takes the system-wide cap on metered AI hours per month from the environment (default: none)', () => {
+    const cap = (value: string | undefined) => appConfigFromEnv({ PUBLIC_BASE_URL: 'https://b', MONTHLY_AI_HOURS_CAP: value }, '', { warn: () => undefined }).monthlyAiHoursCap;
+    expect([cap(undefined), cap('300'), cap('0'), cap('x')]).toEqual([0, 300, 0, 0]);
+  });
+
   it('switches presence off only by the word false', () => {
     const presence = (value: string | undefined) => appConfigFromEnv({ PUBLIC_BASE_URL: 'https://b', PRESENCE_ENABLED: value }, '').presenceEnabled;
     expect([presence('false'), presence('true'), presence(''), presence(undefined), presence('FALSE'), presence('0')]).toEqual([false, true, true, true, true, true]);

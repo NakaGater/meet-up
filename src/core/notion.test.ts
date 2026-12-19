@@ -1,7 +1,9 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { OrgNotConnectedError } from './org.js';
 import {
   boardLinkBlocks,
+  isDefinitelyUnreadable,
   MAX_VERIFICATION_TOKEN,
   MAX_WEBHOOK_BLOCK_HINTS,
   noteBlocks,
@@ -514,5 +516,38 @@ describe('noteBlocks', () => {
     expect(block).toEqual({ object: 'block', type: 'paragraph', paragraph: { rich_text: [{ type: 'text', text: { content: hostile } }] } });
     expect(JSON.stringify(block)).not.toContain('"link"');
     expect(JSON.stringify(block)).not.toContain('"url"');
+  });
+});
+
+describe('isDefinitelyUnreadable: what a failed read of a page says of the page', () => {
+  const failed = (status: unknown): Error => Object.assign(new Error('Notion API failed'), { status });
+
+  it.each([401, 403, 404])('HTTP %i: the page is not there for the connection', (status) => {
+    expect(isDefinitelyUnreadable(failed(status))).toBe(true);
+    // (Whatever carries the status: the gateway's error class is the adapter's business.)
+    expect(isDefinitelyUnreadable({ status })).toBe(true);
+  });
+
+  it('a user without any connection cannot read it either', () => {
+    expect(isDefinitelyUnreadable(new OrgNotConnectedError())).toBe(true);
+  });
+
+  it.each([400, 402, 405, 408, 409, 429, 500, 502, 503, 504, 529, 200, 0, 4040])('HTTP %i says nothing definite', (status) => {
+    expect(isDefinitelyUnreadable(failed(status))).toBe(false);
+  });
+
+  it.each([
+    ['a timeout', Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })],
+    ['a network failure', new TypeError('fetch failed')],
+    ['a status as text', failed('404')],
+    ['a status in a list', failed([404])],
+    ['no status', failed(undefined)],
+    ['a message that names a status', new Error('HTTP 404')],
+    ['a string', '404'],
+    ['a number', 404],
+    ['null', null],
+    ['undefined', undefined],
+  ])('%s says nothing definite', (_, error) => {
+    expect(isDefinitelyUnreadable(error)).toBe(false);
   });
 });

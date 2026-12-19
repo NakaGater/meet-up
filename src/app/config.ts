@@ -99,6 +99,13 @@ export interface AppConfig {
    * created, without a lock (see `maxLiveHuddles`).
    */
   maxLiveMeetingsPerOrg: number;
+  /**
+   * The operator's safety valve: most hours of metered AI time (core/plans.ts) of ALL metered accounts
+   * together per calendar month; 0 (the default) = no cap. Once the month's total reaches it, the AI stops
+   * for every metered account exactly as at an account's own limit, and one error line is logged per
+   * month. The default org is not metered and not stopped.
+   */
+  monthlyAiHoursCap: number;
 }
 
 export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -132,6 +139,7 @@ export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     notionEmbedEnabled: false,
     notionWorkspaceId: '',
     maxLiveMeetingsPerOrg: 10,
+    monthlyAiHoursCap: 0,
     ...overrides,
   };
 }
@@ -147,6 +155,7 @@ export const TUNING_LIMITS = {
   MAX_LIVE_HUDDLES: { min: 1, max: 1000 },
   MAX_LIVE_HUDDLES_PER_CHANNEL: { min: 1, max: 1000 },
   MAX_LIVE_MEETINGS_PER_ORG: { min: 1, max: 1000 },
+  MONTHLY_AI_HOURS_CAP: { min: 1, max: 1_000_000 },
 } as const;
 
 export type TuningVariable = keyof typeof TUNING_LIMITS;
@@ -155,7 +164,9 @@ export type TuningVariable = keyof typeof TUNING_LIMITS;
  * The settings that can be tuned per deployment without a code change: the pacing, read from
  * `POLL_INTERVAL_SECONDS`, `SUMMARIZE_MIN_CHARS` and `SUMMARIZE_MAX_WAIT_SECONDS`, and the caps on live
  * boards of Slack huddles, from `MAX_LIVE_HUDDLES` and `MAX_LIVE_HUDDLES_PER_CHANNEL` (fourth audit, S7),
- * and the cap on live boards per org, from `MAX_LIVE_MEETINGS_PER_ORG`.
+ * and the cap on live boards per org, from `MAX_LIVE_MEETINGS_PER_ORG`, and the system-wide cap on metered
+ * AI hours per month, from `MONTHLY_AI_HOURS_CAP` (unset = no cap; so is a value that is ignored: the
+ * warning is the only sign that a cap that was meant is not there).
  * A variable that is unset or empty means the default. A value that is not a whole number
  * within `TUNING_LIMITS` is ignored with a warning: a typo must not take the service down
  * (or make it poll every millisecond).
@@ -163,7 +174,7 @@ export type TuningVariable = keyof typeof TUNING_LIMITS;
 export function tuningFromEnv(
   env: Partial<Record<TuningVariable, string>>,
   log: Pick<Logger, 'warn'>,
-): Pick<AppConfig, 'pollIntervalSeconds' | 'summarize' | 'maxLiveHuddles' | 'maxLiveHuddlesPerChannel' | 'maxLiveMeetingsPerOrg'> {
+): Pick<AppConfig, 'pollIntervalSeconds' | 'summarize' | 'maxLiveHuddles' | 'maxLiveHuddlesPerChannel' | 'maxLiveMeetingsPerOrg' | 'monthlyAiHoursCap'> {
   const defaults = defaultConfig();
   const read = (name: TuningVariable, fallback: number): number => {
     const raw = env[name];
@@ -184,6 +195,7 @@ export function tuningFromEnv(
     maxLiveHuddles: read('MAX_LIVE_HUDDLES', defaults.maxLiveHuddles),
     maxLiveHuddlesPerChannel: read('MAX_LIVE_HUDDLES_PER_CHANNEL', defaults.maxLiveHuddlesPerChannel),
     maxLiveMeetingsPerOrg: read('MAX_LIVE_MEETINGS_PER_ORG', defaults.maxLiveMeetingsPerOrg),
+    monthlyAiHoursCap: read('MONTHLY_AI_HOURS_CAP', defaults.monthlyAiHoursCap),
   };
 }
 
@@ -237,13 +249,41 @@ export const OAUTH_USED_PREFIX = 'oauth:notion:used:';
  * begins (so it is never `default`). MEMBER_PREFIX: in the account's own key space, one entry
  * `<prefix><user id>` per member, a JSON record `{ role, name }` (today the one owner; more members with
  * other roles fit the same shape). MAX_USER_NAME: the longest name kept of a person.
- * PLAN: what every account is on until there are plans.
  */
 export const USER_PREFIX = 'user:notion:';
 export const NEW_ORG_PREFIX = 'org_';
 export const MEMBER_PREFIX = 'member:';
 export const MAX_USER_NAME = 100;
-export const PLAN = 'free';
+/**
+ * Plans and usage metering (core/plans.ts, app/metering.ts). Only accounts are metered: the default org
+ * (the deployment itself) has no plan, no counters and no limit.
+ * PLAN_KEY: in the account's key space, a JSON record `{ plan, extraSeconds }` (absent = the default plan,
+ * no extra allowance); only an operator writes it (`App.setAccountPlan`).
+ * USAGE_PREFIX: counters (never values), `<prefix><period>:<what>`, a period being a calendar month
+ * `YYYY-MM` in the usage time zone. In the account's key space: `seconds` (metered seconds of the
+ * account), `meetings` (meetings counted), `m:<meeting id>` (the seconds of one meeting that are in
+ * `seconds`). System-wide: `seconds` (all metered accounts together) and `m:<meeting id>` likewise.
+ * A counter expires USAGE_TTL_SECONDS after it was created (13 months: the usage of a month can be looked
+ * up for a year), whatever becomes of the account.
+ * METER_MAX_GAP_SECONDS: the longest time one summarizer call counts (see `meteredSpan`); a deployment
+ * that polls or waits longer between calls than that counts up to one poll interval plus one wait.
+ * USAGE_SYNC_ATTEMPTS: how often adding a meeting's seconds to a total is tried when another writer moved
+ * the meeting's counter meanwhile.
+ * MAX_EXTRA_HOURS: the largest monthly extra allowance an operator can give an account.
+ * USAGE_CARRY_PREFIX: system-wide, `<prefix><Notion user id>` = `{ period, seconds, meetings }`: what a
+ * deleted account had used in the month it was deleted in. An account the same person makes within
+ * USAGE_CARRY_SECONDS starts with it (deleting an account does not reset the month); nothing else is kept.
+ * USAGE_CAP_LOGGED_PREFIX: system-wide, `<prefix><period>`: the system-wide cap of that month was logged.
+ */
+export const PLAN_KEY = 'plan';
+export const USAGE_PREFIX = 'usage:';
+export const USAGE_TTL_SECONDS = 400 * 24 * 3600;
+export const METER_MAX_GAP_SECONDS = 300;
+export const USAGE_SYNC_ATTEMPTS = 3;
+export const MAX_EXTRA_HOURS = 10_000;
+export const USAGE_CARRY_PREFIX = 'usage-carry:';
+export const USAGE_CARRY_SECONDS = 40 * 24 * 3600;
+export const USAGE_CAP_LOGGED_PREFIX = 'usage-cap-logged:';
 /**
  * Sessions. A session id is two random ids (at least 256 bits) and lives in the browser's cookie alone:
  * SESSION_PREFIX is the system-wide key `<prefix><SHA-256 of the id>` of its row (`{ orgId, userId }`),
@@ -279,6 +319,11 @@ export const CSRF_VALUE = 'meetup';
  * MY_MEETINGS_PAGE: how many of an account's meetings one page of "my meetings" looks at.
  * ORG_PURGE_PREFIX: system-wide, one entry `<prefix><org id>` per deleted account whose meetings are
  * still being deleted; the sweep deletes ORG_PURGE_MEETINGS of them per run until none is left.
+ * WATCH_UNREADABLE_PREFIX: in the account's key space, `<prefix><page id>` = the ISO time since which the
+ * sweep has found the page unreadable for the holder of its claim (no connection, or Notion says the
+ * page is not there for it) without one successful read in between. After STALE_CLAIM_SECONDS of that the
+ * claim is released and the page taken off the account's list, so that a page nobody can read any more
+ * is not held against the account that can.
  */
 export const WATCH_PREFIX = 'watch:notion:';
 export const CLAIM_PREFIX = 'claim:notion:';
@@ -292,6 +337,8 @@ export const SWEEP_WATCH_ORGS = 16;
 export const MY_MEETINGS_PAGE = 50;
 export const ORG_PURGE_PREFIX = 'purge:org:';
 export const ORG_PURGE_MEETINGS = 5;
+export const WATCH_UNREADABLE_PREFIX = 'watch-unreadable:notion:';
+export const STALE_CLAIM_SECONDS = 14 * 24 * 3600;
 /** Config-store key of the Notion webhook verification token. */
 export const VERIFICATION_TOKEN_KEY = 'notion.verificationToken';
 /** Config-store key holding the ISO time until which a webhook handshake is accepted (SEC-5). */

@@ -27,6 +27,11 @@ describe('Banners', () => {
     await banners(makeSnapshot([], { aiPaused: 'budget' }));
     expect(texts()).toEqual(['AI による自動更新は、利用上限に達したため止まっています。手作業での編集は続けられます。', '']);
   });
+  it('says when the AI stopped at the usage limit of the account', async () => {
+    await banners(makeSnapshot([], { aiPaused: 'plan' }));
+    expect(texts()).toEqual(['このアカウントの今月の利用上限に達したため、AI による整理を停止しました。手作業での編集は続けられます。', '']);
+    expect(screen.getAllByRole('status').map((node) => node.textContent)).toContain('このアカウントの今月の利用上限に達したため、AI による整理を停止しました。手作業での編集は続けられます。');
+  });
   it('says when the meeting is over', async () => {
     await banners(makeSnapshot([], { status: 'ended', endedAt: '2026-12-15T01:00:00.000Z' }));
     expect(texts()).toEqual(['', 'この会議は終了しました。AI による更新は止まっています。']);

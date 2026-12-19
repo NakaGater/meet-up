@@ -952,7 +952,151 @@ export function repositoryContract(label: string, make: () => Promise<ContractWo
         });
       });
 
+      describe('counter: reading a counter', () => {
+        it('is 0 for a counter that does not exist, and the count of one that does; reading changes nothing', async () => {
+          expect(await w.config.counter('a')).toBe(0);
+          await w.config.increment('a', 60);
+          await w.config.increment('a', 60);
+          expect(await w.config.counter('a')).toBe(2);
+          expect(await w.config.counter('a')).toBe(2);
+          expect(await w.config.counter('b')).toBe(0);
+          expect(await w.config.increment('a', 60)).toBe(3);
+        });
+
+        it('is 0 for a counter that has expired, and for a key that holds a value', async () => {
+          await w.config.increment('a', 10);
+          w.clock.advance(9);
+          expect(await w.config.counter('a')).toBe(1);
+          w.clock.advance(1);
+          expect(await w.config.counter('a')).toBe(0);
+          await w.config.set('v', '7');
+          expect(await w.config.counter('v')).toBe(0);
+        });
+      });
+
+      describe('advance: moving a part and its total in one step', () => {
+        it('moves the part from where it is to the new count and adds the difference to the total', async () => {
+          expect(await w.config.advance('part', 0, 60, 'total', 600)).toBe(true);
+          expect([await w.config.counter('part'), await w.config.counter('total')]).toEqual([60, 60]);
+          expect(await w.config.advance('part', 60, 135, 'total', 600)).toBe(true);
+          expect([await w.config.counter('part'), await w.config.counter('total')]).toEqual([135, 135]);
+          // Another part of the same total.
+          expect(await w.config.advance('other', 0, 5, 'total', 600)).toBe(true);
+          expect([await w.config.counter('part'), await w.config.counter('other'), await w.config.counter('total')]).toEqual([135, 5, 140]);
+        });
+
+        it('changes nothing when the part is not where the caller says: a step that was done already is not done again', async () => {
+          await w.config.advance('part', 0, 60, 'total', 600);
+          for (const [from, to] of [[0, 60], [0, 90], [59, 90], [61, 90], [30, 60]] as const) {
+            expect(await w.config.advance('part', from, to, 'total', 600), `${from} -> ${to}`).toBe(false);
+          }
+          expect([await w.config.counter('part'), await w.config.counter('total')]).toEqual([60, 60]);
+          // A part that does not exist is at 0, and nowhere else.
+          expect(await w.config.advance('new', 1, 2, 'total', 600)).toBe(false);
+          expect([await w.config.counter('new'), await w.config.counter('total')]).toEqual([0, 60]);
+        });
+
+        it('lets exactly one of several callers make the same step', async () => {
+          const done = await Promise.all([1, 2, 3, 4].map(() => w.config.advance('part', 0, 60, 'total', 600)));
+          expect(done.filter(Boolean)).toHaveLength(1);
+          expect([await w.config.counter('part'), await w.config.counter('total')]).toEqual([60, 60]);
+        });
+
+        it('counts every step of callers that move different parts of one total at the same moment', async () => {
+          await Promise.all([1, 2, 3, 4, 5].map((n) => w.config.advance(`part${n}`, 0, n * 10, 'total', 600)));
+          expect(await w.config.counter('total')).toBe(150);
+          await Promise.all([1, 2, 3, 4, 5].map((n) => w.config.advance(`part${n}`, n * 10, n * 10 + 1, 'total', 600)));
+          expect(await w.config.counter('total')).toBe(155);
+        });
+
+        it('adds to a total that is counted by increment as well', async () => {
+          await w.config.increment('total', 600);
+          await w.config.advance('part', 0, 3, 'total', 600);
+          expect(await w.config.increment('total', 600)).toBe(5);
+        });
+
+        it.each([
+          [0, 0],
+          [5, 5],
+          [5, 4],
+          [-1, 1],
+          [0, 1.5],
+          [0.5, 2],
+        ])('rejects the step %d -> %d before anything is written', async (from, to) => {
+          await expect(w.config.advance('part', from, to, 'total', 600)).rejects.toMatchObject({ name: 'InvalidAdvanceError' });
+          expect([await w.config.counter('part'), await w.config.counter('total')]).toEqual([0, 0]);
+        });
+
+        it('sets the expiry of each counter when it is created, and never moves it', async () => {
+          await w.config.advance('part', 0, 1, 'total', 10);
+          w.clock.advance(6);
+          await w.config.advance('part', 1, 2, 'total', 10);
+          await w.config.advance('late', 0, 1, 'total', 10);
+          w.clock.advance(3);
+          expect([await w.config.counter('part'), await w.config.counter('late'), await w.config.counter('total')]).toEqual([2, 1, 3]);
+          w.clock.advance(1);
+          expect([await w.config.counter('part'), await w.config.counter('late'), await w.config.counter('total')]).toEqual([0, 1, 0]);
+        });
+
+        it('makes counters, not values: get and list do not see them', async () => {
+          await w.config.advance('part', 0, 1, 'total', 600);
+          expect([await w.config.get('part'), await w.config.get('total')]).toEqual([undefined, undefined]);
+          expect(await w.config.list('')).toEqual([]);
+        });
+      });
+
+      describe('deleteIfEquals', () => {
+        it('removes the value when it is the expected one, and says so', async () => {
+          await w.config.set('k', 'mine');
+          expect(await w.config.deleteIfEquals('k', 'mine')).toBe(true);
+          expect(await w.config.get('k')).toBeUndefined();
+          expect(await w.config.setIfAbsent('k', 'next')).toBe(true);
+        });
+
+        it('leaves another value where it is, and says so', async () => {
+          await w.config.set('k', 'theirs');
+          for (const expected of ['mine', 'their', 'theirs ', 'THEIRS', '']) expect(await w.config.deleteIfEquals('k', expected), expected).toBe(false);
+          expect(await w.config.get('k')).toBe('theirs');
+        });
+
+        it('removes nothing where there is no value, or a counter', async () => {
+          expect(await w.config.deleteIfEquals('k', 'mine')).toBe(false);
+          await w.config.increment('n', 60);
+          expect(await w.config.deleteIfEquals('n', '1')).toBe(false);
+          expect(await w.config.counter('n')).toBe(1);
+        });
+
+        it('removes an empty value that is expected', async () => {
+          await w.config.set('k', '');
+          expect(await w.config.deleteIfEquals('k', 'x')).toBe(false);
+          expect(await w.config.deleteIfEquals('k', '')).toBe(true);
+          expect(await w.config.list('')).toEqual([]);
+        });
+
+        it('lets one of two callers remove a value: the other finds it gone', async () => {
+          await w.config.set('k', 'mine');
+          const removed = await Promise.all([w.config.deleteIfEquals('k', 'mine'), w.config.deleteIfEquals('k', 'mine')]);
+          expect([...removed].sort()).toEqual([false, true]);
+        });
+      });
+
       describe('forOrg: the key space of one org', () => {
+        it('moves, reads and conditionally deletes in its own key space only', async () => {
+          const [acme, beta] = [w.config.forOrg('acme'), w.config.forOrg('beta')];
+          await acme.advance('part', 0, 60, 'total', 600);
+          expect([await acme.counter('total'), await beta.counter('total'), await w.config.counter('total')]).toEqual([60, 0, 0]);
+          expect(await beta.advance('part', 60, 70, 'total', 600)).toBe(false);
+          expect(await beta.advance('part', 0, 7, 'total', 600)).toBe(true);
+          expect(await w.config.advance('part', 0, 9, 'total', 600)).toBe(true);
+          expect([await acme.counter('part'), await beta.counter('part'), await w.config.counter('part')]).toEqual([60, 7, 9]);
+          expect([await acme.counter('total'), await beta.counter('total'), await w.config.counter('total')]).toEqual([60, 7, 9]);
+          await acme.set('k', 'same');
+          await beta.set('k', 'same');
+          await w.config.set('k', 'same');
+          expect(await acme.deleteIfEquals('k', 'same')).toBe(true);
+          expect([await acme.get('k'), await beta.get('k'), await w.config.get('k')]).toEqual([undefined, 'same', 'same']);
+        });
+
         it('reads nothing of what another org or the system stored under the same key', async () => {
           const [acme, beta] = [w.config.forOrg('acme'), w.config.forOrg('beta')];
           await w.config.set('k', 'system');

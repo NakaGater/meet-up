@@ -225,6 +225,20 @@ describe('storage written before results were written back to the page', () => {
   });
 });
 
+describe('storage written before usage was metered', () => {
+  it('reads such a meeting as one that is not counted, used nothing and is not stopped; stored values win', async () => {
+    const s = await setup();
+    const repo = s.meetings(0);
+    const { planOrdinal, usage, meteredAt, usageLimited, ...old } = meeting();
+    expect([planOrdinal, usage, meteredAt, usageLimited]).toEqual([0, {}, '', false]);
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m1', sk: 'META', writeCount: 0, data: old } }));
+    expect(await repo.getMeeting('m1')).toEqual(meeting());
+    const current = { ...meeting(), planOrdinal: 6, usage: { '2026-12': 1260 }, meteredAt: '2026-12-15T10:00:00.000Z', usageLimited: true };
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m1', sk: 'META', writeCount: 0, data: current } }));
+    expect(await repo.getMeeting('m1')).toEqual(current);
+  });
+});
+
 describe('storage written before there were organisations', () => {
   /** The record as the version before stored it: no `orgId`, neither on the row nor in the meeting. */
   async function putLegacy(s: Setup, over: Partial<Meeting> = {}, extra: Record<string, unknown> = {}): Promise<Meeting> {
@@ -538,6 +552,10 @@ describe('key safety: nothing hostile becomes part of a key', () => {
     await refused(s, 'config key', () => s.config.set(key, 'v'));
     await refused(s, 'config key', () => s.config.delete(key));
     await refused(s, 'config key', () => s.config.increment(key, 60));
+    await refused(s, 'config key', () => s.config.counter(key));
+    await refused(s, 'config key', () => s.config.deleteIfEquals(key, 'v'));
+    await refused(s, 'config key', () => s.config.advance(key, 0, 1, 'total', 60));
+    await refused(s, 'config key', () => s.config.advance('part', 0, 1, key, 60));
   });
 
   it.each(['k#', '#k', 'k k', 'x'.repeat(201)])('refuses the config key prefix %j', async (prefix) => {
@@ -590,6 +608,10 @@ describe('key safety: nothing hostile becomes part of a key', () => {
     await refused(s, 'config key', () => acme.set(key, 'v'));
     await refused(s, 'config key', () => acme.delete(key));
     await refused(s, 'config key', () => acme.increment(key, 60));
+    await refused(s, 'config key', () => acme.counter(key));
+    await refused(s, 'config key', () => acme.deleteIfEquals(key, 'v'));
+    await refused(s, 'config key', () => acme.advance(key, 0, 1, 'total', 60));
+    await refused(s, 'config key', () => acme.advance('part', 0, 1, key, 60));
     if (key !== '') await refused(s, 'config key prefix', () => acme.list(key));
   });
 
@@ -716,6 +738,16 @@ describe('data retention: when rows are marked to expire (the table deletes them
       writtenAt + 50,
       undefined,
     ]);
+  });
+
+  it('marks the counters of a metering step with their expiry when they are created, and leaves it at that', async () => {
+    const s = await setup();
+    await s.config.advance('part', 0, 5, 'total', 70);
+    s.clock.advance(20);
+    await s.config.advance('part', 5, 9, 'total', 70);
+    await s.config.advance('late', 0, 1, 'total', 70);
+    expect([(await s.raw('CFG', 'part'))?.ttl, (await s.raw('CFG', 'total'))?.ttl, (await s.raw('CFG', 'late'))?.ttl]).toEqual([writtenAt + 70, writtenAt + 70, writtenAt + 90]);
+    expect([(await s.raw('CFG', 'part'))?.n, (await s.raw('CFG', 'total'))?.n]).toEqual([9, 10]);
   });
 
   it.each([

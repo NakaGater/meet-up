@@ -3,6 +3,7 @@
  * (untrusted JSON) and never throws: malformed parts degrade to ''/undefined.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { OrgNotConnectedError } from './org.js';
 import type { NoteBlock } from './results.js';
 import type { DetectedMeetingBlock, SourceTranscript } from './types.js';
 
@@ -231,4 +232,20 @@ export function noteBlocks(blocks: readonly NoteBlock[]): unknown[] {
     const rich_text = [{ type: 'text', text: { content: block.text } }];
     return { object: 'block', type, [type]: block.type === 'todo' ? { rich_text, checked: block.checked } : { rich_text } };
   });
+}
+
+/**
+ * The HTTP statuses with which Notion says, definitely, that something is not there for a connection:
+ * the token is not valid (any more), the page is not shared with the connection, there is no such page.
+ */
+const UNREADABLE_STATUSES: readonly unknown[] = [401, 403, 404];
+
+/**
+ * Whether a failed read of a page says that the page is definitely not readable for the one who read:
+ * the user has no connection at all, or the gateway's error carries one of the statuses above (see
+ * `NotionGateway.findMeetingBlocks`). Everything else (overload, rate limit, server error, no answer in
+ * time, whatever is not an error of the workspace) may pass by itself and says nothing of the page.
+ */
+export function isDefinitelyUnreadable(error: unknown): boolean {
+  return error instanceof OrgNotConnectedError || UNREADABLE_STATUSES.includes((error as { status?: unknown } | null | undefined)?.status);
 }

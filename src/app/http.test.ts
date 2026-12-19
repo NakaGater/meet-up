@@ -1257,10 +1257,67 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       const w = await signedIn();
       const response = await w.as('GET', '/api/me', undefined, { origin: undefined, 'x-requested-with': undefined });
       expect(response.status).toBe(200);
-      expect(JSON.parse(response.body)).toEqual({ account: { id: w.orgId, plan: 'free', role: 'owner' }, user: { id: USER, name: '' }, notion: { connected: true } });
+      expect(JSON.parse(response.body)).toEqual({
+        account: { id: w.orgId, plan: 'free', role: 'owner', usage: { usedSeconds: 0, meetingsUsed: 0, meetingsLimit: 5, periodEnd: '2026-01-31T15:00:00.000Z' } },
+        user: { id: USER, name: '' },
+        notion: { connected: true },
+      });
       expect(response.headers['cache-control']).toBe('no-store');
       expect('cookies' in response).toBe(false);
       expect(w.errors).toEqual([]);
+    });
+
+    describe('PUT /api/admin/accounts/{id}/plan', () => {
+      const put = (w: Awaited<ReturnType<typeof signedIn>>, id: string, body: unknown, headers: Record<string, string | undefined> = { authorization: `Bearer ${ADMIN}` }): Promise<HttpResponse> =>
+        route(w.app, { method: 'PUT', path: `/api/admin/accounts/${id}/plan`, query: {}, headers, body: typeof body === 'string' ? body : JSON.stringify(body) }, (error) => w.errors.push(error));
+
+      it('sets the plan of the account with the admin key, and /api/me shows it with its usage', async () => {
+        const w = await signedIn();
+        const response = await put(w, w.orgId, { plan: 'team', extraHours: 5 });
+        expect(response.status).toBe(200);
+        expect(JSON.parse(response.body)).toEqual({ account: { id: w.orgId, plan: 'team', extraHours: 5 } });
+        expect(JSON.parse((await w.as('GET', '/api/me')).body).account).toEqual({
+          id: w.orgId,
+          plan: 'team',
+          role: 'owner',
+          usage: { usedSeconds: 0, limitSeconds: 45 * 3600, periodEnd: '2026-01-31T15:00:00.000Z' },
+        });
+        // Without an allowance in the body there is none.
+        expect(JSON.parse((await put(w, w.orgId, { plan: 'personal' })).body)).toEqual({ account: { id: w.orgId, plan: 'personal', extraHours: 0 } });
+        expect(w.errors).toEqual([]);
+      });
+
+      it('is for the admin key alone: not for nobody, not for a wrong key, not for the session of the account itself', async () => {
+        const w = await signedIn();
+        const session = { cookie: `${SESSION}=${w.session}`, origin: SITE, 'x-requested-with': 'meetup' };
+        for (const headers of [{}, { authorization: 'Bearer wrong' }, session, { ...session, authorization: `Bearer ${w.session}` }]) {
+          expect((await put(w, w.orgId, { plan: 'business' }, headers)).status).toBe(401);
+        }
+        expect(JSON.parse((await w.as('GET', '/api/me')).body).account.plan).toBe('free');
+      });
+
+      it.each([
+        ['an unknown plan', { plan: 'gold' }, 400],
+        ['no plan', { extraHours: 1 }, 400],
+        ['an allowance that is no whole number of hours', { plan: 'team', extraHours: '5' }, 400],
+        ['a body that is no object', '[]', 400],
+        ['a body that is no JSON', 'team', 400],
+      ])('answers %s with 400', async (_, body, status) => {
+        const w = await signedIn();
+        expect((await put(w, w.orgId, body)).status).toBe(status);
+        expect(JSON.parse((await w.as('GET', '/api/me')).body).account.plan).toBe('free');
+      });
+
+      it('answers 404 for an account that does not exist, 403 for the default org, 400 for what is no id, and 404 for any other method', async () => {
+        const w = await signedIn();
+        expect((await put(w, 'org_nobody', { plan: 'team' })).status).toBe(404);
+        expect((await put(w, 'default', { plan: 'team' })).status).toBe(403);
+        expect((await put(w, 'no%20id', { plan: 'team' })).status).toBe(400);
+        for (const method of ['GET', 'POST', 'DELETE']) {
+          expect((await route(w.app, { method, path: `/api/admin/accounts/${w.orgId}/plan`, query: {}, headers: { authorization: `Bearer ${ADMIN}` }, body: '{"plan":"team"}' })).status, method).toBe(404);
+        }
+        expect((await route(w.app, { method: 'PUT', path: `/api/admin/accounts/${w.orgId}`, query: {}, headers: { authorization: `Bearer ${ADMIN}` }, body: '{"plan":"team"}' })).status).toBe(404);
+      });
     });
 
     it('the session is the cookie and nothing else: not a bearer key, not a query parameter, not a body, not another cookie', async () => {

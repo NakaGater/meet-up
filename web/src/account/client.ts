@@ -3,7 +3,7 @@
  * cookie the browser holds); one that changes something carries the header only a page of this site sends.
  * Answers are checked for their shape: whatever does not fit is "no usable answer" (status 0).
  */
-import type { Me } from './account.js';
+import type { Me, Usage } from './account.js';
 
 export interface WatchedPage {
   pageId: string;
@@ -47,11 +47,26 @@ const isObject = (value: unknown): value is Json => typeof value === 'object' &&
 const isString = (value: unknown): value is string => typeof value === 'string';
 const NO_ANSWER: Result<never> = { ok: false, status: 0 };
 
+const isCount = (value: unknown): value is number => Number.isFinite(value) && (value as number) >= 0;
+
+/** The usage of the month, when it is what the endpoint promises; an optional limit that is not a count is left out. */
+function parseUsage(value: unknown): Usage | undefined {
+  if (!isObject(value) || !isCount(value.usedSeconds) || !isString(value.periodEnd)) return undefined;
+  const usage: Usage = { usedSeconds: value.usedSeconds, periodEnd: value.periodEnd };
+  if (isCount(value.limitSeconds)) usage.limitSeconds = value.limitSeconds;
+  if (isCount(value.meetingsUsed)) usage.meetingsUsed = value.meetingsUsed;
+  if (isCount(value.meetingsLimit)) usage.meetingsLimit = value.meetingsLimit;
+  return usage;
+}
+
 function parseMe(body: unknown): Me | undefined {
   if (!isObject(body) || !isObject(body.user) || !isObject(body.account) || !isObject(body.notion)) return undefined;
   const { user, account, notion } = body;
   if (!isString(user.name) || !isString(account.plan) || typeof notion.connected !== 'boolean') return undefined;
-  return { name: user.name, plan: account.plan, notionConnected: notion.connected };
+  const me: Me = { name: user.name, plan: account.plan, notionConnected: notion.connected };
+  // (Usage that cannot be read does not take the rest of the screen with it.)
+  const usage = parseUsage(account.usage);
+  return usage === undefined ? me : { ...me, usage };
 }
 
 function listOf<T>(value: unknown, keep: (entry: Json) => T | undefined): T[] | undefined {

@@ -5,10 +5,11 @@
  * Everything the API says is rendered as text (never as markup); an address of Notion becomes a link only when
  * it is one (`notionHref`). Nothing is kept in the browser: the session is the server's cookie.
  */
+import { Fragment } from 'preact';
 import type { ComponentChildren, JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { formatDateTime } from '../time.js';
-import { DELETE_WORD, PAGE_LIMIT, SIGN_IN_PATH, SESSION_OVER_NOTICE, failureText, isDeleteWord, notionHref, planLabel, stateLabel, viewAfterMe } from './account.js';
+import { DELETE_WORD, PAGE_LIMIT, SIGN_IN_PATH, SESSION_OVER_NOTICE, failureText, isDeleteWord, notionHref, planLabel, stateLabel, usageFacts, usageNotice, viewAfterMe } from './account.js';
 import type { Action, Me, View } from './account.js';
 import type { AccountClient, MyMeeting, Result, WatchedPage } from './client.js';
 
@@ -113,6 +114,9 @@ interface SignedInProps {
 }
 
 function SignedIn({ client, me, onMe, onOut }: SignedInProps): JSX.Element {
+  /** This month's usage: the lines of the card, and the words for a limit that is reached. */
+  const facts = me.usage === undefined ? [] : usageFacts(me.usage);
+  const limitNotice = me.usage === undefined ? '' : usageNotice(me.usage);
   /** What a failed request does: the session being over ends the screen; any other failure is worded where it happened. */
   const refused = (action: Action, result: Result<unknown> & { ok: false }): string | undefined => {
     if (result.status === 401) {
@@ -130,7 +134,18 @@ function SignedIn({ client, me, onMe, onOut }: SignedInProps): JSX.Element {
           <dd>{me.name === '' ? '（名前なし）' : me.name}</dd>
           <dt>プラン</dt>
           <dd>{planLabel(me.plan)}</dd>
+          {facts.map(({ term, text }) => (
+            <Fragment key={term}>
+              <dt>{term}</dt>
+              <dd>{text}</dd>
+            </Fragment>
+          ))}
         </dl>
+        {limitNotice !== '' && (
+          <p class="acct-problem" role="status">
+            {limitNotice}
+          </p>
+        )}
       </section>
       <ConnectionSection client={client} me={me} onMe={onMe} refused={refused} />
       <PagesSection client={client} refused={refused} />

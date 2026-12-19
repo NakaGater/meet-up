@@ -409,6 +409,8 @@ export class MeetUpStack extends Stack {
         : {}),
       // The cap on live boards of one org, likewise only when given.
       ...(config.maxLiveMeetingsPerOrg !== undefined ? { MAX_LIVE_MEETINGS_PER_ORG: String(config.maxLiveMeetingsPerOrg) } : {}),
+      // The system-wide monthly cap on metered AI hours (safety valve), likewise only when given: unset = no cap.
+      ...(config.monthlyAiHoursCap !== undefined ? { MONTHLY_AI_HOURS_CAP: String(config.monthlyAiHoursCap) } : {}),
     };
 
     // How the model is asked: only the tick function calls it.

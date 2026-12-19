@@ -65,10 +65,22 @@ export function failureText(action: Action, status: number, code?: string): stri
   return `${BY_ACTION[action]}${TRY_LATER}`;
 }
 
+/** What the account used of its plan this month (the server sends only the limits the plan has). */
+export interface Usage {
+  usedSeconds: number;
+  limitSeconds?: number;
+  meetingsUsed?: number;
+  meetingsLimit?: number;
+  /** ISO time at which the month ends and the counts start again. */
+  periodEnd: string;
+}
+
 export interface Me {
   name: string;
   plan: string;
   notionConnected: boolean;
+  /** Absent when the server said nothing usable of it: the screen shows the rest. */
+  usage?: Usage;
 }
 
 /** What the whole screen shows. */
@@ -92,9 +104,57 @@ export function viewAfterMe(result: Result<Me>): View {
 /** What a 401 on any other request says: the session is over, and the screen goes back to the signed-out view. */
 export const SESSION_OVER_NOTICE = 'サインインの有効期限が切れました。もう一度サインインしてください。';
 
-/** The plan as a person reads it. */
+const PLAN_LABELS = new Map([
+  ['free', '無料プラン'],
+  ['personal', 'パーソナルプラン'],
+  ['team', 'チームプラン'],
+  ['business', 'ビジネスプラン'],
+]);
+
+/** The plan as a person reads it (a plan this screen does not know yet by its own name). */
 export function planLabel(plan: string): string {
-  return plan === 'free' ? '無料プラン' : plan;
+  return PLAN_LABELS.get(plan) ?? plan;
+}
+
+/** A time used or allowed: `45分`, `10時間`, `1時間20分` (whole minutes; what is under a minute is not shown). */
+export function durationLabel(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `${rest}分`;
+  return rest === 0 ? `${hours}時間` : `${hours}時間${rest}分`;
+}
+
+/** Usage is counted by the calendar month in Japan: the day the next month begins there, whatever zone the device is in. */
+const JAPAN_OFFSET_MS = 9 * 3600 * 1000;
+
+/** `2月1日`: the day (in Japan) on which the counts start again; '' for a time that cannot be read. */
+export function resetLabel(periodEnd: string): string {
+  const at = new Date(Date.parse(periodEnd) + JAPAN_OFFSET_MS);
+  if (Number.isNaN(at.getTime())) return '';
+  return `${at.getUTCMonth() + 1}月${at.getUTCDate()}日`;
+}
+
+/** The lines of the usage of this month: what was used, of what limit where the plan has one, and when it starts again. */
+export function usageFacts(usage: Usage): Array<{ term: string; text: string }> {
+  const facts: Array<{ term: string; text: string }> = [];
+  if (usage.meetingsLimit !== undefined) facts.push({ term: '今月の会議', text: `${usage.meetingsUsed ?? 0} / ${usage.meetingsLimit} 回` });
+  const used = durationLabel(usage.usedSeconds);
+  facts.push({ term: '今月の AI 利用時間', text: usage.limitSeconds === undefined ? used : `${used} / ${durationLabel(usage.limitSeconds)}` });
+  const reset = resetLabel(usage.periodEnd);
+  if (reset !== '') facts.push({ term: '次のリセット', text: `${reset}（日本時間）` });
+  return facts;
+}
+
+export const TIME_LIMIT_NOTICE = '今月の利用上限に達しました。次のリセットまで、AI による整理は行われません（ボードの作成と手作業での編集は続けられます）。';
+export const MEETING_LIMIT_NOTICE = '今月の会議数の上限に達しました。次のリセットまで、新しい会議にもボードは作られますが、AI による整理は行われません。';
+
+/** What the person is told when a limit of the month is reached ('' while none is). */
+export function usageNotice(usage: Usage): string {
+  // (A limit the plan does not have is never reached.)
+  if (usage.usedSeconds >= (usage.limitSeconds ?? Infinity)) return TIME_LIMIT_NOTICE;
+  if ((usage.meetingsUsed ?? 0) >= (usage.meetingsLimit ?? Infinity)) return MEETING_LIMIT_NOTICE;
+  return '';
 }
 
 /** The state of a meeting as a person reads it. */

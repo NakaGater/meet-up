@@ -154,6 +154,9 @@ export interface NotionGateway {
    * itself (a full-page meeting note IS the page) and the hinted blocks
    * (`blockIds`, e.g. from a webhook; may be nested anywhere in the page).
    * Each block is reported once.
+   * When the workspace says, definitely, that the page is not there for this connection (the token is
+   * not valid, the page is not shared with it, there is no such page), it rejects with an error whose
+   * `status` is 401, 403 or 404 (see `isDefinitelyUnreadable`); any other failure may pass by itself.
    */
   findMeetingBlocks(pageId: string, blockIds?: string[]): Promise<DetectedMeetingBlock[]>;
   /** Reads the current transcript of a meeting-notes block. */
@@ -266,6 +269,22 @@ export interface ConfigStore {
    * see a counter.
    */
   increment(key: string, ttlSeconds: number): Promise<number>;
+  /** The count of counter `key`: 0 for one that does not exist or has expired. Changes nothing. */
+  counter(key: string): Promise<number>;
+  /**
+   * Exactly-once metering. Moves counter `part` from `from` to `to` and adds `to - from` to counter
+   * `total`, both in ONE atomic step, and resolves true; when `part` is not at `from` (0 = it does not
+   * exist) nothing is changed and it resolves false. So whoever repeats a step that was done already
+   * changes nothing, and concurrent steps on different parts of one total are all counted (no lost
+   * update). Requires whole numbers with `0 <= from < to` (rejects otherwise, before anything is written).
+   * The expiry of each counter is set when it is created and never moved.
+   */
+  advance(part: string, from: number, to: number, total: string, ttlSeconds: number): Promise<boolean>;
+  /**
+   * Removes the value only if what is stored equals `expected`, atomically. Resolves whether it removed
+   * it: false, and nothing changed, for another value, for no value and for a counter.
+   */
+  deleteIfEquals(key: string, expected: string): Promise<boolean>;
 }
 
 /**

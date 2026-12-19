@@ -388,7 +388,7 @@ describe('the account of a person', () => {
   it('keeps the role a member has: only whoever makes the account becomes its owner by signing in', async () => {
     const w = setup();
     const a = await signIn(w, USER_A, TOKEN_A);
-    expect((await w.app.me(a.read)).account).toEqual({ id: a.orgId, plan: 'free', role: 'owner' });
+    expect((await w.app.me(a.read)).account).toMatchObject({ id: a.orgId, plan: 'free', role: 'owner' });
     // (Nothing invites a second member yet: a member with another role is stored by hand.)
     await w.config.forOrg(a.orgId).set(`member:${USER_A}`, JSON.stringify({ role: 'member', name: 'Ann' }));
     const again = await signIn(w, USER_A, TOKEN_A);

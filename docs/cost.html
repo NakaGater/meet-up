@@ -95,6 +95,7 @@
 <tr><th>参加者 1 人（閲覧者）</th><td>人数ぶん</td><td>画面の読み込み（CloudFront）、API 呼び出し 3 回、WebSocket 接続 2 回と接続時間、プレゼンスの中継</td></tr>
 <tr><th>Notion の Webhook</th><td>約 60 回（1 分に 1 回）</td><td>HTTP リクエスト 1 件（http Lambda 約 0.5 秒）</td></tr>
 </tbody></table></div>
+<p><strong>利用量の計測</strong>（第 5 段階。アカウントの会議だけ。既定の組織の会議では 0）は、DynamoDB の操作を少し足します：tick ごとに整合性のある読み取り 2 回、要約 1 回ごとに読み取り 8 回と、2 項目のトランザクション書き込み 2 回。60 分の会議で、読み取り約 960 回、トランザクションの書き込み 240 項目（書き込み要求単位で約 480）です。この表の単価では 1 会議あたり 0.001 米ドルに届かず（LLM の費用の 1% 未満）、<strong>試算のモデルには入れていません</strong>（シナリオの数字は変わりません）。ほかに、会議の作成ごとにカウンターの更新 1 回、<code>GET /api/me</code> ごとに読み取り 3 回、巡回が読めないページを見つけたときの書き込み 1 回があります。</p>
 <p>会議の有無にかかわらず毎月発生するもの（アイドル費用）は、定期巡回（1 分ごと＝月 43,200 回の sweep Lambda）、Lambda が空のキューを監視するための SQS リクエスト、KMS の鍵 1 本（下記）、わずかなストレージです。</p>
 <h3 id="kms-key">組織ごとの接続の鍵（KMS）<a class="anchor" href="#kms-key" aria-label="この見出しへのリンク">#</a></h3>
 <p>組織ごとの Notion・Slack のトークンは、顧客管理の KMS の鍵 1 本で暗号化して保存します（<a href="architecture.html#adr-connections">ADR-16</a>）。費用は 2 つです。</p>
@@ -183,6 +184,7 @@
 <tr><th>AWS Budgets のアラート</th><td>月額が予算の 80% に達したとき（実績）と、月末の予測が 100% を超えたときにメールが届く。<strong>通知だけで、自動停止はしません。</strong></td><td>デプロイ時に <code>-c budgetEmail=you@example.com</code>（予算額は <code>-c budgetUsd=25</code>、既定 25 米ドル）。メールアドレスを指定しないと作られません。</td></tr>
 <tr><th>流量制限と WAF</th><td>アドレスごとの WAF のレート制限（5 分あたり 一般 3,000、Webhook 600、WebSocket のハンドシェイク 100、管理 50）が 1 つのアドレスを縛り、API Gateway の経路別の流量制限（API 200/400、Webhook 5/20、管理 1/5、WebSocket 50/100 / 毎秒。全員で共有する備え）、Lambda の同時実行の予約が全体に上限をかける。</td><td>既定で有効（<code>-c httpRateLimit=</code>、<code>-c wafEnabled=false</code> など）</td></tr>
 <tr><th>1 会議あたりの上限</th><td>LLM 呼び出し 600 回、人の書き込み 1 秒 20 件、接続 50（認証後は 1 接続 10 秒に 30 フレーム）、文字起こし 2,000,000 文字、再生イベント 3,000 件（<a href="spec.html#limits">制限値</a>）。</td><td>常に有効（定数）</td></tr>
+<tr><th>アカウントの利用量の上限</th><td>公開コネクションのアカウントは、プランの月の上限（無料：5 会議・1 会議 60 分）で AI が止まる。運用者は、全アカウントの月の AI の時間の合計にも上限を付けられ、達すると全アカウントで AI が止まる（<strong>こちらは通知ではなく、実際に止めます</strong>。<a href="spec.html#ac-use">SPEC-USE</a>）。既定の組織は対象外。</td><td>プランは常に有効。全体の上限は <code>-c monthlyAiHoursCap=…</code>（既定は無し）</td></tr>
 <tr><th>会議の自動終了</th><td>会議は最長 4 時間で必ず終了し、tick と LLM 呼び出しが止まる。Notion が「録音中」と報告しているあいだは無発話でも会議は続くが、新しい発話がなければ LLM は呼ばれないので、録音の止め忘れで増えるのは tick の費用（1 時間あたり 1 セント未満の規模）だけである。Notion が読めない場合と push ソースの会議は、30 分無発話で終了する。LLM の失敗が続いた場合は待ち時間を延ばし、3 回で打ち切る。</td><td>既定で有効</td></tr>
 <tr><th>LLM の出力上限</th><td>1 回の呼び出しの出力は 8,000 トークンまで。</td><td>既定で有効</td></tr>
 </tbody></table></div>

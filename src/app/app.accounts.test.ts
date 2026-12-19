@@ -12,7 +12,7 @@ import { meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
 import { notionPageUrl, PAGE_TAKEN } from './accounts.js';
 import type { SessionCaller } from './accounts.js';
 import { createApp } from './app.js';
-import { CSRF_HEADER, CSRF_VALUE, MAX_WATCHED_PAGES, MY_MEETINGS_PAGE, ORG_PURGE_MEETINGS, PLAN, SESSION_IDLE_SECONDS, SESSION_SECONDS } from './config.js';
+import { CSRF_HEADER, CSRF_VALUE, MAX_WATCHED_PAGES, MY_MEETINGS_PAGE, ORG_PURGE_MEETINGS, SESSION_IDLE_SECONDS, SESSION_SECONDS } from './config.js';
 import {
   ADMIN,
   BLOCK,
@@ -308,9 +308,8 @@ describe('me', () => {
   it('says who is signed in, to which account, on which plan, and whether their Notion connection is there', async () => {
     const w = setup();
     const a = await signIn(w, USER_A, TOKEN_A, { userName: 'Ann Example' });
-    expect(PLAN).toBe('free');
     expect(await w.app.me(a.read)).toEqual({
-      account: { id: a.orgId, plan: 'free', role: 'owner' },
+      account: { id: a.orgId, plan: 'free', role: 'owner', usage: { usedSeconds: 0, meetingsUsed: 0, meetingsLimit: 5, periodEnd: '2026-01-31T15:00:00.000Z' } },
       user: { id: USER_A, name: 'Ann Example' },
       notion: { connected: true },
     });
@@ -836,8 +835,10 @@ describe('deleting the account', () => {
     for (const kind of ['notion', 'notion-refresh', 'slack'] as const) expect(await w.orgTokens.get(w.a.orgId, USER_A, kind)).toBeUndefined();
     expect(await w.orgConnections.notionFor(w.a.orgId, USER_A)).toBeUndefined();
     // Nothing is left in the account's key space but the marks of what is deleted (none here), nothing system-wide names it but the queue of its meetings.
+    // Of the person, one entry stays for 40 days: what the account had used this month, two numbers (see app.metering.test.ts).
     expect(await keys(w, w.a.orgId)).toEqual([]);
-    expect((await w.config.list('')).filter((entry) => entry.key.includes(w.a.orgId) || entry.value.includes(w.a.orgId) || entry.key.includes(USER_A)).map((entry) => entry.key)).toEqual([`purge:org:${w.a.orgId}`]);
+    expect((await w.config.list('')).filter((entry) => entry.key.includes(w.a.orgId) || entry.value.includes(w.a.orgId) || entry.key.includes(USER_A)).map((entry) => entry.key)).toEqual([`purge:org:${w.a.orgId}`, `usage-carry:${USER_A}`]);
+    expect(await w.config.get(`usage-carry:${USER_A}`)).toBe(JSON.stringify({ period: '2026-01', seconds: 0, meetings: 3 }));
     expect((await keys(w)).filter((key) => key.startsWith('session')).sort()).toEqual([`session-seen:${hashKey(w.b.session)}`, `session:${hashKey(w.b.session)}`]);
     expect(await others()).toBe(before);
     expect(w.log.entries.at(-1)).toEqual({ level: 'info', message: 'account deleted', data: { orgId: w.a.orgId } });
@@ -911,12 +912,16 @@ describe('deleting the account', () => {
     expect(await w.meetings.listPendingDeletions()).toEqual([]);
   });
 
-  it('the same person signing in again begins a NEW account, with nothing of the old one', async () => {
+  it('the same person signing in again begins a NEW account, with nothing of the old one but what it used this month', async () => {
     const w = await accountWithEverything();
     await w.app.deleteAccount(w.a.write);
     const again = await signIn(w, USER_A, 'ntn_A-NEW');
     expect(again.orgId).not.toBe(w.a.orgId);
-    expect(await w.app.me(again.read)).toEqual({ account: { id: again.orgId, plan: 'free', role: 'owner' }, user: { id: USER_A, name: '' }, notion: { connected: true } });
+    expect(await w.app.me(again.read)).toEqual({
+      account: { id: again.orgId, plan: 'free', role: 'owner', usage: { usedSeconds: 0, meetingsUsed: 3, meetingsLimit: 5, periodEnd: '2026-01-31T15:00:00.000Z' } },
+      user: { id: USER_A, name: '' },
+      notion: { connected: true },
+    });
     expect((await w.app.listWatchedPages(again.read)).pages).toEqual([]);
     expect((await w.app.listMyMeetings(again.read)).meetings).toEqual([]);
     // The old sessions are no way into the new account.

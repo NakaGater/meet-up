@@ -31,7 +31,9 @@ import { accessFor, hashKey, safeEqual } from '../core/auth.js';
 import { applyAiResult, applyHumanOp } from '../core/board.js';
 import type { BoardState } from '../core/board.js';
 import { stripInvisible } from '../core/text.js';
-import { parseNotionPageId, parseWebhook, verifySignature } from '../core/notion.js';
+import { isDefinitelyUnreadable, parseNotionPageId, parseWebhook, verifySignature } from '../core/notion.js';
+import { isPlanId, meteredSpan, usagePeriod } from '../core/plans.js';
+import type { PlanId } from '../core/plans.js';
 import { resultsBlocks } from '../core/results.js';
 import { OAuthExchangeError, oauthErrorCode } from '../core/oauth.js';
 import { DEFAULT_ORG_ID, isOrgId, isUserId, OrgNotConnectedError } from '../core/org.js';
@@ -109,6 +111,8 @@ import {
   RESULTS_RETRY_SECONDS,
   MAX_CALLOUT_BLOCKS,
   MAX_COMMIT_ATTEMPTS,
+  MAX_EXTRA_HOURS,
+  METER_MAX_GAP_SECONDS,
   MAX_FINAL_SUMMARIZE_CALLS,
   MAX_MEETINGS_PER_TOKEN_PER_DAY,
   MAX_PUSH_TOKENS,
@@ -157,6 +161,7 @@ import { createAccounts } from './accounts.js';
 import type { Accounts } from './accounts.js';
 import type { AppConfig, WebhookSubscription } from './config.js';
 import { AppError } from './errors.js';
+import { createMetering } from './metering.js';
 import { displayName, parseClientMessage, RelayLimiter } from './ws.js';
 import type { ParsedFrame } from './ws.js';
 
@@ -395,6 +400,16 @@ export interface App extends AccountRoutes {
   listPushTokens(adminKey: string | undefined): Promise<{ tokens: PushTokenInfo[] }>;
   /** Idempotent. */
   deletePushToken(adminKey: string | undefined, id: string): Promise<void>;
+  /**
+   * Usage metering: an operator sets the plan of account `orgId` (one of PLAN_IDS) and, optionally, the
+   * hours of AI time the account may use per month on top of the plan's (`extraHours`, a whole number
+   * 0..MAX_EXTRA_HOURS; absent = 0, i.e. an allowance set before is removed). This is the only way a plan
+   * changes: nothing a signed-in person sends does. It takes effect with the next summarizer call of each
+   * of the account's meetings. `unauthorized` without the admin key; `invalid` for a value that is not an
+   * org id, an unknown plan or an allowance out of range; `forbidden` for the default org (it has no
+   * plan and is not metered); `not_found` for an account that does not exist.
+   */
+  setAccountPlan(adminKey: string | undefined, orgId: string, input: { plan?: unknown; extraHours?: unknown }): Promise<{ account: { id: string; plan: PlanId; extraHours: number } }>;
 
   /**
    * Stores the access token of the connection of a user of an org to Notion or Slack, replacing the one
@@ -572,7 +587,15 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
   /** The public Notion connection (undefined = off), and where Notion sends the browser back to. */
   const oauth = deps.notionOAuth;
-  const accounts = createAccounts(deps, config, oauth !== undefined);
+  /**
+   * Usage metering (metering.ts). The accounts are metered; the default org, the deployment itself, is
+   * not: it has no plan, nothing is counted for it and nothing ever stops its AI but the limits it always had.
+   */
+  const metering = createMetering(deps, config);
+  const isMetered = (meeting: Pick<Meeting, 'orgId'>): boolean => meeting.orgId !== DEFAULT_ORG_ID;
+  /** The longest time one stored summarizer result counts: never less than the calls are apart by configuration. */
+  const meterGapSeconds = Math.max(METER_MAX_GAP_SECONDS, config.pollIntervalSeconds + config.summarize.maxWaitSeconds);
+  const accounts = createAccounts(deps, config, oauth !== undefined, metering);
 
   const redirectUri = (config.apiBaseUrl || config.publicBaseUrl) + NOTION_OAUTH_CALLBACK_PATH;
 
@@ -580,8 +603,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
   const nowMs = (): number => Date.parse(clock.now());
   const presenceLimiter = new RelayLimiter(PRESENCE_MIN_INTERVAL_MS, PRESENCE_TRACKED_CONNECTIONS);
 
-  const aiPausedOf = (meeting: Meeting): BoardSnapshot['meeting']['aiPaused'] =>
-    meeting.llmCalls >= config.maxLlmCallsPerMeeting ? 'budget' : '';
+  /** (The account's limit first: it is the one somebody can do something about.) */
+  const aiPausedOf = (meeting: Meeting): BoardSnapshot['meeting']['aiPaused'] => {
+    if (meeting.usageLimited) return 'plan';
+    return meeting.llmCalls >= config.maxLlmCallsPerMeeting ? 'budget' : '';
+  };
   const isTruncated = (meeting: Meeting): boolean => meeting.eventCount >= config.maxEventsPerMeeting;
   const flagsOf = (meeting: Meeting): ViewFlags => ({ aiPaused: aiPausedOf(meeting), historyTruncated: isTruncated(meeting) });
   /** Whether a tick holds the board right now (an unset or unreadable lease never does). */
@@ -803,6 +829,34 @@ export function createApp(deps: Deps, config: AppConfig): App {
   }
 
   /**
+   * Metering: whether the AI may be called for a metered meeting NOW, by its account's plan and usage and
+   * the operator's cap (`Metering.stopReasonOf`: read afresh each time, so a changed plan, a new month and
+   * what the account's other meetings used all take effect with the next call). What it finds is stored on
+   * the meeting (`usageLimited`) whenever it changed, which tells the board (see `prepare`). Returns the
+   * meeting afterwards.
+   */
+  async function settleLimit(meeting: Meeting): Promise<Meeting> {
+    const usageLimited = (await metering.stopReasonOf(meeting)) !== '';
+    if (usageLimited === meeting.usageLimited) return meeting;
+    const { meeting: after } = await transact(meeting.id, async () => ({ value: undefined, change: quietly({ usageLimited }) }), 'ai');
+    // Stryker disable next-line StringLiteral: log text
+    log.info(usageLimited ? 'usage limit reached: the AI is stopped for the meeting' : 'usage limit no longer reached: the AI goes on', ref(meeting));
+    return after;
+  }
+
+  /**
+   * Metering: counts a new meeting of a metered account as one of its month's (`planOrdinal`) and settles
+   * whether the AI may work on it. A meeting is counted when it is created, or by its first tick when that
+   * did not get this far. (A function that dies between counting and storing the number counts the meeting
+   * a second time later: like the LLM budget, the count errs on the side of the operator's money.)
+   */
+  async function admit(meeting: Meeting): Promise<Meeting> {
+    const planOrdinal = await metering.countMeeting(meeting.orgId, meeting.createdAt);
+    const { meeting: counted } = await transact(meeting.id, async () => ({ value: undefined, change: quietly({ planOrdinal }) }), 'ai');
+    return settleLimit(counted);
+  }
+
+  /**
    * `postLink` posts the board link where the participants of the source will find it, and returns what
    * it posted it as (kept for rewriting / removing it later). Absent for a meeting without a source.
    */
@@ -860,9 +914,24 @@ export function createApp(deps: Deps, config: AppConfig): App {
       threadSearchedTs: '',
       resultBlockIds: [],
       resultsPendingSince: '',
+      planOrdinal: 0,
+      usage: {},
+      meteredAt: '',
+      usageLimited: false,
     };
     if (!(await meetings.createMeeting(meeting, sourceKey))) return undefined;
     const created: CreatedMeeting = { meetingId, url: boardUrl(meetingId, key) };
+    // Metering: the meeting is counted against its account's month, and beyond the plan's limit its board
+    // says so from the start (it is still created: the link in the page leads to the explanation).
+    // Before the tick chain starts, so that the two never count at once; should it fail, the first tick counts.
+    if (isMetered(meeting)) {
+      try {
+        await admit(meeting);
+      } catch (error) {
+        // Stryker disable next-line StringLiteral: log text
+        log.warn('counting the meeting failed, the first tick counts it', { ...ref(meeting), error: errorName(error) });
+      }
+    }
     // The start of the meeting's one tick chain. S4: before the link is posted, so that the chain runs
     // whatever becomes of that call (and of this function while it waits for it).
     await scheduler.scheduleTick(meetingId, 0, meeting.tickSeq);
@@ -1181,6 +1250,11 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * the turn (it is logged and counted, so the next turn starts after it): a user whose connection is
    * gone or revoked costs at most one request per turn, and one unreadable page does not keep the others
    * from being read.
+   *
+   * Stale claims (config.ts, WATCH_UNREADABLE_PREFIX): what this read finds out anyway is all that is
+   * used, no request is made for it. A page that is definitely unreadable for the holder of its claim is
+   * noted, with the time; a page that is read is cleared; a page that has been unreadable for
+   * STALE_CLAIM_SECONDS without one successful read is released (`Accounts.pageUnreadable`).
    */
   async function sweepOrg(orgId: string, budget: number, created: CreatedMeeting[]): Promise<number> {
     const pages = await accounts.watchedPageIds(orgId);
@@ -1188,13 +1262,26 @@ export function createApp(deps: Deps, config: AppConfig): App {
     if (count === 0) return 0;
     const space = orgConfig(orgId);
     const from = cursorOf(await space.get(WATCH_CURSOR_KEY));
+    const unreadable = await accounts.unreadablePages(orgId);
     let read = 0;
     try {
       while (read < count) {
         const pageId = pages[(from + read) % pages.length] as string;
         read += 1;
         const claim = await accounts.claimOf(pageId);
-        if (claim?.orgId === orgId) created.push(...(await detectPageOf(orgId, claim.userId, pageId)));
+        if (claim?.orgId !== orgId) continue;
+        const since = unreadable.get(pageId);
+        let blocks: DetectedMeetingBlock[];
+        try {
+          blocks = await (await notionOf(orgId, claim.userId)).findMeetingBlocks(pageId);
+        } catch (error) {
+          // Stale claims: only what says the page is NOT THERE for the account counts against the claim;
+          // an error that may pass (overload, rate limit, no answer) neither counts nor clears anything.
+          if (isDefinitelyUnreadable(error)) await accounts.pageUnreadable(orgId, pageId, since);
+          throw error;
+        }
+        if (since !== undefined) await accounts.pageRead(orgId, pageId);
+        created.push(...(await ensureAll(orgId, claim.userId, blocks)));
       }
     } catch (error) {
       // Stryker disable next-line StringLiteral: log text
@@ -1343,6 +1430,13 @@ export function createApp(deps: Deps, config: AppConfig): App {
     await transact(meetingId, async () => ({ value: undefined, change: quietly({ aiLockUntil: aiLockUntil() }) }), 'ai');
   }
 
+  /** Metering: the meeting's usage after one more stored summarizer result at `now`. */
+  function metered(current: Meeting, now: string): Pick<Meeting, 'usage' | 'meteredAt'> {
+    const period = usagePeriod(now);
+    const seconds = meteredSpan({ now, meteredAt: current.meteredAt, createdAt: current.createdAt }, meterGapSeconds);
+    return { usage: { ...current.usage, [period]: (current.usage[period] ?? 0) + seconds }, meteredAt: now };
+  }
+
   /**
    * One summarizer call for `batch` (the oldest pending segments), folded into the board.
    * Returns the meeting afterwards, or undefined when the batch was not digested.
@@ -1410,6 +1504,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
           value: undefined,
           change: {
             set: {
+              // Metering: the time this result counts is stored with the result, in one commit (see core/plans.ts).
+              ...(isMetered(current) ? metered(current, now) : {}),
               summary: applied.state.summary,
               nextUp: applied.state.nextUp,
               itemCounter: applied.state.itemCounter,
@@ -1516,6 +1612,20 @@ export function createApp(deps: Deps, config: AppConfig): App {
       }
     }
 
+    // Metering. A meeting its creation did not get to count is counted now; and whatever the meeting
+    // record says was used is added to the totals (a tick that died between storing a result and adding
+    // its time left that behind; adding again what is added already changes nothing).
+    const usesPlan = isMetered(meeting);
+    if (usesPlan) {
+      if (meeting.planOrdinal === 0) meeting = await admit(meeting);
+      await metering.sync(meeting);
+    }
+    /** Whether the AI may be called now: for a metered meeting, asked afresh before every call. */
+    const allowed = async (): Promise<boolean> => {
+      if (usesPlan) meeting = await settleLimit(meeting);
+      return !meeting.usageLimited;
+    };
+
     const now = clock.now();
     const { createdAt, lastTranscriptAt, lastSummarizedAt, sourceEndedAt } = meeting;
     const segments = currentSegments(await meetings.listSegments(meetingId));
@@ -1543,17 +1653,25 @@ export function createApp(deps: Deps, config: AppConfig): App {
       // S4: nor is the model called for a board nobody can open yet (its link was never posted).
       const unposted = meeting.linkPendingSince !== '' && meeting.calloutBlockIds.length === 0;
       if (!due || !hasBudget(meeting) || unposted) break;
+      // Metering: at the limit of its account's plan the AI stops, like at the end of the budget; the
+      // meeting stays open, people go on editing and the transcript goes on being stored.
+      if (!(await allowed())) break;
       const batch = takeBatch(pending, config.maxCharsPerSummarize);
       const after = await summarizeBatch(meeting, segments, batch, final && batch.length === pending.length);
       // A failure never blocks the end of the meeting; what is left stays unsummarized.
       if (!after) break;
       meeting = after;
+      if (usesPlan) {
+        // The time just stored goes into the totals at once, and a limit it reached shows on the board at once.
+        await metering.sync(meeting);
+        meeting = await settleLimit(meeting);
+      }
     }
 
     if (!final) return true;
     // Nothing was left to digest on this final pass: the model still gets one call to close the board
     // (reserved like every call; none for a meeting that ended meanwhile or has no budget left).
-    const reserved = digested ? await reserveCall(meetingId, (current) => current.status !== 'ended') : undefined;
+    const reserved = digested && (await allowed()) ? await reserveCall(meetingId, (current) => current.status !== 'ended') : undefined;
     const closing = reserved ? await closingResult(reserved, segments) : NO_OPS;
     await takeLease(meetingId);
     await transact(
@@ -2108,6 +2226,21 @@ export function createApp(deps: Deps, config: AppConfig): App {
       await defaultOrgConfig.delete(PUSH_USAGE_PREFIX + id);
       // Stryker disable next-line StringLiteral: log text
       log.info('push token deleted', { id });
+    },
+
+    async setAccountPlan(adminKey, orgId, input) {
+      requireAdmin(adminKey);
+      if (!isOrgId(orgId)) throw new AppError('invalid');
+      // The default org is the deployment itself: it has no plan.
+      if (orgId === DEFAULT_ORG_ID) throw new AppError('forbidden');
+      const { plan, extraHours = 0 } = input;
+      if (!isPlanId(plan) || !Number.isInteger(extraHours) || (extraHours as number) < 0 || (extraHours as number) > MAX_EXTRA_HOURS) throw new AppError('invalid');
+      if (!(await accounts.exists(orgId))) throw new AppError('not_found');
+      const hours = extraHours as number;
+      await metering.setPlan(orgId, { plan, extraSeconds: hours * 3600 });
+      // Stryker disable next-line StringLiteral: log text
+      log.info('account plan set', { orgId, plan, extraHours: hours });
+      return { account: { id: orgId, plan, extraHours: hours } };
     },
 
     async storeConnection(orgId, userId, provider, token) {

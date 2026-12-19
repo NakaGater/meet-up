@@ -27,6 +27,7 @@ import { DEFAULT_ORG_ID, orgId as checkedOrgId, userId as checkedUserId } from '
 import { CachedOrgConnections } from '../adapters/org-connections.js';
 import { HttpSlackGateway } from '../adapters/slack-http.js';
 import { SlackSimulator } from './slack-sim.js';
+import { checkAdvance } from '../core/plans.js';
 import type { NoteBlock } from '../core/results.js';
 import type {
   AiResult,
@@ -581,6 +582,28 @@ class MemoryKeySpace implements ConfigStore {
       : { value: undefined, count: 1, expiresAtMs: Date.parse(this.clock.now()) + ttlSeconds * 1000 };
     this.entries.set(key, next);
     return next.count;
+  }
+
+  async counter(key: string): Promise<number> {
+    return this.live(key)?.count ?? 0;
+  }
+
+  async advance(part: string, from: number, to: number, total: string, ttlSeconds: number): Promise<boolean> {
+    checkAdvance(from, to);
+    // (Checked and written without a pause in between: one step, like the transaction of the table.)
+    if ((this.live(part)?.count ?? 0) !== from) return false;
+    const expiresAtMs = Date.parse(this.clock.now()) + ttlSeconds * 1000;
+    for (const [key, add] of [[part, to - from], [total, to - from]] as const) {
+      const current = this.live(key) ?? { value: undefined, count: 0, expiresAtMs };
+      this.entries.set(key, { ...current, count: current.count + add });
+    }
+    return true;
+  }
+
+  async deleteIfEquals(key: string, expected: string): Promise<boolean> {
+    if (this.live(key)?.value !== expected) return false;
+    this.entries.delete(key);
+    return true;
   }
 }
 

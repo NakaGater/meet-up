@@ -38,6 +38,8 @@ describe('defaultConfig', () => {
       // Stage 3: the deployment's own Notion workspace is not named; an org other than the default one has at most 10 live boards.
       notionWorkspaceId: '',
       maxLiveMeetingsPerOrg: 10,
+      // Usage metering: no system-wide cap on metered AI hours unless an operator sets one.
+      monthlyAiHoursCap: 0,
     });
   });
 
@@ -51,7 +53,7 @@ describe('defaultConfig', () => {
 });
 
 describe('tuningFromEnv', () => {
-  const DEFAULTS = { pollIntervalSeconds: 15, summarize: { minChars: 600, maxWaitSeconds: 60 }, maxLiveHuddles: 20, maxLiveHuddlesPerChannel: 3, maxLiveMeetingsPerOrg: 10 };
+  const DEFAULTS = { pollIntervalSeconds: 15, summarize: { minChars: 600, maxWaitSeconds: 60 }, maxLiveHuddles: 20, maxLiveHuddlesPerChannel: 3, maxLiveMeetingsPerOrg: 10, monthlyAiHoursCap: 0 };
 
   function tune(env: Parameters<typeof tuningFromEnv>[0]) {
     const log = new RecordingLogger();
@@ -60,7 +62,7 @@ describe('tuningFromEnv', () => {
 
   it('keeps the defaults, silently, when nothing is set', () => {
     expect(tune({})).toEqual({ tuning: DEFAULTS, warnings: [] });
-    expect(tune({ POLL_INTERVAL_SECONDS: '', SUMMARIZE_MIN_CHARS: '', SUMMARIZE_MAX_WAIT_SECONDS: '', MAX_LIVE_HUDDLES: '', MAX_LIVE_HUDDLES_PER_CHANNEL: '', MAX_LIVE_MEETINGS_PER_ORG: '' })).toEqual({
+    expect(tune({ POLL_INTERVAL_SECONDS: '', SUMMARIZE_MIN_CHARS: '', SUMMARIZE_MAX_WAIT_SECONDS: '', MAX_LIVE_HUDDLES: '', MAX_LIVE_HUDDLES_PER_CHANNEL: '', MAX_LIVE_MEETINGS_PER_ORG: '', MONTHLY_AI_HOURS_CAP: '' })).toEqual({
       tuning: DEFAULTS,
       warnings: [],
     });
@@ -74,6 +76,7 @@ describe('tuningFromEnv', () => {
     expect(tune({ MAX_LIVE_HUDDLES: '50', MAX_LIVE_HUDDLES_PER_CHANNEL: '5' })).toEqual({ tuning: { ...DEFAULTS, maxLiveHuddles: 50, maxLiveHuddlesPerChannel: 5 }, warnings: [] });
     expect(tune({ MAX_LIVE_HUDDLES: '7' }).tuning).toEqual({ ...DEFAULTS, maxLiveHuddles: 7 });
     expect(tune({ MAX_LIVE_MEETINGS_PER_ORG: '4' })).toEqual({ tuning: { ...DEFAULTS, maxLiveMeetingsPerOrg: 4 }, warnings: [] });
+    expect(tune({ MONTHLY_AI_HOURS_CAP: '500' })).toEqual({ tuning: { ...DEFAULTS, monthlyAiHoursCap: 500 }, warnings: [] });
     expect(tune({ MAX_LIVE_HUDDLES_PER_CHANNEL: '1' }).tuning).toEqual({ ...DEFAULTS, maxLiveHuddlesPerChannel: 1 });
     expect(tune({ POLL_INTERVAL_SECONDS: '60' }).tuning).toEqual({ ...DEFAULTS, pollIntervalSeconds: 60 });
     expect(tune({ SUMMARIZE_MIN_CHARS: '1000' }).tuning.summarize).toEqual({ minChars: 1000, maxWaitSeconds: 60 });
@@ -88,13 +91,14 @@ describe('tuningFromEnv', () => {
       MAX_LIVE_HUDDLES: { min: 1, max: 1000 },
       MAX_LIVE_HUDDLES_PER_CHANNEL: { min: 1, max: 1000 },
       MAX_LIVE_MEETINGS_PER_ORG: { min: 1, max: 1000 },
+      MONTHLY_AI_HOURS_CAP: { min: 1, max: 1_000_000 },
     });
-    expect(tune({ POLL_INTERVAL_SECONDS: '5', SUMMARIZE_MIN_CHARS: '1', SUMMARIZE_MAX_WAIT_SECONDS: '1', MAX_LIVE_HUDDLES: '1', MAX_LIVE_HUDDLES_PER_CHANNEL: '1', MAX_LIVE_MEETINGS_PER_ORG: '1' })).toEqual({
-      tuning: { pollIntervalSeconds: 5, summarize: { minChars: 1, maxWaitSeconds: 1 }, maxLiveHuddles: 1, maxLiveHuddlesPerChannel: 1, maxLiveMeetingsPerOrg: 1 },
+    expect(tune({ POLL_INTERVAL_SECONDS: '5', SUMMARIZE_MIN_CHARS: '1', SUMMARIZE_MAX_WAIT_SECONDS: '1', MAX_LIVE_HUDDLES: '1', MAX_LIVE_HUDDLES_PER_CHANNEL: '1', MAX_LIVE_MEETINGS_PER_ORG: '1', MONTHLY_AI_HOURS_CAP: '1' })).toEqual({
+      tuning: { pollIntervalSeconds: 5, summarize: { minChars: 1, maxWaitSeconds: 1 }, maxLiveHuddles: 1, maxLiveHuddlesPerChannel: 1, maxLiveMeetingsPerOrg: 1, monthlyAiHoursCap: 1 },
       warnings: [],
     });
-    expect(tune({ POLL_INTERVAL_SECONDS: '900', SUMMARIZE_MIN_CHARS: '3600', SUMMARIZE_MAX_WAIT_SECONDS: '3600', MAX_LIVE_HUDDLES: '1000', MAX_LIVE_HUDDLES_PER_CHANNEL: '1000', MAX_LIVE_MEETINGS_PER_ORG: '1000' })).toEqual({
-      tuning: { pollIntervalSeconds: 900, summarize: { minChars: 3600, maxWaitSeconds: 3600 }, maxLiveHuddles: 1000, maxLiveHuddlesPerChannel: 1000, maxLiveMeetingsPerOrg: 1000 },
+    expect(tune({ POLL_INTERVAL_SECONDS: '900', SUMMARIZE_MIN_CHARS: '3600', SUMMARIZE_MAX_WAIT_SECONDS: '3600', MAX_LIVE_HUDDLES: '1000', MAX_LIVE_HUDDLES_PER_CHANNEL: '1000', MAX_LIVE_MEETINGS_PER_ORG: '1000', MONTHLY_AI_HOURS_CAP: '1000000' })).toEqual({
+      tuning: { pollIntervalSeconds: 900, summarize: { minChars: 3600, maxWaitSeconds: 3600 }, maxLiveHuddles: 1000, maxLiveHuddlesPerChannel: 1000, maxLiveMeetingsPerOrg: 1000, monthlyAiHoursCap: 1_000_000 },
       warnings: [],
     });
   });
@@ -116,6 +120,10 @@ describe('tuningFromEnv', () => {
     ['MAX_LIVE_HUDDLES_PER_CHANNEL', '1001', 1, 1000, 3],
     ['MAX_LIVE_MEETINGS_PER_ORG', '0', 1, 1000, 10],
     ['MAX_LIVE_MEETINGS_PER_ORG', '1001', 1, 1000, 10],
+    // (An ignored cap is NO cap: the warning is all that says so.)
+    ['MONTHLY_AI_HOURS_CAP', '0', 1, 1_000_000, 0],
+    ['MONTHLY_AI_HOURS_CAP', '1000001', 1, 1_000_000, 0],
+    ['MONTHLY_AI_HOURS_CAP', '2.5', 1, 1_000_000, 0],
   ] as const)('falls back to the default with a warning for %s=%s', (name, value, min, max, fallback) => {
     const { tuning, warnings } = tune({ [name]: value });
     expect(tuning).toEqual(DEFAULTS);

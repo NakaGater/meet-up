@@ -5,7 +5,8 @@
  *
  * Layout (the words are those of the board and of its Markdown export, see view.ts):
  *   heading   📋 会議の結果（meet-up）            <- the marker people recognise the section by
- *   paragraph how the section is maintained
+ *   paragraph how the section is maintained (and, first, that the AI was stopped at the account's
+ *             usage limit, when it was: in the same block, so the section never grows by it)
  *   paragraph the final summary
  *   heading   決定事項   + one bullet per tentative / decided issue ("論点 → 選んだ選択肢（仮決定）（理由：…）")
  *   heading   未決事項   + one bullet per issue that is still open or deferred, and per open question
@@ -22,6 +23,7 @@
  *    cannot write a working link at the end of a meeting; and the one link on the page (the callout next
  *    to the meeting block) is the one that is rewritten when the key is rotated and removed with the board.
  */
+import { USAGE_LIMIT_NOTICE } from './plans.js';
 import type { BoardItem, Meeting } from './types.js';
 import { buildView, decisions, isHidden, optionState } from './view.js';
 
@@ -74,7 +76,7 @@ function section<B extends NoteBlock>(title: string, entries: B[]): NoteBlock[] 
 }
 
 /** The results section of `meeting` with the cards `items` (all stored items, tombstones included). */
-export function resultsBlocks(meeting: Pick<Meeting, 'summary'>, items: BoardItem[]): NoteBlock[] {
+export function resultsBlocks(meeting: Pick<Meeting, 'summary'> & Partial<Pick<Meeting, 'usageLimited'>>, items: BoardItem[]): NoteBlock[] {
   const view = buildView(items);
   const cards = [...view.byId.values()].filter((item) => !isHidden(item, view.byId)).sort((a, b) => a.order - b.order);
   const optionsOf = (issue: BoardItem): BoardItem[] => cards.filter((item) => item.kind === 'option' && item.parentId === issue.id);
@@ -101,7 +103,7 @@ export function resultsBlocks(meeting: Pick<Meeting, 'summary'>, items: BoardIte
 
   return [
     { type: 'heading', level: 2, text: RESULTS_HEADING },
-    { type: 'paragraph', text: RESULTS_NOTICE },
+    { type: 'paragraph', text: meeting.usageLimited ? `${USAGE_LIMIT_NOTICE}。${RESULTS_NOTICE}` : RESULTS_NOTICE },
     { type: 'paragraph', text: noteText(meeting.summary) || RESULTS_NO_SUMMARY },
     ...section('決定事項', decided),
     ...section('未決事項', open),

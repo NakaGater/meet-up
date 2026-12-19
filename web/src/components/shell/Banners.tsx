@@ -1,10 +1,12 @@
 import type { JSX } from 'preact';
+import { USAGE_LIMIT_NOTICE } from '../../../../src/core/plans.js';
 import type { BoardSnapshot } from '../../../../src/core/types.js';
 import type { Ctx } from '../ctx.js';
 
 const AI_PAUSED = {
   '': '',
   budget: 'AI による自動更新は、利用上限に達したため止まっています。手作業での編集は続けられます。',
+  plan: `${USAGE_LIMIT_NOTICE}。手作業での編集は続けられます。`,
 } as const;
 
 const ENDED = { live: '', ended: 'この会議は終了しました。AI による更新は止まっています。' } as const;

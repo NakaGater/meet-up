@@ -243,6 +243,52 @@ describe('failures that are not a lost race are not swallowed', () => {
   });
 });
 
+describe('metering steps and conditional deletes (the emulation of transactions in the contract suite is not atomic)', () => {
+  it('moves a part and its total in ONE transaction and no write on the side, for a new part and for one that exists', async () => {
+    ddb.on(TransactWriteCommand).resolves({});
+    expect(await config.advance('part', 0, 60, 'total', 600)).toBe(true);
+    expect(await config.forOrg('acme').advance('part', 60, 90, 'total', 600)).toBe(true);
+    expect(calls(TransactWriteCommand)).toHaveLength(2);
+    expect(loneWrites()).toBe(0);
+    expect(calls(UpdateCommand)).toHaveLength(0);
+    // Both rows of a step are rows of the one key space it was made in.
+    const keysOf = (input: { TransactItems: Array<{ Update: { Key: { pk: string; sk: string } } }> }) => input.TransactItems.map((entry) => entry.Update.Key);
+    expect((calls(TransactWriteCommand) as Array<Parameters<typeof keysOf>[0]>).map(keysOf)).toEqual([
+      [{ pk: 'CFG', sk: 'part' }, { pk: 'CFG', sk: 'total' }],
+      [{ pk: 'CFG#acme', sk: 'part' }, { pk: 'CFG#acme', sk: 'total' }],
+    ]);
+  });
+
+  it('reads a step that lost its condition as false, a conditional delete likewise, and rethrows any other failure', async () => {
+    for (const name of ['TransactionCanceledException', 'ConditionalCheckFailedException']) {
+      ddb.reset();
+      ddb.on(TransactWriteCommand).rejects(named(name));
+      ddb.on(DeleteCommand).rejects(named(name));
+      expect(await config.advance('part', 0, 60, 'total', 600)).toBe(false);
+      expect(await config.deleteIfEquals('k', 'v')).toBe(false);
+    }
+    ddb.reset();
+    ddb.on(TransactWriteCommand).rejects(named('ProvisionedThroughputExceededException'));
+    ddb.on(DeleteCommand).rejects(named('InternalServerError'));
+    await expect(config.advance('part', 0, 60, 'total', 600)).rejects.toThrow('ProvisionedThroughputExceededException');
+    await expect(config.deleteIfEquals('k', 'v')).rejects.toThrow('InternalServerError');
+  });
+
+  it('deletes conditionally in ONE request: the condition travels with the delete', async () => {
+    ddb.on(DeleteCommand).resolves({});
+    expect(await config.deleteIfEquals('k', 'v')).toBe(true);
+    expect(calls(DeleteCommand)).toHaveLength(1);
+    expect(calls(DeleteCommand)[0]).toMatchObject({ Key: { pk: 'CFG', sk: 'k' }, ConditionExpression: expect.any(String) });
+    expect(ddb.calls()).toHaveLength(1);
+  });
+
+  it('reads a counter with a consistent read', async () => {
+    ddb.on(GetCommand).resolves({ Item: { pk: 'CFG', sk: 'n', n: 7 } });
+    expect(await config.counter('n')).toBe(7);
+    expect(calls(GetCommand)).toEqual([expect.objectContaining({ ConsistentRead: true })]);
+  });
+});
+
 describe('a query that reports no rows at all (the field is optional in the SDK)', () => {
   it('reads as an empty result everywhere, instead of failing', async () => {
     ddb.on(GetCommand).resolves({});

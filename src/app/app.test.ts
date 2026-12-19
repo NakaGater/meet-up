@@ -583,6 +583,11 @@ describe('meeting detection', () => {
       threadSearchedTs: '',
       resultBlockIds: [],
       resultsPendingSince: '',
+      // Usage metering: a meeting of the default org is not counted, not metered and not limited.
+      planOrdinal: 0,
+      usage: {},
+      meteredAt: '',
+      usageLimited: false,
     });
   });
 

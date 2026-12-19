@@ -138,6 +138,12 @@ export interface StackConfig {
    * MAX_LIVE_MEETINGS_PER_ORG. A meeting above it gets no board for now (one log line). Unset = the app's own default (10).
    */
   maxLiveMeetingsPerOrg?: number;
+  /**
+   * Safety valve of usage metering: the most hours of AI time all metered accounts together may use in one
+   * calendar month (Asia/Tokyo), passed to the Lambdas as MONTHLY_AI_HOURS_CAP. When it is reached every
+   * metered account stops being summarized until the next month and one error line is logged. Unset = no cap.
+   */
+  monthlyAiHoursCap?: number;
 }
 
 /** Accepted ranges of the pacing settings and huddle caps (the same ones the app enforces; 900 s is the longest SQS delay). */
@@ -148,6 +154,7 @@ export const TUNING_RANGES = {
   maxLiveHuddles: { min: 1, max: 1000 },
   maxLiveHuddlesPerChannel: { min: 1, max: 1000 },
   maxLiveMeetingsPerOrg: { min: 1, max: 1000 },
+  monthlyAiHoursCap: { min: 1, max: 1_000_000 },
 } as const;
 
 /**
@@ -377,5 +384,6 @@ export function configFromContext(get: Lookup): StackConfig {
     maxLiveHuddles: optionalTuning(get('maxLiveHuddles'), 'maxLiveHuddles'),
     maxLiveHuddlesPerChannel: optionalTuning(get('maxLiveHuddlesPerChannel'), 'maxLiveHuddlesPerChannel'),
     maxLiveMeetingsPerOrg: optionalTuning(get('maxLiveMeetingsPerOrg'), 'maxLiveMeetingsPerOrg'),
+    monthlyAiHoursCap: optionalTuning(get('monthlyAiHoursCap'), 'monthlyAiHoursCap'),
   };
 }

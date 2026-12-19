@@ -55,6 +55,7 @@ import {
 } from '@aws-sdk/lib-dynamodb';
 import { cursorPosition, listPosition, pageLimit } from '../core/listing.js';
 import { DEFAULT_ORG_ID, orgId as checkedOrgId } from '../core/org.js';
+import { checkAdvance } from '../core/plans.js';
 import type {
   Clock,
   ConfigStore,
@@ -230,7 +231,7 @@ function orgIndexKey(meeting: Pick<Meeting, 'id' | 'orgId' | 'createdAt'>): Key 
 
 const LATER_FIELD_DEFAULTS: Pick<
   Meeting,
-  'orgId' | 'connectionUserId' | 'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt' | 'linkPendingSince' | 'rotatedAt' | 'transcriptFileId' | 'threadSearchedTs' | 'resultBlockIds' | 'resultsPendingSince'
+  'orgId' | 'connectionUserId' | 'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt' | 'linkPendingSince' | 'rotatedAt' | 'transcriptFileId' | 'threadSearchedTs' | 'resultBlockIds' | 'resultsPendingSince' | 'planOrdinal' | 'usage' | 'meteredAt' | 'usageLimited'
 > = {
   // A meeting stored before there were orgs belongs to the default org.
   orgId: DEFAULT_ORG_ID,
@@ -249,6 +250,11 @@ const LATER_FIELD_DEFAULTS: Pick<
   // Results at the source: none were written, none are owed.
   resultBlockIds: [],
   resultsPendingSince: '',
+  // Usage metering: a meeting stored before there was any was not counted, and is not limited.
+  planOrdinal: 0,
+  usage: {},
+  meteredAt: '',
+  usageLimited: false,
 };
 
 export class DynamoMeetingRepository implements MeetingRepository {
@@ -711,6 +717,56 @@ class DynamoKeySpace implements ConfigStore {
     }
     await this.doc.send(new PutCommand({ TableName: this.table, Item: { ...Key, n: 1, ttl } }));
     return 1;
+  }
+
+  async counter(key: string): Promise<number> {
+    const row = await getRow(this.doc, this.table, this.partition, keyPart('config key', key));
+    return row && this.isCurrent(row) && typeof row.n === 'number' ? row.n : 0;
+  }
+
+  /**
+   * ONE transaction of two updates: the part moves only from `from` (a part at 0 is a row that is not
+   * there), and the total gets the difference by an atomic `ADD` in the same step. (A counter whose `ttl`
+   * has passed is not started again here: the counters this is used for expire long after anybody adds to them.)
+   */
+  async advance(part: string, from: number, to: number, total: string, ttlSeconds: number): Promise<boolean> {
+    checkAdvance(from, to);
+    const ttl = this.now() + ttlSeconds;
+    const keyOf = (key: string): Key => ({ pk: this.partition, sk: keyPart('config key', key) });
+    const ExpressionAttributeNames = { '#n': 'n', '#ttl': 'ttl' };
+    const moved = from === 0 ? { ConditionExpression: NOT_EXISTS, ExpressionAttributeValues: { ':to': to, ':ttl': ttl } } : { ConditionExpression: '#n = :from', ExpressionAttributeValues: { ':to': to, ':ttl': ttl, ':from': from } };
+    return conditional(() =>
+      this.doc.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            { Update: { TableName: this.table, Key: keyOf(part), UpdateExpression: 'SET #n = :to, #ttl = if_not_exists(#ttl, :ttl)', ExpressionAttributeNames, ...moved } },
+            {
+              Update: {
+                TableName: this.table,
+                Key: keyOf(total),
+                UpdateExpression: 'ADD #n :add SET #ttl = if_not_exists(#ttl, :ttl)',
+                ExpressionAttributeNames,
+                ExpressionAttributeValues: { ':add': to - from, ':ttl': ttl },
+              },
+            },
+          ],
+        }),
+      ),
+    );
+  }
+
+  async deleteIfEquals(key: string, expected: string): Promise<boolean> {
+    return conditional(() =>
+      this.doc.send(
+        new DeleteCommand({
+          TableName: this.table,
+          Key: { pk: this.partition, sk: keyPart('config key', key) },
+          ConditionExpression: '#value = :expected',
+          ExpressionAttributeNames: { '#value': 'value' },
+          ExpressionAttributeValues: { ':expected': expected },
+        }),
+      ),
+    );
   }
 
   private now(): number {

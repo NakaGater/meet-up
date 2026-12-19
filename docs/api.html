@@ -19,7 +19,7 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#conventions">共通の決まり</a><ol><li><a href="#errors">エラーの形式</a></li></ol></li><li><a href="#http">HTTP エンドポイント</a><ol><li><a href="#ep-snapshot">GET /api/meetings/{id}</a></li><li><a href="#ep-transcript">GET /api/meetings/{id}/transcript</a></li><li><a href="#ep-events">GET /api/meetings/{id}/events</a></li><li><a href="#ep-events-delete">DELETE /api/meetings/{id}/events</a></li><li><a href="#ep-ops">POST /api/meetings/{id}/ops</a></li><li><a href="#ep-segments">POST /api/meetings/{id}/segments</a></li><li><a href="#ep-end">POST /api/meetings/{id}/end</a></li><li><a href="#ep-rotate">POST /api/meetings/{id}/rotate-keys</a></li><li><a href="#ep-delete">DELETE /api/meetings/{id}</a></li><li><a href="#ep-create">POST /api/meetings</a></li><li><a href="#ep-setup">GET /api/admin/setup</a></li><li><a href="#ep-arm">POST /api/admin/webhook-arm</a></li><li><a href="#ep-push">push トークン</a></li><li><a href="#ep-webhook">POST /webhooks/notion/{token}</a></li><li><a href="#ep-slack">POST /webhooks/slack/events</a></li><li><a href="#ep-oauth">GET /oauth/notion/start、GET /oauth/notion/callback</a></li><li><a href="#ep-account">サインインした人の経路（/api/me、/api/watched-pages、/api/my/meetings、/api/session/sign-out、/api/connections/notion、/api/account）</a></li></ol></li><li><a href="#ws">WebSocket</a><ol><li><a href="#ws-patch">メッセージ：BoardPatch</a></li></ol></li><li><a href="#types">データ型</a><ol><li><a href="#type-item">BoardItem（カード）</a></li><li><a href="#humanop">HumanOp（人の編集操作）</a></li></ol></li><li><a href="#notion">Notion との連携</a><ol><li><a href="#notion-calls">本システムが呼ぶ Notion API</a></li><li><a href="#notion-block">読み取るブロックの形</a></li><li><a href="#notion-webhook">Webhook の処理</a></li></ol></li><li><a href="#llm-tool">LLM のツールスキーマ</a></li><li><a href="#config">設定</a><ol><li><a href="#cdk-context">デプロイ設定（CDK のコンテキスト）</a></li><li><a href="#env">Lambda の環境変数</a></li><li><a href="#ssm">SSM パラメーター</a></li><li><a href="#app-config">アプリケーションの既定値</a></li></ol></li><li><a href="#ddb-rows">DynamoDB の行形式</a></li><li><a href="#local-api">ローカルサーバーだけのエンドポイント</a></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#conventions">共通の決まり</a><ol><li><a href="#errors">エラーの形式</a></li></ol></li><li><a href="#http">HTTP エンドポイント</a><ol><li><a href="#ep-snapshot">GET /api/meetings/{id}</a></li><li><a href="#ep-transcript">GET /api/meetings/{id}/transcript</a></li><li><a href="#ep-events">GET /api/meetings/{id}/events</a></li><li><a href="#ep-events-delete">DELETE /api/meetings/{id}/events</a></li><li><a href="#ep-ops">POST /api/meetings/{id}/ops</a></li><li><a href="#ep-segments">POST /api/meetings/{id}/segments</a></li><li><a href="#ep-end">POST /api/meetings/{id}/end</a></li><li><a href="#ep-rotate">POST /api/meetings/{id}/rotate-keys</a></li><li><a href="#ep-delete">DELETE /api/meetings/{id}</a></li><li><a href="#ep-create">POST /api/meetings</a></li><li><a href="#ep-setup">GET /api/admin/setup</a></li><li><a href="#ep-arm">POST /api/admin/webhook-arm</a></li><li><a href="#ep-push">push トークン</a></li><li><a href="#ep-plan">PUT /api/admin/accounts/{id}/plan</a></li><li><a href="#ep-webhook">POST /webhooks/notion/{token}</a></li><li><a href="#ep-slack">POST /webhooks/slack/events</a></li><li><a href="#ep-oauth">GET /oauth/notion/start、GET /oauth/notion/callback</a></li><li><a href="#ep-account">サインインした人の経路（/api/me、/api/watched-pages、/api/my/meetings、/api/session/sign-out、/api/connections/notion、/api/account）</a></li></ol></li><li><a href="#ws">WebSocket</a><ol><li><a href="#ws-patch">メッセージ：BoardPatch</a></li></ol></li><li><a href="#types">データ型</a><ol><li><a href="#type-item">BoardItem（カード）</a></li><li><a href="#humanop">HumanOp（人の編集操作）</a></li></ol></li><li><a href="#notion">Notion との連携</a><ol><li><a href="#notion-calls">本システムが呼ぶ Notion API</a></li><li><a href="#notion-block">読み取るブロックの形</a></li><li><a href="#notion-webhook">Webhook の処理</a></li></ol></li><li><a href="#llm-tool">LLM のツールスキーマ</a></li><li><a href="#config">設定</a><ol><li><a href="#cdk-context">デプロイ設定（CDK のコンテキスト）</a></li><li><a href="#env">Lambda の環境変数</a></li><li><a href="#ssm">SSM パラメーター</a></li><li><a href="#app-config">アプリケーションの既定値</a></li></ol></li><li><a href="#ddb-rows">DynamoDB の行形式</a></li><li><a href="#local-api">ローカルサーバーだけのエンドポイント</a></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">API・イベント・データ リファレンス</li></ol></nav>
@@ -73,6 +73,7 @@
 <tr><th><a href="#ep-setup"><code>GET /api/admin/setup</code></a></th><td>管理者キー</td><td>Webhook の設定状態の確認</td></tr>
 <tr><th><a href="#ep-arm"><code>POST /api/admin/webhook-arm</code></a>、<a href="#ep-arm"><code>POST /api/admin/connection-webhook-arm</code></a></th><td>管理者キー</td><td>Webhook の武装（秘密の URL の作成）。後者は公開コネクションの購読用（有効にしたときだけ存在）</td></tr>
 <tr><th><a href="#ep-push"><code>POST/GET /api/admin/push-tokens</code>、<code>DELETE /api/admin/push-tokens/{id}</code></a></th><td>管理者キー</td><td>push トークンの発行・一覧・失効</td></tr>
+<tr><th><a href="#ep-plan"><code>PUT /api/admin/accounts/{id}/plan</code></a></th><td>管理者キー</td><td>アカウントのプランと、毎月の追加時間の設定（公開コネクションのアカウントだけ）</td></tr>
 <tr><th><a href="#ep-webhook"><code>POST /webhooks/notion/{token}</code></a></th><td>秘密のパスと Notion の署名</td><td>Notion からの Webhook の受け口</td></tr>
 <tr><th><a href="#ep-slack"><code>POST /webhooks/slack/events</code></a></th><td>Slack の署名（Slack を有効にしたときだけ存在）</td><td>Slack の Events API の受け口（ハドルの検知）</td></tr>
 <tr><th><a href="#ep-oauth"><code>GET /oauth/notion/start</code>、<code>GET /oauth/notion/callback</code></a></th><td>なし（start）／state とその Cookie（callback）。公開コネクションを有効にしたときだけ存在</td><td>Notion でサインイン（OAuth）。成功するとセッションの Cookie を渡す</td></tr>
@@ -94,7 +95,7 @@
   },
   "items": [ { "id": "i1", "kind": "topic", … } ]
 }</code></pre>
-<p>鍵のハッシュ、<code>access</code> のような権限の項目、内部管理用の値（<code>writeCount</code>、<code>tickSeq</code>、<code>llmCalls</code> など）は含まれません。<code>aiPaused</code> は通常 <code>""</code>、AI の呼び出し上限に達したときは <code>"budget"</code>。エラー：404。</p>
+<p>鍵のハッシュ、<code>access</code> のような権限の項目、内部管理用の値（<code>writeCount</code>、<code>tickSeq</code>、<code>llmCalls</code> など）は含まれません。<code>aiPaused</code> は通常 <code>""</code>、アカウントの利用量の上限で AI を止めているときは <code>"plan"</code>（<a href="spec.html#ac-use">SPEC-USE-07</a>）、会議の AI の呼び出し上限に達したときは <code>"budget"</code>（両方なら <code>"plan"</code>）。エラー：404。</p>
 
 <h3 id="ep-transcript">GET /api/meetings/{id}/transcript<a class="anchor" href="#ep-transcript" aria-label="この見出しへのリンク">#</a></h3>
 <p>文字起こしの各発話の最新版を取り込み順（<code>seq</code>）で返します。<code>after</code>（0〜99,999,999、既定 0）より後ろを、<code>limit</code>（1〜1,000、既定 500）件まで。応答は約 500,000 文字でも切れます。</p>
@@ -182,6 +183,22 @@
 <tr><th><code>DELETE /api/admin/push-tokens/{id}</code></th><td>204（冪等）。以後そのトークンでは 401</td></tr>
 </tbody></table></div>
 
+<h3 id="ep-plan">PUT /api/admin/accounts/{id}/plan<a class="anchor" href="#ep-plan" aria-label="この見出しへのリンク">#</a></h3>
+<p>アカウント（既定の組織以外の組織）の<strong>プラン</strong>と、<strong>毎月の追加時間</strong>を設定します。プランを変える経路はこれだけで、アカウント自身のセッションでは届きません（決済はまだありません：<a href="spec.html#ac-use">SPEC-USE-08</a>、<a href="architecture.html#adr-metering">ADR-21</a>）。<code>{id}</code> はアカウントの ID（<code>org_…</code>。そのアカウントの <code>GET /api/me</code> の <code>account.id</code>、またはサインイン時のログの <code>orgId</code>）。</p>
+<pre><code>curl -X PUT "$API/api/admin/accounts/org_…/plan" \
+  -H "authorization: Bearer $ADMIN_KEY" -H "content-type: application/json" \
+  -d '{"plan":"team","extraHours":5}'
+
+200 OK
+{ "account": { "id": "org_…", "plan": "team", "extraHours": 5 } }</code></pre>
+<div class="table-wrap"><table>
+<thead><tr><th>欄</th><th>値</th></tr></thead>
+<tbody>
+<tr><th><code>plan</code>（必須）</th><td><code>free</code>（月 5 会議、1 会議につき AI の時間 60 分）・<code>personal</code>（月 10 時間）・<code>team</code>（月 40 時間）・<code>business</code>（月 150 時間）のどれか</td></tr>
+<tr><th><code>extraHours</code>（任意、既定 0）</th><td>プランの時間に毎月足す時間。0〜10,000 の整数。<strong>省略すると 0 に戻ります</strong>（前の値は残りません）。無料プランには効きません</td></tr>
+</tbody></table></div>
+<p>変更は、そのアカウントの進行中の会議にも<strong>次の AI の呼び出しから</strong>効きます。その月にすでに使った時間は変わりません。エラー：401（管理者キーが無い・違う）、400 <code>invalid</code>（プランの名前が違う、<code>extraHours</code> が整数でない・範囲外、ID の形が違う、本文が JSON のオブジェクトでない）、403（既定の組織 <code>default</code>：プランを持たず、計測もしません）、404（そのアカウントが無い）。プランと利用量を読む管理の経路はありません（利用量はそのアカウントの <code>GET /api/me</code>）。</p>
+
 <h3 id="ep-webhook">POST /webhooks/notion/{token}<a class="anchor" href="#ep-webhook" aria-label="この見出しへのリンク">#</a></h3>
 <p>Notion 専用です。<code>{token}</code> は武装で作った秘密のパスで、合わなければ<strong>何も言わず 404</strong>（武装されていないときもすべて 404）。詳細は <a href="#notion-webhook">Webhook の処理</a>。応答は <code>{"ok":true,"result":"verification"|"page_changed"|"ignore"}</code>。エラー：400（JSON でない）、401（署名不正、握手の窓が閉じている、トークン保存済み）、404。</p>
 <h3 id="ep-slack">POST /webhooks/slack/events<a class="anchor" href="#ep-slack" aria-label="この見出しへのリンク">#</a></h3>
@@ -213,11 +230,11 @@
 </tbody></table></div>
 
 <h3 id="ep-account">サインインした人の経路（/api/me、/api/watched-pages、/api/my/meetings、/api/session/sign-out、/api/connections/notion、/api/account）<a class="anchor" href="#ep-account" aria-label="この見出しへのリンク">#</a></h3>
-<p><strong>公開コネクションを有効にしたデプロイにだけ存在します</strong>（ほかは 404）。だれの要求かは <strong>Cookie <code>__Host-meetup-session</code> だけ</strong>で決まり、<code>Authorization</code> ヘッダー・クエリ・本文は見ません。要求の中の ID でアカウントや人を選ぶ経路はありません。<strong>何かを変える経路</strong>（<code>POST</code>・<code>DELETE</code>）は、ヘッダー <code>X-Requested-With: meetup</code> と、サイト自身の <code>Origin</code>（ブラウザが付けます）の両方が必要です。サイトと同じオリジンのページから <code>fetch</code> で呼びます（CORS は許していません）。受け入れ基準は <a href="spec.html#ac-accounts">SPEC-ACC-01〜18</a>、設計は <a href="architecture.html#adr-accounts">ADR-20</a>。画面は静的ページ <code>/account.html</code>（<a href="guide.html#notion-oauth">手引き</a>）で、この経路をすべて使います（<a href="spec.html#ac-accounts">SPEC-ACC-14〜18</a>）。<code>account.html</code> も、ほかの静的ページと同じセキュリティヘッダー（CSP を含む）で配信され、スクリプトはサイトの <code>assets/account.js</code> だけです。</p>
+<p><strong>公開コネクションを有効にしたデプロイにだけ存在します</strong>（ほかは 404）。だれの要求かは <strong>Cookie <code>__Host-meetup-session</code> だけ</strong>で決まり、<code>Authorization</code> ヘッダー・クエリ・本文は見ません。要求の中の ID でアカウントや人を選ぶ経路はありません。<strong>何かを変える経路</strong>（<code>POST</code>・<code>DELETE</code>）は、ヘッダー <code>X-Requested-With: meetup</code> と、サイト自身の <code>Origin</code>（ブラウザが付けます）の両方が必要です。サイトと同じオリジンのページから <code>fetch</code> で呼びます（CORS は許していません）。受け入れ基準は <a href="spec.html#ac-accounts">SPEC-ACC-01〜20</a>、設計は <a href="architecture.html#adr-accounts">ADR-20</a>。画面は静的ページ <code>/account.html</code>（<a href="guide.html#notion-oauth">手引き</a>）で、この経路をすべて使います（<a href="spec.html#ac-accounts">SPEC-ACC-14〜18</a>）。<code>account.html</code> も、ほかの静的ページと同じセキュリティヘッダー（CSP を含む）で配信され、スクリプトはサイトの <code>assets/account.js</code> だけです。</p>
 <div class="table-wrap"><table>
 <thead><tr><th>経路</th><th>要求</th><th>成功の応答</th></tr></thead>
 <tbody>
-<tr><th><code>GET /api/me</code></th><td>なし</td><td>200 <code>{"account":{"id","plan":"free","role":"owner"},"user":{"id","name"},"notion":{"connected":true}}</code>。<code>plan</code> はいまは常に <code>free</code>（仮の値）。<code>name</code> は Notion の表示名（無ければ空）。</td></tr>
+<tr><th><code>GET /api/me</code></th><td>なし</td><td>200 <code>{"account":{"id","plan":"free","role":"owner","usage":{…}},"user":{"id","name"},"notion":{"connected":true}}</code>。<code>plan</code> はアカウントの実際のプラン（<code>free</code>・<code>personal</code>・<code>team</code>・<code>business</code>）。<code>usage</code> は今月（Asia/Tokyo の暦月）の利用量で、<code>usedSeconds</code>（AI の時間、秒）と <code>periodEnd</code>（数え直しの時刻。次の月の最初の瞬間、ISO 8601 の UTC）は常にあり、有料プランでは <code>limitSeconds</code>（プラン＋追加時間）、無料プランでは <code>meetingsUsed</code>・<code>meetingsLimit</code> が加わります（当てはまらない欄は含めません）。例（無料）：<code>{"usedSeconds":5400,"meetingsUsed":2,"meetingsLimit":5,"periodEnd":"2026-12-31T15:00:00.000Z"}</code>。<code>name</code> は Notion の表示名（無ければ空）。</td></tr>
 <tr><th><code>GET /api/watched-pages</code></th><td>なし</td><td>200 <code>{"pages":[{"pageId","notionUrl","registeredBy","createdAt"}]}</code>（ページ ID の順、20 件まで）。<code>notionUrl</code> は <code>https://www.notion.so/&lt;32 桁&gt;</code>、<code>registeredBy</code> は登録した人のユーザー ID。</td></tr>
 <tr><th><code>POST /api/watched-pages</code></th><td>本文 <code>{"page":"&lt;ページ ID か Notion の URL&gt;"}</code></td><td>200 <code>{"pages":[…]}</code>（登録後の一覧）。すでに自分のアカウントが監視していれば何も変えずに同じ形を返す。</td></tr>
 <tr><th><code>DELETE /api/watched-pages/{id}</code></th><td>パスにページ ID（ハイフンの有無・大文字小文字は問わない）</td><td>200 <code>{"pages":[…]}</code>（削除後の一覧）。専有を放す。</td></tr>
@@ -411,6 +428,7 @@
 <tr><th><code>notionOAuthClientId</code></th><td>（なし。公開コネクションは<strong>無効</strong>）</td><td>Notion の公開コネクション（OAuth）のクライアント ID（UUID。秘密ではない）。<strong>指定したときだけ</strong>、経路 <code>GET /oauth/notion/start</code>・<code>GET /oauth/notion/callback</code> と CloudFront のパス <code>/oauth/*</code> ができ、http の関数が SSM の <code>notion-oauth-client-secret</code> を読めるようになる（<a href="#ep-oauth">接続の経路</a>）</td></tr>
 <tr><th><code>notionWorkspaceId</code></th><td>（なし）</td><td>デプロイ自身の Notion トークン（<code>notion-token</code>）のワークスペース ID（UUID）。任意（公開コネクションを有効にするときに勧める）。指定すると、このワークスペースを公開コネクションで接続することを拒否し、公開コネクションの Webhook に届いたこのワークスペースのイベントを無視する（同じ会議にボードが 2 つできるのを防ぐ）</td></tr>
 <tr><th><code>maxLiveMeetingsPerOrg</code></th><td>（アプリの既定 <code>10</code>）</td><td>既定の組織以外の 1 組織が同時に動かせるボードの上限。1〜1,000 の整数。超えた会議にはボードを作らない</td></tr>
+<tr><th><code>monthlyAiHoursCap</code></th><td>（なし＝上限なし）</td><td>計測するすべてのアカウントが 1 か月（Asia/Tokyo）に使える AI の時間の合計の上限。1〜1,000,000 の整数。達すると、すべてのアカウントで AI が止まり、エラーのログを 1 行書く</td></tr>
 <tr><th><code>accessLogs</code></th><td><code>true</code></td><td>API Gateway のアクセスログ（30 日保持。経路名だけ）</td></tr>
 <tr><th><code>domainName</code>／<code>certificateArn</code></th><td>（なし）</td><td>独自ドメインと、us-east-1 の ACM 証明書（最低 TLS 1.2_2021）。2 つ一緒に指定</td></tr>
 <tr><th><code>allowMissingWeb</code></th><td><code>false</code></td><td>画面をビルドしていなくてもデプロイを許す（テスト用）</td></tr>
@@ -438,6 +456,7 @@
 <tr><th><code>MAX_LIVE_HUDDLES</code>、<code>MAX_LIVE_HUDDLES_PER_CHANNEL</code></th><td>同時に動くハドルのボードの上限。対応するデプロイ設定を指定したときだけ設定され、範囲外・整数でない値は既定値に置き換えられます（警告つき）</td></tr>
 <tr><th><code>NOTION_OAUTH_CLIENT_ID</code>、<code>NOTION_WORKSPACE_ID</code></th><td>公開コネクションのクライアント ID（これと SSM のクライアントシークレットの両方があるときだけ、接続の経路が有効）と、デプロイ自身のワークスペース ID（http の関数のみ。どちらも秘密ではない）</td></tr>
 <tr><th><code>MAX_LIVE_MEETINGS_PER_ORG</code></th><td>既定の組織以外の 1 組織が同時に動かせるボードの上限。対応するデプロイ設定を指定したときだけ設定され、範囲外・整数でない値は既定値（10）に置き換えられます（警告つき）</td></tr>
+<tr><th><code>MONTHLY_AI_HOURS_CAP</code></th><td>計測するすべてのアカウントの、月の AI の時間の合計の上限（時間）。対応するデプロイ設定を指定したときだけ設定され、範囲外・整数でない値は無視されます（警告つき。<strong>上限なし</strong>で動きます）</td></tr>
 <tr><th><code>API_BASE_URL</code></th><td>（任意。スタックは設定しません）API を画面と別のドメインに置く場合の Webhook URL 表示用</td></tr>
 </tbody></table></div>
 
@@ -479,6 +498,7 @@
 <tr><th><code>notionResultsEnabled</code>／<code>notionEmbedEnabled</code></th><td>true／false</td><td>Notion のページへの結果の書き戻し／ボードの埋め込みブロック</td></tr>
 <tr><th><code>maxLiveHuddles</code>／<code>maxLiveHuddlesPerChannel</code></th><td>20／3</td><td>同時に動く Slack ハドルのボードの上限（全体／1 チャンネル）</td></tr>
 <tr><th><code>maxLiveMeetingsPerOrg</code></th><td>10</td><td>既定の組織以外の 1 組織が同時に動かせるボードの上限（<code>MAX_LIVE_MEETINGS_PER_ORG</code> で変更可）</td></tr>
+<tr><th>プランの上限</th><td>free：月 5 会議・1 会議 60 分／personal：月 10 時間／team：月 40 時間／business：月 150 時間</td><td>アカウントの AI の時間（<a href="spec.html#ac-use">SPEC-USE</a>）。月は Asia/Tokyo。既定の組織には無い</td></tr>
 <tr><th><code>notionWorkspaceId</code></th><td>空</td><td>デプロイ自身の Notion ワークスペース（公開コネクションでは接続させない）</td></tr>
 <tr><th><code>OAUTH_STATE_SECONDS</code></th><td>600</td><td>接続の state と、その Cookie・保存したハッシュの寿命</td></tr>
 <tr><th><code>MAX_WATCHED_PAGES</code></th><td>20</td><td>1 組織の監視ページの上限</td></tr>
@@ -520,7 +540,9 @@
             "aiLockUntil": "", "opWindowStart": "…", "opWindowCount": 3, "eventCount": 12, "historyClearedAt": "",
             "summarizeFailures": 0, "lastSummarizeAttemptAt": "", "sourceEndedAt": "",
             "linkPendingSince": "", "rotatedAt": "", "transcriptFileId": "", "threadSearchedTs": "",
-            "resultBlockIds": ["…"], "resultsPendingSince": "" } }</code></pre>
+            "resultBlockIds": ["…"], "resultsPendingSince": "",
+            "planOrdinal": 0, "usage": {}, "meteredAt": "", "usageLimited": false } }   // アカウントの会議では例：3、{ "2026-12": 1260 }、"…"、false</code></pre>
+<p><code>planOrdinal</code>・<code>usage</code>・<code>meteredAt</code>・<code>usageLimited</code> は利用量の計測の欄です（<a href="architecture.html#adr-metering">ADR-21</a>）。既定の組織の会議では初期値のままです。設定の行のうち計測に使うもの：アカウントのキー空間（<code>CFG#&lt;組織ID&gt;</code>）の <code>plan</code>（<code>{plan, extraSeconds}</code>）、<code>usage:&lt;月&gt;:seconds</code>・<code>usage:&lt;月&gt;:meetings</code>・<code>usage:&lt;月&gt;:m:&lt;会議ID&gt;</code>（カウンター、400 日）、<code>watch-unreadable:notion:&lt;ページID&gt;</code>（読めなくなった最初の時刻）。システム全体（<code>CFG</code>）の <code>usage:&lt;月&gt;:seconds</code>・<code>usage:&lt;月&gt;:m:&lt;会議ID&gt;</code>（全アカウントの合計、400 日）、<code>usage-cap-logged:&lt;月&gt;</code>、<code>usage-carry:&lt;ユーザーID&gt;</code>（削除したアカウントのその月の利用量、40 日）。</p>
 <p><code>resultBlockIds</code>・<code>resultsPendingSince</code> は、Notion のページに書いた結果の欄のブロック ID と、その未払いの始まり（<a href="architecture.html#algo-results">結果の書き戻し</a>）です。<code>calloutBlockIds</code> は、Notion ではリンクの囲み（埋め込みが有効なら、続けて埋め込みブロック）のブロック ID、Slack ではハドルのスレッドへの返信の時刻（<code>ts</code>、要素 1 つ）です。<code>linkPendingSince</code>・<code>rotatedAt</code> はリンクの書き込みの記録（<a href="architecture.html#algo-link">リンクの書き込み</a>）、<code>transcriptFileId</code>・<code>threadSearchedTs</code> は Slack のハドルだけが使います（文字起こしのファイルの固定と、スレッドの探索の位置）。他の入力元では空です。</p>
 <p>書き込みの条件：会議の作成は「会議の行と SRC の行がどちらも存在しないこと」（同時に LIVE の行と、組織の一覧 <code>ORG#…</code> の行も追加）、通常の保存は「<code>writeCount</code> が期待値と等しく、<code>orgId</code> が保存済みの組織と同じこと」を条件としたトランザクションです（会議の組織は変えられません）。組織 ID・会議 ID などキーの一部になる値は、形式が合わなければ何も送らずに拒否します。読み取りはすべて強い整合性（直前の書き込みが必ず見える読み方）で行います。</p>
 </section>

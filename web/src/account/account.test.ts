@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DELETE_WORD, PAGE_LIMIT, SESSION_OVER_NOTICE, failureText, isDeleteWord, notionHref, planLabel, stateLabel, viewAfterMe } from './account.js';
+import { DELETE_WORD, MEETING_LIMIT_NOTICE, PAGE_LIMIT, SESSION_OVER_NOTICE, TIME_LIMIT_NOTICE, durationLabel, failureText, isDeleteWord, notionHref, planLabel, resetLabel, stateLabel, usageFacts, usageNotice, viewAfterMe } from './account.js';
 import type { Action } from './account.js';
 
 describe('notionHref', () => {
@@ -106,11 +106,68 @@ describe('what the screen shows after /api/me', () => {
 });
 
 describe('labels', () => {
-  it('reads the free plan, any other plan as it is', () => {
-    expect(planLabel('free')).toBe('無料プラン');
-    expect(planLabel('team')).toBe('team');
+  it('reads the plans by their names, any other plan as it is', () => {
+    expect(['free', 'personal', 'team', 'business'].map(planLabel)).toEqual(['無料プラン', 'パーソナルプラン', 'チームプラン', 'ビジネスプラン']);
+    expect(planLabel('enterprise')).toBe('enterprise');
+    expect(planLabel('toString')).toBe('toString');
+    expect(planLabel('')).toBe('');
   });
   it('reads the state of a meeting', () => {
     expect([stateLabel('live'), stateLabel('ended'), stateLabel('paused')]).toEqual(['進行中', '終了', 'paused']);
+  });
+});
+
+describe('usage of the month', () => {
+  const END = '2026-01-31T15:00:00.000Z';
+
+  it('words a time in hours and whole minutes', () => {
+    expect([0, 59, 60, 119, 59 * 60 + 59].map(durationLabel)).toEqual(['0分', '0分', '1分', '1分', '59分']);
+    expect([3600, 3659, 3660, 4800, 36_000, 540_000, 540_059, 540_060].map(durationLabel)).toEqual(['1時間', '1時間', '1時間1分', '1時間20分', '10時間', '150時間', '150時間', '150時間1分']);
+  });
+
+  it('names the day the counts start again as a day in Japan, whatever the zone of the device', () => {
+    expect(resetLabel(END)).toBe('2月1日');
+    expect(resetLabel('2026-02-28T15:00:00.000Z')).toBe('3月1日');
+    expect(resetLabel('2026-12-31T15:00:00.000Z')).toBe('1月1日');
+    // One second earlier it is still the last day of the month there.
+    expect(resetLabel('2026-01-31T14:59:59.000Z')).toBe('1月31日');
+    expect(resetLabel('soon')).toBe('');
+    expect(resetLabel('')).toBe('');
+  });
+
+  it('free plan: the meetings of five, the time used without a limit, and the reset', () => {
+    expect(usageFacts({ usedSeconds: 4800, meetingsUsed: 3, meetingsLimit: 5, periodEnd: END })).toEqual([
+      { term: '今月の会議', text: '3 / 5 回' },
+      { term: '今月の AI 利用時間', text: '1時間20分' },
+      { term: '次のリセット', text: '2月1日（日本時間）' },
+    ]);
+    // (A limit without a count of what was used reads as none used.)
+    expect(usageFacts({ usedSeconds: 0, meetingsLimit: 5, periodEnd: END })[0]).toEqual({ term: '今月の会議', text: '0 / 5 回' });
+  });
+
+  it('paid plan: the time used of the limit, and the reset; nothing of meetings', () => {
+    expect(usageFacts({ usedSeconds: 4800, limitSeconds: 36_000, periodEnd: END })).toEqual([
+      { term: '今月の AI 利用時間', text: '1時間20分 / 10時間' },
+      { term: '次のリセット', text: '2月1日（日本時間）' },
+    ]);
+    expect(usageFacts({ usedSeconds: 0, limitSeconds: 0, meetingsUsed: 2, periodEnd: END })[0]).toEqual({ term: '今月の AI 利用時間', text: '0分 / 0分' });
+  });
+
+  it('leaves the reset out when the server named no time that can be read', () => {
+    expect(usageFacts({ usedSeconds: 60, periodEnd: 'x' })).toEqual([{ term: '今月の AI 利用時間', text: '1分' }]);
+  });
+
+  it('says when a limit of the month is reached, and nothing before', () => {
+    expect(usageNotice({ usedSeconds: 35_999, limitSeconds: 36_000, periodEnd: END })).toBe('');
+    expect(usageNotice({ usedSeconds: 36_000, limitSeconds: 36_000, periodEnd: END })).toBe(TIME_LIMIT_NOTICE);
+    expect(usageNotice({ usedSeconds: 36_059, limitSeconds: 36_000, periodEnd: END })).toBe(TIME_LIMIT_NOTICE);
+    expect(usageNotice({ usedSeconds: 999_999, meetingsUsed: 4, meetingsLimit: 5, periodEnd: END })).toBe('');
+    expect(usageNotice({ usedSeconds: 0, meetingsUsed: 5, meetingsLimit: 5, periodEnd: END })).toBe(MEETING_LIMIT_NOTICE);
+    expect(usageNotice({ usedSeconds: 0, meetingsLimit: 5, periodEnd: END })).toBe('');
+    expect(usageNotice({ usedSeconds: 0, meetingsLimit: 0, periodEnd: END })).toBe(MEETING_LIMIT_NOTICE);
+    expect(usageNotice({ usedSeconds: 0, meetingsUsed: 9, periodEnd: END })).toBe('');
+    expect(usageNotice({ usedSeconds: 0, limitSeconds: 0, meetingsUsed: 5, meetingsLimit: 5, periodEnd: END })).toBe(TIME_LIMIT_NOTICE);
+    expect(TIME_LIMIT_NOTICE).toContain('今月の利用上限に達しました');
+    expect(MEETING_LIMIT_NOTICE).toContain('今月の会議数の上限に達しました');
   });
 });

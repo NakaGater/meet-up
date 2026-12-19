@@ -13,6 +13,7 @@
  *   N1 results written to the Notion page   N2 board embedded in the Notion page (framing allowed / refused)
  *   O1 public Notion connection (OAuth install in the browser, events routed to the org of their workspace)
  *   A1 account screen (sign in, register a page, remove it, sign out)
+ *   A2 usage limit (the sixth meeting of a free account: board with the AI stopped, notice on the board and the account screen)
  *   S1 documentation screenshots
  *
  * Scenarios are independent: each records its own simulated meeting and gets its own browser contexts. A scenario

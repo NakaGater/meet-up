@@ -7,7 +7,7 @@
  *  - `TransactWriteItems` is answered with UnknownOperationException. `doc.send(new TransactWriteCommand(..))` is
  *    therefore emulated here by running the items one after the other as ordinary conditional writes
  *    (the engine still evaluates every ConditionExpression) and undoing the earlier ones when a later one
- *    fails. A `ConditionCheck` is run as a write that changes nothing: an update without changes for a row
+ *    fails (an `Update` item is undone by putting the old row back, or deleting a row it created). A `ConditionCheck` is run as a write that changes nothing: an update without changes for a row
  *    that exists, a delete for one that does not. That reproduces the all-or-nothing RESULT for one caller; it is not isolated against concurrent
  *    writers, and that a commit really is ONE transaction is asserted separately with an SDK mock.
  *  - `ReturnValuesOnConditionCheckFailure: 'ALL_OLD'` is accepted but the error carries no `Item`. For an
@@ -24,6 +24,7 @@ type Row = Record<string, unknown>;
 interface TransactItem {
   Put?: { TableName: string; Item: Row; ConditionExpression?: string; ExpressionAttributeNames?: Record<string, string>; ExpressionAttributeValues?: Row };
   Delete?: { TableName: string; Key: Row; ConditionExpression?: string; ExpressionAttributeNames?: Record<string, string>; ExpressionAttributeValues?: Row };
+  Update?: { TableName: string; Key: Row; UpdateExpression: string; ConditionExpression?: string; ExpressionAttributeNames?: Record<string, string>; ExpressionAttributeValues?: Row };
   ConditionCheck?: { TableName: string; Key: Row; ConditionExpression: string; ExpressionAttributeNames?: Record<string, string>; ExpressionAttributeValues?: Row };
 }
 
@@ -53,7 +54,7 @@ function emulateMissingFeatures(doc: DynamoDBDocumentClient): DynamoDBDocumentCl
       const items = (command as { input: { TransactItems: TransactItem[] } }).input.TransactItems;
       const undo: Array<() => Promise<unknown>> = [];
       for (const item of items) {
-        const write = item.Put ?? item.Delete ?? item.ConditionCheck;
+        const write = item.Put ?? item.Delete ?? item.Update ?? item.ConditionCheck;
         if (!write) throw new Error('unsupported transaction item');
         const { TableName } = write;
         try {
@@ -66,6 +67,10 @@ function emulateMissingFeatures(doc: DynamoDBDocumentClient): DynamoDBDocumentCl
             const { Key, ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues } = item.Delete;
             const out = await engine(new DeleteCommand({ TableName, Key, ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues, ReturnValues: 'ALL_OLD' }));
             if (out.Attributes) undo.push(() => engine(new PutCommand({ TableName, Item: out.Attributes })));
+          } else if (item.Update) {
+            const { Key } = item.Update;
+            const out = await engine(new UpdateCommand({ ...item.Update, ReturnValues: 'ALL_OLD' }));
+            undo.push(() => engine(out.Attributes ? new PutCommand({ TableName, Item: out.Attributes }) : new DeleteCommand({ TableName, Key })));
           } else if (item.ConditionCheck) {
             const { Key, ...condition } = item.ConditionCheck;
             const present = (await engine(new GetCommand({ TableName, Key, ConsistentRead: true }))).Item !== undefined;

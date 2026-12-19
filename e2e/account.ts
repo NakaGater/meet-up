@@ -4,13 +4,17 @@
  * it listed, remove it after the confirmation, sign out and see the signed-out view. Also: the page opens
  * from the "connected" page, and is served with the policy of the site's other pages (a script blocked by it
  * would be a console error, which fails a scenario).
+ *
+ * A2: the usage limit of the free plan as people see it: the sixth meeting of the month gets its board with
+ * the AI stopped, the board says why, and the account screen says that the limit is reached.
  */
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { check, equal, eventually, http, visible } from './harness.js';
+import type { BoardLink } from './harness.js';
 import { dev, signInInBrowser } from './oauth.js';
 import { SHOTS } from './shots.js';
-import { BASE, type Scenario } from './world.js';
+import { BASE, parseBoardUrl, snapshot, type Scenario } from './world.js';
 
 export const account: Scenario[] = [
   {
@@ -79,6 +83,50 @@ export const account: Scenario[] = [
       equal(await connected.evaluate(async () => (await fetch('/api/me')).status), 401, 'the session is over');
       check(!(await context.cookies()).some((cookie: { name: string }) => cookie.name === '__Host-meetup-session'), 'the session cookie is gone');
       equal(await connected.evaluate(() => JSON.stringify([localStorage.length, sessionStorage.length])), '[0,0]', 'nothing is kept in the browser');
+    },
+  },
+  {
+    id: 'A2',
+    title: 'usage limit: the sixth meeting of a free account in a month gets its board with the AI stopped; the board and the account screen say so',
+    async run(env) {
+      const workspace = randomUUID();
+      const user = randomUUID();
+      const context = await env.context();
+      const screen = await signInInBrowser(env, context, workspace, user);
+      await screen.goto(`${BASE}/account.html`);
+      await visible(screen.getByText('今月の会議', { exact: false }).first(), 'the account screen shows the meetings of the month');
+
+      // --- Six meeting notes start in the page the person registered, one after the other.
+      const linksIn = async (): Promise<BoardLink[]> => (await dev('/dev/workspace/state', { workspace })).boardLinks as BoardLink[];
+      const first = await dev('/dev/meetings', { workspace, title: '1 回目の会議' });
+      await screen.getByLabel('Notion ページの URL または ID').fill(first.pageId);
+      await screen.getByRole('button', { name: '登録', exact: true }).click();
+      await visible(screen.getByRole('link', { name: 'Notion のページを開く' }), 'the page is registered');
+      const blocks: string[] = [first.blockId];
+      for (let n = 1; n <= 6; n += 1) {
+        if (n > 1) blocks.push((await dev('/dev/meetings', { workspace, pageId: first.pageId, title: `${n} 回目の会議` })).blockId);
+        await dev('/dev/webhook', { pageId: first.pageId, workspace });
+        await eventually(`the board link of meeting ${n}`, linksIn, (links) => links.length === n);
+      }
+      const links = await linksIn();
+      const linkOf = (n: number): BoardLink => links.find((link) => link.blockId === blocks[n - 1]) as BoardLink;
+
+      // --- The fifth is within the plan; the sixth has its board and link all the same, with the AI stopped from the start.
+      const NOTICE = 'このアカウントの今月の利用上限に達したため、AI による整理を停止しました。手作業での編集は続けられます。';
+      equal((await snapshot(parseBoardUrl(linkOf(5).url))).meeting.aiPaused, '', 'the AI works on the fifth meeting');
+      const sixth = parseBoardUrl(linkOf(6).url);
+      equal([(await snapshot(sixth)).meeting.status, (await snapshot(sixth)).meeting.aiPaused], ['live', 'plan'], 'the sixth meeting is live, its AI stopped at the limit of the plan');
+      const board = await env.open(linkOf(6).url, { name: '佐藤', view: 'outline' });
+      await visible(board.getByText(NOTICE), 'the board of the sixth meeting says why the AI is stopped');
+      const within = await env.open(linkOf(5).url, { name: '佐藤', view: 'outline' });
+      await visible(within.getByRole('banner').getByRole('heading', { name: '5 回目の会議', level: 1 }), 'the board of the fifth meeting');
+      equal(await within.getByText(NOTICE).count(), 0, 'the board of the fifth meeting has no such notice');
+
+      // --- The account screen says that the limit of the month is reached.
+      await screen.reload();
+      await visible(screen.getByRole('status').filter({ hasText: '今月の会議数の上限に達しました' }), 'the account screen says the limit is reached');
+
+      for (const blockId of blocks) await dev('/dev/end', { workspace, blockId });
     },
   },
 ];

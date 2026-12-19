@@ -291,6 +291,15 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
   ],
   ['GET', '/api/admin/push-tokens', async (app, _id, key) => ok(await app.listPushTokens(key))],
   [
+    'PUT',
+    // Usage metering: the one way an account's plan changes.
+    '/api/admin/accounts/:id/plan',
+    async (app, id, key, request) => {
+      const { plan, extraHours } = jsonObject(request.body);
+      return ok(await app.setAccountPlan(key, id, { plan, extraHours }));
+    },
+  ],
+  [
     'DELETE',
     '/api/admin/push-tokens/:id',
     async (app, id, key) => {

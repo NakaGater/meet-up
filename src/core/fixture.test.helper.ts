@@ -86,6 +86,10 @@ export const meeting: Meeting = {
   threadSearchedTs: '',
   resultBlockIds: [],
   resultsPendingSince: '',
+  planOrdinal: 0,
+  usage: {},
+  meteredAt: '',
+  usageLimited: false,
 };
 
 export function deepFreeze<T>(value: T): T {
