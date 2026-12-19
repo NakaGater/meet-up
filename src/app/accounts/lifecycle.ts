@@ -1,0 +1,261 @@
+/**
+ * The life of an account: the sign-in that makes or joins it, the person's own session and connection,
+ * and its deletion (scheduled, cancelled, carried out).
+ */
+import { hashKey } from '../../core/auth.js';
+import { stripInvisible } from '../../core/text.js';
+import type { Deps } from '../app.js';
+import type { Accounts, BoardCount, Deletion, JoinRefusal } from '../accounts.js';
+import {
+  BOARD_COUNT_MAX,
+  BOARD_COUNT_PAGE,
+  DELETION_GRACE_SECONDS,
+  INVITE_PREFIX,
+  MAX_MEMBERS,
+  MAX_USER_NAME,
+  MEMBER_PREFIX,
+  NEW_ORG_PREFIX,
+  ORG_DELETION_PREFIX,
+  ORG_PURGE_PREFIX,
+  SESSION_IDLE_SECONDS,
+  SESSION_PREFIX,
+  SESSION_SECONDS,
+  SESSION_SEEN_PREFIX,
+  USER_PREFIX,
+} from '../config.js';
+import { AppError } from '../errors.js';
+import type { Metering } from '../metering.js';
+import type { Members } from './members.js';
+import type { Sessions } from './sessions.js';
+import type { AccountStore, MemberRow } from './store.js';
+import type { WatchKeys } from '../../core/ports.js';
+
+export function createLifecycle(
+  deps: Pick<Deps, 'orgTokens' | 'orgConnections' | 'meetings' | 'clock' | 'ids' | 'log'>,
+  keys: WatchKeys,
+  metering: Metering,
+  store: AccountStore,
+  sessions: Sessions,
+  members: Pick<Members, 'usableInvite' | 'dropInvites'>,
+) {
+  const { orgTokens, orgConnections, meetings, clock, ids, log } = deps;
+  const { system, spaceOf, deletionOf, memberIds, entriesOf, unwatch, removeTokens } = store;
+  const { endSession, endSessions, sessionOf, activeSession, permit, deletingSession } = sessions;
+  const { usableInvite, dropInvites } = members;
+
+  async function countBoards(orgId: string): Promise<BoardCount> {
+    let boards = 0;
+    let cursor: string | undefined;
+    do {
+      const page = await meetings.listMeetings(orgId, BOARD_COUNT_PAGE, cursor);
+      boards += page.meetings.length;
+      cursor = page.next;
+    } while (cursor !== undefined && boards < BOARD_COUNT_MAX);
+    return { boards, more: cursor !== undefined };
+  }
+
+  /**
+   * Erases account `orgId` for good. In an order that can be taken up again where it stopped: what marks
+   * the deletion as scheduled goes last, so the sweep comes back to an account it did not finish.
+   */
+  async function erase(orgId: string): Promise<void> {
+    const space = spaceOf(orgId);
+    const members = await memberIds(orgId);
+    // 0. What the account used this month stays with its people (a new account does not start the month afresh).
+    await metering.carryOut(orgId, members);
+    // 1. The pages: they are free from here on.
+    for (const { pageId } of await entriesOf(orgId)) await unwatch(orgId, pageId);
+    await system.delete(keys.watchers + orgId);
+    await space.delete(keys.cursor);
+    // 2. The connections of its members. 3. Its meetings: the sweep deletes them, a few per run.
+    for (const member of members) await removeTokens(orgId, member);
+    await system.set(ORG_PURGE_PREFIX + orgId, clock.now());
+    // 4. Its sessions and invitations. 5. Its members, and what leads each of them to it (only while it does).
+    await endSessions(orgId);
+    await dropInvites(orgId);
+    await metering.forget(orgId);
+    for (const member of members) {
+      await space.delete(MEMBER_PREFIX + member);
+      await system.deleteIfEquals(USER_PREFIX + member, orgId);
+    }
+    await system.delete(ORG_DELETION_PREFIX + orgId);
+    // Stryker disable next-line StringLiteral: log text
+    log.info('account deleted', { orgId });
+  }
+
+  /** The account a person signs in to without an invitation: theirs, or a new one. */
+  async function accountOf(userId: string): Promise<{ orgId: string; created: boolean }> {
+    // A new one at the first sign-in (taken atomically: two first sign-ins of one person at once end up in the same account).
+    const fresh = NEW_ORG_PREFIX + ids.randomId();
+    if (await system.setIfAbsent(USER_PREFIX + userId, fresh)) return { orgId: fresh, created: true };
+    const orgId = (await system.get(USER_PREFIX + userId)) as string;
+    const members = await memberIds(orgId);
+    // What leads to an account of OTHER people of which the person is no member (a removal that did not
+    // finish) leads nowhere: nobody becomes a member, let alone an owner, by signing in.
+    if (members.length === 0 || members.includes(userId)) return { orgId, created: false };
+    await system.set(USER_PREFIX + userId, fresh);
+    return { orgId: fresh, created: true };
+  }
+
+  /** Whether account `orgId` holds nothing but its one member `userId`. */
+  async function isEmpty(orgId: string, userId: string): Promise<boolean> {
+    const members = await memberIds(orgId);
+    if (members.some((id) => id !== userId)) return false;
+    if ((await entriesOf(orgId)).length > 0) return false;
+    return (await meetings.listMeetings(orgId, 1)).meetings.length === 0;
+  }
+
+  /** A person joins with an invitation (see `Accounts.signIn`). Resolves with the account joined. */
+  async function join(userId: string, name: string, hash: string): Promise<{ orgId: string } | { refused: JoinRefusal }> {
+    const invite = await usableInvite(hash);
+    if (invite === undefined) return { refused: 'invite' };
+    const { orgId } = invite;
+    const current = await system.get(USER_PREFIX + userId);
+    const members = await memberIds(orgId);
+    // A member already: signed in, and the invitation is somebody else's to use.
+    if (current === orgId && members.includes(userId)) return { orgId };
+    const former = current === orgId ? undefined : current;
+    if (former !== undefined && !(await isEmpty(former, userId))) return { refused: 'account' };
+    if (members.length >= MAX_MEMBERS) return { refused: 'full' };
+    // Single use: whoever removes the invitation has it, atomically; anybody else finds none.
+    if (!(await system.deleteIfEquals(INVITE_PREFIX + hash, invite.stored))) return { refused: 'invite' };
+    const space = spaceOf(orgId);
+    await space.delete(INVITE_PREFIX + invite.id);
+    await space.set(MEMBER_PREFIX + userId, JSON.stringify({ role: 'member', name, joinedAt: clock.now() }));
+    // Two invitations used at the same moment may both have passed the check above: the cap holds all the same.
+    if ((await memberIds(orgId)).length > MAX_MEMBERS) {
+      await space.delete(MEMBER_PREFIX + userId);
+      return { refused: 'full' };
+    }
+    // From here on the person belongs to the account joined, and to no other: the sessions of the empty
+    // one are over with this write, and what is left of it is erased (what it used goes with the person).
+    await system.set(USER_PREFIX + userId, orgId);
+    if (former !== undefined) await erase(former);
+    // Stryker disable next-line StringLiteral: log text
+    log.info('member joined the account', { orgId });
+    return { orgId };
+  }
+
+  return {
+    async suspended(orgId) {
+      return (await deletionOf(orgId)) !== undefined;
+    },
+
+    async exists(orgId) {
+      return (await memberIds(orgId)).length > 0;
+    },
+
+    async purgeOrgs() {
+      const now = Date.parse(clock.now());
+      for (const { key, value } of await system.list(ORG_DELETION_PREFIX)) {
+        if (now >= Date.parse((JSON.parse(value) as Deletion).purgeAt)) await erase(key.slice(ORG_DELETION_PREFIX.length));
+      }
+      return (await system.list(ORG_PURGE_PREFIX)).map(({ key }) => key.slice(ORG_PURGE_PREFIX.length));
+    },
+
+    async purged(orgId) {
+      await system.delete(ORG_PURGE_PREFIX + orgId);
+    },
+
+    async signIn(person, presentedSession, invite) {
+      const userId = person.subject;
+      // The name is the one the identity provider shows now.
+      const name = stripInvisible(person.name).trim().slice(0, MAX_USER_NAME);
+      let account: { orgId: string; created?: boolean };
+      if (invite === undefined) account = await accountOf(userId);
+      else {
+        const joined = await join(userId, name, invite);
+        if ('refused' in joined) return joined;
+        account = joined;
+      }
+      const { orgId, created = false } = account;
+      const space = spaceOf(orgId);
+      const known = await space.get(MEMBER_PREFIX + userId);
+      // Whoever makes the account owns it (nobody else gets here without a membership: `accountOf`, `join`).
+      const row: Pick<MemberRow, 'role' | 'joinedAt'> = known === undefined ? { role: 'owner' } : (JSON.parse(known) as MemberRow);
+      const { role, joinedAt = clock.now() } = row;
+      await space.set(MEMBER_PREFIX + userId, JSON.stringify({ role, name, joinedAt }));
+      await orgTokens.put(orgId, userId, 'notion', person.accessToken);
+      if (person.refreshToken === undefined) await orgTokens.delete(orgId, userId, 'notion-refresh');
+      else await orgTokens.put(orgId, userId, 'notion-refresh', person.refreshToken);
+      orgConnections.forget(orgId, userId, 'notion');
+      // Deleting an account does not reset the month: what the person's deleted account used counts here.
+      await metering.carryIn(orgId, userId);
+      // Rotation: a session id from before the sign-in is worth nothing after it, and the new one is made
+      // here, never taken from the browser (no fixation).
+      if (presentedSession !== undefined) await endSession(presentedSession);
+      const session = ids.randomId() + ids.randomId();
+      const hash = hashKey(session);
+      await space.set(SESSION_PREFIX + hash, userId, SESSION_SECONDS);
+      await system.set(SESSION_SEEN_PREFIX + hash, clock.now(), SESSION_IDLE_SECONDS);
+      await system.set(SESSION_PREFIX + hash, JSON.stringify({ orgId, userId }), SESSION_SECONDS);
+      // Stryker disable next-line StringLiteral: log text
+      log.info('signed in', { orgId, created });
+      return { orgId, userId, session };
+    },
+
+    async me(caller) {
+      const { orgId, userId, role, name, deletion } = permit(await sessionOf(caller, false), 'account.read');
+      const connected = (await orgTokens.get(orgId, userId, 'notion')) !== undefined;
+      const { plan, usage } = await metering.usageOf(orgId);
+      const account = { id: orgId, plan, role, usage };
+      return {
+        account: deletion === undefined ? account : { ...account, deletion: { ...deletion, ...(await countBoards(orgId)) } },
+        user: { id: userId, name },
+        notion: { connected },
+      };
+    },
+
+    async signOut(caller) {
+      try {
+        permit(await sessionOf(caller, true), 'session.end');
+      } catch (error) {
+        // No session (any more) is what signing out is for; everything else is refused as everywhere.
+        if (!(error instanceof AppError && error.code === 'unauthorized')) throw error;
+      }
+      if (caller.session !== undefined) await endSession(caller.session);
+    },
+
+    async disconnectNotion(caller) {
+      const { orgId, userId } = permit(await activeSession(caller, true), 'connection.remove');
+      await orgTokens.delete(orgId, userId, 'notion');
+      await orgTokens.delete(orgId, userId, 'notion-refresh');
+      orgConnections.forget(orgId, userId, 'notion');
+      // Stryker disable next-line StringLiteral: log text
+      log.info('notion disconnected', { orgId });
+    },
+
+    async deletionPreview(caller) {
+      const { orgId } = permit(await activeSession(caller, false), 'account.deletionPreview');
+      return countBoards(orgId);
+    },
+
+    async deleteAccount(caller) {
+      const { orgId } = permit(await activeSession(caller, true), 'account.delete');
+      const count = await countBoards(orgId);
+      const scheduledAt = clock.now();
+      const deletion = { scheduledAt, purgeAt: new Date(Date.parse(scheduledAt) + DELETION_GRACE_SECONDS * 1000).toISOString() };
+      // First what stops everything: from this write on nothing is detected for the account, nothing of it
+      // is read from Notion and its AI is not called. Its pages stay claimed.
+      await system.set(ORG_DELETION_PREFIX + orgId, JSON.stringify(deletion));
+      for (const member of await memberIds(orgId)) await removeTokens(orgId, member);
+      await dropInvites(orgId);
+      await endSessions(orgId);
+      // Stryker disable next-line StringLiteral: log text
+      log.info('account deletion scheduled', { orgId });
+      return { deletion, ...count };
+    },
+
+    async cancelDeletion(caller) {
+      const { orgId } = await deletingSession(caller, 'account.cancelDeletion');
+      await system.delete(ORG_DELETION_PREFIX + orgId);
+      // Stryker disable next-line StringLiteral: log text
+      log.info('account deletion cancelled', { orgId });
+    },
+
+    async deleteAccountNow(caller) {
+      const { orgId } = await deletingSession(caller, 'account.deleteNow');
+      await erase(orgId);
+    },
+  } satisfies Partial<Accounts>;
+}

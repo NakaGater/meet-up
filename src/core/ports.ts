@@ -11,6 +11,7 @@ import type {
   ServerMessage,
   DetectedMeetingBlock,
   Meeting,
+  MeetingSource,
   SourceTranscript,
   TranscriptSegment,
 } from './types.js';
@@ -376,6 +377,164 @@ export interface NotionOAuthClient {
    * short code, never a secret.
    */
   exchangeCode(code: string, redirectUri: string): Promise<NotionGrant>;
+}
+
+/* ---------- Meeting source providers (docs/architecture.html, ADR-23) ---------- */
+
+/** What the app needs to know of something a provider found, to decide whether it gets a board. */
+export interface Detection {
+  /** Only what runs ('in_progress') or ended a moment ago ('ended') is worth a board. */
+  state: 'not_started' | 'in_progress' | 'ended';
+  /** ISO time of the last activity ('' when unknown). */
+  lastActivityAt: string;
+}
+
+/**
+ * What differs between meeting sources without being an operation, declared once per provider. The flows
+ * of the application ask this record (and whether a provider has its optional parts) and never the name
+ * of a provider.
+ */
+export interface SourceCapabilities {
+  /**
+   * What the speaker of a transcript line is. 'stable': what the source stored for the line; a changed
+   * speaker is a changed line. 'resolved': a display name looked up at read time, which people choose for
+   * themselves: it is no part of a line's identity (only a changed text stores the line again).
+   */
+  speakerLabels: 'stable' | 'resolved';
+  /**
+   * Where the board link is known. 'source-only': nobody is handed the link but the source, so it is owed
+   * from the creation of the meeting until it is posted there, and the provider can post it later.
+   * 'returned': whoever asked for the detection is handed the link as well; it is posted once, at creation.
+   */
+  linkPost: 'source-only' | 'returned';
+}
+
+/** The config-store keys under which what is watched of one kind of resource is kept (config.ts, WATCH_KEYS). */
+export interface WatchKeys {
+  /** In the account's key space: `<watch><resource id>` = `{ userId, createdAt }`. */
+  watch: string;
+  /** System-wide: `<claim><resource id>` = `{ orgId, userId }`, the ONE account that watches the resource. */
+  claim: string;
+  /** System-wide: `<watchers><org id>`, the accounts the sweep goes through. */
+  watchers: string;
+  /** In the account's key space: where the account's turn in the sweep goes on. */
+  cursor: string;
+  /** System-wide: which account's turn the sweep goes on with. */
+  sweepCursor: string;
+  /** In the account's key space: `<unreadable><resource id>` = since when the resource cannot be read. */
+  unreadable: string;
+}
+
+/**
+ * A kind of resource of a source that an account can register to be watched for meetings (a Notion page).
+ * `S`: the meeting source that names such a resource. `D`: what is found in one.
+ */
+export interface WatchedResourceKind<S extends MeetingSource = MeetingSource, D extends Detection = Detection> {
+  keys: WatchKeys;
+  /** The id of the resource a person named (an id, a URL); undefined for what names none. */
+  parse(reference: string): string | undefined;
+  /** The resource at the source, for a person to open. */
+  url(resourceId: string): string;
+  /**
+   * Whether the connection of user `userId` of org `orgId` can read the resource, asked now. False for a
+   * user without a connection, too; rejects when the source could not be asked.
+   */
+  canRead(orgId: string, userId: string, resourceId: string): Promise<boolean>;
+  /** Whether a failed read says, definitely, that the resource is not there for the connection it was read with. */
+  isGone(error: unknown): boolean;
+  /** Whether a meeting source names a resource of this kind. */
+  covers(source: MeetingSource): source is S;
+  /** The resource a meeting source is in. */
+  idOf(source: S): string;
+  /** What is found in the resource now, read with the connection of user `userId` of org `orgId`. `hints`: ids named by an event. */
+  find(orgId: string, userId: string, resourceId: string, hints?: string[]): Promise<D[]>;
+}
+
+/** A meeting whose source is of type `S`. */
+export type SourcedMeeting<S extends MeetingSource> = Meeting & { source: S };
+
+/**
+ * A meeting source: everything the application does with one kind of source (Notion meeting notes, Slack
+ * huddles), behind one interface. `S`: its `MeetingSource`. `D`: what its detection finds.
+ * The registry (src/app/sources) maps `MeetingSource.type` to its provider; a push meeting has none.
+ */
+export interface MeetingSourceProvider<S extends MeetingSource = MeetingSource, D extends Detection = Detection> {
+  type: S['type'];
+  capabilities: SourceCapabilities;
+  /** How long detection leaves a source alone after its board was deleted (the lifetime of the deletion mark). */
+  deletedMarkSeconds: number;
+
+  /* Detection: from something found to a meeting. */
+  /** The source of the meeting to create for what was found. */
+  sourceOf(found: D): S;
+  /** Its title ('' when it has none). */
+  titleOf(found: D): string;
+  /** The key a board is bound to its source by. */
+  sourceKey(orgId: string, source: S): string;
+  /** Every key the source may be known by: `sourceKey` first, then older forms under which a board or a deletion mark may still be stored. */
+  sourceKeys(orgId: string, source: S): string[];
+  /** Whether one more board of this source may go live for the org. When not, it says so in the log. */
+  hasRoom(orgId: string, source: S): Promise<boolean>;
+  /** Posts the board link where the participants will find it, with the connection of user `userId` of org `orgId`. Returns what it posted it as. */
+  postLink(orgId: string, userId: string, found: D, url: string): Promise<string[]>;
+  /** What the deployment's own workspace has now, for a source that can be asked (the sweep asks). */
+  poll?(): Promise<D[]>;
+  /** The kind of resource accounts watch, for a source that has one. */
+  resources?: WatchedResourceKind<S, D>;
+
+  /* A meeting of this source. */
+  /** What the source has for the meeting now. */
+  fetchTranscript(meeting: SourcedMeeting<S>): Promise<SourceTranscript>;
+  /** Writes `url` where the meeting's link is at the source: rewrites what was posted (or posts it, 'source-only'). Returns what it is posted as. */
+  writeLink(meeting: SourcedMeeting<S>, url: string): Promise<string[]>;
+  /** Removes the posted link. Only for a meeting whose link was posted. */
+  removeLink(meeting: SourcedMeeting<S>): Promise<void>;
+  /** Results written back to the source, for a source that takes them. */
+  results?: {
+    /** The operator's switch. */
+    enabled: boolean;
+    /** Whether the meeting has a place for its results. */
+    placeOf(meeting: SourcedMeeting<S>): boolean;
+    /** Writes the results in place of what was written before (`Meeting.resultBlockIds`). Returns what it wrote them as. */
+    write(meeting: SourcedMeeting<S>, blocks: NoteBlock[]): Promise<string[]>;
+  };
+}
+
+/** The providers by the source type they are for. */
+export interface SourceRegistry {
+  register<S extends MeetingSource, D extends Detection>(provider: MeetingSourceProvider<S, D>): void;
+  /** The provider of a source; undefined for a source that has none (a push meeting). */
+  find(source: MeetingSource): MeetingSourceProvider | undefined;
+  /** The provider of a source that is known to have one. */
+  of(source: MeetingSource): MeetingSourceProvider;
+  all(): MeetingSourceProvider[];
+}
+
+/* ---------- Identity providers (sign-in) ---------- */
+
+/** A person as an identity provider vouches for them, and the connection it granted with the sign-in. */
+export interface VerifiedPerson {
+  /** The person's id at the provider, normalised. */
+  subject: string;
+  /** The person's name as the provider shows it ('' when it sent none). */
+  name: string;
+  accessToken: string;
+  /** Absent when the provider sent none. */
+  refreshToken?: string | undefined;
+}
+
+/** Why an identity provider did not vouch: a short reason, and what else may be logged of it (never a secret). */
+export interface IdentityRefusal {
+  refused: string;
+  data: Record<string, unknown>;
+}
+
+/** Who signs people in: the authorize URL to send the browser to, and what its callback proves. */
+export interface IdentityProvider {
+  /** The page at the provider on which a person authorises; the provider sends the browser back to `redirectUri` with `state`. */
+  authorizeUrl(redirectUri: string, state: string): string;
+  /** Exchanges the callback's code for the person it proves. Never rejects for what the provider answered. */
+  verify(code: string, redirectUri: string): Promise<VerifiedPerson | IdentityRefusal>;
 }
 
 export interface Logger {
