@@ -12,7 +12,9 @@ function sources(dir: string): string[] {
   });
 }
 const root = join(import.meta.dirname, '..');
-const files = [...sources(join(root, 'src')), ...sources(join(root, 'dev')), join(root, 'index.html')];
+const files = [...sources(join(root, 'src')), ...sources(join(root, 'dev')), join(root, 'index.html'), join(root, 'account.html')];
+/** The one component that makes links: the account screen (links to Notion, and the way in). */
+const LINKING = join(root, 'src/account/AccountPage.tsx');
 
 describe('rendered text is never interpreted as markup or code', () => {
   it('finds the sources it is meant to check', () => {
@@ -33,7 +35,14 @@ describe('rendered text is never interpreted as markup or code', () => {
     expect(offenders).toEqual([]);
   });
   it('builds no href / src / action from data (the only link is the stylesheet in the page)', () => {
-    const offenders = files.filter((file) => file.endsWith('.tsx') && /\b(href|src|action|formAction|xlinkHref)\s*=/.test(readFileSync(file, 'utf8')));
+    const offenders = files.filter((file) => file !== LINKING && file.endsWith('.tsx') && /\b(href|src|action|formAction|xlinkHref)\s*=/.test(readFileSync(file, 'utf8')));
     expect(offenders).toEqual([]);
+  });
+  it('lets the account screen make links only from the validated Notion address or the fixed sign-in path', () => {
+    const source = readFileSync(LINKING, 'utf8');
+    const attributes = [...source.matchAll(/\b(href|src|action|formAction|xlinkHref)\s*=\s*(\{[^}]*\}|"[^"]*")/g)].map((found) => `${found[1]}=${found[2]}`);
+    // (`NotionLink` takes the address the API gave as its `href` prop and links only what `notionHref` lets through.)
+    expect(attributes.sort()).toEqual(['href={SIGN_IN_PATH}', 'href={SIGN_IN_PATH}', 'href={meeting.notionUrl}', 'href={page.notionUrl}', 'href={safe}']);
+    expect(source).toMatch(/const safe = notionHref\(href\)/);
   });
 });

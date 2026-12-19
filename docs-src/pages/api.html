@@ -186,7 +186,7 @@
 </tbody></table></div>
 
 <h3 id="ep-account">サインインした人の経路（/api/me、/api/watched-pages、/api/my/meetings、/api/session/sign-out、/api/connections/notion、/api/account）</h3>
-<p><strong>公開コネクションを有効にしたデプロイにだけ存在します</strong>（ほかは 404）。だれの要求かは <strong>Cookie <code>__Host-meetup-session</code> だけ</strong>で決まり、<code>Authorization</code> ヘッダー・クエリ・本文は見ません。要求の中の ID でアカウントや人を選ぶ経路はありません。<strong>何かを変える経路</strong>（<code>POST</code>・<code>DELETE</code>）は、ヘッダー <code>X-Requested-With: meetup</code> と、サイト自身の <code>Origin</code>（ブラウザが付けます）の両方が必要です。サイトと同じオリジンのページから <code>fetch</code> で呼びます（CORS は許していません）。受け入れ基準は <a href="spec.html#ac-accounts">SPEC-ACC-01〜13</a>、設計は <a href="architecture.html#adr-accounts">ADR-20</a>。画面（Web UI）はまだありません。</p>
+<p><strong>公開コネクションを有効にしたデプロイにだけ存在します</strong>（ほかは 404）。だれの要求かは <strong>Cookie <code>__Host-meetup-session</code> だけ</strong>で決まり、<code>Authorization</code> ヘッダー・クエリ・本文は見ません。要求の中の ID でアカウントや人を選ぶ経路はありません。<strong>何かを変える経路</strong>（<code>POST</code>・<code>DELETE</code>）は、ヘッダー <code>X-Requested-With: meetup</code> と、サイト自身の <code>Origin</code>（ブラウザが付けます）の両方が必要です。サイトと同じオリジンのページから <code>fetch</code> で呼びます（CORS は許していません）。受け入れ基準は <a href="spec.html#ac-accounts">SPEC-ACC-01〜18</a>、設計は <a href="architecture.html#adr-accounts">ADR-20</a>。画面は静的ページ <code>/account.html</code>（<a href="guide.html#notion-oauth">手引き</a>）で、この経路をすべて使います（<a href="spec.html#ac-accounts">SPEC-ACC-14〜18</a>）。<code>account.html</code> も、ほかの静的ページと同じセキュリティヘッダー（CSP を含む）で配信され、スクリプトはサイトの <code>assets/account.js</code> だけです。</p>
 <div class="table-wrap"><table>
 <thead><tr><th>経路</th><th>要求</th><th>成功の応答</th></tr></thead>
 <tbody>

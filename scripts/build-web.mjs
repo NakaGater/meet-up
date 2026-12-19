@@ -1,5 +1,5 @@
 // Builds the web frontend into dist/web:
-//   web/src/main.tsx -> dist/web/assets/app.js (esbuild bundle), index.html, styles.css, connected.html, connect-failed.html,
+//   web/src/main.tsx -> dist/web/assets/app.js (esbuild bundle), index.html, account.html (+ assets/account.js), styles.css, connected.html, connect-failed.html,
 //   config.json {apiBaseUrl, wsUrl} from optional env API_BASE_URL / WS_URL
 //   (empty values make the app fall back to same-origin endpoints).
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -13,9 +13,13 @@ const out = path.join(root, 'dist/web');
 await rm(out, { recursive: true, force: true });
 await mkdir(path.join(out, 'assets'), { recursive: true });
 
-await build({
-  entryPoints: [path.join(root, 'web/src/main.tsx')],
-  outfile: path.join(out, 'assets/app.js'),
+// Two entries: the board (web/src/main.tsx) and the account screen (web/src/account/main.tsx), each its own bundle.
+for (const [entry, outfile] of [
+  ['web/src/main.tsx', 'assets/app.js'],
+  ['web/src/account/main.tsx', 'assets/account.js'],
+]) await build({
+  entryPoints: [path.join(root, entry)],
+  outfile: path.join(out, outfile),
   bundle: true,
   format: 'esm',
   platform: 'browser',
@@ -28,6 +32,7 @@ await build({
 });
 
 await cp(path.join(root, 'web/index.html'), path.join(out, 'index.html'));
+await cp(path.join(root, 'web/account.html'), path.join(out, 'account.html'));
 await cp(path.join(root, 'web/styles.css'), path.join(out, 'styles.css'));
 // The pages the install of the Notion connection ends on (static: no script, nothing of the install in them).
 for (const page of ['connected.html', 'connect-failed.html']) await cp(path.join(root, 'web', page), path.join(out, page));

@@ -20,7 +20,7 @@ const SESSION = '__Host-meetup-session';
 type Cookie = { name: string; value: string; httpOnly: boolean; secure: boolean; sameSite: string; path: string; expires: number };
 
 /** A dev request about a customer's simulated workspace. */
-async function dev(pathname: string, body: Record<string, unknown>): Promise<Record<string, any>> { // eslint-disable-line @typescript-eslint/no-explicit-any
+export async function dev(pathname: string, body: Record<string, unknown>): Promise<Record<string, any>> { // eslint-disable-line @typescript-eslint/no-explicit-any
   const answer = await http('POST', `${BASE}${pathname}`, body);
   check(answer.status === 200, `POST ${pathname} answered ${answer.status}: ${JSON.stringify(answer.body)}`);
   return answer.body as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -39,7 +39,7 @@ const notify = async (workspace: string, pageId: string): Promise<string> => {
  * cookies live. (The simulator's authorize page is told who and where through its query; a real Notion
  * asks the user.) Resolves with the page the browser ended on.
  */
-async function signInInBrowser(env: Env, context: BrowserContext, workspace: string, user: string): Promise<Page> {
+export async function signInInBrowser(env: Env, context: BrowserContext, workspace: string, user: string): Promise<Page> {
   // The first step with the context's own HTTP client (it shares the browser's cookies), so that the redirect
   // to Notion can be given the workspace before the browser follows it.
   const started = await context.request.get(`${BASE}/oauth/notion/start`, { maxRedirects: 0 });

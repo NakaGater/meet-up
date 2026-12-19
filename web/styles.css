@@ -621,3 +621,32 @@ button.tick:hover, button.tick:focus-visible { transform: rotate(45deg) scale(1.
 .notice { max-width: 560px; margin: 18vh auto 0; padding: 0 24px; }
 .notice h1 { font-size: 22px; margin: 0 0 12px; }
 .notice p { margin: 0 0 10px; font-size: 15px; line-height: 1.7; color: var(--ink2); }
+
+/* ---------- account screen (web/account.html) ---------- */
+/* A link that looks like a button (account screen, "connected" page). */
+a.btn { text-decoration: none; }
+a.btn:not([data-tone]) { color: inherit; }
+body.account { height: auto; min-height: 100%; overflow: auto; }
+body.account #app { height: auto; }
+.acct { max-width: 680px; margin: 0 auto; padding: 24px 16px 64px; }
+.acct h1 { font-size: 22px; margin: 0 0 16px; }
+.acct h2 { font-size: 16px; margin: 0 0 8px; }
+.acct p { margin: 0 0 10px; line-height: 1.7; color: var(--ink2); }
+.acct-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r2); box-shadow: var(--sh1); padding: 16px; margin-bottom: 14px; }
+.acct a:not(.btn) { color: var(--dec); }
+.acct-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+.acct-facts dt { color: var(--ink3); }
+.acct-facts dd { margin: 0; overflow-wrap: anywhere; }
+.acct-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.acct-add { margin: 12px 0; display: grid; gap: 6px; }
+.acct-add label, .acct-confirm label { font-size: 12px; font-weight: 700; }
+.acct-add input, .acct-confirm input { flex: 1; min-width: 0; min-height: 36px; border-radius: 8px; border: 1px solid var(--line2); background: var(--surface2); color: var(--ink); padding: 5px 10px; }
+.acct .btn { min-height: 36px; }
+.acct-problem { color: var(--con); font-weight: 600; }
+.acct-list { margin: 10px 0 0; border-top: 1px solid var(--line); }
+.acct-list > li { border-bottom: 1px solid var(--line); padding: 10px 0; }
+.acct-item { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.acct-main { flex: 1 1 220px; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.acct-id { font-size: 11.5px; font-family: ui-monospace, monospace; }
+.acct-confirm { margin-top: 10px; padding: 12px; border-radius: var(--r1); border: 1px solid color-mix(in srgb, var(--con) 45%, var(--line)); background: color-mix(in srgb, var(--con) 6%, var(--surface)); display: grid; gap: 8px; }
+.acct-confirm p { margin: 0; }
