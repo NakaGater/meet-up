@@ -287,6 +287,40 @@ function e2eReport(jsonPath) {
   };
 }
 
+/* ------------------------------------------------------------------ Gherkin features (static; no run needed) */
+function featureReport() {
+  const dir = at('features');
+  if (!existsSync(dir)) return null;
+  const files = [];
+  const walk = (d) => {
+    for (const name of readdirSync(d).sort()) {
+      const full = join(d, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else if (name.endsWith('.feature')) files.push(full);
+    }
+  };
+  walk(dir);
+  const keyword = /^(Given|When|Then|And|But|\*) /;
+  const scenarios = [];
+  for (const file of files) {
+    let feature = '';
+    let tags = [];
+    let current;
+    for (const raw of readFileSync(file, 'utf8').split('\n')) {
+      const line = raw.trim();
+      if (line.startsWith('@')) tags = line.split(/\s+/).filter((t) => t.startsWith('@'));
+      else if (/^Feature:/.test(line)) { feature = line.replace(/^Feature:\s*/, ''); tags = []; }
+      else if (/^(Scenario|Scenario Outline):/.test(line)) {
+        current = { feature, file: rel(file), name: line.replace(/^[^:]+:\s*/, ''), tags, steps: 0 };
+        scenarios.push(current);
+        tags = [];
+      } else if (/^Background:/.test(line)) current = undefined;
+      else if (current && keyword.test(line)) current.steps += 1;
+    }
+  }
+  return { source: 'features/**/*.feature', features: files.length, scenarios: scenarios.length, steps: scenarios.reduce((n, s) => n + s.steps, 0), list: scenarios };
+}
+
 /* ------------------------------------------------------------------ Stryker disable comments */
 function walkFiles(dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -377,6 +411,7 @@ const data = {
   coverage: coverageReport(at('reports', 'coverage', 'coverage-summary.json')),
   mutation: mutationReport(),
   e2e: e2eReport(at('reports', 'e2e.json')),
+  bdd: featureReport(),
   strykerDisables: strykerDisables(),
   cost: costReport(),
   notes,

@@ -46,6 +46,7 @@
   "ignorePatterns": [
     "infra",
     "e2e",
+    "features",
     "dist",
     "docs",
     "reports",

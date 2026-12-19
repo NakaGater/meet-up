@@ -9,6 +9,7 @@
 <tr><th>まず手元で動かして見たい</th><td><a href="#local">手元で試す</a></td></tr>
 <tr><th>システムを動かす（運用者）</th><td><a href="#operator">運用者向け</a>（<a href="#deploy">デプロイ</a> → <a href="#notion">Notion の設定</a> → <a href="#smoke">動作確認</a>）</td></tr>
 <tr><th>Slack のハドルでも使いたい（運用者）</th><td><a href="#slack-setup">Slack の設定（任意・未検証）</a>、<a href="#slack-use">Slack のハドルでの使い方</a></td></tr>
+<tr><th>機能を足す・直す（開発者）</th><td><a href="#developer">開発者向け</a>（シナリオを先に書く）</td></tr>
 <tr><th>困っている</th><td><a href="#faq">FAQ</a></td></tr>
 </tbody></table></div>
 </section>
@@ -401,6 +402,18 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" \
 # Notion に依存しない題名だけの会議（拡張機能の代わりに手で文字起こしを送る場合）
 curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{"title":"臨時の会議"}'</code></pre>
 <p>404 はそのページにミーティングノートがない場合、409 はすでにボードがある、または録音中でも直近に終了してもいない場合です。</p>
+</section>
+
+<section class="card">
+<h2 id="developer">開発者向け：機能はシナリオから始める</h2>
+<p>新しい機能や振る舞いの変更は、実装の前に <strong>Gherkin のシナリオ</strong>として書きます。シナリオは日本語の文章で、そのまま <code>npm run bdd</code> で実行されるテストになります。詳しい規約は <a href="quality.html#bdd">品質ページの Cucumber の節</a>にあります。</p>
+<ol>
+<li><strong>書く</strong>：<code>features/&lt;領域&gt;/&lt;機能&gt;.feature</code> に、見出しは英語（<code>Feature:</code>・<code>Scenario:</code>・<code>Given</code>／<code>When</code>／<code>Then</code>／<code>And</code>）、本文は日本語で、利用者の言葉で書く。領域のタグ（<code>@board</code> など）を付け、仕様書に要件があれば <code>@SPEC-…</code> を付ける。</li>
+<li><strong>失敗を見る</strong>：<code>npm run bdd -- features/&lt;領域&gt;/&lt;機能&gt;.feature</code>。まだ無いステップは「未定義」と出て、定義の雛形が表示される。</li>
+<li><strong>実装する</strong>：ステップ定義を <code>features/steps/</code> に足し（既存のステップを組み合わせられないか先に探す）、機能を実装して成功させる。</li>
+<li><strong>確かめる</strong>：<code>npm run bdd:check</code>（曖昧・未使用のステップがないこと）、<code>npm test</code>、<code>npm run typecheck</code>。</li>
+</ol>
+<p>一部だけ実行するには <code>npm run bdd -- --tags @G2</code>、<code>npm run bdd -- --name "鍵"</code>（シナリオ名）、<code>npm run bdd -- features/slack/huddle.feature</code> を使います。結果は端末と <code>reports/bdd.html</code> で読めます。CI では e2e ジョブと並んで bdd ジョブが走ります。</p>
 </section>
 
 <section class="card">

@@ -7701,6 +7701,381 @@ window.MEETUP_DATA = {
    }
   ]
  },
+ "bdd": {
+  "source": "features/**/*.feature",
+  "features": 22,
+  "scenarios": 33,
+  "steps": 840,
+  "list": [
+   {
+    "feature": "アカウント画面",
+    "file": "features/account/account-screen.feature",
+    "name": "サインインして状態を確かめ、ページを登録して外し、サインアウトする",
+    "tags": [
+     "@A1",
+     "@SPEC-ACC-14",
+     "@SPEC-ACC-15",
+     "@SPEC-ACC-17",
+     "@expects-not-found-or-unauthorized"
+    ],
+    "steps": 36
+   },
+   {
+    "feature": "無料プランの月ごとの利用上限",
+    "file": "features/account/usage-limit.feature",
+    "name": "無料アカウントの6件目の会議は、AIが止まったボードになり、ボードとアカウント画面がそう伝える",
+    "tags": [
+     "@A2",
+     "@SPEC-USE-05",
+     "@SPEC-USE-07"
+    ],
+    "steps": 17
+   },
+   {
+    "feature": "キーボードだけで使え、すべての操作に名前がある",
+    "file": "features/board/accessibility.feature",
+    "name": "キーボードだけで表示を切り替えてカードを編集でき、操作できる要素にはすべて名前がある",
+    "tags": [
+     "@V7"
+    ],
+    "steps": 67
+   },
+   {
+    "feature": "どの表示からもカードを足せる",
+    "file": "features/board/adding-cards.feature",
+    "name": "マップの選択バーの「＋ 追加」で、選択肢・論点・議題の下にカードを足すと、もう一人にも見える",
+    "tags": [
+     "@V8",
+     "@SPEC-EDT-10"
+    ],
+    "steps": 21
+   },
+   {
+    "feature": "どの表示からもカードを足せる",
+    "file": "features/board/adding-cards.feature",
+    "name": "フォーカス表示で論点と選択肢の下にカードを足し、鉛筆から編集欄を開ける",
+    "tags": [
+     "@V9",
+     "@SPEC-EDT-10",
+     "@SPEC-EDT-11"
+    ],
+    "steps": 17
+   },
+   {
+    "feature": "決定は人が確定する",
+    "file": "features/board/decisions.feature",
+    "name": "仮決定を確定し、AIの覆す提案を退け、別の仮決定を差し戻し、選択肢を理由つきで不採用にする",
+    "tags": [
+     "@V2",
+     "@SPEC-EDT-03",
+     "@SPEC-EDT-04"
+    ],
+    "steps": 29
+   },
+   {
+    "feature": "決定は人が確定する",
+    "file": "features/board/decisions.feature",
+    "name": "確定した決定を「決定を見直す」で収束中に戻すと、全員の画面でそうなる",
+    "tags": [
+     "@V10",
+     "@SPEC-EDT-12"
+    ],
+    "steps": 14
+   },
+   {
+    "feature": "参加者がボードを直接編集できる",
+    "file": "features/board/editing.feature",
+    "name": "編集は他の画面に届き、人が直した項目はAIに上書きされず、削除したカードは復元できる",
+    "tags": [
+     "@G4",
+     "@SPEC-EDT-01",
+     "@SPEC-EDT-02"
+    ],
+    "steps": 28
+   },
+   {
+    "feature": "参加者がボードを直接編集できる",
+    "file": "features/board/editing.feature",
+    "name": "他の人が先に保存したカードを保存しようとすると、その内容が示され、何も上書きされない",
+    "tags": [
+     "@G4b",
+     "@SPEC-EDT-05",
+     "@expects-conflict"
+    ],
+    "steps": 21
+   },
+   {
+    "feature": "書き込みが集中したときの制限",
+    "file": "features/board/limits.feature",
+    "name": "書き込みの集中は断られ、画面は数回試したあと待つよう伝える",
+    "tags": [
+     "@G7",
+     "@SPEC-LIM-04",
+     "@SPEC-LIM-05",
+     "@expects-throttling"
+    ],
+    "steps": 22
+   },
+   {
+    "feature": "マップで議論を並べ替え、つなぎ、メモを足す",
+    "file": "features/board/map.feature",
+    "name": "カードを動かして固定し、付箋を足し、「対立」の線を引いて外し、元に戻す・やり直す",
+    "tags": [
+     "@V1",
+     "@SPEC-EDT-06"
+    ],
+    "steps": 42
+   },
+   {
+    "feature": "会議の終わり",
+    "file": "features/board/meeting-end.feature",
+    "name": "録音が止まると最終整理のあと終了済みになり、決定事項をMarkdownで書き出せる",
+    "tags": [
+     "@G5a",
+     "@SPEC-RT-07",
+     "@SPEC-SHR-05"
+    ],
+    "steps": 23
+   },
+   {
+    "feature": "会議の終わり",
+    "file": "features/board/meeting-end.feature",
+    "name": "「会議を終了」は一度だけ確かめてから、最終整理つきで会議を終える",
+    "tags": [
+     "@G5b",
+     "@SPEC-RT-07"
+    ],
+    "steps": 14
+   },
+   {
+    "feature": "参加者が互いに見える",
+    "file": "features/board/presence.feature",
+    "name": "参加者は名前で見え合い、悪意のある表示名は文字のまま表示されてダイアログも出ない",
+    "tags": [
+     "@V4",
+     "@SPEC-RT-09"
+    ],
+    "steps": 17
+   },
+   {
+    "feature": "会議の発言がリアルタイムでボードになる",
+    "file": "features/board/realtime.feature",
+    "name": "発言が議題・論点・選択肢・仮決定になり、遅れた発言や直された発言も反映される",
+    "tags": [
+     "@G2",
+     "@SPEC-RT-01",
+     "@SPEC-RT-04"
+    ],
+    "steps": 26
+   },
+   {
+    "feature": "会議の発言がリアルタイムでボードになる",
+    "file": "features/board/realtime.feature",
+    "name": "文字起こしを開いておけば、更新を押さなくても新しい発言が現れる",
+    "tags": [
+     "@V11",
+     "@SPEC-RT-10"
+    ],
+    "steps": 7
+   },
+   {
+    "feature": "議論の流れを振り返る",
+    "file": "features/board/replay.feature",
+    "name": "タイムラインを戻してライブに帰る。履歴を消去しても、通知が出て盤面は残る",
+    "tags": [
+     "@V3",
+     "@SPEC-RT-10",
+     "@SPEC-LIM-07"
+    ],
+    "steps": 45
+   },
+   {
+    "feature": "途中で止まっても、ボードは追いつく",
+    "file": "features/board/resilience.feature",
+    "name": "更新の連鎖が途切れて会議が止まっても、次の定期巡回が直し、ボードが追いつく",
+    "tags": [
+     "@G6a",
+     "@SPEC-RT-02"
+    ],
+    "steps": 19
+   },
+   {
+    "feature": "途中で止まっても、ボードは追いつく",
+    "file": "features/board/resilience.feature",
+    "name": "接続が切れても自動でつなぎ直し、ボードと他の参加者の表示が元に戻る",
+    "tags": [
+     "@G6b",
+     "@SPEC-RT-08",
+     "@SPEC-RT-09"
+    ],
+    "steps": 19
+   },
+   {
+    "feature": "全体の要約と「ここまでの要点」",
+    "file": "features/board/summary.feature",
+    "name": "要約を人が書き換えるとAIは上書きしない。AIに戻せる。要点のパネルが全体を示す",
+    "tags": [
+     "@V5",
+     "@SPEC-EDT-07"
+    ],
+    "steps": 33
+   },
+   {
+    "feature": "ドキュメント用の画面写真",
+    "file": "features/docs-screenshots/screenshots.feature",
+    "name": "三つの表示・要点のパネル・振り返り・終了の確認・同時編集・ダーク・スマートフォン・終了後のボード",
+    "tags": [
+     "@S1",
+     "@expects-conflict"
+    ],
+    "steps": 59
+   },
+   {
+    "feature": "ドキュメント用の画面写真",
+    "file": "features/docs-screenshots/screenshots.feature",
+    "name": "マップの追加欄・フォーカス表示の追加・確定した決定・Slackのハドルから作られたボード",
+    "tags": [
+     "@S2"
+    ],
+    "steps": 26
+   },
+   {
+    "feature": "Notionの会議ノートから会議ボードが自動で作られる",
+    "file": "features/notion/auto-start.feature",
+    "name": "Notionからの通知で会議が始まり、ボードのリンクがページに貼られる",
+    "tags": [
+     "@G1a",
+     "@SPEC-DET-01",
+     "@SPEC-DET-03",
+     "@SPEC-DET-04",
+     "@SPEC-DET-06"
+    ],
+    "steps": 13
+   },
+   {
+    "feature": "Notionの会議ノートから会議ボードが自動で作られる",
+    "file": "features/notion/auto-start.feature",
+    "name": "通知が来なくても、定期巡回が会議ノートを見つけてボードのリンクを貼る",
+    "tags": [
+     "@G1b",
+     "@SPEC-DET-05"
+    ],
+    "steps": 10
+   },
+   {
+    "feature": "Notionのページにボードを埋め込む",
+    "file": "features/notion/embedded-board.feature",
+    "name": "許可されたオリジンの枠の中でだけボードが表示され、それ以外は拒否される",
+    "tags": [
+     "@N2",
+     "@SPEC-NTN-09",
+     "@SPEC-NTN-10",
+     "@expects-frame-refusal"
+    ],
+    "steps": 19
+   },
+   {
+    "feature": "会議の結果がNotionのページに書き戻される",
+    "file": "features/notion/results.feature",
+    "name": "終了時にNotionのページへ結果が書かれ、あとでボードが変わると同じ場所で書き直される",
+    "tags": [
+     "@N1",
+     "@SPEC-NTN-01",
+     "@SPEC-NTN-02",
+     "@SPEC-NTN-03"
+    ],
+    "steps": 22
+   },
+   {
+    "feature": "Notionでサインインして、自分のページの会議にボードを作る",
+    "file": "features/oauth/sign-in.feature",
+    "name": "サインインし、ページを登録し、その会議にボードができる。偽の戻りは無効で、別のアカウントはページを奪えない",
+    "tags": [
+     "@O1",
+     "@SPEC-ORG-15",
+     "@SPEC-ORG-16",
+     "@SPEC-ORG-17",
+     "@SPEC-ORG-19",
+     "@SPEC-ORG-20",
+     "@SPEC-ACC-02",
+     "@SPEC-ACC-06",
+     "@SPEC-ACC-07",
+     "@SPEC-ACC-08",
+     "@SPEC-ACC-09",
+     "@SPEC-ACC-10",
+     "@expects-refusals-and-conflict"
+    ],
+    "steps": 57
+   },
+   {
+    "feature": "リンクの再発行と会議の削除",
+    "file": "features/security/link-and-deletion.feature",
+    "name": "リンクを再発行すると古いリンクは使えなくなり、会議を削除すると誰からも見えなくなる",
+    "tags": [
+     "@V6",
+     "@SPEC-SHR-03",
+     "@SPEC-SHR-04",
+     "@expects-refusals"
+    ],
+    "steps": 37
+   },
+   {
+    "feature": "ボードのリンクだけが会議への鍵になる",
+    "file": "features/security/sharing-keys.feature",
+    "name": "同じリンクの二人は同じボードを見て、誤った鍵は何も明かされず、鍵はどこにも漏れない",
+    "tags": [
+     "@G3",
+     "@SPEC-SHR-01",
+     "@SPEC-SHR-06",
+     "@SPEC-OPS-03",
+     "@expects-refusals"
+    ],
+    "steps": 35
+   },
+   {
+    "feature": "Slackのハドルが会議ボードになる",
+    "file": "features/slack/huddle.feature",
+    "name": "ハドルを始めるとボードが作られてリンクが返信され、話した内容がライブでカードになる",
+    "tags": [
+     "@H1",
+     "@SPEC-SLK-04",
+     "@SPEC-SLK-05"
+    ],
+    "steps": 12
+   },
+   {
+    "feature": "Slackのハドルが会議ボードになる",
+    "file": "features/slack/huddle.feature",
+    "name": "ハドルが終わると、ボードは会議の終了を示す",
+    "tags": [
+     "@H2",
+     "@SPEC-SLK-06"
+    ],
+    "steps": 9
+   },
+   {
+    "feature": "Slackのハドルが会議ボードになる",
+    "file": "features/slack/huddle.feature",
+    "name": "文字起こしがハドルのあとで届いてもボードは埋まり、AIノートのないハドルは空のボードのままエラーにならない",
+    "tags": [
+     "@H3",
+     "@SPEC-SLK-06",
+     "@SPEC-SLK-09"
+    ],
+    "steps": 17
+   },
+   {
+    "feature": "Slackのハドルが会議ボードになる",
+    "file": "features/slack/huddle.feature",
+    "name": "同じハドルの通知が重ねて届いても、ボードもリンクも増えない",
+    "tags": [
+     "@H4",
+     "@SPEC-SLK-03"
+    ],
+    "steps": 7
+   }
+  ]
+ },
  "strykerDisables": [
   {
    "file": "extension/src/background.ts",

@@ -22,9 +22,12 @@
     "docs:build": "node docs-src/build.mjs",
     "docs:data": "node scripts/docs-data.mjs --collect --e2e",
     "docs:check": "node docs-src/check.mjs",
-    "docs:serve": "node scripts/docs-serve.mjs"
+    "docs:serve": "node scripts/docs-serve.mjs",
+    "bdd": "node bdd/run.mjs",
+    "bdd:check": "node bdd/run.mjs --check"
   },
   "devDependencies": {
+    "@cucumber/cucumber": "^13.3.0",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
     "@testing-library/preact": "^3.2.6",

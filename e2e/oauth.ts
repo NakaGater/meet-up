@@ -15,9 +15,9 @@ import { check, equal, eventually, http, visible } from './harness.js';
 import type { BoardLink, BrowserContext, Line, Page } from './harness.js';
 import { BASE, LINE, boardWhere, cardOf, lines, parseBoardUrl, sim, snapshot, type Env, type Scenario } from './world.js';
 
-const COOKIE = '__Host-meetup-oauth';
-const SESSION = '__Host-meetup-session';
-type Cookie = { name: string; value: string; httpOnly: boolean; secure: boolean; sameSite: string; path: string; expires: number };
+export const COOKIE = '__Host-meetup-oauth';
+export const SESSION = '__Host-meetup-session';
+export type Cookie = { name: string; value: string; httpOnly: boolean; secure: boolean; sameSite: string; path: string; expires: number };
 
 /** A dev request about a customer's simulated workspace. */
 export async function dev(pathname: string, body: Record<string, unknown>): Promise<Record<string, any>> { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -25,9 +25,9 @@ export async function dev(pathname: string, body: Record<string, unknown>): Prom
   check(answer.status === 200, `POST ${pathname} answered ${answer.status}: ${JSON.stringify(answer.body)}`);
   return answer.body as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
-const linksIn = async (workspace: string): Promise<BoardLink[]> => (await dev('/dev/workspace/state', { workspace })).boardLinks as BoardLink[];
+export const linksIn = async (workspace: string): Promise<BoardLink[]> => (await dev('/dev/workspace/state', { workspace })).boardLinks as BoardLink[];
 /** Notion's signed event for the page, naming the workspace; resolves with what the webhook route did with it. */
-const notify = async (workspace: string, pageId: string): Promise<string> => {
+export const notify = async (workspace: string, pageId: string): Promise<string> => {
   const delivered = await dev('/dev/webhook', { pageId, workspace });
   equal(delivered.status, 200, 'the signed event is accepted');
   equal(delivered.event.workspace_id, workspace, 'the event names its workspace');
@@ -55,7 +55,7 @@ export async function signInInBrowser(env: Env, context: BrowserContext, workspa
  * cookie and the Origin are the browser's doing); `header: false` leaves out the header that only a page of
  * the site can send.
  */
-async function api(page: Page, method: string, pathname: string, body?: unknown, header = true): Promise<{ status: number; body: any }> { // eslint-disable-line @typescript-eslint/no-explicit-any
+export async function api(page: Page, method: string, pathname: string, body?: unknown, header = true): Promise<{ status: number; body: any }> { // eslint-disable-line @typescript-eslint/no-explicit-any
   return page.evaluate(
     async ([method, pathname, payload, header]: readonly [string, string, string | null, boolean]) => {
       const response = await fetch(pathname as string, {
