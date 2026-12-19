@@ -2,6 +2,7 @@ import type { JSX } from 'preact';
 import type { Notice } from '../../state.js';
 import type { Ctx } from '../ctx.js';
 import { XIcon } from '../icons.js';
+import { IconButton } from '../../ui/IconButton.js';
 
 function Lane({ ctx, role, tone }: { ctx: Ctx; role: 'status' | 'alert'; tone: Notice['tone'] }): JSX.Element {
   const { store } = ctx;
@@ -22,9 +23,9 @@ function Lane({ ctx, role, tone }: { ctx: Ctx; role: 'status' | 'alert'; tone: N
                 元に戻す
               </button>
             )}
-            <button type="button" class="xbtn" aria-label="お知らせを閉じる" onClick={() => store.closeNotice(notice.id)}>
+            <IconButton label="お知らせを閉じる" onClick={() => store.closeNotice(notice.id)}>
               {XIcon}
-            </button>
+            </IconButton>
           </div>
         ))}
     </div>

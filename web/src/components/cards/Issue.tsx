@@ -9,6 +9,7 @@ import { decisionText } from '../../model.js';
 import { BoltIcon, CheckIcon, SparkIcon } from '../icons.js';
 import { EditForm } from './EditForm.js';
 import { Avatar, Badges, CardToolbar, ConfirmChip, Evidence, type ItemProps } from './parts.js';
+import { Button } from '../../ui/Button.js';
 
 const MODE_CHIP = { xor: OPTION_MODE_LABEL.xor, any: OPTION_MODE_LABEL.any, '': '' } as const;
 
@@ -62,14 +63,9 @@ export function IssueHeader({ item, ctx, onSelect }: IssueHeaderProps): JSX.Elem
         <p class="recon" role="note">
           <b>再検討の提案：</b>
           {item.reconsider}
-          <button
-            type="button"
-            class="btn"
-            disabled={model.replaying}
-            onClick={() => void store.execute({ op: 'dismiss_reconsider', id: item.id, baseVersion: item.version })}
-          >
+          <Button disabled={model.replaying} onClick={() => void store.execute({ op: 'dismiss_reconsider', id: item.id, baseVersion: item.version })}>
             提案を閉じる
-          </button>
+          </Button>
         </p>
       )}
       <CardToolbar item={item} ctx={ctx} />
@@ -102,15 +98,9 @@ export function DecisionFooter({ item, ctx }: ItemProps): JSX.Element | null {
       {item.rationale && <p class="dr">理由：{item.rationale}</p>}
       {item.status === 'tentative' && <ConfirmChip item={item} ctx={ctx} />}
       {item.status === 'decided' && (
-        <button
-          type="button"
-          class="btn reopen"
-          title="決定を取り消して、議論中（収束中）に戻します"
-          disabled={ctx.model.replaying}
-          onClick={() => void ctx.store.execute({ op: 'update', id: item.id, baseVersion: item.version, fields: { status: 'converging' } })}
-        >
+        <Button class="reopen" title="決定を取り消して、議論中（収束中）に戻します" disabled={ctx.model.replaying} onClick={() => void ctx.store.execute({ op: 'update', id: item.id, baseVersion: item.version, fields: { status: 'converging' } })}>
           決定を見直す
-        </button>
+        </Button>
       )}
     </div>
   );

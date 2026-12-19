@@ -8,6 +8,9 @@ import { CheckIcon, XIcon } from '../icons.js';
 import { CatchUp } from '../catchup/CatchUp.js';
 import { cardsCiting, citedSegments, selectedEvidence } from './evidence.js';
 import { NudgeList } from './NudgeList.js';
+import { IconButton } from '../../ui/IconButton.js';
+import { Button } from '../../ui/Button.js';
+import { TabList, TabPanel } from '../../ui/Tabs.js';
 
 /** 要確認: everything the AI wants a human to look at, plus facilitation hints. */
 export function Inbox({ ctx, ui }: ViewProps): JSX.Element {
@@ -64,9 +67,9 @@ export function Transcript({ ctx }: ViewProps): JSX.Element {
     <>
       <p class="plead">
         発話を選ぶと、そこから作られたカードが選択されます。カードの時刻ボタンからは、根拠の発話に移動できます。新しい発話は自動で追加されます。
-        <button type="button" class="btn" onClick={() => void store.loadTranscript()}>
+        <Button onClick={() => void store.loadTranscript()}>
           更新
-        </button>
+        </Button>
       </p>
       <p class="tl-note" role="status">
         {LOAD_NOTE[status]}
@@ -84,19 +87,20 @@ export function Panel({ ctx, ui, panel }: ViewProps & { panel: Exclude<PanelName
   const Body = BODY[panel];
   return (
     <aside class="panel" aria-label="サイドパネル">
-      <div class="ptabs" role="tablist">
-        {TABS.map((name) => (
-          <button type="button" role="tab" key={name} aria-selected={name === panel} onClick={() => store.setPanel(name)}>
-            {PANEL_LABEL[name]}
-          </button>
-        ))}
-        <button type="button" class="xbtn" aria-label="パネルを閉じる" title="パネルを閉じる" onClick={() => store.setPanel('')}>
-          {XIcon}
-        </button>
-      </div>
-      <div class="pbody" role="tabpanel" aria-label={PANEL_LABEL[panel]}>
+      <TabList
+        idPrefix="panel"
+        tabs={TABS.map((name) => ({ id: name, label: PANEL_LABEL[name] }))}
+        selected={panel}
+        onSelect={(name) => store.setPanel(name)}
+        after={
+          <IconButton label="パネルを閉じる" title="パネルを閉じる" onClick={() => store.setPanel('')}>
+            {XIcon}
+          </IconButton>
+        }
+      />
+      <TabPanel class="pbody" idPrefix="panel" id={panel}>
         <Body key={panel} ctx={ctx} ui={ui} />
-      </div>
+      </TabPanel>
     </aside>
   );
 }

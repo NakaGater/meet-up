@@ -20,6 +20,7 @@ import { AddForm, CHILD_KINDS } from '../outline/AddForm.js';
 import { tally } from '../outline/groups.js';
 import { NudgeList } from '../panel/NudgeList.js';
 import { activeTopic, focusIssue, liveIssue, nudgesWithin, topicOf } from './focus.js';
+import { Button } from '../../ui/Button.js';
 
 const SIDES = ['pro', 'con'] as const satisfies readonly ItemKind[];
 
@@ -103,10 +104,10 @@ export function FocusView({ ctx, ui }: ViewProps): JSX.Element {
                 <em>{item === live ? 'いま' : ''}</em>
               </button>
             ))}
-          <button type="button" class="btn" data-tone="ghost" title="固定を外し、いま議論中の論点を自動で表示します" aria-pressed={pin === ''} onClick={() => store.pinFocus('')}>
+          <Button variant="ghost" title="固定を外し、いま議論中の論点を自動で表示します" aria-pressed={pin === ''} onClick={() => store.pinFocus('')}>
             {PinIcon}
             議論を自動で追う
-          </button>
+          </Button>
         </nav>
         {topic && (
           <p class="feye">

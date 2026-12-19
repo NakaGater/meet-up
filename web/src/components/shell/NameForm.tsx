@@ -1,6 +1,9 @@
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { cleanName, MAX_NAME } from '../../prefs.js';
+import { Button } from '../../ui/Button.js';
+import { TextField } from '../../ui/Field.js';
+import { Stack } from '../../ui/Stack.js';
 
 export interface NameFormProps {
   /** Accessible name of the form. */
@@ -19,15 +22,12 @@ export function NameForm({ title, initial, submitLabel, onSubmit }: NameFormProp
   };
   return (
     <form aria-label={title} onSubmit={submit}>
-      <div class="field">
-        <label for="display-name">表示名</label>
-        <input id="display-name" type="text" autocomplete="nickname" maxLength={MAX_NAME} value={value} onInput={(event) => setValue((event.target as HTMLInputElement).value)} />
-      </div>
+      <TextField id="display-name" label="表示名" autocomplete="nickname" maxLength={MAX_NAME} value={value} onInput={(event) => setValue((event.target as HTMLInputElement).value)} />
       <p>ほかの参加者に、アバターや編集者名として表示されます。</p>
       <div class="row">
-        <button type="submit" class="btn" data-tone="primary" disabled={cleanName(value) === ''}>
+        <Button variant="primary" type="submit" disabled={cleanName(value) === ''}>
           {submitLabel}
-        </button>
+        </Button>
       </div>
     </form>
   );

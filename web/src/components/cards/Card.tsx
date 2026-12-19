@@ -15,6 +15,7 @@ import type { Ctx } from '../ctx.js';
 import { ActionIcon, ClockIcon, EditIcon, FactIcon, IssueIcon, LinkIcon, MinusIcon, NoteIcon, OpenIcon, OptionIcon, ParkingIcon, PlusIcon, TextIcon, UserIcon, WarnIcon } from '../icons.js';
 import { EditForm } from './EditForm.js';
 import { Avatar, Badges, CardToolbar, ConfirmChip, Evidence, Stamps, type ItemProps } from './parts.js';
+import { Checkbox } from '../../ui/Field.js';
 
 // Stryker disable next-line ObjectLiteral: decorative, aria-hidden icons — the kind is always given in words next to them.
 export const KIND_ICON: Record<ItemKind, JSX.Element> = {
@@ -51,15 +52,12 @@ function Task({ item, ctx, toggle }: ItemProps & { toggle: NonNullable<(typeof D
   const done = item.status === closed;
   return (
     <>
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={done}
-          disabled={ctx.model.replaying}
-          onChange={() => void ctx.store.execute({ op: 'update', id: item.id, baseVersion: item.version, fields: { status: done ? open : closed } })}
-        />
-        {label}
-      </label>
+      <Checkbox
+        label={label}
+        checked={done}
+        disabled={ctx.model.replaying}
+        onChange={() => void ctx.store.execute({ op: 'update', id: item.id, baseVersion: item.version, fields: { status: done ? open : closed } })}
+      />
       <span class="meta">
         {UserIcon}
         {item.owner}

@@ -2,6 +2,8 @@ import type { JSX } from 'preact';
 import { USAGE_LIMIT_NOTICE } from '../../../../src/core/plans.js';
 import type { BoardSnapshot } from '../../../../src/core/types.js';
 import type { Ctx } from '../ctx.js';
+import { Button } from '../../ui/Button.js';
+import { Banner } from '../../ui/Banner.js';
 
 const AI_PAUSED = {
   '': '',
@@ -19,32 +21,26 @@ export function Banners({ ctx }: { ctx: Ctx }): JSX.Element {
   return (
     <>
       {access === 'retrying' && (
-        <div class="banner" data-tone="quiet" role="status">
-          再接続しています…
-        </div>
+        <Banner tone="info">再接続しています…</Banner>
       )}
       {access === 'denied' && (
-        <div class="banner" role="alert">
+        <Banner tone="warning" role="alert">
           アクセスできませんでした。通信状況とリンクを確認してください。
-          <button type="button" class="btn" onClick={() => void store.refresh()}>
+          <Button onClick={() => void store.refresh()}>
             もう一度試す
-          </button>
-        </div>
+          </Button>
+        </Banner>
       )}
       {model.replaying && (
-        <div class="banner" data-tone="replay" role="status">
+        <Banner tone="inverse">
           過去の時点を表示中
-          <button type="button" class="btn" onClick={() => store.replayTo(null)}>
+          <Button onClick={() => store.replayTo(null)}>
             ライブに戻る
-          </button>
-        </div>
+          </Button>
+        </Banner>
       )}
-      <div class="banner" role="status">
-        {AI_PAUSED[live.aiPaused]}
-      </div>
-      <div class="banner" data-tone="quiet" role="status">
-        {ENDED[live.status]}
-      </div>
+      <Banner tone="warning">{AI_PAUSED[live.aiPaused]}</Banner>
+      <Banner tone="info">{ENDED[live.status]}</Banner>
     </>
   );
 }

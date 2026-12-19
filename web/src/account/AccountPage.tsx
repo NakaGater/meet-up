@@ -16,6 +16,14 @@ import type { AccountClient, Member, MyMeeting, Result, WatchedPage } from './cl
 import { Confirm, Problem, useBusy, useOnce } from './parts.js';
 import type { Refused } from './parts.js';
 import { DeletionScheduled, JoinLanding, MembersSection } from './Team.js';
+import { Button, ButtonLink } from '../ui/Button.js';
+import { PRODUCT_NAME } from '../ui/brand.js';
+import { Card } from '../ui/Card.js';
+import { ConfirmGroup } from '../ui/ConfirmGroup.js';
+import { Input, Select } from '../ui/Field.js';
+import { Stack } from '../ui/Stack.js';
+import { Notice } from '../ui/Banner.js';
+import { Link } from '../ui/Link.js';
 
 interface Props {
   client: AccountClient;
@@ -37,9 +45,9 @@ function NotionLink({ href, children }: { href: string; children: ComponentChild
   return safe === undefined ? (
     <span>{children}</span>
   ) : (
-    <a href={safe} target="_blank" rel="noopener noreferrer">
+    <Link href={safe} external>
       {children}
-    </a>
+    </Link>
   );
 }
 
@@ -64,25 +72,19 @@ export function AccountPage({ client, invite, notice, origin, go = nowhere, copy
     <main class="acct">
       <h1>アカウント</h1>
       {notice !== undefined && (
-        <p class="acct-card" role="status">
-          {notice}
-        </p>
+        <Card role="status">{notice}</Card>
       )}
       {view.kind === 'loading' && <p class="muted">読み込み中…</p>}
       {view.kind === 'off' && <p>この環境では、サインインとアカウントの機能は使えません。</p>}
       {view.kind === 'failed' && (
         <>
           <Problem text={view.text} />
-          <button
-            type="button"
-            class="btn"
-            onClick={() => {
+          <Button onClick={() => {
               setView({ kind: 'loading' });
               load();
-            }}
-          >
+            }}>
             もう一度試す
-          </button>
+          </Button>
         </>
       )}
       {view.kind === 'out' && <SignedOut notice={view.notice} />}
@@ -93,17 +95,17 @@ export function AccountPage({ client, invite, notice, origin, go = nowhere, copy
 
 function SignedOut({ notice }: { notice: string | undefined }): JSX.Element {
   return (
-    <section class="acct-card" aria-labelledby="acct-in">
+    <Card as="section" aria-labelledby="acct-in">
       <h2 id="acct-in">サインインしていません</h2>
       {notice !== undefined && <p role="status">{notice}</p>}
       <p>Notion でサインインすると、あなた用のアカウントができます。アカウントには、会議ボードを作りたい Notion のページを登録でき、そのページで始めた AI ミーティングノートに、自動でボードのリンクが書き込まれます。チームで使うときは、アカウントのオーナーが作る招待リンクから参加してください。</p>
       <p>サインインしても、Notion のページや内容が変わることはありません。接続は、この画面からいつでも外せます。</p>
       <p>
-        <a class="btn" data-tone="primary" href={SIGN_IN_PATH}>
+        <ButtonLink variant="primary" href={SIGN_IN_PATH}>
           Notion でサインイン
-        </a>
+        </ButtonLink>
       </p>
-    </section>
+    </Card>
   );
 }
 
@@ -134,7 +136,7 @@ function SignedIn({ client, me, copy, onMe, onOut }: SignedInProps): JSX.Element
   if (me.deletion !== undefined) return <DeletionScheduled client={client} me={me} deletion={me.deletion} onMe={onMe} onOut={onOut} refused={refused} />;
   return (
     <>
-      <section class="acct-card" aria-labelledby="acct-who">
+      <Card as="section" aria-labelledby="acct-who">
         <h2 id="acct-who">サインイン中</h2>
         <dl class="acct-facts">
           <dt>名前</dt>
@@ -149,11 +151,11 @@ function SignedIn({ client, me, copy, onMe, onOut }: SignedInProps): JSX.Element
           ))}
         </dl>
         {limitNotice !== '' && (
-          <p class="acct-problem" role="status">
+          <Notice tone="danger" role="status">
             {limitNotice}
-          </p>
+          </Notice>
         )}
-      </section>
+      </Card>
       <ConnectionSection client={client} me={me} onMe={onMe} refused={refused} />
       <MembersSection client={client} me={me} members={members} onMembers={setMembers} copy={copy} onOut={onOut} refused={refused} />
       <PagesSection client={client} me={me} members={members ?? []} refused={refused} />
@@ -173,24 +175,24 @@ function ConnectionSection({ client, me, onMe, refused }: { client: AccountClien
       else setProblem(refused('disconnect', result));
     });
   return (
-    <section class="acct-card" aria-labelledby="acct-conn">
+    <Card as="section" aria-labelledby="acct-conn">
       <h2 id="acct-conn">Notion との接続</h2>
       <p>
         状態：<strong>{me.notionConnected ? '接続されています' : '接続されていません'}</strong>
       </p>
       {!me.notionConnected && <p>あなたが読み取り担当のページは、接続し直すまで読み取れません。</p>}
-      <div class="acct-row">
-        <a class="btn" href={SIGN_IN_PATH}>
+      <Stack direction="row" wrap align="center" gap={8}>
+        <ButtonLink href={SIGN_IN_PATH}>
           {me.notionConnected ? 'Notion に接続し直す' : 'Notion に接続する'}
-        </a>
+        </ButtonLink>
         {me.notionConnected && (
           <Confirm label="接続を外す" question="Notion との接続を外しますか？" confirmLabel="接続を外す" busy={busy} onConfirm={() => void disconnect()}>
             <p class="muted">あなたが読み取り担当のページはそのまま残りますが、接続し直すか、ほかのメンバーが担当を引き継ぐまで読み取られません。進行中の会議は、元のページを読めなくなるため終わります。</p>
           </Confirm>
         )}
-      </div>
+      </Stack>
       {problem !== undefined && <Problem text={problem} />}
-    </section>
+    </Card>
   );
 }
 
@@ -237,18 +239,18 @@ function PagesSection({ client, me, members, refused }: { client: AccountClient;
       }
     });
   return (
-    <section class="acct-card" aria-labelledby="acct-pages">
+    <Card as="section" aria-labelledby="acct-pages">
       <h2 id="acct-pages">登録したページ</h2>
-      <p>ここに登録した Notion ページで AI ミーティングノートを始めると、会議ボードが作られ、そのページにリンクが書き込まれます。ページは、あなたの Notion 接続で読めるものに限ります（Notion でページを開き、「共有」から meet-up の接続を招待してください）。1 つのページを登録できるのは 1 つのアカウントだけで、最大 {PAGE_LIMIT} 件までです。</p>
+      <p>ここに登録した Notion ページで AI ミーティングノートを始めると、会議ボードが作られ、そのページにリンクが書き込まれます。ページは、あなたの Notion 接続で読めるものに限ります（Notion でページを開き、「共有」から {PRODUCT_NAME} の接続を招待してください）。1 つのページを登録できるのは 1 つのアカウントだけで、最大 {PAGE_LIMIT} 件までです。</p>
       <p class="muted">ページごとに「読み取り担当」（そのページを自分の Notion 接続で読み取るメンバー）がいます。アカウントのメンバーには、どのページが登録されていて誰が担当かだけが見えます。ページや会議の中身が見えるのは、Notion でそのページを開ける人だけです。</p>
       <form class="acct-add" onSubmit={(event) => void add(event)}>
         <label for="acct-page">Notion ページの URL または ID</label>
-        <div class="acct-row">
-          <input id="acct-page" type="text" autocomplete="off" value={typed} onInput={(event) => setTyped(event.currentTarget.value)} />
-          <button type="submit" class="btn" data-tone="primary" disabled={busy || typed.trim() === ''}>
+        <Stack direction="row" wrap align="center" gap={8}>
+          <Input id="acct-page" type="text" autocomplete="off" value={typed} onInput={(event) => setTyped(event.currentTarget.value)} />
+          <Button variant="primary" type="submit" disabled={busy || typed.trim() === ''}>
             登録
-          </button>
-        </div>
+          </Button>
+        </Stack>
       </form>
       {problem !== undefined && <Problem text={problem} />}
       {pages === undefined ? (
@@ -268,68 +270,60 @@ function PagesSection({ client, me, members, refused }: { client: AccountClient;
                   {formatDateTime(page.createdAt)} に登録 ・ 読み取り担当：{page.readerId === '' ? 'なし' : page.readerId === me.id ? 'あなた' : page.readerName === '' ? '（名前なし）' : page.readerName}
                 </span>
                 {owner ? (
-                  <button type="button" class="btn" disabled={busy} aria-label={`ページ ${page.pageId} の読み取り担当を変更`} onClick={() => setHanding(page.pageId)}>
+                  <Button disabled={busy} aria-label={`ページ ${page.pageId} の読み取り担当を変更`} onClick={() => setHanding(page.pageId)}>
                     読み取り担当を変更
-                  </button>
+                  </Button>
                 ) : (
                   page.readerId !== me.id && (
-                    <button type="button" class="btn" disabled={busy} aria-label={`ページ ${page.pageId} を自分が担当する`} onClick={() => void hand(page.pageId, me.id)}>
+                    <Button disabled={busy} aria-label={`ページ ${page.pageId} を自分が担当する`} onClick={() => void hand(page.pageId, me.id)}>
                       自分が担当する
-                    </button>
+                    </Button>
                   )
                 )}
                 {(owner || page.readerId === me.id) && removing !== page.pageId && (
-                  <button type="button" class="btn" data-tone="danger" disabled={busy} aria-label={`ページ ${page.pageId} の登録を外す`} onClick={() => setRemoving(page.pageId)}>
+                  <Button variant="danger" disabled={busy} aria-label={`ページ ${page.pageId} の登録を外す`} onClick={() => setRemoving(page.pageId)}>
                     登録を外す
-                  </button>
+                  </Button>
                 )}
               </div>
               {page.needsReader && (
-                <p class="acct-problem" role="status">
+                <Notice tone="danger" role="status">
                   このページは、いま読み取られていません（読み取り担当がいないか、担当の Notion 接続が外れています）。担当を決めないまま 14 日たつと、登録が自動で外れます。
-                </p>
+                </Notice>
               )}
               {handing === page.pageId && (
-                <div class="acct-confirm" role="group" aria-label="読み取り担当の変更">
+                <div class="ui-confirm" data-framed role="group" aria-label="読み取り担当の変更">
                   <p>
                     <label for="acct-reader">このページを読み取るメンバー</label>
                   </p>
                   <p class="muted">選んだメンバー自身の Notion 接続でこのページを読めることが必要です。変更すると、このページの会議は新しい担当の一覧に移ります。</p>
-                  <div class="acct-row">
-                    <select id="acct-reader" value={target} onChange={(event) => setTarget(event.currentTarget.value)}>
+                  <Stack direction="row" wrap align="center" gap={8}>
+                    <Select id="acct-reader" value={target} onChange={(event) => setTarget(event.currentTarget.value)}>
                       {members.map((member) => (
                         <option key={member.id} value={member.id}>
                           {member.name === '' ? '（名前なし）' : member.name}
                         </option>
                       ))}
-                    </select>
-                    <button type="button" class="btn" data-tone="primary" disabled={busy} onClick={() => void hand(page.pageId, target)}>
+                    </Select>
+                    <Button variant="primary" disabled={busy} onClick={() => void hand(page.pageId, target)}>
                       変更する
-                    </button>
-                    <button type="button" class="btn" disabled={busy} onClick={() => setHanding(undefined)}>
+                    </Button>
+                    <Button disabled={busy} onClick={() => setHanding(undefined)}>
                       やめる
-                    </button>
-                  </div>
+                    </Button>
+                  </Stack>
                 </div>
               )}
               {removing === page.pageId && (
-                <div class="acct-confirm" role="group" aria-label="登録を外す確認">
+                <ConfirmGroup label="登録を外す確認" framed confirmLabel="外す" busy={busy} onConfirm={() => void remove(page.pageId)} onCancel={() => setRemoving(undefined)}>
                   <p>このページの登録を外しますか？ 外すと、このページでは会議ボードが作られなくなります。Notion のページ自体は変わりません。</p>
-                  <div class="acct-row">
-                    <button type="button" class="btn" data-tone="danger-solid" disabled={busy} onClick={() => void remove(page.pageId)}>
-                      外す
-                    </button>
-                    <button type="button" class="btn" disabled={busy} onClick={() => setRemoving(undefined)}>
-                      やめる
-                    </button>
-                  </div>
-                </div>
+                </ConfirmGroup>
               )}
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -355,7 +349,7 @@ function MeetingsSection({ client, refused }: { client: AccountClient; refused: 
     });
   useOnce(() => void more(undefined));
   return (
-    <section class="acct-card" aria-labelledby="acct-meetings">
+    <Card as="section" aria-labelledby="acct-meetings">
       <h2 id="acct-meetings">自分の会議</h2>
       <p>あなたが読み取り担当のページから作られた会議です。ほかのメンバーが担当するページの会議は、オーナーにも表示されません（会議ボードを開けるのは、リンクのある Notion ページを開ける人です）。一覧のリンクは Notion のページに移ります。会議ボードへのリンクは、その Notion ページの中にあります。</p>
       {problem !== undefined && <Problem text={problem} />}
@@ -379,19 +373,19 @@ function MeetingsSection({ client, refused }: { client: AccountClient; refused: 
       )}
       {first === 'failed' && (
         <p>
-          <button type="button" class="btn" disabled={busy} onClick={() => void more(undefined)}>
+          <Button disabled={busy} onClick={() => void more(undefined)}>
             もう一度試す
-          </button>
+          </Button>
         </p>
       )}
       {next !== undefined && (
         <p>
-          <button type="button" class="btn" disabled={busy} onClick={() => void more(next)}>
+          <Button disabled={busy} onClick={() => void more(next)}>
             もっと見る
-          </button>
+          </Button>
         </p>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -416,12 +410,12 @@ function LeaveSection({ client, me, onOut, refused }: { client: AccountClient; m
       else setProblem(refused('deleteAccount', result));
     });
   return (
-    <section class="acct-card" aria-labelledby="acct-leave">
+    <Card as="section" aria-labelledby="acct-leave">
       <h2 id="acct-leave">サインアウトと削除</h2>
       <p>
-        <button type="button" class="btn" disabled={busy} onClick={() => void signOut()}>
+        <Button disabled={busy} onClick={() => void signOut()}>
           サインアウト
-        </button>
+        </Button>
       </p>
       {me.role === 'owner' ? (
         <Confirm label="アカウントを削除する" question="アカウントの削除を予約しますか？" confirmLabel="削除を予約する" busy={busy} disabled={!isDeleteWord(word)} onAsk={preview} onConfirm={() => void deleteAccount()}>
@@ -437,12 +431,12 @@ function LeaveSection({ client, me, onOut, refused }: { client: AccountClient; m
           <p>
             <label for="acct-word">確認のため「{DELETE_WORD}」と入力してください</label>
           </p>
-          <input id="acct-word" type="text" autocomplete="off" value={word} onInput={(event) => setWord(event.currentTarget.value)} />
+          <Input id="acct-word" type="text" autocomplete="off" value={word} onInput={(event) => setWord(event.currentTarget.value)} />
         </Confirm>
       ) : (
         <p class="muted">アカウントの削除は、オーナーだけができます。</p>
       )}
       {problem !== undefined && <Problem text={problem} />}
-    </section>
+    </Card>
   );
 }

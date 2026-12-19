@@ -6,6 +6,8 @@ import { hueOf, initialOf } from '../../model.js';
 import { clockAt } from '../../time.js';
 import type { Ctx } from '../ctx.js';
 import { CheckIcon, LockIcon, PinIcon, QuestionIcon, QuoteIcon, SparkIcon, ThumbIcon, WarnIcon, XIcon } from '../icons.js';
+import { Badge } from '../../ui/Badge.js';
+import { Button } from '../../ui/Button.js';
 
 export interface ItemProps {
   item: BoardItem;
@@ -27,30 +29,28 @@ const CONFIDENCE_BADGE = { low: '要確認', high: '' } as const;
 export function Badges({ item, ctx }: ItemProps): JSX.Element {
   return (
     <span class="badges">
-      <span class="bd" data-tone="low">
-        {CONFIDENCE_BADGE[item.confidence]}
-      </span>
+      <Badge tone="warning">{CONFIDENCE_BADGE[item.confidence]}</Badge>
       {item.confirmedBy && (
-        <span class="bd" data-tone="ok" title={`${item.confirmedBy}が確認`}>
+        <Badge tone="success" title={`${item.confirmedBy}が確認`}>
           {CheckIcon}確認済み
-        </span>
+        </Badge>
       )}
       {ctx.model.unanswered.has(item.id) && (
-        <span class="bd" data-tone="unanswered" title="この懸念にまだ誰も応えていません">
+        <Badge tone="danger" title="この懸念にまだ誰も応えていません">
           未回答
-        </span>
+        </Badge>
       )}
       {item.lockedFields.length > 0 && (
-        <span class="bd" data-tone="lock" title="手動で編集済み（AI は上書きしません）">
+        <Badge tone="neutral" title="手動で編集済み（AI は上書きしません）">
           {LockIcon}
           <span class="sr">編集済み</span>
-        </span>
+        </Badge>
       )}
       {item.pos && (
-        <span class="bd" data-tone="lock" title="位置を固定中（自動配置の対象外）">
+        <Badge tone="neutral" title="位置を固定中（自動配置の対象外）">
           {PinIcon}
           <span class="sr">位置固定</span>
-        </span>
+        </Badge>
       )}
     </span>
   );
@@ -132,14 +132,14 @@ export function ConfirmChip({ item, ctx }: ItemProps): JSX.Element {
         {words.question}
       </span>
       <span class="cbtn">
-        <button type="button" class="btn" data-tone="yes" disabled={model.replaying} onClick={answer('confirm')}>
+        <Button variant="accent" disabled={model.replaying} onClick={answer('confirm')}>
           {CheckIcon}
           {words.yes}
-        </button>
-        <button type="button" class="btn" disabled={model.replaying} onClick={answer('reject')}>
+        </Button>
+        <Button disabled={model.replaying} onClick={answer('reject')}>
           {XIcon}
           {words.no}
-        </button>
+        </Button>
       </span>
     </div>
   );
@@ -151,27 +151,22 @@ export function CardToolbar({ item, ctx }: ItemProps): JSX.Element | null {
   if (!model.selection.has(item.id) || model.replaying) return null;
   return (
     <div class="cardbar" role="toolbar" aria-label="カードの操作">
-      <button type="button" class="btn" onClick={() => store.startEdit(item.id)}>
+      <Button onClick={() => store.startEdit(item.id)}>
         編集
-      </button>
+      </Button>
       {item.lockedFields.length > 0 && (
-        <button
-          type="button"
-          class="btn"
-          title="手動で編集した欄を、AI が更新できる状態に戻します"
-          onClick={() => void store.execute({ op: 'unlock', id: item.id, baseVersion: item.version, fields: item.lockedFields })}
-        >
+        <Button title="手動で編集した欄を、AI が更新できる状態に戻します" onClick={() => void store.execute({ op: 'unlock', id: item.id, baseVersion: item.version, fields: item.lockedFields })}>
           AIに戻す
-        </button>
+        </Button>
       )}
       {item.pos && (
-        <button type="button" class="btn" onClick={() => void store.execute({ op: 'unpin', id: item.id })}>
+        <Button onClick={() => void store.execute({ op: 'unpin', id: item.id })}>
           自動配置に戻す
-        </button>
+        </Button>
       )}
-      <button type="button" class="btn" data-tone="danger" onClick={() => void store.execute({ op: 'delete', id: item.id, baseVersion: item.version })}>
+      <Button variant="danger" onClick={() => void store.execute({ op: 'delete', id: item.id, baseVersion: item.version })}>
         削除
-      </button>
+      </Button>
     </div>
   );
 }

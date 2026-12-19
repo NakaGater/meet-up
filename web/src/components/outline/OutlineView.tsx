@@ -17,6 +17,7 @@ import type { Ctx, ViewProps } from '../ctx.js';
 import { CopyIcon } from '../icons.js';
 import { AddForm, CHILD_KINDS } from './AddForm.js';
 import { group, tally } from './groups.js';
+import { Button } from '../../ui/Button.js';
 
 const ROOT_KINDS: readonly ItemKind[] = ['topic', 'issue', 'open_question', 'action_item', 'parking', 'note'];
 
@@ -103,10 +104,10 @@ export function OutlineView({ ctx, ui }: ViewProps): JSX.Element {
               {formatDate(meeting.createdAt)} ・ 決定 {counts.decided} / 仮決定 {counts.tentative} / 未決 {counts.open} / アクション {counts.actions}
             </p>
           </div>
-          <button type="button" class="btn" data-tone="primary" onClick={ui.copyMarkdown}>
+          <Button variant="primary" onClick={ui.copyMarkdown}>
             {CopyIcon}
             Markdown をコピー
-          </button>
+          </Button>
         </header>
         <Summary ctx={ctx} />
         <p class="fempty">{view.topics.length + view.unassigned.length === 0 ? 'まだ内容がありません。会議が始まると、ここに論点や決定が並びます。' : null}</p>
@@ -134,9 +135,9 @@ export function OutlineView({ ctx, ui }: ViewProps): JSX.Element {
                 <li key={item.id}>
                   <span>{KIND_LABEL[item.kind]}</span>
                   <p>{item.text}</p>
-                  <button type="button" class="btn" disabled={model.replaying} onClick={() => void store.execute({ op: 'restore', id: item.id, baseVersion: item.version })}>
+                  <Button disabled={model.replaying} onClick={() => void store.execute({ op: 'restore', id: item.id, baseVersion: item.version })}>
                     復元
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>

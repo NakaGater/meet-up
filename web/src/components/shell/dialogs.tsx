@@ -5,6 +5,10 @@ import type { ViewProps } from '../ctx.js';
 import { CopyIcon } from '../icons.js';
 import { Dialog } from './Dialog.js';
 import { NameForm } from './NameForm.js';
+import { Button } from '../../ui/Button.js';
+import { ConfirmGroup } from '../../ui/ConfirmGroup.js';
+import { TextField } from '../../ui/Field.js';
+import { Stack } from '../../ui/Stack.js';
 
 export function ShareDialog({ ctx, ui }: ViewProps): JSX.Element {
   const { store, model } = ctx;
@@ -25,64 +29,42 @@ export function ShareDialog({ ctx, ui }: ViewProps): JSX.Element {
   return (
     <Dialog title="共有" onClose={close}>
       <p>このリンクを知っている人は、誰でもこのボードを見て編集できます。参加してほしい人にだけ渡してください。</p>
-      <div class="field">
-        <label for="share-link">会議のリンク</label>
-        <input id="share-link" type="text" readOnly value={ui.link} />
-      </div>
-      <div class="row">
-        <button type="button" class="btn" data-tone="primary" onClick={ui.copyLink}>
+      <TextField id="share-link" label="会議のリンク" readOnly value={ui.link} />
+      <Stack direction="row" wrap align="center" gap={6} class="row">
+        <Button variant="primary" onClick={ui.copyLink}>
           {CopyIcon}
           リンクをコピー
-        </button>
+        </Button>
         {!confirming && (
-          <button type="button" class="btn" onClick={() => setConfirming(true)}>
+          <Button onClick={() => setConfirming(true)}>
             リンクを再発行
-          </button>
+          </Button>
         )}
-      </div>
+      </Stack>
       {confirming && (
-        <div role="group" aria-label="リンクの再発行の確認">
+        <ConfirmGroup label="リンクの再発行の確認" confirmLabel="再発行する" confirmVariant="danger" onConfirm={() => void reissue()} onCancel={() => setConfirming(false)}>
           <p>再発行すると、いまのリンクは全員使えなくなります。新しいリンクを配り直す必要があります。</p>
-          <div class="row">
-            <button type="button" class="btn" data-tone="danger" onClick={() => void reissue()}>
-              再発行する
-            </button>
-            <button type="button" class="btn" onClick={() => setConfirming(false)}>
-              やめる
-            </button>
-          </div>
-        </div>
+        </ConfirmGroup>
       )}
       <section class="danger" aria-label="危険な操作">
         <h3>履歴を消去</h3>
         <p>議論の流れ（タイムラインでさかのぼれる記録）だけを消去します。ボードと文字起こしはそのまま残ります。元に戻せません。</p>
         {!clearing && (
-          <button type="button" class="btn" data-tone="danger" onClick={() => setClearing(true)}>
+          <Button variant="danger" onClick={() => setClearing(true)}>
             履歴を消去
-          </button>
+          </Button>
         )}
         {clearing && (
-          <div role="group" aria-label="履歴の消去の確認">
+          <ConfirmGroup label="履歴の消去の確認" confirmLabel="消去する" onConfirm={() => void clearHistory()} onCancel={() => setClearing(false)}>
             <p>タイムラインでさかのぼれなくなります。消去しますか？</p>
-            <div class="row">
-              <button type="button" class="btn" data-tone="danger-solid" onClick={() => void clearHistory()}>
-                消去する
-              </button>
-              <button type="button" class="btn" onClick={() => setClearing(false)}>
-                やめる
-              </button>
-            </div>
-          </div>
+          </ConfirmGroup>
         )}
         <h3>会議データを完全に削除</h3>
         <p>ボード・文字起こし・履歴をすべて消去します。元に戻せません。</p>
-        <div class="field">
-          <label for="delete-title">確認のため、会議名「{model.meeting.title}」を入力</label>
-          <input id="delete-title" type="text" autocomplete="off" value={typed} onInput={(event) => setTyped((event.target as HTMLInputElement).value)} />
-        </div>
-        <button type="button" class="btn" data-tone="danger-solid" disabled={typed !== model.meeting.title} onClick={() => void store.deleteMeeting()}>
+        <TextField id="delete-title" label={`確認のため、会議名「${model.meeting.title}」を入力`} autocomplete="off" value={typed} onInput={(event) => setTyped((event.target as HTMLInputElement).value)} />
+        <Button variant="danger-solid" disabled={typed !== model.meeting.title} onClick={() => void store.deleteMeeting()}>
           完全に削除する
-        </button>
+        </Button>
       </section>
     </Dialog>
   );
