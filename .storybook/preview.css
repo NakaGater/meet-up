@@ -1,0 +1,20 @@
+/* The product's pages fill the window and do not scroll (the board); a story page does. */
+html, body { height: auto; overflow: auto; }
+body { background: var(--c-bg); color: var(--c-text); }
+
+/* Foundations pages (web/src/ui/foundations): a readable reference built only from tokens. */
+.fnd { max-width: 960px; font-size: var(--fs-md); line-height: var(--lh-body); }
+.fnd h1 { font-size: var(--fs-5xl); margin: 0 0 var(--sp-12); }
+.fnd h2 { font-size: var(--fs-2xl); margin: var(--sp-24) 0 var(--sp-8); }
+.fnd p { margin: 0 0 var(--sp-12); color: var(--c-text-secondary); }
+.fnd code { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--c-text); background: var(--c-surface-sunken); padding: 0 var(--sp-4); border-radius: var(--r-6); }
+.fnd-swatches { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-12); }
+.fnd-swatch { display: flex; align-items: center; gap: var(--sp-12); padding: var(--sp-8); border: 1px solid var(--c-border); border-radius: var(--r-10); background: var(--c-surface); }
+.fnd-swatch > span:last-child { display: grid; gap: var(--sp-2); }
+.fnd-chip { width: 48px; height: 48px; border-radius: var(--r-8); border: 1px solid var(--c-border-strong); flex: none; }
+.fnd-table { border-collapse: collapse; width: 100%; margin: var(--sp-16) 0; }
+.fnd-table caption { text-align: left; font-weight: var(--fw-bold); padding: var(--sp-8) 0; }
+.fnd-table th, .fnd-table td { text-align: left; padding: var(--sp-6) var(--sp-8); border-bottom: 1px solid var(--c-border); vertical-align: middle; }
+.fnd-sample { display: inline-block; padding: var(--sp-2) var(--sp-8); border-radius: var(--r-6); font-weight: var(--fw-semibold); }
+.fnd-bar { display: block; height: 12px; background: var(--c-accent); border-radius: var(--r-2); }
+.fnd-box { display: inline-block; width: 48px; height: 32px; background: var(--c-surface-raised); border: 1px solid var(--c-border); }

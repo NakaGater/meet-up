@@ -39,7 +39,7 @@
   --kind-con: var(--c-danger);
   --kind-decision: var(--c-accent);
   --kind-open: var(--c-warning);
-  --kind-action: #0a7683;
+  --kind-action: #096d7a;
   --kind-fact: #51607a;
   --kind-parking: #6b5e46;
   --kind-note: #7a6000;
@@ -52,6 +52,7 @@
   --c-highlight: #ffd84a;
   --c-highlight-edge: #e0a800;
   --c-glow: #ffc93c;
+  --c-hatch: color-mix(in srgb, var(--kind-open) 4%, transparent); /* the stripes of a card the AI is unsure about */
   --c-shadow-plate: rgba(30, 25, 15, 0.16);
   --c-black: #000;
   --c-on-peer: #fff;
@@ -192,6 +193,8 @@
   --tint: 16%;
   --c-note-bg: #3f391c;
   --c-note-line: #6b6130;
+
+  --c-hatch: color-mix(in srgb, var(--c-black) 10%, transparent);
 
   --avatar-bg-s: 35%;
   --avatar-bg-l: 28%;

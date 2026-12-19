@@ -84,6 +84,16 @@ describe('contrast (WCAG 2.2 AA) of the colours the product uses', () => {
       const card = mix(colorOf(t, kind), colorOf(t, '--c-surface'), shareOf(t, '--tint'));
       for (const text of ['--c-text', '--c-text-secondary', '--c-muted', kind]) expect(contrast(colorOf(t, text), card)).toBeGreaterThanOrEqual(4.5);
     });
+    it('text on a low-confidence card, with its hatch at full strength, is at least 4.5:1', () => {
+      const t = tokens[theme];
+      for (const kind of kinds) {
+        const card = mix(colorOf(t, kind), colorOf(t, '--c-surface'), shareOf(t, '--tint'));
+        // the hatch is `color-mix(in srgb, var(--x) N%, transparent)` over the card
+        const [, hatchColour, hatchShare] = /var\((--[a-z0-9-]+)\) (\d+)%/.exec(resolveToken(t, '--c-hatch')) as RegExpExecArray;
+        const hatched = mix(colorOf(t, hatchColour as string), card, Number(hatchShare) / 100);
+        for (const text of ['--c-text', '--c-text-secondary', '--c-muted', kind]) expect(contrast(colorOf(t, text), hatched)).toBeGreaterThanOrEqual(4.5);
+      }
+    });
     it('text on a human note card is at least 4.5:1', () => {
       for (const text of ['--c-text', '--c-text-secondary', '--c-muted']) expect(ratio(theme, text, '--c-note-bg')).toBeGreaterThanOrEqual(4.5);
     });
@@ -160,7 +170,7 @@ describe('web/styles.css uses tokens, not literals', () => {
 describe('the tokens file', () => {
   it('writes its colours as hex (or rgba for translucent ones), so a rename of a role is one edit', () => {
     const colours = [...tokens.light].filter(([name]) => /^--(c|kind)-/.test(name) && !/^var\(/.test(tokens.light.get(name) as string));
-    for (const [name, value] of colours) expect(value, name).toMatch(/^#[0-9a-f]{3,6}$|^rgba\(/);
+    for (const [name, value] of colours) expect(value, name).toMatch(/^#[0-9a-f]{3,6}$|^rgba\(|^color-mix\(/);
   });
   it('overrides in dark only tokens that exist in light', () => {
     const darkBlock = tokensCss.slice(tokensCss.indexOf(':root[data-theme="dark"]'));

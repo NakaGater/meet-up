@@ -22,7 +22,10 @@
     "docs:build": "node docs-src/build.mjs",
     "docs:data": "node scripts/docs-data.mjs --collect --e2e",
     "docs:check": "node docs-src/check.mjs",
-    "docs:serve": "node scripts/docs-serve.mjs"
+    "docs:serve": "node scripts/docs-serve.mjs",
+    "storybook": "storybook dev -p 6006 --no-open",
+    "storybook:build": "storybook build -o dist/storybook --quiet",
+    "a11y": "npm run storybook:build && node --test --test-concurrency=1 web/a11y/*.test.mjs"
   },
   "devDependencies": {
     "@storybook/preact-vite": "^11.0.7",

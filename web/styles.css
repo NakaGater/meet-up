@@ -141,7 +141,7 @@ button.tm { padding: var(--sp-2) var(--sp-4); border-radius: var(--r-6); } butto
 .card[data-standing="rejected"] > .cb, .card[data-standing="withdrawn"] > .cb { border-color: var(--c-border-strong); background: var(--c-surface-sunken); box-shadow: none; }
 .card[data-standing="rejected"] .tx, .card[data-standing="withdrawn"] .tx { color: var(--c-text-secondary); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--c-muted) 60%, transparent); text-decoration-thickness: 1px; }
 .card[data-standing="rejected"] .letter, .card[data-standing="withdrawn"] .letter { background: var(--c-muted); }
-.card[data-confidence="low"] > .cb { border-style: dashed; border-width: 1.5px; border-color: color-mix(in srgb, var(--kind-open) 60%, var(--c-surface)); background-image: repeating-linear-gradient(-45deg, transparent 0 7px, color-mix(in srgb, var(--kind-open) 5%, transparent) 7px 14px); }
+.card[data-confidence="low"] > .cb { border-style: dashed; border-width: 1.5px; border-color: color-mix(in srgb, var(--kind-open) 60%, var(--c-surface)); background-image: repeating-linear-gradient(-45deg, transparent 0 7px, var(--c-hatch) 7px 14px); }
 .card[data-status="done"] .tx, .card[data-status="resolved"] .tx { color: var(--c-text-secondary); text-decoration: line-through; text-decoration-thickness: 1px; }
 .cardbar { display: flex; flex-wrap: wrap; gap: var(--sp-6); margin-top: var(--sp-8); padding-top: var(--sp-8); border-top: 1px solid var(--c-border); }
 .cardbar .btn { min-height: 28px; padding: 0 var(--sp-12); font-size: var(--fs-sm); }
@@ -156,7 +156,7 @@ button.tm { padding: var(--sp-2) var(--sp-4); border-radius: var(--r-6); } butto
 .card[data-layout="row"][data-kind="option"] > .cb { border: 0; border-left: 2px solid var(--c-text); border-radius: 0 var(--r-8) var(--r-8) 0; padding: var(--sp-2) var(--sp-8) var(--sp-4) var(--sp-12); background: transparent; box-shadow: none; }
 .card[data-layout="row"][data-kind="option"][data-standing="chosen"] > .cb, .card[data-layout="row"][data-kind="option"][data-standing="tentative"] > .cb { border: 0; border-left: 2px solid var(--kind-decision); box-shadow: none; background: transparent; }
 .card[data-layout="row"][data-kind="option"][data-standing="rejected"] > .cb, .card[data-layout="row"][data-kind="option"][data-standing="withdrawn"] > .cb { border-left-color: var(--c-border-strong); }
-.card[data-layout="row"][data-confidence="low"] > .cb { border: 0; background-image: repeating-linear-gradient(-45deg, transparent 0 7px, color-mix(in srgb, var(--kind-open) 6%, transparent) 7px 14px); }
+.card[data-layout="row"][data-confidence="low"] > .cb { border: 0; background-image: repeating-linear-gradient(-45deg, transparent 0 7px, var(--c-hatch) 7px 14px); }
 
 /* ---------- confirm chip ---------- */
 .chip-q { display: flex; align-items: center; gap: var(--sp-12); flex-wrap: wrap; margin-top: var(--sp-8); }
