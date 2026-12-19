@@ -12,8 +12,11 @@ import type { MeetUpWorld } from '../support/world.js';
 
 const screen = (world: MeetUpWorld) => pageOf(world, 'A');
 
-When('訪問者がアカウント画面を開く', async function (this: MeetUpWorld) {
-  this.pages.set('訪問者', await this.env.open(`${BASE}/account.html`, { board: false }));
+/** A person who has the screen open goes to it again; anybody else opens it in a browser of their own, signed in nowhere. */
+When('{person}がアカウント画面を開く', async function (this: MeetUpWorld, name: string) {
+  const page = this.pages.get(name);
+  if (page) await page.goto(`${BASE}/account.html`);
+  else this.pages.set(name, await this.env.open(`${BASE}/account.html`, { board: false }));
 });
 
 Then('サインインの入口はこのサイトのサインインの経路を指している', async function (this: MeetUpWorld) {
@@ -26,13 +29,6 @@ When('利用者Aが「アカウント画面を開く」リンクを押す', asyn
   await page.waitForURL(`${BASE}/account.html`);
 });
 
-When('利用者Aがアカウント画面を開く', async function (this: MeetUpWorld) {
-  await screen(this).goto(`${BASE}/account.html`);
-});
-
-When('利用者Aがアカウント画面を再読み込みする', async function (this: MeetUpWorld) {
-  await screen(this).reload();
-});
 
 /* ---------- registering and removing a page ---------- */
 
@@ -89,12 +85,12 @@ When('利用者Aが幅720のアカウント画面をドキュメント用のス�
   await screen(this).screenshot({ path: `${SHOTS}/account.png`, fullPage: true });
 });
 
-When('利用者Aがページの{text}ボタンを押す', async function (this: MeetUpWorld, label: string) {
-  await screen(this).getByRole('button', { name: new RegExp(`${label}$`) }).click();
+When('{person}がページの{text}ボタンを押す', async function (this: MeetUpWorld, name: string, label: string) {
+  await this.page(name).getByRole('button', { name: new RegExp(`${label}$`) }).click();
 });
 
-When('利用者Aが{text}を押す', async function (this: MeetUpWorld, label: string) {
-  await screen(this).getByRole('button', { name: label, exact: true }).click();
+When('{person}が{text}を押す', async function (this: MeetUpWorld, name: string, label: string) {
+  await this.page(name).getByRole('button', { name: label, exact: true }).click();
 });
 
 Then('サーバーでもアカウントが監視するページは0件になっている', async function (this: MeetUpWorld) {
@@ -104,8 +100,8 @@ Then('サーバーでもアカウントが監視するページは0件になっ�
 
 /* ---------- signing out ---------- */
 
-Then('利用者Aのセッションは終わっている', async function (this: MeetUpWorld) {
-  equal(await screen(this).evaluate(async () => (await fetch('/api/me')).status), 401, 'the session is over');
+Then('{person}のセッションは終わっている', async function (this: MeetUpWorld, name: string) {
+  equal(await this.page(name).evaluate(async () => (await fetch('/api/me')).status), 401, 'the session is over');
 });
 
 Then('ブラウザにセッションのクッキーは残っていない', async function (this: MeetUpWorld) {
@@ -167,3 +163,83 @@ When('すべての会議ノートの録音が止まる', async function (this: M
   for (const blockId of this.recall<string[]>('blocks')) await dev('/dev/end', { workspace: tenant(this).workspace, blockId });
 });
 
+
+/* ---------- the team ---------- */
+
+const meetingsOf = (world: MeetUpWorld, name: string): Promise<string[]> =>
+  world.page(name).evaluate(async () => (await (await fetch('/api/my/meetings')).json()).meetings.map((meeting: { title: string }) => meeting.title));
+
+Then('{person}の会議の一覧は{text}である', async function (this: MeetUpWorld, name: string, title: string) {
+  equal(await meetingsOf(this, name), [title], `${name} finds the meeting among their own`);
+});
+
+Then('{person}の会議の一覧は空である', async function (this: MeetUpWorld, name: string) {
+  equal(await meetingsOf(this, name), [], `the list of ${name} is empty`);
+});
+
+Then('招待リンクはこのサイトのアカウント画面を指し、192ビット以上のトークンをフラグメントに持つ', async function (this: MeetUpWorld) {
+  const invite: string = await screen(this).getByLabel('このリンクは、いまだけ表示されます（保存されません）').inputValue();
+  const token = invite.split('#join=')[1] ?? '';
+  check(invite.startsWith(`${BASE}/account.html#join=`) && token.length >= 32, 'the invite link leads to the account page of this site, with a token of at least 192 bits in its fragment');
+  this.remember('invite', invite);
+  this.remember('token', token);
+});
+
+Then('クリップボードには招待リンクが入っている', async function (this: MeetUpWorld) {
+  equal(await screen(this).evaluate(() => navigator.clipboard.readText()), this.recall('invite'), 'the clipboard holds the link');
+});
+
+/** The invited person's browser: the simulated Notion is told through the query who consents (the person's user, or a stranger). */
+When('{person}が招待リンクを開く', async function (this: MeetUpWorld, name: string) {
+  const state = tenant(this);
+  const user = name === '利用者A' ? state.users.A : name === '利用者B' ? state.users.B : randomUUID();
+  const context = await this.env.context();
+  await context.route('**/dev/notion/oauth/authorize*', (route: { request(): { url(): string }; continue(options: { url: string }): Promise<void> }) =>
+    route.continue({ url: `${route.request().url()}&workspace=${state.workspace}&user=${user}` }));
+  const page = await this.env.open(this.recall<string>('invite'), { context, board: false });
+  this.pages.set(name, page);
+  if (name === '利用者B') {
+    state.contexts.B = context;
+    state.pages.B = page;
+  }
+});
+
+Then('{person}の画面のアドレスはアカウント画面だけで、トークンは含まれていない', function (this: MeetUpWorld, name: string) {
+  equal(this.page(name).url(), `${BASE}/account.html`, 'the token is taken out of the address');
+});
+
+Then('どの通信のURLにも招待のトークンは含まれていない', async function (this: MeetUpWorld) {
+  const token = this.recall<string>('token');
+  for (const request of await this.env.recorded()) check(!request.url.includes(token), `no request carries the invite token in its address: ${new URL(request.url).pathname}`);
+});
+
+Then('利用者Bは利用者Aのアカウントのメンバーとしてサインインしている', async function (this: MeetUpWorld) {
+  const me = (name: string) => this.page(name).evaluate(async () => (await (await fetch('/api/me')).json()));
+  const [meA, meB] = [await me('利用者A'), await me('利用者B')];
+  equal([meB.account.id, meB.account.role, meB.user.id], [meA.account.id, 'member', tenant(this).users.B], "B is a member of A's account");
+});
+
+Then('{person}の画面のメンバーは{int}人である', async function (this: MeetUpWorld, name: string, count: number) {
+  const members = this.page(name).getByRole('region', { name: 'メンバー' }).getByRole('listitem');
+  equal(await eventually(`${count} members`, () => members.count() as Promise<number>, (found) => found === count), count, `${name} sees the members`);
+});
+
+Then('{person}の画面のどこにも{text}はない', async function (this: MeetUpWorld, name: string, text: string) {
+  check(!(await this.page(name).content()).includes(text), `${text} is nowhere on the screen of ${name}`);
+});
+
+Then('{person}の画面に{text}ボタンが{int}つある', async function (this: MeetUpWorld, name: string, label: string, count: number) {
+  await visible(this.page(name).getByRole('button', { name: label }).nth(count - 1), `${count} buttons ${label}`);
+});
+
+When('{person}が削除の確認欄に{text}と入力する', async function (this: MeetUpWorld, name: string, word: string) {
+  await this.page(name).getByLabel('確認のため「削除」と入力してください').fill(word);
+});
+
+Then('{person}の画面にはセクションが{int}つだけある', async function (this: MeetUpWorld, name: string, count: number) {
+  equal(await this.page(name).getByRole('region').count(), count, `${name} sees ${count} section only`);
+});
+
+Then('ボードは今もリンクで開き、会議名は{text}である', async function (this: MeetUpWorld, title: string) {
+  equal((await snapshot(tenant(this).meetingA!)).meeting.title, title, 'the board still opens by its link');
+});
