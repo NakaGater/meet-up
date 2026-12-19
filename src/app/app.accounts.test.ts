@@ -23,6 +23,7 @@ import {
   USER_A,
   USER_B,
   connectionWebhook,
+  deleteForGood,
   deliver,
   expectAppError,
   keys,
@@ -327,7 +328,7 @@ describe('watched pages', () => {
     const hex = PAGE.replaceAll('-', '');
     const first = await w.app.addWatchedPage(a.write, `https://www.notion.so/acme/Weekly-sync-${hex}?pvs=4`);
     const at = w.clock.now();
-    expect(first).toEqual({ pages: [{ pageId: PAGE, notionUrl: `https://www.notion.so/${hex}`, registeredBy: USER_A, createdAt: at }] });
+    expect(first).toEqual({ pages: [{ pageId: PAGE, notionUrl: `https://www.notion.so/${hex}`, readerId: USER_A, readerName: '', needsReader: false, createdAt: at }] });
     expect(notionPageUrl(PAGE)).toBe(`https://www.notion.so/${hex}`);
     w.clock.advance(60);
     const second = await w.app.addWatchedPage(a.write, PAGE_2.replaceAll('-', '').toUpperCase());
@@ -470,7 +471,7 @@ describe('watched pages', () => {
     expect((await w.app.removeWatchedPage(a.write, PAGE.replaceAll('-', '').toUpperCase())).pages.map((page) => page.pageId)).toEqual([PAGE_2]);
     expect(await w.config.get(`claim:notion:${PAGE}`)).toBeUndefined();
     expect(await w.config.get(`claim:notion:${PAGE_2}`)).toBe(JSON.stringify({ orgId: a.orgId, userId: USER_A }));
-    expect((await w.app.addWatchedPage(b.write, PAGE)).pages.map((page) => page.registeredBy)).toEqual([USER_B]);
+    expect((await w.app.addWatchedPage(b.write, PAGE)).pages.map((page) => page.readerId)).toEqual([USER_B]);
     // Removed once: a second time it is not one of the account's pages any more.
     await expectAppError(w.app.removeWatchedPage(a.write, PAGE), 'not_found');
     expect(await w.config.get(`claim:notion:${PAGE}`)).toBe(JSON.stringify({ orgId: b.orgId, userId: USER_B }));
@@ -638,7 +639,7 @@ describe('no account reaches anything of another account', () => {
   it("a meeting is never read with the connection of another user of the SAME account either: not the colleague's, and not when its own user has none", async () => {
     const w = await both();
     const [meeting] = (await w.meetings.listMeetings(w.a.orgId, 10)).meetings as [Meeting];
-    // (Nothing invites a second member yet.) A colleague of A, in A's account, whose connection reads the same block.
+    // (Stored by hand, without an invitation.) A colleague of A, in A's account, whose connection reads the same block.
     await w.app.storeConnection(w.a.orgId, 'colleague', 'notion', 'ntn_COLLEAGUE');
     const colleague = w.workspace('ntn_COLLEAGUE');
     record(colleague);
@@ -829,7 +830,7 @@ describe('deleting the account', () => {
     await w.app.storeConnection(w.a.orgId, USER_A, 'slack', 'xoxb-OF-A');
     const others = async () => JSON.stringify([await w.config.forOrg(w.b.orgId).list(''), await w.config.get(`claim:notion:${PAGE}`), await w.config.get(`user:notion:${USER_B}`), await w.orgTokens.get(w.b.orgId, USER_B, 'notion')]);
     const before = await others();
-    await w.app.deleteAccount(w.a.write);
+    await deleteForGood(w, w.a);
     // Every session of the account is over, not only the one that asked.
     for (const session of [w.a, w.phone]) for (const route of ROUTES.filter((candidate) => candidate.name !== 'signOut')) await expectAppError(route.call(w, session.write), 'unauthorized');
     for (const kind of ['notion', 'notion-refresh', 'slack'] as const) expect(await w.orgTokens.get(w.a.orgId, USER_A, kind)).toBeUndefined();
@@ -848,7 +849,7 @@ describe('deleting the account', () => {
     const w = await accountWithEverything();
     w.b.notion.sharePage(pageId(1));
     await expectAppError(w.app.addWatchedPage(w.b.write, pageId(1)), 'conflict');
-    await w.app.deleteAccount(w.a.write);
+    await deleteForGood(w, w.a);
     w.fromNowOn();
     expect((await w.app.addWatchedPage(w.b.write, pageId(1))).pages.map((page) => page.pageId).sort()).toEqual([pageId(1), PAGE].sort());
     // An event about a page that is nobody's now is ignored; the sweep has no turn for the account.
@@ -867,7 +868,7 @@ describe('deleting the account', () => {
     expect(ORG_PURGE_MEETINGS).toBe(5);
     const [someMeeting] = (await w.meetings.listMeetings(w.a.orgId, 1)).meetings as [Meeting];
     await w.connections.addConnection({ connectionId: 'c1', meetingId: someMeeting.id, peer: 'p1', name: 'Ann' });
-    await w.app.deleteAccount(w.a.write);
+    await deleteForGood(w, w.a);
     expect(await w.config.get(`purge:org:${w.a.orgId}`)).toBe(w.clock.now());
     // Nothing happened to the meetings yet: deleting the account does not wait for them.
     expect((await w.meetings.listMeetings(w.a.orgId, 100)).meetings).toHaveLength(7);
@@ -904,7 +905,7 @@ describe('deleting the account', () => {
     await deliver(w, hook);
     const [meeting] = (await w.meetings.listMeetings(a.orgId, 1)).meetings as [Meeting];
     await w.meetings.putSegments(meeting.id, [1, 2, 3].map((seq) => ({ seq, sourceId: `s${seq}`, speaker: 'Ann', text: 'x', revision: 0 })) as never);
-    await w.app.deleteAccount(a.write);
+    await deleteForGood(w, a);
     await w.app.sweep();
     expect(await w.meetings.getMeeting(meeting.id)).toBeUndefined();
     expect(await w.meetings.listPendingDeletions()).toEqual([{ meetingId: meeting.id, orgId: a.orgId }]);
@@ -914,7 +915,7 @@ describe('deleting the account', () => {
 
   it('the same person signing in again begins a NEW account, with nothing of the old one but what it used this month', async () => {
     const w = await accountWithEverything();
-    await w.app.deleteAccount(w.a.write);
+    await deleteForGood(w, w.a);
     const again = await signIn(w, USER_A, 'ntn_A-NEW');
     expect(again.orgId).not.toBe(w.a.orgId);
     expect(await w.app.me(again.read)).toEqual({
@@ -931,13 +932,13 @@ describe('deleting the account', () => {
   it('removes every member of the account: their connections, and what leads each of them to it', async () => {
     const w = setup();
     const a = await signIn(w, USER_A, TOKEN_A);
-    // (Nothing invites a second member yet: one is stored by hand.)
+    // (Without an invitation: one is stored by hand.)
     const colleague = userIdOf(9);
     await w.config.forOrg(a.orgId).set(`member:${colleague}`, JSON.stringify({ role: 'member', name: 'Dan' }));
     await w.config.set(`user:notion:${colleague}`, a.orgId);
     await w.app.storeConnection(a.orgId, colleague, 'notion', 'ntn_COLLEAGUE');
     await w.orgConnections.notionFor(a.orgId, colleague);
-    await w.app.deleteAccount(a.write);
+    await deleteForGood(w, a);
     expect(await w.orgTokens.get(a.orgId, colleague, 'notion')).toBeUndefined();
     expect(await w.orgConnections.notionFor(a.orgId, colleague)).toBeUndefined();
     expect(await w.config.get(`user:notion:${colleague}`)).toBeUndefined();

@@ -45,6 +45,7 @@ import {
   twoPeople,
   userIdOf,
   webhook,
+  deleteForGood,
 } from './accounts.test.helper.js';
 import type { Person, World } from './accounts.test.helper.js';
 
@@ -354,7 +355,7 @@ describe('the account of a person', () => {
         { key: `session:${hash}`, value: JSON.stringify({ orgId: a.orgId, userId: USER_A }) },
         { key: `user:notion:${USER_A}`, value: a.orgId },
         // The account's own: its member, and the list of its sessions.
-        { key: `member:${USER_A}`, value: JSON.stringify({ role: 'owner', name: 'Ann Example' }) },
+        { key: `member:${USER_A}`, value: JSON.stringify({ role: 'owner', name: 'Ann Example', joinedAt: w.clock.now() }) },
         { key: `session:${hash}`, value: USER_A },
       ].sort((x, y) => x.key.localeCompare(y.key)),
     );
@@ -389,7 +390,7 @@ describe('the account of a person', () => {
     const w = setup();
     const a = await signIn(w, USER_A, TOKEN_A);
     expect((await w.app.me(a.read)).account).toMatchObject({ id: a.orgId, plan: 'free', role: 'owner' });
-    // (Nothing invites a second member yet: a member with another role is stored by hand.)
+    // (Without an invitation: a member with another role is stored by hand.)
     await w.config.forOrg(a.orgId).set(`member:${USER_A}`, JSON.stringify({ role: 'member', name: 'Ann' }));
     const again = await signIn(w, USER_A, TOKEN_A);
     expect((await w.app.me(again.read)).account.role).toBe('member');
@@ -935,7 +936,7 @@ describe('the sweep reads the watched pages of the accounts, within a budget', (
     const w = await orgs(6, () => 20);
     await w.sweep();
     await w.sweep();
-    for (const org of w.list.slice(1)) await w.app.deleteAccount(org.person.write);
+    for (const org of w.list.slice(1)) await deleteForGood(w, org.person);
     expect(counts((await w.sweep()).read)).toEqual([4, 0, 0, 0, 0, 0]);
   });
 });

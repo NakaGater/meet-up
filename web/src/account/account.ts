@@ -27,7 +27,27 @@ export const PAGE_LIMIT = 20;
 export const SIGN_IN_PATH = '/oauth/notion/start';
 
 /** What the person asked for, as far as the words of a failure are concerned. */
-export type Action = 'load' | 'add' | 'remove' | 'meetings' | 'signOut' | 'disconnect' | 'deleteAccount';
+export type Action =
+  | 'load'
+  | 'add'
+  | 'remove'
+  | 'meetings'
+  | 'signOut'
+  | 'disconnect'
+  | 'deleteAccount'
+  | 'reader'
+  | 'members'
+  | 'role'
+  | 'removeMember'
+  | 'leave'
+  | 'invite'
+  | 'revoke'
+  | 'join'
+  | 'cancel';
+
+/** The number of members an account may have, and of invite links that may be outstanding (the server's limits; this is for the words). */
+export const MEMBER_LIMIT = 50;
+export const INVITE_LIMIT = 20;
 
 const TRY_LATER = 'しばらくしてから、もう一度お試しください。';
 
@@ -39,7 +59,19 @@ const BY_ACTION: Record<Action, string> = {
   signOut: 'サインアウトできませんでした。',
   disconnect: 'Notion との接続を外せませんでした。',
   deleteAccount: 'アカウントを削除できませんでした。',
+  reader: '読み取り担当を変更できませんでした。',
+  members: 'メンバーの一覧を読み込めませんでした。',
+  role: '役割を変更できませんでした。',
+  removeMember: 'メンバーを外せませんでした。',
+  leave: 'アカウントから退出できませんでした。',
+  invite: '招待リンクを作れませんでした。',
+  revoke: '招待リンクを取り消せませんでした。',
+  join: '参加の手続きを始められませんでした。',
+  cancel: '削除を取り消せませんでした。',
 };
+
+const OWNER_NEEDED = 'アカウントにはオーナーが 1 人以上必要です。先にほかのメンバーをオーナーにしてください（1 人だけのアカウントは、アカウントの削除をご利用ください）。';
+const INVITE_UNUSABLE = 'この招待リンクは使えません（使用済み・期限切れ・取り消し済みのいずれかです）。招待した人に、新しいリンクを依頼してください。';
 
 /**
  * The words for a refusal. `status` is the HTTP status (0: no usable answer, e.g. no connection) and `code`
@@ -59,6 +91,18 @@ export function failureText(action: Action, status: number, code?: string): stri
     }
   }
   if (action === 'remove' && status === 404) return 'このページはすでに登録されていません。';
+  if (action === 'reader') {
+    if (status === 409) {
+      return 'その人の Notion 接続では、このページを読み取れません。その人が Notion でこのページを開ける状態で、ページの「共有」から meet-up の接続を招待してから、もう一度お試しください。';
+    }
+    if (status === 404) return 'ページまたはメンバーが見つかりません。画面を読み込み直してください。';
+  }
+  if ((action === 'role' || action === 'leave' || action === 'removeMember') && status === 409) return OWNER_NEEDED;
+  if ((action === 'role' || action === 'removeMember') && status === 404) return 'このメンバーはすでにアカウントにいません。';
+  if (action === 'invite' && status === 409) return `有効な招待リンクは ${INVITE_LIMIT} 件までです。使わないリンクを取り消してから、もう一度お試しください。`;
+  if (action === 'revoke' && status === 404) return 'この招待リンクはすでに無効です。';
+  if (action === 'join' && (status === 404 || status === 400)) return INVITE_UNUSABLE;
+  if (status === 403) return `${BY_ACTION[action]}この操作ができるのは、アカウントのオーナーだけです。`;
   if (status === 503) return `${BY_ACTION[action]}Notion かサーバーが混み合っています。${TRY_LATER}`;
   if (status === 429) return `${BY_ACTION[action]}操作が続いたため受け付けられませんでした。${TRY_LATER}`;
   if (status === 0) return `${BY_ACTION[action]}通信状況を確認して、もう一度お試しください。`;
@@ -75,12 +119,87 @@ export interface Usage {
   periodEnd: string;
 }
 
+export type Role = 'owner' | 'member';
+
+/** How many boards an account holds. `more`: there are more than were counted. */
+export interface BoardCount {
+  boards: number;
+  more: boolean;
+}
+
 export interface Me {
+  /** The person's id (as the member list names them). */
+  id: string;
   name: string;
   plan: string;
+  role: Role;
   notionConnected: boolean;
   /** Absent when the server said nothing usable of it: the screen shows the rest. */
   usage?: Usage;
+  /** Present while the deletion of the account is scheduled: when it is erased, and what that loses. */
+  deletion?: BoardCount & { purgeAt: string };
+}
+
+/** `オーナー` / `メンバー`. */
+export function roleLabel(role: Role): string {
+  return role === 'owner' ? 'オーナー' : 'メンバー';
+}
+
+/** `12 件`, or `1000 件以上` when there are more than were counted. */
+export function boardsLabel(count: BoardCount): string {
+  return `${count.boards} 件${count.more ? '以上' : ''}`;
+}
+
+/** The fragment of an invite link: `#join=` and a token as the server makes them. */
+const INVITE_LINK = /^#join=([A-Za-z0-9_-]{1,128})$/;
+
+/** The invite token in the fragment of the address an invite link leads to (`#join=<token>`); undefined when there is none. */
+export function inviteFrom(hash: string): string | undefined {
+  return INVITE_LINK.exec(hash)?.[1];
+}
+
+/** What the person is told after a sign-in that began with an invite link, by the outcome the server named. */
+const JOIN_NOTICES = new Map([
+  ['joined', 'チームのアカウントに参加しました。'],
+  ['invite', INVITE_UNUSABLE],
+  [
+    'account',
+    'すでにお持ちのアカウントに、登録したページ・会議・ほかのメンバーのいずれかがあるため、参加できませんでした。データがアカウントをまたいで移されることはありません。先にそのアカウントでサインインし、アカウントを削除してから、もう一度招待リンクを開いてください。',
+  ],
+  ['full', `参加先のアカウントは、メンバー数の上限（${MEMBER_LIMIT} 人）に達しています。`],
+]);
+
+/** The notice for the outcome in the address a join ends on (`?join=<outcome>`); undefined for any other address. */
+export function joinNotice(search: string): string | undefined {
+  // (No outcome reads as the word "null", which is none of them.)
+  return JOIN_NOTICES.get(String(new URLSearchParams(search).get('join')));
+}
+
+/**
+ * Where the server says to go at Notion, when it is an address a browser may be sent to: an https address,
+ * or an http address of this site itself. Anything else (a script address, text that is no address) is undefined.
+ */
+export function authorizeHref(url: string, origin: string | undefined): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  // (An http address only of this site itself: the local development server. A script address has the origin "null", which a page may have too.)
+  return parsed.protocol === 'https:' || (parsed.protocol === 'http:' && parsed.origin === origin) ? parsed.href : undefined;
+}
+
+/** `2026年1月31日`: a day in Japan; '' for a time that cannot be read. */
+export function dayLabel(iso: string): string {
+  const at = new Date(Date.parse(iso) + JAPAN_OFFSET_MS);
+  if (Number.isNaN(at.getTime())) return '';
+  return `${at.getUTCFullYear()}年${at.getUTCMonth() + 1}月${at.getUTCDate()}日`;
+}
+
+/** What the person is told once the deletion is scheduled. */
+export function scheduledNotice(deletion: BoardCount & { purgeAt: string }): string {
+  return `アカウントの削除を予約しました。${dayLabel(deletion.purgeAt)}（日本時間）に、会議ボード ${boardsLabel(deletion)} を含むすべてが削除されます。それまでは、オーナーがサインインすれば取り消せます。`;
 }
 
 /** What the whole screen shows. */

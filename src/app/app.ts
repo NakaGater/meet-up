@@ -143,9 +143,12 @@ import {
   WS_MALFORMED_WEIGHT,
   WEBHOOK_REPLAY_SECONDS,
   WEBHOOK_SEEN_PREFIX,
+  ACCOUNT_PATH,
   CONNECTED_PATH,
+  JOIN_RESULT_QUERY,
   CONNECT_FAILED_PATH,
   NOTION_OAUTH_CALLBACK_PATH,
+  OAUTH_INVITE_MARK,
   OAUTH_STATE_PREFIX,
   OAUTH_STATE_SECONDS,
   OAUTH_USED_PREFIX,
@@ -158,7 +161,7 @@ import {
   WATCH_CURSOR_KEY,
 } from './config.js';
 import { createAccounts } from './accounts.js';
-import type { Accounts } from './accounts.js';
+import type { Accounts, SessionCaller } from './accounts.js';
 import type { AppConfig, WebhookSubscription } from './config.js';
 import { AppError } from './errors.js';
 import { createMetering } from './metering.js';
@@ -224,7 +227,25 @@ export interface NotionInstallCallback {
 /** The use cases of a signed-in person (accounts.ts); the rest of `Accounts` is the app's own business. */
 export type AccountRoutes = Pick<
   Accounts,
-  'me' | 'signOut' | 'listWatchedPages' | 'addWatchedPage' | 'removeWatchedPage' | 'listMyMeetings' | 'disconnectNotion' | 'deleteAccount'
+  | 'me'
+  | 'signOut'
+  | 'listWatchedPages'
+  | 'addWatchedPage'
+  | 'removeWatchedPage'
+  | 'setPageReader'
+  | 'listMyMeetings'
+  | 'disconnectNotion'
+  | 'listMembers'
+  | 'removeMember'
+  | 'setMemberRole'
+  | 'leave'
+  | 'listInvites'
+  | 'createInvite'
+  | 'revokeInvite'
+  | 'deletionPreview'
+  | 'deleteAccount'
+  | 'cancelDeletion'
+  | 'deleteAccountNow'
 >;
 
 export interface App extends AccountRoutes {
@@ -433,6 +454,15 @@ export interface App extends AccountRoutes {
    */
   startNotionInstall(): Promise<{ url: string; state: string }>;
   /**
+   * Begins the sign-in of somebody who was invited to an account (`POST /api/join`): like
+   * `startNotionInstall`, with the invitation bound to the `state` on the server (the hash of its token is
+   * stored with the state; the browser carries nothing of it through the flow, and nothing it brings back
+   * is asked which invitation it was). Not a navigation but a request of a page of this site
+   * (`forbidden` otherwise: no other site can send somebody into an account), for an invite token
+   * (`invalid`) that is valid now (`not_found`).
+   */
+  beginJoin(caller: SessionCaller, invite: unknown): Promise<{ url: string; state: string }>;
+  /**
    * Completes it (`GET /oauth/notion/callback`). `not_found` while the public connection is not
    * configured. Otherwise it never throws for what the browser brought: it returns the page of the site
    * to send the browser to, and `orgId`, `userId` and `session` only when a person signed in. The steps,
@@ -448,6 +478,9 @@ export interface App extends AccountRoutes {
    *  4. The person is signed in (`Accounts.signIn`): their account is found or made, the token becomes
    *     THEIR connection (nobody else's is touched, whoever else uses the same workspace), the session
    *     the browser held ends and a new one begins. `session` is its id, for the browser's cookie.
+   *     A sign-in that began with an invitation (`beginJoin`: the state says so, nothing else does) joins
+   *     that account instead, or signs nobody in; either way it ends on the account screen, which is told
+   *     the outcome (`joined`, or the `JoinRefusal`) and nothing else.
    * No token, code, state or session id is ever logged or put into the returned URL.
    */
   completeNotionInstall(callback: NotionInstallCallback): Promise<{ orgId?: string; userId?: string; session?: string; redirectUrl: string }>;
@@ -493,6 +526,9 @@ const LAYOUT_OPS: readonly string[] = ['move', 'unpin', 'react'];
 
 /** `Meeting.connectionUserId` of a meeting that is read with no user's connection (the default org's, and push meetings). */
 const NO_USER = '';
+
+/** What the account screen is told when a sign-in that began with an invitation made the person a member. */
+export const JOINED = 'joined';
 
 /** Author of everything that no human did (see `displayName`: no human can carry this name). */
 const AI = 'AI';
@@ -573,7 +609,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
    * source that cannot be reached.
    */
   async function notionOf(orgId: string, userId: string): Promise<NotionGateway> {
-    const gateway = await orgConnections.notionFor(orgId, userId);
+    // (A page of an account that needs a reader is read with nobody's connection.)
+    const gateway = orgId !== DEFAULT_ORG_ID && userId === NO_USER ? undefined : await orgConnections.notionFor(orgId, userId);
     if (gateway === undefined) throw new OrgNotConnectedError();
     return gateway;
   }
@@ -582,7 +619,14 @@ export function createApp(deps: Deps, config: AppConfig): App {
     if (gateway === undefined) throw new OrgNotConnectedError();
     return gateway;
   }
-  const notionOfMeeting = (meeting: Pick<Meeting, 'orgId' | 'connectionUserId'>): Promise<NotionGateway> => notionOf(meeting.orgId, meeting.connectionUserId);
+  /**
+   * A meeting of an account is read and written with the connection of whoever reads its page NOW
+   * (`Accounts.readerOf`: a handover takes effect with the next call, for live and ended meetings alike;
+   * `Meeting.connectionUserId` is who that was when the meeting was created, and never rewritten).
+   */
+  const notionOfMeeting = async (meeting: Pick<Meeting, 'orgId' | 'connectionUserId' | 'source'>): Promise<NotionGateway> =>
+    // Stryker disable next-line ConditionalExpression: equivalent, the default org watches no page and schedules no deletion, so `readerOf` would answer the same (asking it would only cost two reads)
+    notionOf(meeting.orgId, meeting.orgId === DEFAULT_ORG_ID ? meeting.connectionUserId : await accounts.readerOf(meeting));
   const slackOfMeeting = (meeting: Pick<Meeting, 'orgId' | 'connectionUserId'>): Promise<SlackGateway> => slackOf(meeting.orgId, meeting.connectionUserId);
 
   /** The public Notion connection (undefined = off), and where Notion sends the browser back to. */
@@ -598,6 +642,16 @@ export function createApp(deps: Deps, config: AppConfig): App {
   const accounts = createAccounts(deps, config, oauth !== undefined, metering);
 
   const redirectUri = (config.apiBaseUrl || config.publicBaseUrl) + NOTION_OAUTH_CALLBACK_PATH;
+  /**
+   * Issues the `state` of a sign-in. `issued` is what is remembered of it: when it began, or (marked with
+   * OAUTH_INVITE_MARK, which no time begins with) the invitation it is to use.
+   */
+  async function beginInstall(client: NotionOAuthClient, issued: string): Promise<{ url: string; state: string }> {
+    const state = ids.randomId();
+    // Only the hash is kept: whoever reads the store cannot complete an install that somebody began.
+    await deps.config.set(OAUTH_STATE_PREFIX + hashKey(state), issued, OAUTH_STATE_SECONDS);
+    return { url: client.authorizeUrl(redirectUri, state), state };
+  }
 
   const boardUrl = (meetingId: string, key: string): string => `${config.publicBaseUrl}/#/m/${meetingId}/${key}`;
   const nowMs = (): number => Date.parse(clock.now());
@@ -1622,6 +1676,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
     }
     /** Whether the AI may be called now: for a metered meeting, asked afresh before every call. */
     const allowed = async (): Promise<boolean> => {
+      // An account whose deletion is scheduled gets no AI (and no usage) any more.
+      if (usesPlan && (await accounts.suspended(meeting.orgId))) return false;
       if (usesPlan) meeting = await settleLimit(meeting);
       return !meeting.usageLimited;
     };
@@ -2262,10 +2318,12 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
     async startNotionInstall() {
       if (oauth === undefined) throw new AppError('not_found');
-      const state = ids.randomId();
-      // Only the hash is kept: whoever reads the store cannot complete an install that somebody began.
-      await deps.config.set(OAUTH_STATE_PREFIX + hashKey(state), clock.now(), OAUTH_STATE_SECONDS);
-      return { url: oauth.authorizeUrl(redirectUri, state), state };
+      return beginInstall(oauth, clock.now());
+    },
+
+    async beginJoin(caller, invite) {
+      if (oauth === undefined) throw new AppError('not_found');
+      return beginInstall(oauth, OAUTH_INVITE_MARK + (await accounts.inviteHash(caller, invite)));
     },
 
     async completeNotionInstall(callback) {
@@ -2280,7 +2338,10 @@ export function createApp(deps: Deps, config: AppConfig): App {
       // The browser that comes back must be the one that began: only it holds the cookie with this state.
       if (state === undefined || cookieState === undefined || !safeEqual(state, cookieState)) return refused('state');
       const stateHash = hashKey(state);
-      if ((await deps.config.get(OAUTH_STATE_PREFIX + stateHash)) === undefined) return refused('unknown_state');
+      const issued = await deps.config.get(OAUTH_STATE_PREFIX + stateHash);
+      if (issued === undefined) return refused('unknown_state');
+      // Whether this sign-in is to join an account is what was stored when it began, and nothing the browser says now.
+      const invite = issued.startsWith(OAUTH_INVITE_MARK) ? issued.slice(OAUTH_INVITE_MARK.length) : undefined;
       // Single use: the first callback with this state takes it, atomically; it is spent whatever follows.
       if (!(await deps.config.setIfAbsent(OAUTH_USED_PREFIX + stateHash, clock.now(), OAUTH_STATE_SECONDS))) return refused('replayed');
       if (callback.error !== undefined) return refused('denied', { code: oauthErrorCode(callback.error) });
@@ -2300,8 +2361,14 @@ export function createApp(deps: Deps, config: AppConfig): App {
       if (workspaceId === config.notionWorkspaceId) return refused('own_workspace');
       const userName = typeof grant.userName === 'string' ? grant.userName : '';
       const refreshToken = isConnectionToken(grant.refreshToken) ? grant.refreshToken : undefined;
-      const signedIn = await accounts.signIn({ userId, userName, accessToken: grant.accessToken, refreshToken }, callback.cookieSession);
-      return { ...signedIn, redirectUrl: config.publicBaseUrl + CONNECTED_PATH };
+      const signedIn = await accounts.signIn({ userId, userName, accessToken: grant.accessToken, refreshToken }, callback.cookieSession, invite);
+      const joinResult = (result: string): string => config.publicBaseUrl + ACCOUNT_PATH + JOIN_RESULT_QUERY + result;
+      if ('refused' in signedIn) {
+        // Stryker disable next-line StringLiteral: log text
+        log.warn('joining an account refused', { reason: signedIn.refused });
+        return { redirectUrl: joinResult(signedIn.refused) };
+      }
+      return { ...signedIn, redirectUrl: invite === undefined ? config.publicBaseUrl + CONNECTED_PATH : joinResult(JOINED) };
     },
 
     me: accounts.me,
@@ -2309,8 +2376,19 @@ export function createApp(deps: Deps, config: AppConfig): App {
     listWatchedPages: accounts.listWatchedPages,
     addWatchedPage: accounts.addWatchedPage,
     removeWatchedPage: accounts.removeWatchedPage,
+    setPageReader: accounts.setPageReader,
     listMyMeetings: accounts.listMyMeetings,
     disconnectNotion: accounts.disconnectNotion,
+    listMembers: accounts.listMembers,
+    removeMember: accounts.removeMember,
+    setMemberRole: accounts.setMemberRole,
+    leave: accounts.leave,
+    listInvites: accounts.listInvites,
+    createInvite: accounts.createInvite,
+    revokeInvite: accounts.revokeInvite,
+    deletionPreview: accounts.deletionPreview,
     deleteAccount: accounts.deleteAccount,
+    cancelDeletion: accounts.cancelDeletion,
+    deleteAccountNow: accounts.deleteAccountNow,
   };
 }

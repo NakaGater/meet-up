@@ -1635,7 +1635,7 @@ describe('local server: the public Notion connection against the simulated Notio
     expect(await asPerson(server, a, 'POST', '/api/watched-pages', { page })).toMatchObject({ status: 404, json: { error: 'not_found' } });
     expect((await call(server, 'POST', '/dev/pages', { workspace: WS_A, pageId: page })).json).toEqual({ pageId: page });
     const added = await asPerson(server, a, 'POST', '/api/watched-pages', { page: `https://www.notion.so/Weekly-${page.replaceAll('-', '')}` });
-    expect(added).toMatchObject({ status: 200, json: { pages: [{ pageId: page, registeredBy: USER_A }] } });
+    expect(added).toMatchObject({ status: 200, json: { pages: [{ pageId: page, readerId: USER_A }] } });
     // The second account, in the same workspace, reads the same page, and is refused all the same, with nothing about who has it.
     const refused = await asPerson(server, b, 'POST', '/api/watched-pages', { page });
     expect(refused.status).toBe(409);
@@ -1644,7 +1644,7 @@ describe('local server: the public Notion connection against the simulated Notio
     // Neither can it remove what is not its own.
     expect((await asPerson(server, b, 'DELETE', `/api/watched-pages/${page}`)).status).toBe(404);
     expect((await asPerson(server, a, 'DELETE', `/api/watched-pages/${page}`)).json).toEqual({ pages: [] });
-    expect((await asPerson(server, b, 'POST', '/api/watched-pages', { page })).json).toMatchObject({ pages: [{ pageId: page, registeredBy: USER_B }] });
+    expect((await asPerson(server, b, 'POST', '/api/watched-pages', { page })).json).toMatchObject({ pages: [{ pageId: page, readerId: USER_B }] });
     // Without a page id, the simulated Notion makes a new page.
     expect((await call(server, 'POST', '/dev/pages', { workspace: WS_A })).json).toEqual({ pageId: expect.stringMatching(UUID) });
   });

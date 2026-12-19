@@ -82,14 +82,17 @@ const callerOf = (request: HttpRequest): SessionCaller => ({
  * The page a request to register one names. A body that names none reads as no page, which the use case
  * refuses AFTER it has looked at the caller: whoever is not signed in learns nothing from the body they sent.
  */
-function pageIn(body: string): unknown {
-  let page: unknown;
+const pageIn = (body: string): unknown => fieldIn(body, 'page');
+
+/** Field `name` of a JSON body; undefined for a body that has none or is no JSON object (the use case refuses it, after the caller). */
+function fieldIn(body: string, name: string): unknown {
+  let value: unknown;
   try {
-    page = jsonObject(body).page;
+    value = jsonObject(body)[name];
   } catch {
-    // Names no page.
+    // Names nothing.
   }
-  return page;
+  return value;
 }
 
 const BEARER = /^Bearer\s+(\S+)$/i;
@@ -201,6 +204,12 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
     async (app, _id, _key, request) => ok(await app.addWatchedPage(callerOf(request), pageIn(request.body))),
   ],
   ['DELETE', '/api/watched-pages/:id', async (app, id, _key, request) => ok(await app.removeWatchedPage(callerOf(request), id))],
+  [
+    'PUT',
+    // Handover: another member becomes the page's reader.
+    '/api/watched-pages/:id/reader',
+    async (app, id, _key, request) => ok(await app.setPageReader(callerOf(request), id, fieldIn(request.body, 'userId'))),
+  ],
   ['GET', '/api/my/meetings', async (app, _id, _key, request) => ok(await app.listMyMeetings(callerOf(request), request.query.cursor))],
   [
     'DELETE',
@@ -210,11 +219,54 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
       return NO_CONTENT;
     },
   ],
+  // Members and invitations (owners invite; a person joins by signing in with the link's token bound to the sign-in).
+  ['GET', '/api/members', async (app, _id, _key, request) => ok(await app.listMembers(callerOf(request)))],
+  [
+    'POST',
+    '/api/members/leave',
+    async (app, _id, _key, request) => {
+      await app.leave(callerOf(request));
+      return SIGNED_OUT;
+    },
+  ],
+  ['DELETE', '/api/members/:id', async (app, id, _key, request) => ok(await app.removeMember(callerOf(request), id))],
+  [
+    'PUT',
+    '/api/members/:id/role',
+    async (app, id, _key, request) => ok(await app.setMemberRole(callerOf(request), id, fieldIn(request.body, 'role'))),
+  ],
+  ['GET', '/api/invites', async (app, _id, _key, request) => ok(await app.listInvites(callerOf(request)))],
+  ['POST', '/api/invites', async (app, _id, _key, request) => ({ status: 201, data: await app.createInvite(callerOf(request)) })],
+  ['DELETE', '/api/invites/:id', async (app, id, _key, request) => ok(await app.revokeInvite(callerOf(request), id))],
+  [
+    'POST',
+    // An invited person begins to sign in: the answer names where to go at Notion, and the state is this browser's cookie.
+    '/api/join',
+    async (app, _id, _key, request) => {
+      const { url, state } = await app.beginJoin(callerOf(request), fieldIn(request.body, 'invite'));
+      return { status: 200, data: { url }, cookies: [stateCookie(state, OAUTH_STATE_SECONDS)] };
+    },
+  ],
+  // Deleting the account: scheduled first (every session ends, this one too), then cancelled or finished by an owner who signed in again.
+  ['GET', '/api/account/deletion', async (app, _id, _key, request) => ok(await app.deletionPreview(callerOf(request)))],
   [
     'DELETE',
     '/api/account',
+    async (app, _id, _key, request) => ({ ...ok(await app.deleteAccount(callerOf(request))), cookies: [sessionCookie('', 0)] }),
+  ],
+  [
+    'POST',
+    '/api/account/deletion/cancel',
     async (app, _id, _key, request) => {
-      await app.deleteAccount(callerOf(request));
+      await app.cancelDeletion(callerOf(request));
+      return NO_CONTENT;
+    },
+  ],
+  [
+    'POST',
+    '/api/account/deletion/now',
+    async (app, _id, _key, request) => {
+      await app.deleteAccountNow(callerOf(request));
       return SIGNED_OUT;
     },
   ],

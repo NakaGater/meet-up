@@ -1248,10 +1248,18 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       ['POST', '/api/session/sign-out'],
       ['POST', '/api/watched-pages', { page: PAGE_ID }],
       ['DELETE', `/api/watched-pages/${PAGE_ID}`],
+      ['PUT', `/api/watched-pages/${PAGE_ID}/reader`, { userId: USER }],
       ['DELETE', '/api/connections/notion'],
+      ['PUT', `/api/members/${USER}/role`, { role: 'owner' }],
+      ['DELETE', '/api/members/somebody'],
+      ['POST', '/api/members/leave'],
+      ['POST', '/api/invites'],
+      ['DELETE', '/api/invites/some-invite'],
+      ['POST', '/api/account/deletion/cancel'],
+      ['POST', '/api/account/deletion/now'],
       ['DELETE', '/api/account'],
     ];
-    const READS = ['/api/me', '/api/watched-pages', '/api/my/meetings'];
+    const READS = ['/api/me', '/api/watched-pages', '/api/my/meetings', '/api/members', '/api/invites', '/api/account/deletion'];
 
     it('GET /api/me: who is signed in, read from the session cookie alone', async () => {
       const w = await signedIn();
@@ -1367,7 +1375,7 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       const w = await signedIn();
       const added = await w.as('POST', '/api/watched-pages', { page: `https://www.notion.so/Weekly-${PAGE_ID.replaceAll('-', '')}` });
       expect(added.status).toBe(200);
-      const pages = [{ pageId: PAGE_ID, notionUrl: `https://www.notion.so/${PAGE_ID.replaceAll('-', '')}`, registeredBy: USER, createdAt: w.clock.now() }];
+      const pages = [{ pageId: PAGE_ID, notionUrl: `https://www.notion.so/${PAGE_ID.replaceAll('-', '')}`, readerId: USER, readerName: '', needsReader: false, createdAt: w.clock.now() }];
       expect(JSON.parse(added.body)).toEqual({ pages });
       expect(JSON.parse((await w.as('GET', '/api/watched-pages')).body)).toEqual({ pages });
       const removed = await w.as('DELETE', `/api/watched-pages/${PAGE_ID}`);
@@ -1431,15 +1439,134 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       expect(JSON.parse((await w.as('GET', '/api/me')).body).notion).toEqual({ connected: false });
     });
 
-    it('DELETE /api/account: 204, the cookie is taken out of the browser, and nothing of the account is left', async () => {
+    /** The same person signs in again in the same browser (the session of before is over, or is replaced). */
+    async function signInAgain(w: Awaited<ReturnType<typeof signedIn>>) {
+      const { state } = await start(w);
+      const session = sessionIn(await w.get('/oauth/notion/callback', { state, code: 'c' }, { cookie: `${COOKIE}=${state}` }));
+      return (method: string, path: string, body?: unknown): Promise<HttpResponse> => w.as(method, path, body, { cookie: `${SESSION}=${session}` });
+    }
+
+    it('DELETE /api/account schedules the deletion: 200 with the date and the number of boards, the cookie is taken out of the browser, every session is over; the pages stay claimed', async () => {
       const w = await signedIn();
       await w.as('POST', '/api/watched-pages', { page: PAGE_ID });
-      const gone = await w.as('DELETE', '/api/account');
-      expect([gone.status, gone.body, gone.cookies]).toEqual([204, '', [CLEARED]]);
+      const preview = await w.as('GET', '/api/account/deletion');
+      expect([preview.status, JSON.parse(preview.body)]).toEqual([200, { boards: 0, more: false }]);
+      const scheduled = await w.as('DELETE', '/api/account');
+      expect([scheduled.status, scheduled.cookies]).toEqual([200, [CLEARED]]);
+      expect(JSON.parse(scheduled.body)).toEqual({ deletion: { scheduledAt: w.clock.now(), purgeAt: '2026-01-31T00:00:00.000Z' }, boards: 0, more: false });
       expect((await w.as('GET', '/api/me')).status).toBe(401);
+      expect(await w.config.get(`claim:notion:${PAGE_ID}`)).toBeDefined();
+      expect(await w.orgTokens.get(w.orgId, USER, 'notion')).toBeUndefined();
+    });
+
+    it('POST /api/account/deletion/cancel: 204 and the session stays; POST /api/account/deletion/now: 204, the cookie is taken out, nothing of the account is left; both 409 when no deletion is scheduled', async () => {
+      const w = await signedIn();
+      await w.as('POST', '/api/watched-pages', { page: PAGE_ID });
+      for (const path of ['/api/account/deletion/cancel', '/api/account/deletion/now']) {
+        const early = await w.as('POST', path);
+        expect([early.status, JSON.parse(early.body)]).toEqual([409, { error: 'conflict', message: 'no deletion is scheduled' }]);
+      }
+      await w.as('DELETE', '/api/account');
+      let as = await signInAgain(w);
+      expect(JSON.parse((await as('GET', '/api/me')).body).account.deletion).toEqual({ scheduledAt: w.clock.now(), purgeAt: '2026-01-31T00:00:00.000Z', boards: 0, more: false });
+      const waiting = await as('GET', '/api/watched-pages');
+      expect([waiting.status, JSON.parse(waiting.body)]).toEqual([409, { error: 'conflict', message: 'the deletion of the account is scheduled' }]);
+      const cancelled = await as('POST', '/api/account/deletion/cancel');
+      expect([cancelled.status, cancelled.body, 'cookies' in cancelled]).toEqual([204, '', false]);
+      expect(JSON.parse((await as('GET', '/api/watched-pages')).body).pages).toHaveLength(1);
+      await as('DELETE', '/api/account');
+      as = await signInAgain(w);
+      const gone = await as('POST', '/api/account/deletion/now');
+      expect([gone.status, gone.body, gone.cookies]).toEqual([204, '', [CLEARED]]);
+      expect((await as('GET', '/api/me')).status).toBe(401);
       expect(await w.config.get(`claim:notion:${PAGE_ID}`)).toBeUndefined();
       expect(await w.config.get(`user:notion:${USER}`)).toBeUndefined();
       expect(await w.orgTokens.get(w.orgId, USER, 'notion')).toBeUndefined();
+      expect(w.errors).toEqual([]);
+    });
+
+    it('PUT /api/watched-pages/:id/reader makes the member named in the body the reader of the page named in the path', async () => {
+      const w = await signedIn();
+      await w.as('POST', '/api/watched-pages', { page: PAGE_ID });
+      const handed = await w.as('PUT', `/api/watched-pages/${PAGE_ID}/reader`, { userId: USER });
+      expect([handed.status, JSON.parse(handed.body).pages.map((page: { pageId: string; readerId: string }) => [page.pageId, page.readerId])]).toEqual([200, [[PAGE_ID, USER]]]);
+      // Whoever the body does not name as `userId`, or names nobody, is no member; another page is not the account's.
+      for (const body of [undefined, 'userId', {}, { user: USER }, { userId: 'somebody' }]) expect((await w.as('PUT', `/api/watched-pages/${PAGE_ID}/reader`, body)).status).toBe(404);
+      expect((await w.as('PUT', '/api/watched-pages/00000000-0000-4000-8000-0000000000e2/reader', { userId: USER })).status).toBe(404);
+      expect((await w.as('POST', `/api/watched-pages/${PAGE_ID}/reader`, { userId: USER })).status).toBe(404);
+    });
+
+    it('GET /api/members lists the members; PUT /api/members/:id/role and DELETE /api/members/:id name the member in the path; POST /api/members/leave leaves', async () => {
+      const w = await signedIn();
+      const listed = await w.as('GET', '/api/members');
+      const members = [{ id: USER, name: '', role: 'owner', joinedAt: w.clock.now() }];
+      expect([listed.status, JSON.parse(listed.body)]).toEqual([200, { members }]);
+      const same = await w.as('PUT', `/api/members/${USER}/role`, { role: 'owner' });
+      expect([same.status, JSON.parse(same.body)]).toEqual([200, { members }]);
+      for (const body of [undefined, {}, { role: 'admin' }, { Role: 'owner' }]) expect((await w.as('PUT', `/api/members/${USER}/role`, body)).status).toBe(400);
+      expect((await w.as('PUT', '/api/members/somebody/role', { role: 'owner' })).status).toBe(404);
+      // An account needs an owner: its only one can neither step down nor leave. Removing oneself is not what the route is for.
+      const down = await w.as('PUT', `/api/members/${USER}/role`, { role: 'member' });
+      expect([down.status, JSON.parse(down.body)]).toEqual([409, { error: 'conflict', message: 'the account needs an owner' }]);
+      const left = await w.as('POST', '/api/members/leave');
+      expect([left.status, 'cookies' in left]).toEqual([409, false]);
+      expect((await w.as('DELETE', `/api/members/${USER}`)).status).toBe(400);
+      expect((await w.as('DELETE', '/api/members/somebody')).status).toBe(404);
+      // A second owner (stored by hand here): now the first one may leave, and is signed out.
+      await w.config.forOrg(w.orgId).set('member:colleague', JSON.stringify({ role: 'owner', name: 'Dan', joinedAt: w.clock.now() }));
+      const removed = await w.as('DELETE', '/api/members/colleague');
+      expect([removed.status, JSON.parse(removed.body)]).toEqual([200, { members }]);
+      await w.config.forOrg(w.orgId).set('member:colleague', JSON.stringify({ role: 'owner', name: 'Dan', joinedAt: w.clock.now() }));
+      const gone = await w.as('POST', '/api/members/leave');
+      expect([gone.status, gone.body, gone.cookies]).toEqual([204, '', [CLEARED]]);
+      expect((await w.as('GET', '/api/me')).status).toBe(401);
+      expect(w.errors).toEqual([]);
+    });
+
+    it('POST /api/invites makes an invite link (201, shown once), GET lists what is outstanding without it, DELETE /api/invites/:id revokes', async () => {
+      const w = await signedIn();
+      const made = await w.as('POST', '/api/invites');
+      const { invite, url } = JSON.parse(made.body);
+      expect(made.status).toBe(201);
+      expect(invite).toEqual({ id: expect.any(String), createdAt: w.clock.now(), expiresAt: '2026-01-08T00:00:00.000Z' });
+      expect(url).toMatch(/^https:\/\/board\.example\/account\.html#join=[\w-]+$/);
+      const listed = await w.as('GET', '/api/invites');
+      expect([listed.status, JSON.parse(listed.body)]).toEqual([200, { invites: [invite] }]);
+      expect(listed.body).not.toContain(url.split('=')[1]);
+      const revoked = await w.as('DELETE', `/api/invites/${invite.id}`);
+      expect([revoked.status, JSON.parse(revoked.body)]).toEqual([200, { invites: [] }]);
+      expect((await w.as('DELETE', `/api/invites/${invite.id}`)).status).toBe(404);
+    });
+
+    it('POST /api/join begins the sign-in of an invited person: the answer names where to go at Notion, the state is a cookie, and the callback ends on the account screen', async () => {
+      const w = await signedIn();
+      const token = (JSON.parse((await w.as('POST', '/api/invites')).body).url as string).split('#join=')[1] as string;
+      // No session is needed (whoever holds the link), but a page of this site must ask.
+      const begun = await w.as('POST', '/api/join', { invite: token }, { cookie: undefined });
+      expect(begun.status).toBe(200);
+      const [cookie] = begun.cookies as [string];
+      const state = cookie.slice(`${COOKIE}=`.length, cookie.indexOf(';'));
+      expect(cookie).toBe(`${COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`);
+      expect(JSON.parse(begun.body)).toEqual({ url: `https://notion.example/authorize?redirect_uri=${encodeURIComponent('https://board.example/oauth/notion/callback')}&state=${state}` });
+      expect(begun.body).not.toContain(token);
+      for (const headers of [{ 'x-requested-with': undefined }, { origin: 'https://evil.example' }, { origin: undefined }]) {
+        const forged = await w.as('POST', '/api/join', { invite: token }, { cookie: undefined, ...headers });
+        expect([forged.status, 'cookies' in forged]).toEqual([403, false]);
+      }
+      for (const body of [undefined, 'invite', {}, { invite: 7 }, { invite: 'no token!' }, { token }]) expect((await w.as('POST', '/api/join', body)).status).toBe(400);
+      expect((await w.as('POST', '/api/join', { invite: `${token}x` })).status).toBe(404);
+      expect((await w.get('/api/join')).status).toBe(404);
+      // Back from Notion (the person here is a member already: signed in, on the account screen).
+      const back = await w.get('/oauth/notion/callback', { state, code: 'c' }, { cookie: `${COOKIE}=${state}` });
+      expect([back.status, back.headers.location]).toEqual([302, 'https://board.example/account.html?join=joined']);
+      expect(back.cookies).toHaveLength(2);
+      // An invitation that is gone by the time the person is back: nobody is signed in, and the screen is told why.
+      const second = await w.as('POST', '/api/join', { invite: token }, { cookie: undefined });
+      const secondState = (second.cookies as [string])[0].slice(`${COOKIE}=`.length, (second.cookies as [string])[0].indexOf(';'));
+      await w.config.delete((await w.config.list('invite:'))[0]?.key as string);
+      const refused = await w.get('/oauth/notion/callback', { state: secondState, code: 'c' }, { cookie: `${COOKIE}=${secondState}` });
+      expect([refused.status, refused.headers.location, refused.cookies]).toEqual([302, 'https://board.example/account.html?join=invite', [`${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`]]);
+      expect(w.errors).toEqual([]);
     });
 
     it('no answer of these routes holds the session id or the token, and no method but the documented one reaches them', async () => {

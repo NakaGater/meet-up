@@ -125,21 +125,53 @@ export interface Person {
 }
 
 let codes = 0;
-/** A person goes through "Sign in with Notion" in a browser: start, consent at Notion, back with the code. */
+/** Where a sign-in that began with an invitation ends: the account screen, told the outcome. */
+export const joinUrl = (result: string): string => `${SITE}/account.html?join=${result}`;
+/**
+ * A person goes through "Sign in with Notion" in a browser: start, consent at Notion, back with the code.
+ * With `invite` (the token of an invite link) the browser began on the join page instead. Resolves with
+ * what the callback answered.
+ */
+export async function attemptSignIn(
+  w: World,
+  userId: string,
+  token: string,
+  more: Partial<NotionGrant> & { cookieSession?: string; invite?: string } = {},
+): Promise<{ orgId?: string; userId?: string; session?: string; redirectUrl: string }> {
+  const { cookieSession, invite, ...grant } = more;
+  const { state } = invite === undefined ? await w.app.startNotionInstall() : await w.app.beginJoin(writing(undefined), invite);
+  const code = `code-${(codes += 1)}`;
+  w.oauth.grants.set(code, { accessToken: token, workspaceId: WS, userId, ...grant });
+  return w.app.completeNotionInstall({ state, cookieState: state, cookieSession, code });
+}
+/** A person signs in (or, with `invite`, joins the account they were invited to). */
 export async function signIn(
   w: World,
   userId: string,
   token: string,
-  more: Partial<NotionGrant> & { cookieSession?: string } = {},
+  more: Partial<NotionGrant> & { cookieSession?: string; invite?: string } = {},
 ): Promise<Person> {
-  const { cookieSession, ...grant } = more;
-  const { state } = await w.app.startNotionInstall();
-  const code = `code-${(codes += 1)}`;
-  w.oauth.grants.set(code, { accessToken: token, workspaceId: WS, userId, ...grant });
-  const done = await w.app.completeNotionInstall({ state, cookieState: state, cookieSession, code });
-  expect(done.redirectUrl).toBe(CONNECTED);
+  const done = await attemptSignIn(w, userId, token, more);
+  expect(done.redirectUrl).toBe(more.invite === undefined ? CONNECTED : joinUrl('joined'));
   const session = done.session as string;
   return { orgId: done.orgId as string, userId: done.userId as string, token, session, notion: w.workspace(token), read: reading(session), write: writing(session) };
+}
+/** An owner makes an invite link; resolves with its token (what follows `#join=`). */
+export async function inviteToken(w: World, owner: Person): Promise<string> {
+  const { url } = await w.app.createInvite(owner.write);
+  const prefix = `${SITE}/account.html#join=`;
+  expect(url.startsWith(prefix)).toBe(true);
+  return url.slice(prefix.length);
+}
+/** `owner` invites, and the person with `userId` joins: a member of the owner's account. */
+export async function joinAs(w: World, owner: Person, userId: string, token: string, more: Partial<NotionGrant> = {}): Promise<Person> {
+  return signIn(w, userId, token, { ...more, invite: await inviteToken(w, owner) });
+}
+/** The account is deleted for good, the way an owner does it: scheduled, signed in again, "delete now". */
+export async function deleteForGood(w: World, owner: Person): Promise<void> {
+  await w.app.deleteAccount(owner.write);
+  const again = await signIn(w, owner.userId, owner.token);
+  await w.app.deleteAccountNow(again.write);
 }
 /** The two people most tests are about: A and B, each with an account, a connection and a session of their own. */
 export async function twoPeople(w: World): Promise<{ a: Person; b: Person }> {

@@ -117,7 +117,7 @@ export const oauth: Scenario[] = [
       equal((await api(pageA, 'POST', '/api/watched-pages', { page: pageId }, false)).status, 403, 'a request without the header a page of the site sends is refused');
       equal((await api(pageA, 'POST', '/api/watched-pages', { page: randomUUID() })).status, 404, "a page A's connection cannot read is not registered");
       const registered = await api(pageA, 'POST', '/api/watched-pages', { page: `https://www.notion.so/Weekly-${pageId.replaceAll('-', '')}` });
-      equal([registered.status, registered.body.pages.map((page: { pageId: string; registeredBy: string }) => [page.pageId, page.registeredBy])], [200, [[pageId, userA]]], 'A registered the page, by its URL');
+      equal([registered.status, registered.body.pages.map((page: { pageId: string; readerId: string }) => [page.pageId, page.readerId])], [200, [[pageId, userA]]], 'A registered the page, by its URL, and is the one who reads it');
 
       // --- From now on the meeting note in that page gets its board, linked in the page.
       equal(await notify(workspace, pageId), 'page_changed', 'the event about the registered page is acted on');

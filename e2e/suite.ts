@@ -14,6 +14,7 @@
  *   O1 public Notion connection (OAuth install in the browser, events routed to the org of their workspace)
  *   A1 account screen (sign in, register a page, remove it, sign out)
  *   A2 usage limit (the sixth meeting of a free account: board with the AI stopped, notice on the board and the account screen)
+ *   A3 a team (invite link, joining, handing a page over, leaving, the scheduled deletion of the account)
  *   S1 documentation screenshots
  *
  * Scenarios are independent: each records its own simulated meeting and gets its own browser contexts. A scenario

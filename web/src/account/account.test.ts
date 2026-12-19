@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DELETE_WORD, MEETING_LIMIT_NOTICE, PAGE_LIMIT, SESSION_OVER_NOTICE, TIME_LIMIT_NOTICE, durationLabel, failureText, isDeleteWord, notionHref, planLabel, resetLabel, stateLabel, usageFacts, usageNotice, viewAfterMe } from './account.js';
+import { DELETE_WORD, INVITE_LIMIT, MEETING_LIMIT_NOTICE, MEMBER_LIMIT, PAGE_LIMIT, SESSION_OVER_NOTICE, TIME_LIMIT_NOTICE, durationLabel, authorizeHref, boardsLabel, dayLabel, failureText, inviteFrom, isDeleteWord, joinNotice, notionHref, roleLabel, scheduledNotice, planLabel, resetLabel, stateLabel, usageFacts, usageNotice, viewAfterMe } from './account.js';
 import type { Action } from './account.js';
 
 describe('notionHref', () => {
@@ -43,7 +43,7 @@ describe('the word that deletes the account', () => {
 });
 
 describe('what a refusal says', () => {
-  const all: Action[] = ['load', 'add', 'remove', 'meetings', 'signOut', 'disconnect', 'deleteAccount'];
+  const all: Action[] = ['load', 'add', 'remove', 'meetings', 'signOut', 'disconnect', 'deleteAccount', 'reader', 'members', 'role', 'removeMember', 'leave', 'invite', 'revoke', 'join', 'cancel'];
   it('names the problem of each way of failing to add a page', () => {
     expect(failureText('add', 400)).toBe('Notion のページの URL かページ ID を入力してください。');
     expect(failureText('add', 404)).toContain('共有');
@@ -87,7 +87,7 @@ describe('what a refusal says', () => {
 });
 
 describe('what the screen shows after /api/me', () => {
-  const me = { name: '田中', plan: 'free', notionConnected: true };
+  const me = { id: 'u', name: '田中', plan: 'free', role: 'owner' as const, notionConnected: true };
   it('is the account when signed in', () => {
     expect(viewAfterMe({ ok: true, data: me })).toEqual({ kind: 'in', me });
   });
@@ -169,5 +169,123 @@ describe('usage of the month', () => {
     expect(usageNotice({ usedSeconds: 0, limitSeconds: 0, meetingsUsed: 5, meetingsLimit: 5, periodEnd: END })).toBe(TIME_LIMIT_NOTICE);
     expect(TIME_LIMIT_NOTICE).toContain('今月の利用上限に達しました');
     expect(MEETING_LIMIT_NOTICE).toContain('今月の会議数の上限に達しました');
+  });
+});
+
+describe('what a refusal of the team says', () => {
+  const all: Action[] = ['load', 'add', 'remove', 'meetings', 'signOut', 'disconnect', 'deleteAccount', 'reader', 'members', 'role', 'removeMember', 'leave', 'invite', 'revoke', 'join', 'cancel'];
+  const later = 'しばらくしてから、もう一度お試しください。';
+  it('says what failed in the words of the action', () => {
+    expect(failureText('reader', 500)).toBe(`読み取り担当を変更できませんでした。${later}`);
+    expect(failureText('members', 500)).toBe(`メンバーの一覧を読み込めませんでした。${later}`);
+    expect(failureText('role', 500)).toBe(`役割を変更できませんでした。${later}`);
+    expect(failureText('removeMember', 500)).toBe(`メンバーを外せませんでした。${later}`);
+    expect(failureText('leave', 500)).toBe(`アカウントから退出できませんでした。${later}`);
+    expect(failureText('invite', 500)).toBe(`招待リンクを作れませんでした。${later}`);
+    expect(failureText('revoke', 500)).toBe(`招待リンクを取り消せませんでした。${later}`);
+    expect(failureText('join', 500)).toBe(`参加の手続きを始められませんでした。${later}`);
+    expect(failureText('cancel', 500)).toBe(`削除を取り消せませんでした。${later}`);
+  });
+  it('says that the chosen member cannot read the page, or that page or member is gone, when handing over, and only then', () => {
+    expect(failureText('reader', 409)).toContain('その人の Notion 接続では、このページを読み取れません');
+    expect(failureText('reader', 404)).toBe('ページまたはメンバーが見つかりません。画面を読み込み直してください。');
+    expect(failureText('reader', 400)).toBe(`読み取り担当を変更できませんでした。${later}`);
+    for (const action of ['load', 'meetings', 'members', 'cancel', 'join', 'invite', 'revoke'] as const) {
+      expect(failureText(action, 409)).not.toContain('その人の');
+      expect(failureText(action, 404)).not.toContain('ページまたはメンバー');
+    }
+    expect(failureText('role', 404)).not.toContain('ページまたはメンバー');
+  });
+  it('says that an owner is needed when the last one would go, for a role, leaving and removing only', () => {
+    const needed = failureText('role', 409);
+    expect(needed).toContain('オーナーが 1 人以上必要です');
+    expect(needed).toContain('アカウントの削除');
+    expect(failureText('leave', 409)).toBe(needed);
+    expect(failureText('removeMember', 409)).toBe(needed);
+    for (const action of ['load', 'members', 'cancel', 'deleteAccount', 'revoke', 'join'] as const) expect(failureText(action, 409)).toBe(`${failureText(action, 500)}`);
+    for (const action of ['role', 'leave', 'removeMember'] as const) expect(failureText(action, 400)).not.toContain('オーナーが');
+  });
+  it('says that a member is gone already, for a role and removing only', () => {
+    expect(failureText('role', 404)).toBe('このメンバーはすでにアカウントにいません。');
+    expect(failureText('removeMember', 404)).toBe('このメンバーはすでにアカウントにいません。');
+    expect(failureText('leave', 404)).toBe(failureText('leave', 500));
+    expect(failureText('members', 404)).toBe(failureText('members', 500));
+    expect(failureText('role', 410)).toBe(failureText('role', 500));
+  });
+  it('names the limit of invite links, an invite link that is gone, and one that cannot be used', () => {
+    expect(INVITE_LIMIT).toBe(20);
+    expect(MEMBER_LIMIT).toBe(50);
+    expect(failureText('invite', 409)).toBe('有効な招待リンクは 20 件までです。使わないリンクを取り消してから、もう一度お試しください。');
+    expect(failureText('invite', 404)).toBe(failureText('invite', 500));
+    expect(failureText('revoke', 409)).toBe(failureText('revoke', 500));
+    expect(failureText('revoke', 404)).toBe('この招待リンクはすでに無効です。');
+    expect(failureText('invite', 404)).not.toContain('すでに無効');
+    const unusable = failureText('join', 404);
+    expect(unusable).toContain('この招待リンクは使えません');
+    expect(unusable).toContain('新しいリンクを依頼');
+    expect(failureText('join', 400)).toBe(unusable);
+    expect(failureText('join', 409)).toBe(failureText('join', 500));
+    expect(failureText('revoke', 400)).toBe(failureText('revoke', 500));
+    expect(failureText('invite', 400)).toBe(failureText('invite', 500));
+  });
+  it('says that only an owner may, for any action the server forbids', () => {
+    for (const action of all) expect(failureText(action, 403)).toBe(`${failureText(action, 500).replace(later, '')}この操作ができるのは、アカウントのオーナーだけです。`);
+  });
+});
+
+describe('the words of the team', () => {
+  it('names the two roles', () => {
+    expect([roleLabel('owner'), roleLabel('member')]).toEqual(['オーナー', 'メンバー']);
+  });
+  it('counts boards, and says when there are more than were counted', () => {
+    expect(boardsLabel({ boards: 12, more: false })).toBe('12 件');
+    expect(boardsLabel({ boards: 0, more: false })).toBe('0 件');
+    expect(boardsLabel({ boards: 1000, more: true })).toBe('1000 件以上');
+  });
+  it('names a day as a day in Japan, with its year', () => {
+    expect(dayLabel('2027-01-18T03:00:00.000Z')).toBe('2027年1月18日');
+    expect(dayLabel('2026-12-31T15:00:00.000Z')).toBe('2027年1月1日');
+    expect(dayLabel('2026-12-31T14:59:59.000Z')).toBe('2026年12月31日');
+    expect(dayLabel('soon')).toBe('');
+  });
+  it('says when the scheduled deletion happens, what it loses and that it can be cancelled', () => {
+    expect(scheduledNotice({ purgeAt: '2027-01-18T03:00:00.000Z', boards: 12, more: false })).toBe(
+      'アカウントの削除を予約しました。2027年1月18日（日本時間）に、会議ボード 12 件 を含むすべてが削除されます。それまでは、オーナーがサインインすれば取り消せます。',
+    );
+    expect(scheduledNotice({ purgeAt: '2027-01-18T03:00:00.000Z', boards: 1000, more: true })).toContain('会議ボード 1000 件以上 を含む');
+  });
+});
+
+describe('an invite link', () => {
+  it('carries its token in the fragment', () => {
+    expect(inviteFrom('#join=AbC_123-xyz')).toBe('AbC_123-xyz');
+    expect(inviteFrom(`#join=${'a'.repeat(128)}`)).toBe('a'.repeat(128));
+    expect(inviteFrom('#join=a')).toBe('a');
+  });
+  it.each(['', '#', '#join=', '#join', 'join=abc', '#other=abc', '#x#join=abc', `#join=${'a'.repeat(129)}`, '#join=a b', '#join=a/b', '#join=a&x=1', '#join=<b>', '#join=a\nb', '#join=あ', '?join=abc', '#join=abc#join=', '#JOIN=abc'])('is none for %j', (hash) => {
+    expect(inviteFrom(hash)).toBeUndefined();
+  });
+  it('ends with a notice for the outcome the server named, and none for any other address', () => {
+    expect(joinNotice('?join=joined')).toBe('チームのアカウントに参加しました。');
+    expect(joinNotice('?join=invite')).toBe(failureText('join', 404));
+    expect(joinNotice('?join=account')).toContain('すでにお持ちのアカウントに、登録したページ・会議・ほかのメンバーのいずれかがある');
+    expect(joinNotice('?join=account')).toContain('データがアカウントをまたいで移されることはありません');
+    expect(joinNotice('?join=account')).toContain('アカウントを削除してから');
+    expect(joinNotice('?join=full')).toBe('参加先のアカウントは、メンバー数の上限（50 人）に達しています。');
+    expect(joinNotice('?x=1&join=full')).toBe(joinNotice('?join=full'));
+    for (const search of ['', '?', '?join=', '?join=null', '?join=other', '?join=<script>', '?joined', '?connected=1', '?join=toString', '?Join=joined']) expect(joinNotice(search)).toBeUndefined();
+  });
+  it('sends the browser only to an https address or one of this site', () => {
+    const site = 'http://localhost:8787';
+    expect(authorizeHref('https://api.notion.com/v1/oauth/authorize?state=s', site)).toBe('https://api.notion.com/v1/oauth/authorize?state=s');
+    expect(authorizeHref('http://localhost:8787/dev/notion/authorize?state=s', site)).toBe('http://localhost:8787/dev/notion/authorize?state=s');
+    expect(authorizeHref('https://board.example/x', 'https://board.example')).toBe('https://board.example/x');
+    for (const bad of ['http://evil.example/x', 'http://localhost:8788/x', 'javascript:alert(1)', 'data:text/html,x', '/oauth/notion/start', 'not an address', '']) {
+      expect(authorizeHref(bad, site)).toBeUndefined();
+    }
+    expect(authorizeHref('javascript:alert(1)', 'null')).toBeUndefined();
+    expect(authorizeHref('http://localhost:8787/x', undefined)).toBeUndefined();
+    expect(authorizeHref('https://api.notion.com/x', undefined)).toBe('https://api.notion.com/x');
+    expect(authorizeHref('ftp://localhost:8787/x', 'ftp://localhost:8787')).toBeUndefined();
   });
 });

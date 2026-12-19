@@ -640,6 +640,8 @@ body.account #app { height: auto; }
 .acct-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .acct-add { margin: 12px 0; display: grid; gap: 6px; }
 .acct-add label, .acct-confirm label { font-size: 12px; font-weight: 700; }
+.acct-card h3 { margin: 16px 0 4px; font-size: 1rem; }
+.acct-confirm select { min-height: 36px; border-radius: 8px; border: 1px solid var(--line2); background: var(--surface2); color: var(--ink); padding: 5px 10px; }
 .acct-add input, .acct-confirm input { flex: 1; min-width: 0; min-height: 36px; border-radius: 8px; border: 1px solid var(--line2); background: var(--surface2); color: var(--ink); padding: 5px 10px; }
 .acct .btn { min-height: 36px; }
 .acct-problem { color: var(--con); font-weight: 600; }

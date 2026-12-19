@@ -3,18 +3,25 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AccountPage } from './AccountPage.js';
-import type { AccountClient, MyMeeting, Result, WatchedPage } from './client.js';
-import { MEETING_LIMIT_NOTICE, TIME_LIMIT_NOTICE } from './account.js';
-import type { Me } from './account.js';
+import type { AccountClient, Invite, Member, MyMeeting, Result, WatchedPage } from './client.js';
+import { MEETING_LIMIT_NOTICE, TIME_LIMIT_NOTICE, scheduledNotice } from './account.js';
+import type { BoardCount, Me } from './account.js';
 
 afterEach(cleanup);
 
-const ME: Me = { name: '田中 花子', plan: 'free', notionConnected: true };
+const ME: Me = { id: 'u1', name: '田中 花子', plan: 'free', role: 'owner', notionConnected: true };
 const page = (n: number, url = `https://www.notion.so/${String(n).padStart(32, '0')}`): WatchedPage => ({
   pageId: `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`,
   notionUrl: url,
   createdAt: '2026-12-01T00:00:00.000Z',
+  readerId: 'u1',
+  readerName: '田中 花子',
+  needsReader: false,
 });
+const MEMBER: Member = { id: 'u1', name: '田中 花子', role: 'owner', joinedAt: '2026-11-01T00:00:00.000Z' };
+const COLLEAGUE: Member = { id: 'u2', name: '佐藤 次郎', role: 'member', joinedAt: '2026-11-02T00:00:00.000Z' };
+const INVITE: Invite = { id: 'i1', createdAt: '2026-12-01T00:00:00.000Z', expiresAt: '2026-12-08T00:00:00.000Z' };
+const LINK = 'https://board.example/account.html#join=TOKEN-ONLY-SHOWN-ONCE';
 const meeting = (n: number, extra: Partial<MyMeeting> = {}): MyMeeting => ({
   id: `m${n}`,
   title: `定例 ${n}`,
@@ -25,7 +32,7 @@ const meeting = (n: number, extra: Partial<MyMeeting> = {}): MyMeeting => ({
 });
 
 /** A fake of the API: what each call answers is a field to set; every call is recorded. */
-function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; meetings?: Array<Result<{ meetings: MyMeeting[]; next?: string }>> } = {}) {
+function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; meetings?: Array<Result<{ meetings: MyMeeting[]; next?: string }>>; members?: Result<Member[]>; invites?: Result<Invite[]> } = {}) {
   const calls: string[] = [];
   const state = {
     me: initial.me ?? ({ ok: true, data: ME } as Result<Me>),
@@ -35,7 +42,19 @@ function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; meeting
     remove: undefined as Result<WatchedPage[]> | undefined,
     out: { ok: true, data: null } as Result<null>,
     disconnect: { ok: true, data: null } as Result<null>,
-    del: { ok: true, data: null } as Result<null>,
+    del: { ok: true, data: { purgeAt: '2027-01-18T03:00:00.000Z', boards: 12, more: false } } as Result<BoardCount & { purgeAt: string }>,
+    preview: { ok: true, data: { boards: 12, more: false } } as Result<BoardCount>,
+    members: initial.members ?? ({ ok: true, data: [MEMBER] } as Result<Member[]>),
+    role: undefined as Result<Member[]> | undefined,
+    removeMember: undefined as Result<Member[]> | undefined,
+    leave: { ok: true, data: null } as Result<null>,
+    invites: initial.invites ?? ({ ok: true, data: [] } as Result<Invite[]>),
+    createInvite: { ok: true, data: { invite: INVITE, url: LINK } } as Result<{ invite: Invite; url: string }>,
+    revoke: { ok: true, data: [] } as Result<Invite[]>,
+    reader: undefined as Result<WatchedPage[]> | undefined,
+    join: { ok: true, data: 'https://api.notion.com/v1/oauth/authorize?state=s' } as Result<string>,
+    cancel: { ok: true, data: null } as Result<null>,
+    now: { ok: true, data: null } as Result<null>,
   };
   let meetingCall = 0;
   /** While held, the answers of the calls named (all when none is named) wait for `release()`. */
@@ -59,6 +78,18 @@ function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; meeting
     signOut: () => answer('signOut', () => (calls.push('signOut'), state.out)),
     disconnectNotion: () => answer('disconnect', () => (calls.push('disconnect'), state.disconnect)),
     deleteAccount: () => answer('delete', () => (calls.push('delete'), state.del)),
+    deletionPreview: () => answer('preview', () => (calls.push('preview'), state.preview)),
+    members: () => answer('members', () => (calls.push('members'), state.members)),
+    setRole: (id, role) => answer('role', () => (calls.push(`role ${id} ${role}`), state.role ?? state.members)),
+    removeMember: (id) => answer('removeMember', () => (calls.push(`removeMember ${id}`), state.removeMember ?? { ok: true, data: [MEMBER] })),
+    leave: () => answer('leave', () => (calls.push('leave'), state.leave)),
+    invites: () => answer('invites', () => (calls.push('invites'), state.invites)),
+    createInvite: () => answer('createInvite', () => (calls.push('createInvite'), state.createInvite)),
+    revokeInvite: (id) => answer('revoke', () => (calls.push(`revoke ${id}`), state.revoke)),
+    setReader: (pageId, userId) => answer('reader', () => (calls.push(`reader ${pageId} ${userId}`), state.reader ?? { ok: true, data: [{ ...page(1), readerId: userId, readerName: '引き継いだ人' }] })),
+    beginJoin: (invite) => answer('join', () => (calls.push(`join ${invite}`), state.join)),
+    cancelDeletion: () => answer('cancel', () => (calls.push('cancel'), state.cancel)),
+    deleteNow: () => answer('now', () => (calls.push('now'), state.now)),
   };
   return {
     client,
@@ -89,6 +120,14 @@ async function open(f = fake(), ...held: string[] | ['all']) {
   render(<AccountPage client={f.client} />);
   await settle();
   return { ...f, user };
+}
+/** Opens the screen as the page does: with what the address said, a way to go elsewhere and a clipboard. */
+async function openWith(props: { invite?: string; notice?: string; origin?: string; copy?(text: string): Promise<void> }, f = fake()) {
+  const user = userEvent.setup();
+  const went: string[] = [];
+  render(<AccountPage client={f.client} origin="https://board.example" go={(url) => void went.push(url)} {...props} />);
+  await settle();
+  return { ...f, user, went };
 }
 const button = (name: string | RegExp): HTMLElement => screen.getByRole('button', { name });
 const section = (name: string): HTMLElement => screen.getByRole('region', { name });
@@ -488,7 +527,8 @@ describe('leaving', () => {
     const h = await open();
     await h.user.click(button('接続を外す'));
     const ask = screen.getByRole('group', { name: 'Notion との接続を外しますか？' });
-    expect(ask.textContent).toContain('登録したページはそのまま残りますが');
+    expect(ask.textContent).toContain('あなたが読み取り担当のページはそのまま残りますが');
+    expect(ask.textContent).toContain('ほかのメンバーが担当を引き継ぐまで');
     expect(ask.textContent).toContain('読み取られません');
     expect(h.calls).not.toContain('disconnect');
     await h.user.click(within(ask).getByRole('button', { name: 'やめる' }));
@@ -525,14 +565,18 @@ describe('leaving', () => {
     expect(within(section('Notion との接続')).getByRole('alert').textContent).toContain('Notion との接続を外せませんでした');
     expect(within(section('Notion との接続')).getByText('接続されています')).toBeTruthy();
   });
-  it('deletes the account only after the word is typed, and says what goes', async () => {
+  it('schedules the deletion only after the word is typed, having said what goes, how many boards, and that it can be cancelled', async () => {
     const h = await open();
+    expect(h.calls).not.toContain('preview');
     await h.user.click(button('アカウントを削除する'));
-    const ask = screen.getByRole('group', { name: 'アカウントを削除しますか？' });
-    expect(ask.textContent).toContain('元に戻すことはできません');
+    const ask = screen.getByRole('group', { name: 'アカウントの削除を予約しますか？' });
+    expect(ask.textContent).toContain('30 日後');
+    expect(ask.textContent).toContain('元に戻せなくなります');
     expect(ask.textContent).toContain('登録ページ');
-    expect(ask.textContent).toContain('Notion との接続');
-    const confirm = within(ask).getByRole('button', { name: '完全に削除する' }) as HTMLButtonElement;
+    expect(ask.textContent).toContain('取り消せます');
+    expect(ask.textContent).toContain('失われる会議ボード：12 件');
+    expect(h.calls.filter((call) => call === 'preview')).toHaveLength(1);
+    const confirm = within(ask).getByRole('button', { name: '削除を予約する' }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
     const box = within(ask).getByLabelText('確認のため「削除」と入力してください');
     await h.user.type(box, '削');
@@ -543,18 +587,555 @@ describe('leaving', () => {
     await h.user.click(confirm);
     expect(h.calls).toContain('delete');
     expect(screen.getByRole('heading', { level: 2, name: 'サインインしていません' })).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toBe('アカウントを削除しました。');
+    expect(screen.getByRole('status').textContent).toBe(scheduledNotice({ purgeAt: '2027-01-18T03:00:00.000Z', boards: 12, more: false }));
   });
-  it('can be called off, and says so when deleting failed', async () => {
+  it('asks without the number of boards while the server has not said it, or cannot', async () => {
+    const h = await open();
+    h.state.preview = { ok: false, status: 500 };
+    await h.user.click(button('アカウントを削除する'));
+    const ask = screen.getByRole('group', { name: 'アカウントの削除を予約しますか？' });
+    expect(ask.textContent).toContain('失われる会議ボードの件数は、いま確認できませんでした。');
+    expect(ask.textContent).not.toContain('件 ');
+    expect(within(section('サインアウトと削除')).queryByRole('alert')).toBeNull();
+    cleanup();
+    const waiting = await open();
+    waiting.hold('preview');
+    await waiting.user.click(button('アカウントを削除する'));
+    expect(screen.getByRole('group', { name: 'アカウントの削除を予約しますか？' }).textContent).not.toContain('失われる会議ボード');
+    await waiting.release();
+    expect(screen.getByRole('group', { name: 'アカウントの削除を予約しますか？' }).textContent).not.toContain('確認できませんでした');
+  });
+  it('cannot be scheduled twice while the request is on its way', async () => {
     const h = await open();
     await h.user.click(button('アカウントを削除する'));
-    await h.user.click(within(screen.getByRole('group', { name: 'アカウントを削除しますか？' })).getByRole('button', { name: 'やめる' }));
-    expect(screen.queryByRole('group', { name: 'アカウントを削除しますか？' })).toBeNull();
+    await h.user.type(screen.getByLabelText('確認のため「削除」と入力してください'), '削除');
+    h.hold('delete');
+    await h.user.click(button('削除を予約する'));
+    expect((button('削除を予約する') as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    expect(h.calls.filter((call) => call === 'delete')).toHaveLength(1);
+  });
+  it('can be called off, and says so when scheduling failed', async () => {
+    const h = await open();
+    await h.user.click(button('アカウントを削除する'));
+    await h.user.click(within(screen.getByRole('group', { name: 'アカウントの削除を予約しますか？' })).getByRole('button', { name: 'やめる' }));
+    expect(screen.queryByRole('group', { name: 'アカウントの削除を予約しますか？' })).toBeNull();
     h.state.del = { ok: false, status: 503 };
     await h.user.click(button('アカウントを削除する'));
     await h.user.type(screen.getByLabelText('確認のため「削除」と入力してください'), ' 削除 ');
-    await h.user.click(button('完全に削除する'));
+    await h.user.click(button('削除を予約する'));
     expect(within(section('サインアウトと削除')).getByRole('alert').textContent).toContain('アカウントを削除できませんでした');
     expect(screen.getByRole('heading', { level: 2, name: 'サインイン中' })).toBeTruthy();
+  });
+  it('offers the deletion to an owner only', async () => {
+    await open(fake({ me: { ok: true, data: { ...ME, role: 'member' } } }));
+    const leave = section('サインアウトと削除');
+    expect(within(leave).queryByRole('button', { name: 'アカウントを削除する' })).toBeNull();
+    expect(leave.textContent).toContain('アカウントの削除は、オーナーだけができます。');
+    expect(within(leave).getByRole('button', { name: 'サインアウト' })).toBeTruthy();
+  });
+  it('does not tell an owner that only owners may delete', async () => {
+    await open();
+    expect(section('サインアウトと削除').textContent).not.toContain('オーナーだけ');
+  });
+});
+
+const AS_MEMBER: Me = { ...ME, id: 'u2', name: '佐藤 次郎', role: 'member' };
+const TEAM = { ok: true, data: [MEMBER, COLLEAGUE] } as Result<Member[]>;
+
+describe('the members of the account', () => {
+  const card = (): HTMLElement => section('メンバー');
+  it('lists them with their role and the day they joined, marking the person, and says what the roles may do', async () => {
+    const h = await open(fake({ members: TEAM }));
+    const items = within(card()).getAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual([expect.stringContaining('田中 花子（あなた）'), expect.stringContaining('佐藤 次郎')]);
+    expect(items[1]?.textContent).not.toContain('（あなた）');
+    expect(items[0]?.textContent).toContain('オーナー ・ 11月1日（日）');
+    expect(items[0]?.textContent).toContain('に参加');
+    expect(items[1]?.textContent).toContain('メンバー ・ 11月2日（月）');
+    expect(card().textContent).toContain('最大 50 人まで');
+    expect(within(card()).queryByText('読み込み中…')).toBeNull();
+    expect(within(card()).queryByRole('alert')).toBeNull();
+    expect(h.calls.filter((call) => call === 'members')).toHaveLength(1);
+    expect(h.calls.filter((call) => call === 'invites')).toHaveLength(1);
+  });
+  it('shows a member without a name or a day as such', async () => {
+    await open(fake({ members: { ok: true, data: [MEMBER, { ...COLLEAGUE, name: '', joinedAt: '' }] } }));
+    const item = within(card()).getAllByRole('listitem')[1] as HTMLElement;
+    expect(item.textContent).toContain('（名前なし）');
+    expect(item.textContent).not.toContain('に参加');
+    expect(item.textContent).not.toContain('・');
+    expect(within(item).getByRole('button', { name: '（名前なし） をオーナーにする' })).toBeTruthy();
+    await userEvent.setup().click(within(item).getByRole('button', { name: '外す' }));
+    expect(screen.getByRole('group', { name: '（名前なし） をアカウントから外しますか？' })).toBeTruthy();
+  });
+  it('shows that the list is loading, and says so when it cannot be loaded', async () => {
+    const h = await open(fake(), 'members');
+    expect(within(card()).getByText('読み込み中…')).toBeTruthy();
+    expect(within(card()).queryByRole('list')).toBeNull();
+    h.state.members = { ok: false, status: 500 };
+    await h.release();
+    expect(within(card()).queryByText('読み込み中…')).toBeNull();
+    expect(within(card()).getByRole('alert').textContent).toContain('メンバーの一覧を読み込めませんでした');
+    expect(within(card()).queryByRole('button', { name: 'このアカウントから退出する' })).toBeNull();
+  });
+  it('leaves the signed-in view when the list answers 401', async () => {
+    await open(fake({ members: { ok: false, status: 401 } }));
+    expect(screen.getByRole('heading', { level: 2, name: 'サインインしていません' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('有効期限が切れました');
+  });
+  it('lets an owner change a role, either way, and shows the list the server answers', async () => {
+    const h = await open(fake({ members: TEAM }));
+    h.state.role = { ok: true, data: [MEMBER, { ...COLLEAGUE, role: 'owner' }] };
+    expect(within(card()).getByRole('button', { name: '田中 花子 をメンバーにする' }).textContent).toBe('メンバーにする');
+    const promote = within(card()).getByRole('button', { name: '佐藤 次郎 をオーナーにする' });
+    expect(promote.textContent).toBe('オーナーにする');
+    await h.user.click(promote);
+    expect(h.calls).toContain('role u2 owner');
+    h.state.role = TEAM;
+    await h.user.click(within(card()).getByRole('button', { name: '佐藤 次郎 をメンバーにする' }));
+    expect(h.calls).toContain('role u2 member');
+    expect(within(card()).getByRole('button', { name: '佐藤 次郎 をオーナーにする' })).toBeTruthy();
+  });
+  it('says that an owner is needed when the last one would be demoted, and clears it once a change works', async () => {
+    const h = await open(fake({ members: TEAM }));
+    h.state.role = { ok: false, status: 409, code: 'conflict' };
+    await h.user.click(within(card()).getByRole('button', { name: '田中 花子 をメンバーにする' }));
+    expect(h.calls).toContain('role u1 member');
+    expect(within(card()).getByRole('alert').textContent).toContain('オーナーが 1 人以上必要です');
+    expect(within(card()).getAllByRole('listitem')).toHaveLength(2);
+    h.state.role = TEAM;
+    await h.user.click(within(card()).getByRole('button', { name: '佐藤 次郎 をオーナーにする' }));
+    expect(within(card()).queryByRole('alert')).toBeNull();
+  });
+  it('cannot change a role twice while the request is on its way', async () => {
+    const h = await open(fake({ members: TEAM }));
+    h.hold('role');
+    await h.user.click(within(card()).getByRole('button', { name: '佐藤 次郎 をオーナーにする' }));
+    for (const name of ['佐藤 次郎 をオーナーにする', '田中 花子 をメンバーにする', '招待リンクを作る']) expect((within(card()).getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    expect((within(card()).getByRole('button', { name: '佐藤 次郎 をオーナーにする' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(h.calls.filter((call) => call.startsWith('role'))).toHaveLength(1);
+  });
+  it('removes another member only after asking, saying what happens to their pages', async () => {
+    const h = await open(fake({ members: TEAM }));
+    const items = within(card()).getAllByRole('listitem');
+    expect(within(items[0] as HTMLElement).queryByRole('button', { name: '外す' })).toBeNull();
+    await h.user.click(within(items[1] as HTMLElement).getByRole('button', { name: '外す' }));
+    const ask = screen.getByRole('group', { name: '佐藤 次郎 をアカウントから外しますか？' });
+    expect(ask.textContent).toContain('すぐにサインアウトされ');
+    expect(ask.textContent).toContain('ほかのメンバーが担当を引き継ぐまで読み取られません');
+    expect(ask.textContent).toContain('14 日');
+    expect(h.calls.some((call) => call.startsWith('removeMember'))).toBe(false);
+    await h.user.click(within(ask).getByRole('button', { name: 'アカウントから外す' }));
+    expect(h.calls).toContain('removeMember u2');
+    expect(within(card()).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(card()).queryByRole('button', { name: 'このアカウントから退出する' })).toBeNull();
+  });
+  it('says so when removing failed, and cannot remove twice while it is on its way', async () => {
+    const h = await open(fake({ members: TEAM }));
+    h.state.removeMember = { ok: false, status: 404, code: 'not_found' };
+    await h.user.click(within(card()).getByRole('button', { name: '外す' }));
+    h.hold('removeMember');
+    await h.user.click(button('アカウントから外す'));
+    expect((button('アカウントから外す') as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    expect(h.calls.filter((call) => call.startsWith('removeMember'))).toHaveLength(1);
+    expect(within(card()).getByRole('alert').textContent).toBe('このメンバーはすでにアカウントにいません。');
+    expect(within(card()).getAllByRole('listitem')).toHaveLength(2);
+  });
+  it('shows a member the list, and nothing that only an owner may do', async () => {
+    const h = await open(fake({ me: { ok: true, data: AS_MEMBER }, members: TEAM, invites: { ok: true, data: [INVITE] } }));
+    const items = within(card()).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[1]?.textContent).toContain('佐藤 次郎（あなた）');
+    expect(items[0]?.textContent).not.toContain('（あなた）');
+    expect(within(card()).getAllByRole('button').map((found) => found.textContent)).toEqual(['このアカウントから退出する']);
+    expect(card().textContent).not.toContain('招待リンク');
+    expect(h.calls).not.toContain('invites');
+  });
+  it('lets a person leave only after asking, and ends on the signed-out view', async () => {
+    const h = await open(fake({ me: { ok: true, data: AS_MEMBER }, members: TEAM }));
+    await h.user.click(button('このアカウントから退出する'));
+    const ask = screen.getByRole('group', { name: 'このアカウントから退出しますか？' });
+    expect(ask.textContent).toContain('ほかのメンバーが引き継ぐまで読み取られません');
+    expect(ask.textContent).toContain('新しいアカウント');
+    expect(h.calls).not.toContain('leave');
+    h.hold('leave');
+    await h.user.click(within(ask).getByRole('button', { name: '退出する' }));
+    expect((within(ask).getByRole('button', { name: '退出する' }) as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    expect(h.calls.filter((call) => call === 'leave')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 2, name: 'サインインしていません' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('アカウントから退出しました。');
+  });
+  it('says that an owner is needed when the last owner would leave, and stays', async () => {
+    const h = await open(fake({ members: TEAM }));
+    h.state.leave = { ok: false, status: 409, code: 'conflict' };
+    await h.user.click(button('このアカウントから退出する'));
+    await h.user.click(button('退出する'));
+    expect(within(card()).getByRole('alert').textContent).toContain('オーナーが 1 人以上必要です');
+    expect(screen.getByRole('heading', { level: 2, name: 'サインイン中' })).toBeTruthy();
+  });
+  it('does not offer leaving to the only member (that is deleting the account)', async () => {
+    await open();
+    expect(within(card()).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(card()).queryByRole('button', { name: 'このアカウントから退出する' })).toBeNull();
+  });
+});
+
+describe('invite links', () => {
+  const card = (): HTMLElement => section('メンバー');
+  const copies = (): { texts: string[]; copy(text: string): Promise<void>; fail: boolean } => {
+    const kept = { texts: [] as string[], fail: false, copy: (text: string) => (kept.fail ? Promise.reject(new Error('denied')) : (kept.texts.push(text), Promise.resolve())) };
+    return kept;
+  };
+  it('says how a link works, and lists the outstanding ones by the day they end', async () => {
+    await open(fake({ invites: { ok: true, data: [INVITE, { ...INVITE, id: 'i2', expiresAt: '2026-12-09T00:00:00.000Z' }] } }));
+    expect(within(card()).getByRole('heading', { level: 3, name: '招待リンク' })).toBeTruthy();
+    expect(card().textContent).toContain('1 人が 1 回だけ使え、7 日で無効になります');
+    expect(card().textContent).toContain('メールは送られません');
+    const list = within(card()).getByRole('list', { name: '有効な招待リンク' });
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([expect.stringContaining('12月8日（火）'), expect.stringContaining('12月9日（水）')]);
+    expect(within(list).getAllByRole('listitem')[0]?.textContent).toContain('まで有効');
+    expect(screen.queryByRole('group', { name: '作成した招待リンク' })).toBeNull();
+  });
+  it('shows no list while there is none, also when the list cannot be read', async () => {
+    await open();
+    expect(within(card()).queryByRole('list', { name: '有効な招待リンク' })).toBeNull();
+    cleanup();
+    await open(fake({ invites: { ok: false, status: 500 } }));
+    expect(within(card()).queryByRole('list', { name: '有効な招待リンク' })).toBeNull();
+    expect(within(card()).queryByRole('alert')).toBeNull();
+  });
+  it('makes a link, shows it once in the page, and copies it on request', async () => {
+    const clipboard = copies();
+    const h = await openWith({ copy: clipboard.copy });
+    await h.user.click(button('招待リンクを作る'));
+    expect(h.calls.filter((call) => call === 'createInvite')).toHaveLength(1);
+    const made = screen.getByRole('group', { name: '作成した招待リンク' });
+    const box = within(made).getByLabelText('このリンクは、いまだけ表示されます（保存されません）') as HTMLInputElement;
+    expect([box.value, box.readOnly, box.type]).toEqual([LINK, true, 'text']);
+    expect(within(card()).getByRole('list', { name: '有効な招待リンク' }).textContent).toContain('12月8日（火）');
+    expect(within(made).queryByRole('status')).toBeNull();
+    expect(clipboard.texts).toEqual([]);
+    await h.user.click(within(made).getByRole('button', { name: 'コピー' }));
+    await settle();
+    expect(clipboard.texts).toEqual([LINK]);
+    expect(within(made).getByRole('status').textContent).toBe('コピーしました。');
+    clipboard.fail = true;
+    await h.user.click(within(made).getByRole('button', { name: 'コピー' }));
+    await settle();
+    expect(within(made).getByRole('status').textContent).toBe('コピーできませんでした。リンクを選択してコピーしてください。');
+  });
+  it('says that copying failed where there is no clipboard, and keeps the link nowhere in the browser', async () => {
+    const h = await open();
+    await h.user.click(button('招待リンクを作る'));
+    await h.user.click(button('コピー'));
+    await settle();
+    expect(screen.getByRole('status').textContent).toContain('コピーできませんでした');
+    expect([localStorage.length, sessionStorage.length, document.cookie]).toEqual([0, 0, '']);
+    expect(document.querySelector('a[href*="join"]')).toBeNull();
+  });
+  it('forgets "copied" when another link is made, and adds each link to the list', async () => {
+    const clipboard = copies();
+    const h = await openWith({ copy: clipboard.copy });
+    await h.user.click(button('招待リンクを作る'));
+    await h.user.click(button('コピー'));
+    await settle();
+    h.state.createInvite = { ok: true, data: { invite: { ...INVITE, id: 'i2' }, url: `${LINK}2` } };
+    await h.user.click(button('招待リンクを作る'));
+    expect(screen.queryByText('コピーしました。')).toBeNull();
+    expect((screen.getByLabelText(/いまだけ表示/) as HTMLInputElement).value).toBe(`${LINK}2`);
+    expect(within(within(card()).getByRole('list', { name: '有効な招待リンク' })).getAllByRole('listitem')).toHaveLength(2);
+  });
+  it('says so when no link can be made, clears that once one is, and cannot ask twice at once', async () => {
+    const h = await open();
+    h.state.createInvite = { ok: false, status: 409, code: 'conflict' };
+    h.hold('createInvite');
+    await h.user.click(button('招待リンクを作る'));
+    expect((button('招待リンクを作る') as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    expect(h.calls.filter((call) => call === 'createInvite')).toHaveLength(1);
+    expect(within(card()).getByRole('alert').textContent).toContain('有効な招待リンクは 20 件までです');
+    expect(screen.queryByRole('group', { name: '作成した招待リンク' })).toBeNull();
+    h.state.createInvite = { ok: true, data: { invite: INVITE, url: LINK } };
+    await h.user.click(button('招待リンクを作る'));
+    expect(within(card()).queryByRole('alert')).toBeNull();
+  });
+  it('revokes a link, shows what is left, and takes the link that was shown away', async () => {
+    const h = await open(fake({ invites: { ok: true, data: [{ ...INVITE, id: 'i0', expiresAt: '2026-12-07T00:00:00.000Z' }] } }));
+    await h.user.click(button('招待リンクを作る'));
+    h.state.revoke = { ok: true, data: [INVITE] };
+    h.hold('revoke');
+    const revoke = within(card()).getByRole('button', { name: /12月7日（月）.*まで有効な招待リンクを取り消す/ });
+    expect(revoke.textContent).toBe('取り消す');
+    await h.user.click(revoke);
+    expect((within(card()).getAllByRole('button', { name: /取り消す$/ })[1] as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    expect(h.calls.filter((call) => call.startsWith('revoke'))).toEqual(['revoke i0']);
+    expect(within(within(card()).getByRole('list', { name: '有効な招待リンク' })).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.queryByRole('group', { name: '作成した招待リンク' })).toBeNull();
+  });
+  it('says so when revoking failed, and keeps the list', async () => {
+    const h = await open(fake({ invites: { ok: true, data: [INVITE] } }));
+    h.state.revoke = { ok: false, status: 404, code: 'not_found' };
+    await h.user.click(within(card()).getByRole('button', { name: /取り消す$/ }));
+    expect(within(card()).getByRole('alert').textContent).toBe('この招待リンクはすでに無効です。');
+    expect(within(card()).getByRole('list', { name: '有効な招待リンク' })).toBeTruthy();
+  });
+});
+
+describe('who reads a watched page', () => {
+  const pages = (): HTMLElement => section('登録したページ');
+  const theirs: WatchedPage = { ...page(2), readerId: 'u2', readerName: '佐藤 次郎' };
+  it('names the reader of each page: the person, another member, nobody', async () => {
+    await open(fake({ pages: { ok: true, data: [page(1), theirs, { ...page(3), readerId: 'u3', readerName: '' }, { ...page(4), readerId: '', readerName: '', needsReader: true }] } }));
+    const items = within(pages()).getAllByRole('listitem');
+    expect(items.map((item) => /読み取り担当：(\S+)/.exec(item.textContent ?? '')?.[1])).toEqual(['あなた読み取り担当を変更登録を外す', '佐藤', '（名前なし）読み取り担当を変更登録を外す', expect.stringMatching(/^なし/)]);
+    expect(items[1]?.textContent).toContain('読み取り担当：佐藤 次郎');
+    expect(pages().textContent).toContain('誰が担当かだけが見えます');
+  });
+  it('warns of a page that is not read, and of no other', async () => {
+    await open(fake({ pages: { ok: true, data: [page(1), { ...theirs, needsReader: true }] } }));
+    const items = within(pages()).getAllByRole('listitem');
+    expect(within(items[0] as HTMLElement).queryByRole('status')).toBeNull();
+    const warning = within(items[1] as HTMLElement).getByRole('status');
+    expect(warning.textContent).toContain('いま読み取られていません');
+    expect(warning.textContent).toContain('14 日');
+  });
+  it('lets an owner hand any page to a member chosen from the list, by that member', async () => {
+    const h = await open(fake({ members: TEAM, pages: { ok: true, data: [page(1), theirs] } }));
+    expect(screen.queryByRole('group', { name: '読み取り担当の変更' })).toBeNull();
+    await h.user.click(button(`ページ ${page(1).pageId} の読み取り担当を変更`));
+    expect(screen.getAllByRole('group', { name: '読み取り担当の変更' })).toHaveLength(1);
+    const ask = screen.getByRole('group', { name: '読み取り担当の変更' });
+    expect(within(pages()).getAllByRole('listitem')[0]?.contains(ask)).toBe(true);
+    expect(ask.textContent).toContain('選んだメンバー自身の Notion 接続でこのページを読めることが必要です');
+    const select = within(ask).getByLabelText('このページを読み取るメンバー') as HTMLSelectElement;
+    expect([...select.options].map((option) => [option.value, option.textContent])).toEqual([['u1', '田中 花子'], ['u2', '佐藤 次郎']]);
+    expect(select.value).toBe('u1');
+    await h.user.selectOptions(select, 'u2');
+    expect(h.calls.some((call) => call.startsWith('reader'))).toBe(false);
+    h.state.reader = { ok: true, data: [{ ...page(1), readerId: 'u2', readerName: '佐藤 次郎' }, theirs] };
+    await h.user.click(within(ask).getByRole('button', { name: '変更する' }));
+    expect(h.calls).toContain(`reader ${page(1).pageId} u2`);
+    expect(screen.queryByRole('group', { name: '読み取り担当の変更' })).toBeNull();
+    expect(within(pages()).getAllByRole('listitem')[0]?.textContent).toContain('読み取り担当：佐藤 次郎');
+  });
+  it('offers nobody while the members are not here yet', async () => {
+    const h = await open(fake({ pages: { ok: true, data: [page(1)] } }), 'members');
+    await h.user.click(button(/の読み取り担当を変更$/));
+    expect((screen.getByRole('combobox') as HTMLSelectElement).options).toHaveLength(0);
+    await h.release();
+    expect((screen.getByRole('combobox') as HTMLSelectElement).options).toHaveLength(1);
+  });
+  it('names a member without a name in the choice, and can be called off', async () => {
+    const h = await open(fake({ members: { ok: true, data: [MEMBER, { ...COLLEAGUE, name: '' }] }, pages: { ok: true, data: [page(1)] } }));
+    await h.user.click(button(/の読み取り担当を変更$/));
+    const ask = screen.getByRole('group', { name: '読み取り担当の変更' });
+    expect([...(within(ask).getByRole('combobox') as HTMLSelectElement).options].map((option) => option.textContent)).toEqual(['田中 花子', '（名前なし）']);
+    await h.user.click(within(ask).getByRole('button', { name: 'やめる' }));
+    expect(screen.queryByRole('group', { name: '読み取り担当の変更' })).toBeNull();
+    expect(h.calls.some((call) => call.startsWith('reader'))).toBe(false);
+  });
+  it('says so when the chosen member cannot read the page, keeps asking, and cannot be sent twice at once', async () => {
+    const h = await open(fake({ members: TEAM, pages: { ok: true, data: [page(1)] } }));
+    await h.user.click(button(/の読み取り担当を変更$/));
+    h.state.reader = { ok: false, status: 409, code: 'conflict' };
+    h.hold('reader');
+    await h.user.click(button('変更する'));
+    for (const name of ['変更する', 'やめる', /の読み取り担当を変更$/]) expect((within(pages()).getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    expect(h.calls.filter((call) => call.startsWith('reader'))).toHaveLength(1);
+    expect(within(pages()).getByRole('alert').textContent).toContain('その人の Notion 接続では、このページを読み取れません');
+    expect(screen.getByRole('group', { name: '読み取り担当の変更' })).toBeTruthy();
+    expect(within(pages()).getAllByRole('listitem')[0]?.textContent).toContain('読み取り担当：あなた');
+  });
+  it('lets a member take over a page of another reader, and remove only the pages the member reads', async () => {
+    const mine: WatchedPage = { ...page(1), readerId: 'u2', readerName: '佐藤 次郎' };
+    const other: WatchedPage = { ...page(2), readerId: 'u1', readerName: '田中 花子' };
+    const h = await open(fake({ me: { ok: true, data: AS_MEMBER }, members: TEAM, pages: { ok: true, data: [mine, other] } }));
+    const items = within(pages()).getAllByRole('listitem') as HTMLElement[];
+    expect(within(items[0] as HTMLElement).getAllByRole('button').map((found) => found.textContent)).toEqual(['登録を外す']);
+    expect(within(items[1] as HTMLElement).getAllByRole('button').map((found) => found.textContent)).toEqual(['自分が担当する']);
+    expect(within(pages()).queryByRole('button', { name: /読み取り担当を変更/ })).toBeNull();
+    h.state.reader = { ok: true, data: [mine, { ...other, readerId: 'u2', readerName: '佐藤 次郎' }] };
+    h.hold('reader');
+    const takeOver = within(items[1] as HTMLElement).getByRole('button', { name: `ページ ${other.pageId} を自分が担当する` });
+    await h.user.click(takeOver);
+    expect((takeOver as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    expect(h.calls.filter((call) => call.startsWith('reader'))).toEqual([`reader ${other.pageId} u2`]);
+    expect(within(pages()).queryByRole('button', { name: /自分が担当する/ })).toBeNull();
+    expect(within(pages()).getAllByRole('button', { name: /登録を外す/ })).toHaveLength(2);
+  });
+  it('lets an owner remove a page another member reads', async () => {
+    await open(fake({ members: TEAM, pages: { ok: true, data: [theirs] } }));
+    expect(within(pages()).getByRole('button', { name: `ページ ${theirs.pageId} の登録を外す` })).toBeTruthy();
+    expect(within(pages()).queryByRole('button', { name: /自分が担当する/ })).toBeNull();
+  });
+});
+
+describe('opened by an invite link', () => {
+  const AUTHORIZE = 'https://api.notion.com/v1/oauth/authorize?state=s';
+  it('says what joining means and offers it, showing nothing of an account', async () => {
+    const h = await openWith({ invite: 'TOKEN' });
+    const landing = section('チームへの招待');
+    expect(landing.textContent).toContain('メンバーとして参加します');
+    expect(landing.textContent).toContain('あなたに見えるのは、あなたが読み取り担当のページの会議だけです');
+    expect(landing.textContent).toContain('そのアカウントは削除されます');
+    expect(screen.queryByRole('region', { name: 'サインイン中' })).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(landing.textContent).not.toContain('TOKEN');
+    expect(h.calls).toEqual(['me']);
+    expect(h.went).toEqual([]);
+  });
+  it('begins the join with the token and goes where the server says, at Notion', async () => {
+    const h = await openWith({ invite: 'TOKEN' });
+    h.hold('join');
+    await h.user.click(button('Notion でサインインして参加する'));
+    for (const name of ['Notion でサインインして参加する', '参加しない']) expect((button(name) as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    expect(h.calls.filter((call) => call.startsWith('join'))).toEqual(['join TOKEN']);
+    expect(h.went).toEqual([AUTHORIZE]);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+  it('goes to an address of the site itself (the local simulation), and nowhere else that is not https', async () => {
+    const h = await openWith({ invite: 'TOKEN', origin: 'http://localhost:8787' });
+    h.state.join = { ok: true, data: 'http://localhost:8787/dev/authorize?state=s' };
+    await h.user.click(button('Notion でサインインして参加する'));
+    expect(h.went).toEqual(['http://localhost:8787/dev/authorize?state=s']);
+    h.state.join = { ok: true, data: 'javascript:alert(1)' };
+    await h.user.click(button('Notion でサインインして参加する'));
+    h.state.join = { ok: true, data: 'http://evil.example/' };
+    await h.user.click(button('Notion でサインインして参加する'));
+    expect(h.went).toHaveLength(1);
+    expect(screen.getByRole('alert').textContent).toBe('参加の手続きを始められませんでした。通信状況を確認して、もう一度お試しください。');
+  });
+  it('says that the link cannot be used when the server refuses it', async () => {
+    const h = await openWith({ invite: 'TOKEN' });
+    h.state.join = { ok: false, status: 404, code: 'not_found' };
+    await h.user.click(button('Notion でサインインして参加する'));
+    expect(screen.getByRole('alert').textContent).toContain('この招待リンクは使えません');
+    expect(h.went).toEqual([]);
+    h.state.join = { ok: false, status: 429, code: 'rate_limited' };
+    await h.user.click(button('Notion でサインインして参加する'));
+    expect(screen.getByRole('alert').textContent).toContain('操作が続いた');
+  });
+  it('shows the account screen instead when the person does not want to join', async () => {
+    const h = await openWith({ invite: 'TOKEN' });
+    await h.user.click(button('参加しない'));
+    await settle();
+    expect(screen.queryByRole('region', { name: 'チームへの招待' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: 'サインイン中' })).toBeTruthy();
+    expect(h.calls.some((call) => call.startsWith('join'))).toBe(false);
+  });
+  it('goes nowhere when the page was given no way to', async () => {
+    const h = await open();
+    cleanup();
+    render(<AccountPage client={h.client} invite="TOKEN" />);
+    await settle();
+    await h.user.click(button('Notion でサインインして参加する'));
+    expect(h.calls).toContain('join TOKEN');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+  it('shows how a join ended above whatever the screen shows, and nothing there otherwise', async () => {
+    await openWith({ notice: 'チームのアカウントに参加しました。' });
+    expect(screen.getAllByRole('status').map((found) => found.textContent)).toEqual(['チームのアカウントに参加しました。']);
+    expect(screen.getByRole('heading', { level: 2, name: 'サインイン中' })).toBeTruthy();
+    cleanup();
+    await openWith({ notice: '参加できませんでした。' }, fake({ me: { ok: false, status: 401 } }));
+    expect(screen.getByRole('status').textContent).toBe('参加できませんでした。');
+    expect(screen.getByRole('heading', { level: 2, name: 'サインインしていません' })).toBeTruthy();
+    cleanup();
+    await open();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+});
+
+describe('while the deletion of the account is scheduled', () => {
+  const DELETING: Me = { ...ME, deletion: { purgeAt: '2027-01-18T03:00:00.000Z', boards: 12, more: false } };
+  const view = (): HTMLElement => section('アカウントの削除が予約されています');
+  it('shows only when it is deleted, what is lost, and the ways on', async () => {
+    const h = await open(fake({ me: { ok: true, data: DELETING } }));
+    expect(view().textContent).toContain('削除される日2027年1月18日（日本時間）');
+    expect(view().textContent).toContain('失われる会議ボード12 件');
+    expect(view().textContent).toContain('会議の検出と AI による整理が止まっています');
+    expect(view().textContent).toContain('リンクから開けます');
+    expect(screen.getAllByRole('region')).toHaveLength(1);
+    expect(within(view()).getAllByRole('button').map((found) => found.textContent)).toEqual(['削除を取り消す', '今すぐ削除する', 'サインアウト']);
+    expect(view().textContent).not.toContain('オーナーだけです');
+    expect(within(view()).queryByRole('alert')).toBeNull();
+    expect(h.calls).toEqual(['me']);
+  });
+  it('says when there are more boards than were counted', async () => {
+    await open(fake({ me: { ok: true, data: { ...DELETING, deletion: { purgeAt: '2027-01-18T03:00:00.000Z', boards: 1000, more: true } } } }));
+    expect(view().textContent).toContain('失われる会議ボード1000 件以上');
+  });
+  it('cancels the deletion and shows the account again', async () => {
+    const h = await open(fake({ me: { ok: true, data: DELETING } }));
+    h.hold('cancel');
+    await h.user.click(button('削除を取り消す'));
+    for (const name of ['削除を取り消す', 'サインアウト']) expect((button(name) as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    expect(h.calls.filter((call) => call === 'cancel')).toHaveLength(1);
+    expect(screen.queryByRole('region', { name: 'アカウントの削除が予約されています' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: 'サインイン中' })).toBeTruthy();
+    expect(within(section('サインイン中')).getByText('田中 花子')).toBeTruthy();
+    expect(section('登録したページ')).toBeTruthy();
+  });
+  it('says so when cancelling failed, and ends the screen when the session is over', async () => {
+    const h = await open(fake({ me: { ok: true, data: DELETING } }));
+    h.state.cancel = { ok: false, status: 500 };
+    await h.user.click(button('削除を取り消す'));
+    expect(within(view()).getByRole('alert').textContent).toContain('削除を取り消せませんでした');
+    h.state.cancel = { ok: false, status: 401 };
+    await h.user.click(button('削除を取り消す'));
+    expect(screen.getByRole('heading', { level: 2, name: 'サインインしていません' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('有効期限が切れました');
+  });
+  it('deletes now only after the word is typed, saying that it cannot be undone', async () => {
+    const h = await open(fake({ me: { ok: true, data: DELETING } }));
+    await h.user.click(button('今すぐ削除する'));
+    const ask = screen.getByRole('group', { name: 'いますぐ完全に削除しますか？' });
+    expect(ask.textContent).toContain('会議ボード（12 件）がすべて消えます');
+    expect(ask.textContent).toContain('元に戻すことはできません');
+    const confirm = within(ask).getByRole('button', { name: '完全に削除する' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await h.user.type(within(ask).getByLabelText('確認のため「削除」と入力してください'), '削除');
+    expect(confirm.disabled).toBe(false);
+    expect(h.calls).not.toContain('now');
+    h.hold('now');
+    await h.user.click(confirm);
+    expect(confirm.disabled).toBe(true);
+    await h.release();
+    expect(h.calls.filter((call) => call === 'now')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 2, name: 'サインインしていません' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('アカウントを削除しました。');
+  });
+  it('says so when deleting now failed', async () => {
+    const h = await open(fake({ me: { ok: true, data: DELETING } }));
+    h.state.now = { ok: false, status: 503 };
+    await h.user.click(button('今すぐ削除する'));
+    await h.user.type(screen.getByLabelText('確認のため「削除」と入力してください'), '削除');
+    await h.user.click(button('完全に削除する'));
+    expect(within(view()).getByRole('alert').textContent).toContain('アカウントを削除できませんでした');
+    expect(view()).toBeTruthy();
+  });
+  it('shows a member the notice and the way out only', async () => {
+    const h = await open(fake({ me: { ok: true, data: { ...DELETING, role: 'member' } } }));
+    expect(within(view()).getAllByRole('button').map((found) => found.textContent)).toEqual(['サインアウト']);
+    expect(view().textContent).toContain('取り消しと、いますぐの削除ができるのは、アカウントのオーナーだけです。');
+    expect(view().textContent).not.toContain('取り消すと、アカウントは元どおり使えます');
+    await h.user.click(button('サインアウト'));
+    expect(h.calls).toEqual(['me', 'signOut']);
+    expect(screen.getByRole('status').textContent).toBe('サインアウトしました。');
+  });
+  it('says so when signing out failed', async () => {
+    const h = await open(fake({ me: { ok: true, data: DELETING } }));
+    h.state.out = { ok: false, status: 0 };
+    await h.user.click(button('サインアウト'));
+    expect(within(view()).getByRole('alert').textContent).toContain('サインアウトできませんでした');
   });
 });

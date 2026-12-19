@@ -10,7 +10,7 @@ import { USAGE_LIMIT_NOTICE } from '../core/plans.js';
 import type { ConfigStore } from '../core/ports.js';
 import type { Meeting } from '../core/types.js';
 import type { AppConfig } from './config.js';
-import { ADMIN, BLOCK, PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, connectionWebhook, deliver, expectAppError, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
+import { ADMIN, BLOCK, PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, connectionWebhook, deleteForGood, deliver, expectAppError, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
 import type { Person, World } from './accounts.test.helper.js';
 
 const HOUR = 3600;
@@ -793,7 +793,7 @@ describe('deleting the account does not reset the month', () => {
     await say(w, w.a, 120, blockId(1));
     await plan(w, w.a, 'business');
     expect(await spaceOf(w, w.a).get('plan')).toBeDefined();
-    await w.app.deleteAccount(w.a.write);
+    await deleteForGood(w, w.a);
     // The plan goes with the account.
     expect(await spaceOf(w, w.a).get('plan')).toBeUndefined();
     expect(await w.config.get(`usage-carry:${USER_A}`)).toBe(JSON.stringify({ period: JAN, seconds: 120, meetings: 2 }));
@@ -824,8 +824,8 @@ describe('deleting the account does not reset the month', () => {
     const w = setup();
     const { a, b } = await twoPeople(w);
     await begin(w, a);
-    await w.app.deleteAccount(a.write);
-    await w.app.deleteAccount(b.write);
+    await deleteForGood(w, a);
+    await deleteForGood(w, b);
     expect((await w.config.list('usage-carry:')).map((entry) => entry.key)).toEqual([`usage-carry:${USER_A}`]);
     // B makes a new account: nothing of A's is in it.
     expect(await usageOf(w, await signIn(w, USER_B, TOKEN_B))).toMatchObject({ usedSeconds: 0, meetingsUsed: 0 });
@@ -844,7 +844,7 @@ describe('deleting the account does not reset the month', () => {
     // The first result is stored in February (Tokyo): the meeting is one of January, its time is February's.
     await say(w, a, 180);
     expect(await usageOf(w, a)).toMatchObject({ usedSeconds: 180, meetingsUsed: 0 });
-    await w.app.deleteAccount(a.write);
+    await deleteForGood(w, a);
     expect(await w.config.get(`usage-carry:${USER_A}`)).toBe(JSON.stringify({ period: FEB, seconds: 180, meetings: 0 }));
     const again = await signIn(w, USER_A, 'ntn_A-AFTERWARDS');
     expect(await usageOf(w, again)).toMatchObject({ usedSeconds: 180, meetingsUsed: 0 });
@@ -856,7 +856,7 @@ describe('deleting the account does not reset the month', () => {
     await say(w, w.a, 60);
     at(w, '2026-01-31T14:59:00.000Z');
     const a = await signIn(w, USER_A, TOKEN_A);
-    await w.app.deleteAccount(a.write);
+    await deleteForGood(w, a);
     w.clock.advance(60);
     const again = await signIn(w, USER_A, TOKEN_A);
     expect(await usageOf(w, again)).toEqual({ usedSeconds: 0, meetingsUsed: 0, meetingsLimit: 5, periodEnd: '2026-02-28T15:00:00.000Z' });

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { OrgNotConnectedError } from '../core/org.js';
-import { PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, expectAppError, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
+import { PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, deleteForGood, expectAppError, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
 import type { Person, World } from './accounts.test.helper.js';
 
 const DAY = 24 * 3600;
@@ -67,7 +67,7 @@ describe('releasing a claim never deletes the claim of another account', () => {
     await w.app.addWatchedPage(w.b.write, PAGE);
     expect(await w.config.get(CLAIM)).toBe(claimOf(w.b));
     // Deleting the account goes the same way.
-    await w.app.deleteAccount(w.b.write);
+    await deleteForGood(w, w.b);
     expect(await w.config.get(CLAIM)).toBeUndefined();
   });
 
@@ -79,7 +79,7 @@ describe('releasing a claim never deletes the claim of another account', () => {
       if (key === CLAIM && value === claimOf(w.a)) await w.config.set(CLAIM, claimOf(w.b));
       return value;
     };
-    await w.app.deleteAccount(w.a.write);
+    await deleteForGood(w, w.a);
     expect(await get(CLAIM)).toBe(claimOf(w.b));
   });
 });

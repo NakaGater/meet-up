@@ -339,6 +339,34 @@ export const ORG_PURGE_PREFIX = 'purge:org:';
 export const ORG_PURGE_MEETINGS = 5;
 export const WATCH_UNREADABLE_PREFIX = 'watch-unreadable:notion:';
 export const STALE_CLAIM_SECONDS = 14 * 24 * 3600;
+
+/**
+ * Members, invitations, deletion grace (accounts.ts).
+ * MAX_MEMBERS: the most members one account has. INVITE_PREFIX: system-wide, `<prefix><SHA-256 of the
+ * invite token>` = `{ orgId, id, expiresAt }` (the token itself is never stored), and in the account's key
+ * space `<prefix><invite id>` = `{ hash, createdAt, expiresAt }` (what an owner lists and revokes); both
+ * expire after INVITE_SECONDS. MAX_INVITES: the most invitations of one account that are outstanding.
+ * ACCOUNT_PATH: the account screen; an invite link is that page with `INVITE_FRAGMENT<token>` as its
+ * fragment (a fragment is not sent to any server), and a sign-in that began with an invitation ends on
+ * it with `JOIN_RESULT_QUERY<result>`. OAUTH_INVITE_MARK: how the value of an issued OAuth state begins
+ * when the sign-in is to join an account: the hash of the invite token follows.
+ * ORG_DELETION_PREFIX: system-wide, `<prefix><org id>` = `{ scheduledAt, purgeAt }`: the account's
+ * deletion is scheduled; it is erased by the sweep once `purgeAt` (DELETION_GRACE_SECONDS after it was
+ * asked for) has come. BOARD_COUNT_PAGE / BOARD_COUNT_MAX: how the boards an account would lose are
+ * counted (a page of its meetings at a time, and no further than the maximum).
+ */
+export const MAX_MEMBERS = 50;
+export const INVITE_PREFIX = 'invite:';
+export const INVITE_SECONDS = 7 * 24 * 3600;
+export const MAX_INVITES = 20;
+export const ACCOUNT_PATH = '/account.html';
+export const INVITE_FRAGMENT = '#join=';
+export const JOIN_RESULT_QUERY = '?join=';
+export const OAUTH_INVITE_MARK = 'invite:';
+export const ORG_DELETION_PREFIX = 'deletion:org:';
+export const DELETION_GRACE_SECONDS = 30 * 24 * 3600;
+export const BOARD_COUNT_PAGE = 100;
+export const BOARD_COUNT_MAX = 1000;
 /** Config-store key of the Notion webhook verification token. */
 export const VERIFICATION_TOKEN_KEY = 'notion.verificationToken';
 /** Config-store key holding the ISO time until which a webhook handshake is accepted (SEC-5). */
