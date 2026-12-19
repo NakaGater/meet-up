@@ -283,9 +283,17 @@ export interface ConfigStore {
   advance(part: string, from: number, to: number, total: string, ttlSeconds: number): Promise<boolean>;
   /**
    * Removes the value only if what is stored equals `expected`, atomically. Resolves whether it removed
-   * it: false, and nothing changed, for another value, for no value and for a counter.
+   * it: false, and nothing changed, for another value, for no value, for one that expired and for a counter.
    */
   deleteIfEquals(key: string, expected: string): Promise<boolean>;
+  /**
+   * Stores `value` in place of `expected`, atomically: only if what is stored equals `expected`. Resolves
+   * whether it did: false, and nothing changed, for another value, for no value, for one that expired and
+   * for a counter. So what was removed meanwhile is never brought back. The expiry of the entry stays.
+   */
+  replace(key: string, expected: string, value: string): Promise<boolean>;
+  /** Every key starting with `prefix` that holds a value or a counter now (one that expired holds nothing), sorted. */
+  keys(prefix: string): Promise<string[]>;
 }
 
 /**

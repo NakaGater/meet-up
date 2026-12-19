@@ -22,6 +22,7 @@ import type {
   SystemConfigStore,
   TickScheduler,
 } from '../core/ports.js';
+import { MAX_SEQ, keyPart, seqPart } from '../core/keys.js';
 import { cursorPosition, listPosition, pageLimit } from '../core/listing.js';
 import { DEFAULT_ORG_ID, orgId as checkedOrgId, userId as checkedUserId } from '../core/org.js';
 import { CachedOrgConnections } from '../adapters/org-connections.js';
@@ -56,6 +57,14 @@ function childMap<K, V>(parent: Map<string, Map<K, V>>, id: string): Map<K, V> {
   return child;
 }
 
+/**
+ * Like the real table (core/keys.ts): whatever becomes part of a key there is held to the same rule here,
+ * so that no test passes on a fake with a key the table would refuse.
+ */
+const meetingKey = (id: string): string => keyPart('meeting id', id);
+const connectionKey = (id: string): string => keyPart('connection id', id);
+const configKey = (key: string): string => keyPart('config key', key);
+
 export class MemoryConnectionRepository implements ConnectionRepository {
   private readonly connections = new Map<string, Connection>();
   private readonly unauthenticated = new Map<string, number>();
@@ -65,6 +74,8 @@ export class MemoryConnectionRepository implements ConnectionRepository {
 
   async addConnection(connection: Connection): Promise<void> {
     this.operations += 1;
+    connectionKey(connection.connectionId);
+    meetingKey(connection.meetingId);
     this.connections.set(connection.connectionId, structuredClone(connection));
     // Registering again replaces the stored connection, and with it the frames counted for it.
     this.frames.delete(connection.connectionId);
@@ -72,31 +83,32 @@ export class MemoryConnectionRepository implements ConnectionRepository {
 
   async getConnection(connectionId: string): Promise<Connection | undefined> {
     this.operations += 1;
-    return structuredClone(this.connections.get(connectionId));
+    return structuredClone(this.connections.get(connectionKey(connectionId)));
   }
 
   async removeConnection(connectionId: string): Promise<Connection | undefined> {
     this.operations += 1;
-    const stored = this.connections.get(connectionId);
+    const stored = this.connections.get(connectionKey(connectionId));
     this.connections.delete(connectionId);
     return stored;
   }
 
   async listConnections(meetingId: string): Promise<Connection[]> {
     this.operations += 1;
+    meetingKey(meetingId);
     return [...this.connections.values()].filter((c) => c.meetingId === meetingId).map((c) => structuredClone(c));
   }
 
   async countUnauthenticated(connectionId: string): Promise<number> {
     this.operations += 1;
-    const count = (this.unauthenticated.get(connectionId) ?? 0) + 1;
+    const count = (this.unauthenticated.get(connectionKey(connectionId)) ?? 0) + 1;
     this.unauthenticated.set(connectionId, count);
     return count;
   }
 
   async countFrame(connectionId: string, windowStartMs: number, weight: number): Promise<{ connection: Connection; frames: number } | undefined> {
     this.operations += 1;
-    const connection = this.connections.get(connectionId);
+    const connection = this.connections.get(connectionKey(connectionId));
     if (!connection) return undefined;
     const counted = this.frames.get(connectionId);
     const frames = (counted?.windowStartMs === windowStartMs ? counted.frames : 0) + weight;
@@ -130,13 +142,15 @@ export class MemoryMeetingRepository implements MeetingRepository {
   constructor(private readonly connections?: MemoryConnectionRepository) {}
 
   async getMeeting(id: string): Promise<Meeting | undefined> {
-    return structuredClone(this.meetings.get(id));
+    return structuredClone(this.meetings.get(meetingKey(id)));
   }
 
   async createMeeting(meeting: Meeting, sourceKey: string | undefined): Promise<boolean> {
-    // Like the real table, where both become part of a key.
+    // Like the real table, where all of these become part of a key.
+    meetingKey(meeting.id);
     checkedOrgId(meeting.orgId);
     listPosition(meeting);
+    if (sourceKey !== undefined) keyPart('source key', sourceKey);
     if (this.meetings.has(meeting.id)) return false;
     if (sourceKey !== undefined) {
       if (this.sources.has(sourceKey)) return false;
@@ -148,14 +162,16 @@ export class MemoryMeetingRepository implements MeetingRepository {
   }
 
   async findMeetingIdBySource(sourceKey: string): Promise<string | undefined> {
-    return this.sources.get(sourceKey);
+    return this.sources.get(keyPart('source key', sourceKey));
   }
 
   async commit(meeting: Meeting, expectedWriteCount: number, items: BoardItem[], event?: BoardEvent, removedItemIds: string[] = []): Promise<boolean> {
     if (items.length + removedItemIds.length > MAX_ITEMS_PER_COMMIT) {
       throw new Error(`at most ${MAX_ITEMS_PER_COMMIT} items per commit`);
     }
-    const stored = this.meetings.get(meeting.id);
+    for (const id of [...items.map((item) => item.id), ...removedItemIds]) keyPart('item id', id);
+    if (event) seqPart('revision', event.revision);
+    const stored = this.meetings.get(meetingKey(meeting.id));
     if (stored?.writeCount !== expectedWriteCount || stored.orgId !== meeting.orgId) return false;
     this.meetings.set(meeting.id, structuredClone(meeting));
     if (meeting.status === 'ended') this.live.delete(meeting.id);
@@ -167,11 +183,14 @@ export class MemoryMeetingRepository implements MeetingRepository {
   }
 
   async deleteEvents(meetingId: string): Promise<void> {
-    this.events.delete(meetingId);
+    this.events.delete(meetingKey(meetingId));
   }
 
   async listEvents(meetingId: string, afterRevision: number, limit: number): Promise<BoardEvent[]> {
-    return sortedValues(this.events.get(meetingId), (event) => event.revision)
+    const stored = this.events.get(meetingKey(meetingId));
+    // ("After the last possible revision" is a valid question with an empty answer.)
+    if (afterRevision !== MAX_SEQ) seqPart('revision', afterRevision + 1);
+    return sortedValues(stored, (event) => event.revision)
       .filter((event) => event.revision > afterRevision)
       .slice(0, limit);
   }
@@ -182,7 +201,7 @@ export class MemoryMeetingRepository implements MeetingRepository {
    * events, then segments) are deleted; the note goes when nothing is left.
    */
   async deleteMeeting(meetingId: string, maxRows = Infinity): Promise<boolean> {
-    this.pending.set(meetingId, this.meetings.get(meetingId)?.orgId ?? this.pending.get(meetingId) ?? DEFAULT_ORG_ID);
+    this.pending.set(meetingId, this.meetings.get(meetingKey(meetingId))?.orgId ?? this.pending.get(meetingId) ?? DEFAULT_ORG_ID);
     this.meetings.delete(meetingId);
     this.live.delete(meetingId);
     for (const [sourceKey, id] of [...this.sources]) {
@@ -224,15 +243,16 @@ export class MemoryMeetingRepository implements MeetingRepository {
   }
 
   async listItems(meetingId: string): Promise<BoardItem[]> {
-    return sortedValues(this.items.get(meetingId), (item) => item.order);
+    return sortedValues(this.items.get(meetingKey(meetingId)), (item) => item.order);
   }
 
   async listSegments(meetingId: string): Promise<TranscriptSegment[]> {
-    return sortedValues(this.segments.get(meetingId), (segment) => segment.seq);
+    return sortedValues(this.segments.get(meetingKey(meetingId)), (segment) => segment.seq);
   }
 
   async putSegments(meetingId: string, segments: TranscriptSegment[]): Promise<void> {
-    const stored = childMap(this.segments, meetingId);
+    for (const segment of segments) seqPart('segment sequence', segment.seq);
+    const stored = childMap(this.segments, meetingKey(meetingId));
     for (const segment of segments) stored.set(segment.seq, structuredClone(segment));
   }
 }
@@ -541,7 +561,7 @@ class MemoryKeySpace implements ConfigStore {
   ) {}
 
   private live(key: string): { value: string | undefined; count: number; expiresAtMs: number } | undefined {
-    const entry = this.entries.get(key);
+    const entry = this.entries.get(configKey(key));
     if (entry && entry.expiresAtMs <= Date.parse(this.clock.now())) this.entries.delete(key);
     return this.entries.get(key);
   }
@@ -558,10 +578,11 @@ class MemoryKeySpace implements ConfigStore {
 
   async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
     const expiresAtMs = Date.parse(this.clock.now()) + (ttlSeconds ?? Infinity) * 1000;
-    this.entries.set(key, { value, count: 0, expiresAtMs });
+    this.entries.set(configKey(key), { value, count: 0, expiresAtMs });
   }
 
   async list(prefix: string): Promise<Array<{ key: string; value: string }>> {
+    keyPart('config key prefix', prefix);
     return [...this.entries.keys()]
       .filter((key) => key.startsWith(prefix))
       .sort()
@@ -572,7 +593,7 @@ class MemoryKeySpace implements ConfigStore {
   }
 
   async delete(key: string): Promise<void> {
-    this.entries.delete(key);
+    this.entries.delete(configKey(key));
   }
 
   async increment(key: string, ttlSeconds: number): Promise<number> {
@@ -590,6 +611,7 @@ class MemoryKeySpace implements ConfigStore {
 
   async advance(part: string, from: number, to: number, total: string, ttlSeconds: number): Promise<boolean> {
     checkAdvance(from, to);
+    configKey(total);
     // (Checked and written without a pause in between: one step, like the transaction of the table.)
     if ((this.live(part)?.count ?? 0) !== from) return false;
     const expiresAtMs = Date.parse(this.clock.now()) + ttlSeconds * 1000;
@@ -604,6 +626,20 @@ class MemoryKeySpace implements ConfigStore {
     if (this.live(key)?.value !== expected) return false;
     this.entries.delete(key);
     return true;
+  }
+
+  async replace(key: string, expected: string, value: string): Promise<boolean> {
+    const current = this.live(key);
+    if (current?.value !== expected) return false;
+    this.entries.set(key, { ...current, value });
+    return true;
+  }
+
+  async keys(prefix: string): Promise<string[]> {
+    keyPart('config key prefix', prefix);
+    return [...this.entries.keys()]
+      .filter((key) => key.startsWith(prefix) && this.live(key) !== undefined)
+      .sort();
   }
 }
 
