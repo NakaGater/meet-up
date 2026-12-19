@@ -267,7 +267,7 @@
 
 <section class="card">
 <h2 id="bdd">受け入れシナリオ（Cucumber・Gherkin）<a class="anchor" href="#bdd" aria-label="この見出しへのリンク">#</a></h2>
-<p>E2E の 33 のシナリオは、<code>features/</code> の下に<strong>日本語の Gherkin</strong>（<code># language: ja</code>）としても書かれており、<code>npm run bdd</code> で実行できます。Gherkin は、「前提・もし・ならば」の文でふるまいを書く形式で、文章がそのままテストになります。実行は Cucumber.js（<code>@cucumber/cucumber</code>）が行い、ステップ定義（<code>features/steps/</code>）は TypeScript です。操作する相手は E2E と同じで、<code>e2e/stack.mjs</code> が起動するローカルサーバー（本番と同じアプリ層・ルーター・画面）、模擬 Notion／Slack、規則ベースの要約器です。起動の処理は E2E と共有しており、複製していません。</p>
+<p>E2E の 33 のシナリオは、<code>features/</code> の下に<strong>Gherkin</strong>（見出しは <code>Given</code>／<code>When</code>／<code>Then</code> などの英語、本文は日本語）としても書かれており、<code>npm run bdd</code> で実行できます。Gherkin は、「前提・もし・ならば」の文でふるまいを書く形式で、文章がそのままテストになります。実行は Cucumber.js（<code>@cucumber/cucumber</code>）が行い、ステップ定義（<code>features/steps/</code>）は TypeScript です。操作する相手は E2E と同じで、<code>e2e/stack.mjs</code> が起動するローカルサーバー（本番と同じアプリ層・ルーター・画面）、模擬 Notion／Slack、規則ベースの要約器です。起動の処理は E2E と共有しており、複製していません。</p>
 <h3 id="bdd-write">シナリオの書き方<a class="anchor" href="#bdd-write" aria-label="この見出しへのリンク">#</a></h3>
 <ul>
 <li>文は<strong>利用者の言葉</strong>で書きます。セレクター、HTTP、内部の ID は書きません（それらは <code>features/steps/</code> の中に閉じます）。</li>

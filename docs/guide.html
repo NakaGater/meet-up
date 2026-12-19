@@ -410,7 +410,7 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 <h2 id="developer">開発者向け：機能はシナリオから始める<a class="anchor" href="#developer" aria-label="この見出しへのリンク">#</a></h2>
 <p>新しい機能や振る舞いの変更は、実装の前に <strong>Gherkin のシナリオ</strong>として書きます。シナリオは日本語の文章で、そのまま <code>npm run bdd</code> で実行されるテストになります。詳しい規約は <a href="quality.html#bdd">品質ページの Cucumber の節</a>にあります。</p>
 <ol>
-<li><strong>書く</strong>：<code>features/&lt;領域&gt;/&lt;機能&gt;.feature</code> に、先頭の <code># language: ja</code> に続けて、<code>機能:</code>・<code>シナリオ:</code>・<code>前提</code>／<code>もし</code>／<code>ならば</code>／<code>かつ</code> を利用者の言葉で書く。領域のタグ（<code>@board</code> など）を付け、仕様書に要件があれば <code>@SPEC-…</code> を付ける。</li>
+<li><strong>書く</strong>：<code>features/&lt;領域&gt;/&lt;機能&gt;.feature</code> に、見出しは英語（<code>Feature:</code>・<code>Scenario:</code>・<code>Given</code>／<code>When</code>／<code>Then</code>／<code>And</code>）、本文は日本語で、利用者の言葉で書く。領域のタグ（<code>@board</code> など）を付け、仕様書に要件があれば <code>@SPEC-…</code> を付ける。</li>
 <li><strong>失敗を見る</strong>：<code>npm run bdd -- features/&lt;領域&gt;/&lt;機能&gt;.feature</code>。まだ無いステップは「未定義」と出て、定義の雛形が表示される。</li>
 <li><strong>実装する</strong>：ステップ定義を <code>features/steps/</code> に足し（既存のステップを組み合わせられないか先に探す）、機能を実装して成功させる。</li>
 <li><strong>確かめる</strong>：<code>npm run bdd:check</code>（曖昧・未使用のステップがないこと）、<code>npm test</code>、<code>npm run typecheck</code>。</li>

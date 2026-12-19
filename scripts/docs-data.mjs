@@ -300,7 +300,7 @@ function featureReport() {
     }
   };
   walk(dir);
-  const keyword = /^(前提|もし|ならば|かつ|但し|ただし|\*)/;
+  const keyword = /^(Given|When|Then|And|But|\*) /;
   const scenarios = [];
   for (const file of files) {
     let feature = '';
@@ -309,12 +309,12 @@ function featureReport() {
     for (const raw of readFileSync(file, 'utf8').split('\n')) {
       const line = raw.trim();
       if (line.startsWith('@')) tags = line.split(/\s+/).filter((t) => t.startsWith('@'));
-      else if (/^機能:/.test(line)) { feature = line.replace(/^機能:\s*/, ''); tags = []; }
-      else if (/^(シナリオ|シナリオアウトライン):/.test(line)) {
+      else if (/^Feature:/.test(line)) { feature = line.replace(/^Feature:\s*/, ''); tags = []; }
+      else if (/^(Scenario|Scenario Outline):/.test(line)) {
         current = { feature, file: rel(file), name: line.replace(/^[^:]+:\s*/, ''), tags, steps: 0 };
         scenarios.push(current);
         tags = [];
-      } else if (/^背景:/.test(line)) current = undefined;
+      } else if (/^Background:/.test(line)) current = undefined;
       else if (current && keyword.test(line)) current.steps += 1;
     }
   }
