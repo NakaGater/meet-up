@@ -28,6 +28,10 @@ Given('デモ会議の{int}行目から{int}行目が話され、AIが整理し�
   await speak(this.current, lines(from, to), cardOf(shown));
 });
 
+Given('デモ会議の{int}行目が話され、AIが整理して{int}行目のカードがボードに出ている', async function (this: MeetUpWorld, line: number, shown: number) {
+  await speak(this.current, lines(line), cardOf(shown));
+});
+
 Given('デモ会議の{int}行目から{int}行目が話され、AIが整理していずれかの論点が仮決定になっている', async function (this: MeetUpWorld, from: number, to: number) {
   await speak(this.current, lines(from, to), decisionMade);
 });

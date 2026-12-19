@@ -68,3 +68,7 @@ When('{person}が表示を{view}に切り替える', async function (this: MeetU
 Then('{person}の画面から{text}の表示が消える', async function (this: MeetUpWorld, name: string, text: string) {
   await absent(this.page(name).getByText(text), `${text}`);
 });
+
+Given('{person}が再接続の表示を見張りながら会議のボードを{view}表示で開く', async function (this: MeetUpWorld, name: string, view: ViewName) {
+  this.pages.set(name, await this.env.open(this.current, { name, view, watchReconnect: true }));
+});

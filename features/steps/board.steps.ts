@@ -146,11 +146,6 @@ When('{person}が削除済みの一覧から{text}を復元する', async functi
 
 /* ---------- stored board ---------- */
 
-Then('保存されたボードの{kind}カード{text}は{text}と結びついている', async function (this: MeetUpWorld, kind: string, text: string, parent: string) {
-  const board = await snapshot(this.current);
-  equal(byText(board, text).parentId, byText(board, parent).id, `the ${kind} card is stored under ${parent}`);
-});
-
 Then('保存されたボードに{text}のカードがあり、種類は{kind}である', async function (this: MeetUpWorld, text: string, kind: string) {
   equal(KIND_LABEL[byText(await snapshot(this.current), text).kind], kind, `the stored card ${text} is a ${kind}`);
 });
@@ -159,6 +154,3 @@ Then('保存されたボードに{text}のカードはない', async function (t
   equal((await snapshot(this.current)).items.some((item) => item.text === text), false, `${text} is not stored`);
 });
 
-Then('{person}の画面に新しいカードが選択された状態で{kind}カード{text}が表示される', async function (this: MeetUpWorld, name: string, kind: string, text: string) {
-  await eventually('the new card is selected', async () => card(this.page(name), kind, text).getAttribute('data-selected'), (selected) => selected === 'true');
-});
