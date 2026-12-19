@@ -57,6 +57,8 @@ export interface Metering {
   carryIn(orgId: string, userId: string): Promise<void>;
   /** Removes the account's plan (the account is being deleted). */
   forget(orgId: string): Promise<void>;
+  /** A meeting of a deleted account is being removed: what is counted for it system-wide goes with it (the totals stay). */
+  forgetMeeting(meeting: Pick<Meeting, 'id' | 'usage'>): Promise<void>;
 }
 
 const secondsKey = (period: string): string => `${USAGE_PREFIX}${period}:seconds`;
@@ -160,6 +162,10 @@ export function createMetering(deps: Pick<Deps, 'config' | 'clock' | 'log'>, con
 
     async forget(orgId) {
       await spaceOf(orgId).delete(PLAN_KEY);
+    },
+
+    async forgetMeeting({ id, usage }) {
+      for (const period of Object.keys(usage)) await system.delete(partKey(period, id));
     },
   };
 }

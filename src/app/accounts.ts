@@ -292,7 +292,7 @@ export interface Accounts {
    * the ids of the erased accounts whose meetings are still to be deleted.
    */
   purgeOrgs(): Promise<string[]>;
-  /** The meetings of deleted account `orgId` are all gone. */
+  /** The meetings of deleted account `orgId` are all gone: so is, from now, everything else in its key space. */
   purged(orgId: string): Promise<void>;
 }
 

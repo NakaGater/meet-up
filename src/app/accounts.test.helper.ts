@@ -9,11 +9,12 @@
 import { createHmac } from 'node:crypto';
 import { expect } from 'vitest';
 import { OAuthExchangeError } from '../core/oauth.js';
-import type { NotionGateway, NotionGrant, NotionOAuthClient } from '../core/ports.js';
-import { createMemoryWorld } from '../local/memory.js';
+import type { Clock, NotionGateway, NotionGrant, NotionOAuthClient } from '../core/ports.js';
+import { createMemoryWorld, memoryOrgConnections } from '../local/memory.js';
 import type { FakeNotion } from '../local/memory.js';
 import type { SessionCaller } from './accounts.js';
 import { createApp } from './app.js';
+import type { Deps } from './app.js';
 import { defaultConfig } from './config.js';
 import type { AppConfig } from './config.js';
 import { AppError } from './errors.js';
@@ -56,8 +57,15 @@ export class FakeOAuth implements NotionOAuthClient {
   }
 }
 
-export function setup(overrides: Partial<AppConfig> = {}, options: { oauth?: boolean } = {}) {
-  const world = createMemoryWorld();
+/** The stores a world can be given in place of the in-memory ones (the real adapters on a test engine). */
+export type Stores = Pick<Deps, 'meetings' | 'connections' | 'config' | 'orgTokens'>;
+
+export function setup(overrides: Partial<AppConfig> = {}, options: { oauth?: boolean; stores?: (clock: Clock) => Stores } = {}) {
+  const memory = createMemoryWorld();
+  const stores = options.stores?.(memory.clock);
+  // (The connections are made from the tokens: with other stores they read those.)
+  // (Typed as the memory world: what only a fake has, like `orgTokens.reads`, is not there with other stores.)
+  const world: typeof memory = stores === undefined ? memory : { ...memory, ...(stores as unknown as typeof memory), orgConnections: memoryOrgConnections({ ...memory, ...stores }, memory) };
   const oauth = new FakeOAuth();
   const config = defaultConfig({ publicBaseUrl: SITE, adminKey: ADMIN, ...overrides });
   const app = createApp({ ...world, ...(options.oauth === false ? {} : { notionOAuth: oauth }) }, config);

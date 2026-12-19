@@ -154,6 +154,10 @@ export function createLifecycle(
     },
 
     async purged(orgId) {
+      // Whatever is left in the account's own key space (the counters of what it used, marks of deleted
+      // boards) goes now: nothing of a deleted account stays behind.
+      const space = spaceOf(orgId);
+      for (const key of await space.keys('')) await space.delete(key);
       await system.delete(ORG_PURGE_PREFIX + orgId);
     },
 

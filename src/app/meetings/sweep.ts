@@ -13,10 +13,11 @@ import { ORG_PURGE_MEETINGS, SWEEP_PURGES, SWEEP_WATCH_ORGS, SWEEP_WATCH_READS, 
 import type { Creation } from './creation.js';
 import { errorName, NO_USER } from './kernel.js';
 import type { Kernel } from './kernel.js';
+import type { Metering } from '../metering.js';
 
 type Watching = Pick<Accounts, 'watchedPageIds' | 'unreadablePages' | 'claimOf' | 'pageUnreadable' | 'pageRead' | 'purgeOrgs' | 'purged'>;
 
-export function createSweep(k: Kernel, sources: SourceRegistry, accounts: Watching, creation: Pick<Creation, 'ensureAll'>) {
+export function createSweep(k: Kernel, sources: SourceRegistry, accounts: Watching, creation: Pick<Creation, 'ensureAll'>, metering: Pick<Metering, 'forgetMeeting'>) {
   const { deps, config, meetings, connections, scheduler, clock, log, ref, orgConfig, drop } = k;
   const { ensureAll } = creation;
 
@@ -136,6 +137,7 @@ export function createSweep(k: Kernel, sources: SourceRegistry, accounts: Watchi
       if (left.length === 0) await accounts.purged(orgId);
       for (const meeting of left) {
         const connected = await connections.listConnections(meeting.id);
+        await metering.forgetMeeting(meeting);
         await meetings.deleteMeeting(meeting.id, config.deleteRowsPerCall);
         await drop(connected);
       }
