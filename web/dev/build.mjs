@@ -1,5 +1,5 @@
 // Builds the dev fixture harness into dist/web-dev (open dist/web-dev/index.html; nothing here is deployed).
-import { cp, mkdir, rm } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -20,6 +20,7 @@ await build({
   jsxImportSource: 'preact',
   logLevel: 'warning',
 });
-await cp(path.join(root, 'web/index.html'), path.join(out, 'index.html'));
-await cp(path.join(root, 'web/styles.css'), path.join(out, 'styles.css'));
+const brand = JSON.parse(await readFile(path.join(root, 'web/src/ui/brand.json'), 'utf8'));
+await writeFile(path.join(out, 'index.html'), (await readFile(path.join(root, 'web/index.html'), 'utf8')).replaceAll('{{name}}', brand.name).replaceAll('{{boardName}}', brand.boardName));
+await writeFile(path.join(out, 'styles.css'), `${await readFile(path.join(root, 'web/tokens.css'), 'utf8')}\n${await readFile(path.join(root, 'web/styles.css'), 'utf8')}`);
 console.log('dist/web-dev ready');
