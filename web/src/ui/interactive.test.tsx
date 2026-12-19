@@ -387,7 +387,7 @@ describe('TabList and TabPanel', () => {
     const [selected, setSelected] = useState<'a' | 'b' | 'c'>(start);
     return (
       <>
-        <TabList tabs={tabs} selected={selected} onSelect={setSelected} idPrefix="p" after={<button type="button">閉じる</button>} />
+        <TabList tabs={tabs} selected={selected} onSelect={(id) => setSelected(id)} idPrefix="p" after={<button type="button">閉じる</button>} />
         <TabPanel idPrefix="p" id={selected} class="pane">中身 {selected}</TabPanel>
       </>
     );
