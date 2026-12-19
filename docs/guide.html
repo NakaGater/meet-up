@@ -19,7 +19,7 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#start">はじめに：この手引きの使い方</a></li><li><a href="#local">手元で 3 分で試す</a><ol><li><a href="#local-manual">自分で操作してみる</a></li><li><a href="#local-slack">Slack のハドルとして試す</a></li></ol></li><li><a href="#participant">参加者向け：ボードを使う</a><ol><li><a href="#views">3 つの見方</a></li><li><a href="#topbar">画面上部の部品</a></li><li><a href="#editing">カードを直す・足す・消す</a></li><li><a href="#decisions-ui">決定を確認する・差し戻す</a></li><li><a href="#summary-edit">要約と「次に決めるべきこと」</a></li><li><a href="#catchup">途中から参加したとき：「ここまでの要点」</a></li><li><a href="#replay">議論の流れをさかのぼる（タイムライン）</a></li><li><a href="#share">共有と持ち出し</a></li><li><a href="#shortcuts">ショートカット</a></li></ol></li><li><a href="#operator">運用者向け：デプロイから運用まで</a><ol><li><a href="#deploy">1. AWS への初回デプロイ</a></li><li><a href="#notion">2. Notion の設定</a></li><li><a href="#smoke">3. 動作確認（最初の 1 回）</a></li><li><a href="#slack-setup">4. Slack の設定（任意・未検証）</a></li><li><a href="#slack-use">Slack のハドルでの使い方</a></li><li><a href="#notion-oauth">5. Notion でサインインするアカウントを使えるようにする（任意・公開コネクション）</a></li><li><a href="#usage-limit">プランと利用量の上限（アカウント）</a></li><li><a href="#manual">手動でボードを作る（管理者）</a></li></ol></li><li><a href="#extension">Chrome 拡張（任意・実験的）</a></li><li><a href="#ops">運用</a><ol><li><a href="#ops-monitor">見るべきもの（監視とアラーム）</a></li><li><a href="#ops-logs">ログの読み方</a></li><li><a href="#ops-dlq">tick が止まった会議（DLQ）</a></li><li><a href="#ops-tuning">速さと費用の調整</a></li><li><a href="#ops-cost">費用の歯止め</a></li><li><a href="#ops-keys">キーの更新</a></li><li><a href="#ops-data">データの保存、履歴の消去、会議の削除</a></li><li><a href="#faq">困ったとき（FAQ・トラブルシューティング）</a></li><li><a href="#uninstall">撤去</a></li></ol></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#start">はじめに：この手引きの使い方</a></li><li><a href="#local">手元で 3 分で試す</a><ol><li><a href="#local-manual">自分で操作してみる</a></li><li><a href="#local-slack">Slack のハドルとして試す</a></li></ol></li><li><a href="#participant">参加者向け：ボードを使う</a><ol><li><a href="#views">3 つの見方</a></li><li><a href="#topbar">画面上部の部品</a></li><li><a href="#editing">カードを直す・足す・消す</a></li><li><a href="#decisions-ui">決定を確認する・差し戻す</a></li><li><a href="#summary-edit">要約と「次に決めるべきこと」</a></li><li><a href="#catchup">途中から参加したとき：「ここまでの要点」</a></li><li><a href="#replay">議論の流れをさかのぼる（タイムライン）</a></li><li><a href="#share">共有と持ち出し</a></li><li><a href="#shortcuts">ショートカット</a></li></ol></li><li><a href="#operator">運用者向け：デプロイから運用まで</a><ol><li><a href="#deploy">1. AWS への初回デプロイ</a></li><li><a href="#notion">2. Notion の設定</a></li><li><a href="#smoke">3. 動作確認（最初の 1 回）</a></li><li><a href="#slack-setup">4. Slack の設定（任意・未検証）</a></li><li><a href="#slack-use">Slack のハドルでの使い方</a></li><li><a href="#notion-oauth">5. Notion でサインインするアカウントを使えるようにする（任意・公開コネクション）</a></li><li><a href="#usage-limit">プランと利用量の上限（アカウント）</a></li><li><a href="#manual">手動でボードを作る（管理者）</a></li></ol></li><li><a href="#developer">開発者向け：機能はシナリオから始める</a></li><li><a href="#extension">Chrome 拡張（任意・実験的）</a></li><li><a href="#ops">運用</a><ol><li><a href="#ops-monitor">見るべきもの（監視とアラーム）</a></li><li><a href="#ops-logs">ログの読み方</a></li><li><a href="#ops-dlq">tick が止まった会議（DLQ）</a></li><li><a href="#ops-tuning">速さと費用の調整</a></li><li><a href="#ops-cost">費用の歯止め</a></li><li><a href="#ops-keys">キーの更新</a></li><li><a href="#ops-data">データの保存、履歴の消去、会議の削除</a></li><li><a href="#faq">困ったとき（FAQ・トラブルシューティング）</a></li><li><a href="#uninstall">撤去</a></li></ol></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">利用の手引き</li></ol></nav>
@@ -36,6 +36,7 @@
 <tr><th>まず手元で動かして見たい</th><td><a href="#local">手元で試す</a></td></tr>
 <tr><th>システムを動かす（運用者）</th><td><a href="#operator">運用者向け</a>（<a href="#deploy">デプロイ</a> → <a href="#notion">Notion の設定</a> → <a href="#smoke">動作確認</a>）</td></tr>
 <tr><th>Slack のハドルでも使いたい（運用者）</th><td><a href="#slack-setup">Slack の設定（任意・未検証）</a>、<a href="#slack-use">Slack のハドルでの使い方</a></td></tr>
+<tr><th>機能を足す・直す（開発者）</th><td><a href="#developer">開発者向け</a>（シナリオを先に書く）</td></tr>
 <tr><th>困っている</th><td><a href="#faq">FAQ</a></td></tr>
 </tbody></table></div>
 </section>
@@ -403,6 +404,18 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" \
 # Notion に依存しない題名だけの会議（拡張機能の代わりに手で文字起こしを送る場合）
 curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{"title":"臨時の会議"}'</code></pre>
 <p>404 はそのページにミーティングノートがない場合、409 はすでにボードがある、または録音中でも直近に終了してもいない場合です。</p>
+</section>
+
+<section class="card">
+<h2 id="developer">開発者向け：機能はシナリオから始める<a class="anchor" href="#developer" aria-label="この見出しへのリンク">#</a></h2>
+<p>新しい機能や振る舞いの変更は、実装の前に <strong>Gherkin のシナリオ</strong>として書きます。シナリオは日本語の文章で、そのまま <code>npm run bdd</code> で実行されるテストになります。詳しい規約は <a href="quality.html#bdd">品質ページの Cucumber の節</a>にあります。</p>
+<ol>
+<li><strong>書く</strong>：<code>features/&lt;領域&gt;/&lt;機能&gt;.feature</code> に、先頭の <code># language: ja</code> に続けて、<code>機能:</code>・<code>シナリオ:</code>・<code>前提</code>／<code>もし</code>／<code>ならば</code>／<code>かつ</code> を利用者の言葉で書く。領域のタグ（<code>@board</code> など）を付け、仕様書に要件があれば <code>@SPEC-…</code> を付ける。</li>
+<li><strong>失敗を見る</strong>：<code>npm run bdd -- features/&lt;領域&gt;/&lt;機能&gt;.feature</code>。まだ無いステップは「未定義」と出て、定義の雛形が表示される。</li>
+<li><strong>実装する</strong>：ステップ定義を <code>features/steps/</code> に足し（既存のステップを組み合わせられないか先に探す）、機能を実装して成功させる。</li>
+<li><strong>確かめる</strong>：<code>npm run bdd:check</code>（曖昧・未使用のステップがないこと）、<code>npm test</code>、<code>npm run typecheck</code>。</li>
+</ol>
+<p>一部だけ実行するには <code>npm run bdd -- --tags @G2</code>、<code>npm run bdd -- --name "鍵"</code>（シナリオ名）、<code>npm run bdd -- features/slack/huddle.feature</code> を使います。結果は端末と <code>reports/bdd.html</code> で読めます。CI では e2e ジョブと並んで bdd ジョブが走ります。</p>
 </section>
 
 <section class="card">

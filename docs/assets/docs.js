@@ -267,6 +267,11 @@
         return [t.name, t.status === 'passed' ? badge('ok', '成功') : t.status === 'skipped' ? badge('muted', 'スキップ') : badge('danger', '失敗'), has(t.durationMs) ? (t.durationMs / 1000).toFixed(1) + ' 秒' : NA];
       }), { empty: NA + '：E2E の結果がありません。node scripts/docs-data.mjs --e2e を実行してください。', noRowHead: true });
 
+    table('q-bdd', [{ label: '機能' }, { label: 'シナリオ' }, { label: 'タグ' }, { label: 'ステップ', num: true }],
+      D && D.bdd && D.bdd.list.map(function (t) {
+        return [t.feature, t.name, code(t.tags.join(' ')), int(t.steps)];
+      }), { empty: NA + '：features/ がありません。', cls: 'compact', noRowHead: true });
+
     var SCOPE = { file: 'ファイル全体', 'next-line': '次の 1 行', block: 'ブロック（restore まで）' };
     table('q-disables', [{ label: '場所' }, { label: '範囲' }, { label: '対象ミューテーター' }, { label: 'コードに書かれた理由（原文）' }],
       D && D.strykerDisables.map(function (d) { return [code(d.file + ':' + d.line), SCOPE[d.scope] || d.scope, d.mutator === 'all' ? 'すべて' : d.mutator, d.reason]; }),

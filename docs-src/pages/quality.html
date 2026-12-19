@@ -51,7 +51,8 @@
 <tr><th>3. アダプター／ハンドラー</th><td><code>src/adapters/*.test.ts</code>、<code>src/handlers/*.test.ts</code></td><td>ハンドラーは<strong>実物のアプリ＋インメモリの偽物</strong>で、モジュールのモックなしに動かす。DynamoDB は同じ「リポジトリの契約テスト」を<strong>インメモリ実装と本物のアダプター（DynamoDB 互換のエミュレーター上）</strong>で実行。Notion は模擬のサーバー、Claude はクライアントを注入。SDK のモックは、契約テストから見えないこと（1 つのトランザクションで書くこと等）だけに限定</td><td>AWS・Notion・Claude との境界の振る舞い、応答やエラーの解釈、ページング、リトライ。詳細は <a href="#test-quality">テストの質</a></td></tr>
 <tr><th>4. 画面</th><td><code>web/src/**/*.test.ts(x)</code></td><td>jsdom（Node.js 上の仮想ブラウザ）＋偽の fetch／WebSocket／タイマー。要素は役割とアクセシブルな名前で探す</td><td>表示、編集フォーム、競合表示、再接続、Markdown 出力</td></tr>
 <tr><th>5. インフラ</th><td><code>infra/test/*.test.ts</code></td><td>CDK が生成する CloudFormation テンプレートを検査（AWS アカウント不要）</td><td>リソース構成、IAM 最小権限、ルーティング、コスト計算</td></tr>
-<tr><th>6. E2E</th><td><code>e2e/</code></td><td>ローカルサーバー（本番と同じアプリ層・ルーター・画面）＋模擬 Notion ＋規則ベースの要約器を、本物のブラウザ（Chromium）で操作</td><td>28 のシナリオが利用者の操作として通しで成立すること（<a href="#e2e">E2E</a>）</td></tr>
+<tr><th>6. E2E</th><td><code>e2e/</code></td><td>ローカルサーバー（本番と同じアプリ層・ルーター・画面）＋模擬 Notion ＋規則ベースの要約器を、本物のブラウザ（Chromium）で操作</td><td>33 のシナリオが利用者の操作として通しで成立すること（<a href="#e2e">E2E</a>）</td></tr>
+<tr><th>7. 受け入れシナリオ（Gherkin）</th><td><code>features/</code></td><td>E2E と同じローカルサーバー＋模擬 Notion を、同じ Chromium で操作</td><td>E2E の 33 シナリオを、日本語の Gherkin として同じ確認内容で実行する。新しい機能は、ここに先に書く（<a href="#bdd">Cucumber</a>）</td></tr>
 </tbody></table></div>
 <p>加えて、任意機能の Chrome 拡張（<code>extension/src/*.test.ts</code>）も層 1・4 と同じ方針でテストしています。</p>
 </section>
@@ -232,8 +233,41 @@
 <ol>
 <li><strong>verify ジョブ</strong>：<code>npm ci</code> → <code>npm run typecheck</code>（型検査）→ <code>npm test</code>（単体・結合）→ <code>npm run build:web</code>（画面のビルド）→ <code>npm run docs:check</code>（ドキュメントの検査）→ <code>infra</code> で <code>npm ci</code>・<code>npm test</code>・<code>npx cdk synth -q -c allowMissingWeb=true</code>（インフラのテストと合成）。</li>
 <li><strong>e2e ジョブ</strong>：Playwright と Chromium を入れて <code>npm run e2e</code>。</li>
+<li><strong>bdd ジョブ</strong>：同じ準備のあと <code>npm run bdd:check</code>（ステップの未定義・曖昧・未使用の検査、1 秒未満）と <code>npm run bdd</code>（33 シナリオ、約 80 秒）。e2e ジョブと並行して走るため、全体の待ち時間はほぼ増えず、実行時間（課金）は e2e ジョブとほぼ同じだけ増えます。</li>
 </ol>
 <p>CI ができる前は、テストやミューテーションは手元で実行したときにしか走りませんでした（独立監査の指摘）。<strong>ミューテーションテストは CI に入れていません</strong>（時間がかかるため）。<code>docs:check</code> は表示用のデータの更新までは確かめません。</p>
+</section>
+
+<section class="card">
+<h2 id="bdd">受け入れシナリオ（Cucumber・Gherkin）</h2>
+<p>E2E の 33 のシナリオは、<code>features/</code> の下に<strong>日本語の Gherkin</strong>（<code># language: ja</code>）としても書かれており、<code>npm run bdd</code> で実行できます。Gherkin は、「前提・もし・ならば」の文でふるまいを書く形式で、文章がそのままテストになります。実行は Cucumber.js（<code>@cucumber/cucumber</code>）が行い、ステップ定義（<code>features/steps/</code>）は TypeScript です。操作する相手は E2E と同じで、<code>e2e/stack.mjs</code> が起動するローカルサーバー（本番と同じアプリ層・ルーター・画面）、模擬 Notion／Slack、規則ベースの要約器です。起動の処理は E2E と共有しており、複製していません。</p>
+<h3 id="bdd-write">シナリオの書き方</h3>
+<ul>
+<li>文は<strong>利用者の言葉</strong>で書きます。セレクター、HTTP、内部の ID は書きません（それらは <code>features/steps/</code> の中に閉じます）。</li>
+<li>カードは <code>「リリース時期の問い」</code> のように別名で呼びます。別名は <code>features/support/parameters.ts</code> の表で、デモ会議の台本（<code>src/local/demo-script.ts</code>）の行に対応します。</li>
+<li>ステップは部品として再利用します（登録は約 400）。<code>npm run bdd:check</code> は、未定義・曖昧・どのシナリオからも使われないステップ定義を失敗にします。</li>
+<li>シナリオごとに新しい World（ブラウザの文脈、会議、利用者ごとのページ）が作られ、シナリオは互いに独立です（<code>--order random</code> でも成功することを確かめました）。</li>
+<li>シナリオが成功しても、予期しないコンソールエラー、ページのエラー、ダイアログ、サーバーログのエラーが出ていれば失敗にします（E2E と同じ厳しさ）。拒否や競合が起きるのが正しいシナリオだけ、下のタグで許可します。</li>
+</ul>
+<h3 id="bdd-tags">タグの規約</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>タグ</th><th>意味</th></tr></thead>
+<tbody>
+<tr><th><code>@G2</code>、<code>@V5</code>、<code>@N1</code> など</th><td>E2E の旧シナリオ ID。<code>npm run bdd -- --tags @G2</code> で 1 つだけ実行できる。</td></tr>
+<tr><th><code>@board</code>、<code>@notion</code>、<code>@slack</code>、<code>@security</code>、<code>@oauth</code>、<code>@account</code> など</th><td>領域。ファイルの置き場所（<code>features/&lt;領域&gt;/</code>）と対応する。</td></tr>
+<tr><th><code>@SPEC-EDT-01</code> など</th><td><a href="spec.html">仕様書</a>の要件 ID。シナリオがその要件を確かめる。</td></tr>
+<tr><th><code>@expects-refusals</code>、<code>@expects-conflict</code>、<code>@expects-throttling</code>、<code>@expects-frame-refusal</code> など</th><td>そのシナリオで出てよいブラウザのコンソールエラー（401/403/404、409、429/503、枠への表示の拒否）。付けていないエラーは失敗になる。</td></tr>
+</tbody></table></div>
+<h3 id="bdd-new">新しい機能を足すとき</h3>
+<ol>
+<li>該当する <code>features/&lt;領域&gt;/*.feature</code>（なければ新しいファイル）に、シナリオを<strong>先に</strong>書きます。仕様書にある要件なら <code>@SPEC-…</code> を付けます。</li>
+<li><code>npm run bdd -- features/board/xxx.feature</code> を実行し、<strong>失敗するのを見ます</strong>（未定義のステップは、そのまま書くべきステップの雛形として表示されます）。</li>
+<li>足りないステップ定義を <code>features/steps/</code> に足し、機能を実装して、成功させます。</li>
+<li><code>npm run bdd:check</code> で、ステップが曖昧・未使用になっていないことを確かめます。</li>
+</ol>
+<p>実行すると、端末には Gherkin がそのまま読める形で結果が出て、<code>reports/bdd.json</code>・<code>reports/bdd.ndjson</code>（Cucumber メッセージ）・<code>reports/bdd.html</code> が書かれます。失敗したときの画面は <code>reports/bdd/</code> に保存されます。</p>
+<p>旧 E2E（<code>e2e/*.ts</code>）はそのまま残してあり、どちらも同じ内容を確かめます。下の表は <code>features/**/*.feature</code> を静的に読んで作ったシナリオ一覧です（結果ではなく定義の一覧）。</p>
+<div id="q-bdd"><p class="unmeasured">未計測</p></div>
 </section>
 
 <section class="card">
@@ -250,6 +284,7 @@
 <tr><th>ミューテーションテスト（1 ファイルだけ）</th><td><code>npx stryker run -m 'src/core/board.ts'</code></td><td>同上</td><td>数分</td></tr>
 <tr><th>インフラのテスト</th><td><code>cd infra &amp;&amp; npm test</code></td><td>端末に結果</td><td>約 10 秒</td></tr>
 <tr><th>E2E だけ</th><td><code>npm run e2e</code></td><td><code>reports/e2e.json</code>、端末に各シナリオの <code>PASS</code>／<code>FAIL</code>、スクリーンショット（<code>docs/assets/screenshots/</code>）、失敗時の画面（<code>reports/e2e/</code>）</td><td>1 分前後</td></tr>
+<tr><th>Gherkin シナリオだけ</th><td><code>npm run bdd</code>（絞り込みは <code>npm run bdd -- --tags @G2</code>、検査は <code>npm run bdd:check</code>）</td><td>端末に各シナリオ、<code>reports/bdd.json</code>、<code>reports/bdd.html</code>、失敗時の画面（<code>reports/bdd/</code>）</td><td>1 分と少し</td></tr>
 <tr><th>このページのデータを作り直す</th><td><code>npm run docs:data</code>（＝ <code>node scripts/docs-data.mjs --collect --e2e</code>）</td><td><code>docs/assets/data.js</code></td><td>約 1 分</td></tr>
 </tbody></table></div>
 <p><code>scripts/docs-data.mjs</code> の動作は次のとおりです。</p>
