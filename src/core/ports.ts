@@ -181,6 +181,12 @@ export interface NotionGateway {
    * than MAX_NOTE_BLOCKS blocks; rejects without having appended anything when a block cannot be deleted.
    */
   writeResults(pageId: string, previousBlockIds: string[], blocks: NoteBlock[]): Promise<string[]>;
+  /**
+   * Whether this connection can read page `pageId` (the person it belongs to shared the page with it).
+   * False when Notion says the page is not there for it; rejects when Notion cannot be asked (and, before
+   * any request, when `pageId` is not a Notion id).
+   */
+  canReadPage(pageId: string): Promise<boolean>;
 }
 
 /** A huddle thread: the channel and the timestamp of the huddle thread message. */
@@ -289,50 +295,57 @@ export const TOKEN_KINDS = [...CONNECTION_PROVIDERS, 'notion-refresh'] as const;
 export type TokenKind = (typeof TOKEN_KINDS)[number];
 
 /**
- * The access tokens of the orgs' connections (one per org and provider), kept so that nothing but the
- * token's own org can get it back: an adapter stores ciphertext only, bound to the org and the provider
- * it was stored for. The tokens of `DEFAULT_ORG_ID` are not kept here (they are the deployment's secrets).
- * Every method throws `InvalidOrgIdError` for a value that is not an org id.
+ * The access tokens of the connections. A connection belongs to ONE user of ONE org (account): there is
+ * one token per org, user and kind, kept so that nothing but exactly that org and user can get it back:
+ * an adapter stores ciphertext only, bound to the org, the user and the kind it was stored for. The
+ * tokens of `DEFAULT_ORG_ID` are not kept here (they are the deployment's secrets).
+ * Every method throws `InvalidOrgIdError` / `InvalidUserIdError` for a value that is not such an id.
  */
 export interface OrgTokenStore {
   /** Stores the token, replacing the one stored before. */
-  put(orgId: string, provider: TokenKind, token: string): Promise<void>;
+  put(orgId: string, userId: string, provider: TokenKind, token: string): Promise<void>;
   /**
-   * The stored token; undefined when the org has none for the provider. Rejects (and returns nothing)
-   * when what is stored was not stored for exactly this org and provider, or cannot be read.
+   * The stored token; undefined when the user has none for the provider. Rejects (and returns nothing)
+   * when what is stored was not stored for exactly this org, user and provider, or cannot be read.
    */
-  get(orgId: string, provider: TokenKind): Promise<string | undefined>;
+  get(orgId: string, userId: string, provider: TokenKind): Promise<string | undefined>;
   /** Removes the token (no-op when absent). */
-  delete(orgId: string, provider: TokenKind): Promise<void>;
+  delete(orgId: string, userId: string, provider: TokenKind): Promise<void>;
 }
 
 /**
- * The workspaces of the orgs: for each org, the gateway that acts with THAT org's access token, and with
- * no other. An org that has no connection to a provider gets undefined: never the gateway of another org,
- * and never the default org's. Throws `InvalidOrgIdError` for a value that is not an org id.
+ * The workspaces as the users of the orgs are connected to them: for each org and user, the gateway that
+ * acts with THAT user's access token, and with no other. A user who has no connection to a provider gets
+ * undefined: never the gateway of another user of the org, of another org, or the default org's.
+ * `DEFAULT_ORG_ID` is the deployment itself: its gateways are the deployment's own, whatever user is named.
+ * Throws `InvalidOrgIdError` / `InvalidUserIdError` for a value that is not such an id (any other org).
  *
  * A gateway may be remembered for a while (`CONNECTION_CACHE_SECONDS` in the adapter): a connection that
  * is removed or replaced elsewhere stops being used within that time; `forget` ends it here at once.
  */
 export interface OrgConnections {
-  notionFor(orgId: string): Promise<NotionGateway | undefined>;
-  slackFor(orgId: string): Promise<SlackGateway | undefined>;
-  /** Drops what is remembered of the org's connection to the provider: the next use reads it afresh. */
-  forget(orgId: string, provider: ConnectionProvider): void;
+  notionFor(orgId: string, userId: string): Promise<NotionGateway | undefined>;
+  slackFor(orgId: string, userId: string): Promise<SlackGateway | undefined>;
+  /** Drops what is remembered of the user's connection to the provider: the next use reads it afresh. */
+  forget(orgId: string, userId: string, provider: ConnectionProvider): void;
 }
 
-/** What Notion grants when a user authorises the public connection for a workspace. Every field is as Notion sent it. */
+/** What Notion grants when a person authorises the public connection. Every field is as Notion sent it. */
 export interface NotionGrant {
   accessToken: string;
   /** Absent when Notion sent none. */
   refreshToken?: string;
   /** The workspace the token is for (`workspace_id`). */
   workspaceId: string;
+  /** The person who authorised (`owner.user.id`): who signs in. */
+  userId: string;
+  /** That person's name as Notion shows it (`owner.user.name`); absent when Notion sent none. */
+  userName?: string;
 }
 
 /**
- * The public (OAuth) connection of the deployment at Notion: the one integration every customer's
- * workspace installs. It knows the client id and the client secret; nothing else does.
+ * The public (OAuth) connection of the deployment at Notion: the one integration every customer
+ * authorises. It knows the client id and the client secret; nothing else does.
  */
 export interface NotionOAuthClient {
   /** The page at Notion on which a user authorises the connection; Notion sends the browser back to `redirectUri` with `state`. */
@@ -340,7 +353,8 @@ export interface NotionOAuthClient {
   /**
    * Exchanges an authorization code for the grant. `redirectUri` is the one the code was issued for.
    * Rejects with `OAuthExchangeError` (core/oauth.ts) when Notion refuses, does not answer in time or
-   * answers without a token or a workspace: its fields are a status and a short code, never a secret.
+   * answers without a token, a workspace or the person who authorised: its fields are a status and a
+   * short code, never a secret.
    */
   exchangeCode(code: string, redirectUri: string): Promise<NotionGrant>;
 }

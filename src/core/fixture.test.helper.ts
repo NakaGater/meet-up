@@ -49,6 +49,7 @@ export function card(over: Partial<BoardItem> & { id: string }): BoardItem {
 export const meeting: Meeting = {
   id: 'm1',
   orgId: 'default',
+  connectionUserId: '',
   title: '週次定例',
   status: 'ended',
   source: { type: 'notion', pageId: 'p', blockId: 'b' },

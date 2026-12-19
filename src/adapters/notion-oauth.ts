@@ -59,7 +59,15 @@ export class HttpNotionOAuthClient implements NotionOAuthClient {
     const fields = Object(body) as Record<string, unknown>;
     if (status !== 200) throw new OAuthExchangeError(status, oauthErrorCode(fields.error));
     const { access_token: accessToken, workspace_id: workspaceId, refresh_token: refreshToken } = fields;
-    if (typeof accessToken !== 'string' || typeof workspaceId !== 'string') throw new OAuthExchangeError(status, 'malformed');
-    return typeof refreshToken === 'string' ? { accessToken, workspaceId, refreshToken } : { accessToken, workspaceId };
+    // Who authorised: `owner.user` of a connection installed for a user (`owner=user`). Nothing else of the person is taken.
+    const { id: userId, name: userName } = Object(Object(fields.owner).user) as Record<string, unknown>;
+    if (typeof accessToken !== 'string' || typeof workspaceId !== 'string' || typeof userId !== 'string') throw new OAuthExchangeError(status, 'malformed');
+    return {
+      accessToken,
+      workspaceId,
+      userId,
+      ...(typeof userName === 'string' ? { userName } : {}),
+      ...(typeof refreshToken === 'string' ? { refreshToken } : {}),
+    };
   }
 }

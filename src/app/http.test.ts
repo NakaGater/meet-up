@@ -1043,8 +1043,12 @@ describe('POST /webhooks/slack/events', () => {
 
 describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
   const WORKSPACE = 'aaaaaaaa-0000-4000-8000-00000000000a';
+  const USER = 'cccccccc-0000-4000-8000-00000000000c';
   const ACCESS_TOKEN = 'ntn_ACCESS-TOKEN-do-not-leak';
   const COOKIE = '__Host-meetup-oauth';
+  const SESSION = '__Host-meetup-session';
+  /** The session id a response puts into the browser's cookie. */
+  const sessionIn = (response: HttpResponse): string => (response.cookies?.find((cookie) => cookie.startsWith(`${SESSION}=`)) ?? '').slice(SESSION.length + 1).split(';')[0] as string;
 
   function oauthSetup(configured = true) {
     const world = createMemoryWorld();
@@ -1053,7 +1057,7 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       authorizeUrl: (redirectUri, state) => `https://notion.example/authorize?redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`,
       exchangeCode: async (code) => {
         exchanged.push(code);
-        return { accessToken: ACCESS_TOKEN, workspaceId: WORKSPACE };
+        return { accessToken: ACCESS_TOKEN, workspaceId: WORKSPACE, userId: USER };
       },
     };
     const app = createApp({ ...world, ...(configured ? { notionOAuth } : {}) }, defaultConfig({ publicBaseUrl: 'https://board.example', adminKey: ADMIN }));
@@ -1078,17 +1082,17 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
       location: `https://notion.example/authorize?redirect_uri=${encodeURIComponent('https://board.example/oauth/notion/callback')}&state=${state}`,
-      // __Host-: only this host, only over HTTPS, for every path. Not readable by scripts, sent when Notion navigates the browser back (Lax), gone after ten minutes.
-      'set-cookie': `${COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`,
       'referrer-policy': 'no-referrer',
     });
+    // __Host-: only this host, only over HTTPS, for every path. Not readable by scripts, sent when Notion navigates the browser back (Lax), gone after ten minutes.
+    expect(response.cookies).toEqual([`${COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`]);
     expect(state).not.toBe('');
     // Another browser gets another state.
     expect((await start(w)).state).not.toBe(state);
     expect(w.errors).toEqual([]);
   });
 
-  it('callback: with the state in the query and in the cookie, connects the workspace and sends the browser to the page that says so, with nothing in its URL', async () => {
+  it('callback: with the state in the query and in the cookie, signs the person in and sends the browser to the page that says so, with nothing in its URL', async () => {
     const w = oauthSetup();
     const { state } = await start(w);
     const response = await w.get('/oauth/notion/callback', { state, code: 'the-code' }, { cookie: `theme=dark; ${COOKIE}=${state}; other=1` });
@@ -1099,13 +1103,21 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
       location: 'https://board.example/connected.html',
-      // The cookie has done its work: it is removed.
-      'set-cookie': `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
       'referrer-policy': 'no-referrer',
     });
+    // The state cookie has done its work: it is removed. The session cookie is new: this host only, HTTPS
+    // only, every path, not readable by scripts, not sent with a cross-site request other than a navigation, 30 days at most.
+    const session = sessionIn(response);
+    expect(response.cookies).toEqual([
+      `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
+      `${SESSION}=${session}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax`,
+    ]);
+    // 2 x 192 bits in production; here two sequential ids. Only its hash is stored.
+    expect(session).toMatch(/^id-\d+id-\d+$/);
+    expect(JSON.stringify(await w.config.list(''))).not.toContain(session);
     expect(w.exchanged).toEqual(['the-code']);
-    const orgId = (await w.config.get(`orgmap:notion:${WORKSPACE}`)) as string;
-    expect(await w.orgTokens.get(orgId, 'notion')).toBe(ACCESS_TOKEN);
+    const orgId = (await w.config.get(`user:notion:${USER}`)) as string;
+    expect(await w.orgTokens.get(orgId, USER, 'notion')).toBe(ACCESS_TOKEN);
     expect(w.errors).toEqual([]);
   });
 
@@ -1117,17 +1129,17 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
     ['without the state in the query', (state: string) => ({ query: { code: 'c' }, headers: { cookie: `${COOKIE}=${state}` } })],
     ['with an error from Notion', (state: string) => ({ query: { state, code: 'c', error: 'access_denied' }, headers: { cookie: `${COOKIE}=${state}` } })],
     ['without a code', (state: string) => ({ query: { state }, headers: { cookie: `${COOKIE}=${state}` } })],
-  ])('callback %s: connects nothing, and sends the browser to the page that says so, removing the cookie', async (_name, request) => {
+  ])('callback %s: signs nobody in, and sends the browser to the page that says so, removing the state cookie and setting no other', async (_name, request) => {
     const w = oauthSetup();
     const { state } = await start(w);
     const { query, headers } = request(state);
     const response = await w.get('/oauth/notion/callback', query, headers);
     expect(response.status).toBe(302);
     expect(response.headers.location).toBe('https://board.example/connect-failed.html');
-    expect(response.headers['set-cookie']).toBe(`${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
+    expect(response.cookies).toEqual([`${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`]);
     expect(response.body).toBe('');
     expect(w.exchanged).toEqual([]);
-    expect(await w.config.get(`orgmap:notion:${WORKSPACE}`)).toBeUndefined();
+    expect(await w.config.get(`user:notion:${USER}`)).toBeUndefined();
     expect(w.errors).toEqual([]);
   });
 
@@ -1208,5 +1220,188 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
     await start(w);
     const response = await w.get('/api/meetings/nope');
     expect(response.headers).toEqual({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    expect('cookies' in response).toBe(false);
+  });
+
+  describe('the routes of a signed-in person', () => {
+    const SITE = 'https://board.example';
+    const PAGE_ID = '00000000-0000-4000-8000-0000000000e1';
+    const CLEARED = `${SESSION}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+
+    /** A person signed in through the callback, with a page their connection can read; `as` sends a request as a page of the site would. */
+    async function signedIn() {
+      const w = oauthSetup();
+      const { state } = await start(w);
+      const session = sessionIn(await w.get('/oauth/notion/callback', { state, code: 'c' }, { cookie: `${COOKIE}=${state}` }));
+      const notion = w.workspaces.notion(ACCESS_TOKEN);
+      notion.sharePage(PAGE_ID);
+      const orgId = (await w.config.get(`user:notion:${USER}`)) as string;
+      const as = (method: string, path: string, body?: unknown, headers: Record<string, string | undefined> = {}, query: Record<string, string | undefined> = {}): Promise<HttpResponse> =>
+        route(
+          w.app,
+          { method, path, query, headers: { cookie: `theme=dark; ${SESSION}=${session}`, origin: SITE, 'x-requested-with': 'meetup', ...headers }, body: body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body) },
+          (error) => w.errors.push(error),
+        );
+      return { ...w, session, notion, orgId, as };
+    }
+    const WRITES: Array<[string, string, unknown?]> = [
+      ['POST', '/api/session/sign-out'],
+      ['POST', '/api/watched-pages', { page: PAGE_ID }],
+      ['DELETE', `/api/watched-pages/${PAGE_ID}`],
+      ['DELETE', '/api/connections/notion'],
+      ['DELETE', '/api/account'],
+    ];
+    const READS = ['/api/me', '/api/watched-pages', '/api/my/meetings'];
+
+    it('GET /api/me: who is signed in, read from the session cookie alone', async () => {
+      const w = await signedIn();
+      const response = await w.as('GET', '/api/me', undefined, { origin: undefined, 'x-requested-with': undefined });
+      expect(response.status).toBe(200);
+      expect(JSON.parse(response.body)).toEqual({ account: { id: w.orgId, plan: 'free', role: 'owner' }, user: { id: USER, name: '' }, notion: { connected: true } });
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect('cookies' in response).toBe(false);
+      expect(w.errors).toEqual([]);
+    });
+
+    it('the session is the cookie and nothing else: not a bearer key, not a query parameter, not a body, not another cookie', async () => {
+      const w = await signedIn();
+      for (const path of READS) {
+        expect((await w.get(path)).status, path).toBe(401);
+        expect((await w.get(path, { session: w.session, [SESSION]: w.session }, { authorization: `Bearer ${w.session}` })).status, path).toBe(401);
+        expect((await w.get(path, {}, { cookie: `session=${w.session}; ${COOKIE}=${w.session}` })).status, path).toBe(401);
+        expect((await w.get(path, {}, { cookie: `${SESSION}=${w.session}x` })).status, path).toBe(401);
+        expect(JSON.parse((await w.get(path)).body)).toEqual({ error: 'unauthorized', message: 'unauthorized' });
+      }
+      for (const [method, path, body] of WRITES.slice(1)) {
+        expect((await w.as(method, path, body, { cookie: undefined, authorization: `Bearer ${w.session}` })).status, path).toBe(401);
+      }
+      // The admin key opens none of them either.
+      for (const path of READS) expect((await w.get(path, {}, { authorization: `Bearer ${ADMIN}` })).status).toBe(401);
+      expect((await w.as('GET', '/api/me')).status).toBe(200);
+    });
+
+    it.each(WRITES)('%s %s is forbidden (403) without the header of the site, and without the Origin of the site; nothing changes', async (method, path, body) => {
+      const w = await signedIn();
+      await w.as('POST', '/api/watched-pages', { page: PAGE_ID });
+      for (const headers of [{ 'x-requested-with': undefined }, { 'x-requested-with': 'fetch' }, { origin: undefined }, { origin: 'https://evil.example' }, { origin: `${SITE}:8443` }, { referer: `${SITE}/`, origin: undefined }]) {
+        const response = await w.as(method, path, body, headers);
+        expect(response.status, JSON.stringify(headers)).toBe(403);
+        expect(JSON.parse(response.body)).toEqual({ error: 'forbidden', message: 'forbidden' });
+        expect('cookies' in response).toBe(false);
+      }
+      expect(JSON.parse((await w.as('GET', '/api/watched-pages')).body).pages).toHaveLength(1);
+      expect(JSON.parse((await w.as('GET', '/api/me')).body).notion).toEqual({ connected: true });
+    });
+
+    it('the header is read under its lower-case name, as every header of a request is', async () => {
+      const w = await signedIn();
+      expect((await w.as('POST', '/api/watched-pages', { page: PAGE_ID }, { 'x-requested-with': undefined, 'X-Requested-With': 'meetup' })).status).toBe(403);
+    });
+
+    it('a body is looked at only after the caller: whoever is not signed in, or forges the request, learns nothing from what they sent', async () => {
+      const w = await signedIn();
+      for (const body of [undefined, 'page=1', { page: 'weekly' }, { page: PAGE_ID }]) {
+        expect((await w.as('POST', '/api/watched-pages', body, { cookie: undefined })).status).toBe(401);
+        expect((await w.as('POST', '/api/watched-pages', body, { origin: 'https://evil.example' })).status).toBe(403);
+      }
+    });
+
+    it('POST /api/watched-pages registers the page named in the body, GET lists, DELETE removes the page named in the path', async () => {
+      const w = await signedIn();
+      const added = await w.as('POST', '/api/watched-pages', { page: `https://www.notion.so/Weekly-${PAGE_ID.replaceAll('-', '')}` });
+      expect(added.status).toBe(200);
+      const pages = [{ pageId: PAGE_ID, notionUrl: `https://www.notion.so/${PAGE_ID.replaceAll('-', '')}`, registeredBy: USER, createdAt: w.clock.now() }];
+      expect(JSON.parse(added.body)).toEqual({ pages });
+      expect(JSON.parse((await w.as('GET', '/api/watched-pages')).body)).toEqual({ pages });
+      const removed = await w.as('DELETE', `/api/watched-pages/${PAGE_ID}`);
+      expect([removed.status, JSON.parse(removed.body)]).toEqual([200, { pages: [] }]);
+      expect((await w.as('DELETE', `/api/watched-pages/${PAGE_ID}`)).status).toBe(404);
+      expect(w.errors).toEqual([]);
+    });
+
+    it.each([
+      ['no body', undefined, 400, 'invalid'],
+      ['a body that is not JSON', 'page=1', 400, 'invalid'],
+      ['a body that is not an object', [PAGE_ID], 400, 'invalid'],
+      ['no page', {}, 400, 'invalid'],
+      ['a page that is not an id', { page: 'weekly' }, 400, 'invalid'],
+      ['a page under another name', { pageId: PAGE_ID }, 400, 'invalid'],
+      ['a page the connection cannot read', { page: '00000000-0000-4000-8000-0000000000e2' }, 404, 'not_found'],
+    ])('POST /api/watched-pages with %s: nothing is registered', async (_what, body, status, code) => {
+      const w = await signedIn();
+      const response = await w.as('POST', '/api/watched-pages', body);
+      expect([response.status, JSON.parse(response.body).error]).toEqual([status, code]);
+      expect(JSON.parse((await w.as('GET', '/api/watched-pages')).body)).toEqual({ pages: [] });
+    });
+
+    it('POST /api/watched-pages: a page another account watches is 409 with a message that names nobody; a failing Notion is 503 with Retry-After', async () => {
+      const w = await signedIn();
+      await w.config.set(`claim:notion:${PAGE_ID}`, JSON.stringify({ orgId: 'org_other', userId: 'somebody' }));
+      const taken = await w.as('POST', '/api/watched-pages', { page: PAGE_ID });
+      expect(taken.status).toBe(409);
+      expect(JSON.parse(taken.body)).toEqual({ error: 'conflict', message: 'this page cannot be registered' });
+      await w.config.delete(`claim:notion:${PAGE_ID}`);
+      w.clock.advance(301);
+      w.notion.failures.canReadPage = new Error('notion is down');
+      const busy = await w.as('POST', '/api/watched-pages', { page: PAGE_ID });
+      expect([busy.status, busy.headers['retry-after'], JSON.parse(busy.body)]).toEqual([503, '1', { error: 'busy', message: 'busy' }]);
+    });
+
+    it('GET /api/my/meetings lists the caller\'s meetings, and passes the cursor of the query on', async () => {
+      const w = await signedIn();
+      expect([(await w.as('GET', '/api/my/meetings')).status, JSON.parse((await w.as('GET', '/api/my/meetings')).body)]).toEqual([200, { meetings: [] }]);
+      const bad = await w.as('GET', '/api/my/meetings', undefined, {}, { cursor: 'nonsense' });
+      expect([bad.status, JSON.parse(bad.body).error]).toEqual([400, 'invalid']);
+    });
+
+    it('POST /api/session/sign-out: 204, the cookie is taken out of the browser, and the session is over on the server', async () => {
+      const w = await signedIn();
+      const out = await w.as('POST', '/api/session/sign-out');
+      expect([out.status, out.body, out.cookies]).toEqual([204, '', [CLEARED]]);
+      expect((await w.as('GET', '/api/me')).status).toBe(401);
+      // Without a session there is nothing to end, and the cookie is cleared all the same.
+      const again = await w.as('POST', '/api/session/sign-out', undefined, { cookie: undefined });
+      expect([again.status, again.cookies]).toEqual([204, [CLEARED]]);
+      expect(w.errors).toEqual([]);
+    });
+
+    it('DELETE /api/connections/notion: 204, the connection is gone, the session and its cookie stay', async () => {
+      const w = await signedIn();
+      const gone = await w.as('DELETE', '/api/connections/notion');
+      expect([gone.status, gone.body]).toEqual([204, '']);
+      expect('cookies' in gone).toBe(false);
+      expect(await w.orgTokens.get(w.orgId, USER, 'notion')).toBeUndefined();
+      expect(JSON.parse((await w.as('GET', '/api/me')).body).notion).toEqual({ connected: false });
+    });
+
+    it('DELETE /api/account: 204, the cookie is taken out of the browser, and nothing of the account is left', async () => {
+      const w = await signedIn();
+      await w.as('POST', '/api/watched-pages', { page: PAGE_ID });
+      const gone = await w.as('DELETE', '/api/account');
+      expect([gone.status, gone.body, gone.cookies]).toEqual([204, '', [CLEARED]]);
+      expect((await w.as('GET', '/api/me')).status).toBe(401);
+      expect(await w.config.get(`claim:notion:${PAGE_ID}`)).toBeUndefined();
+      expect(await w.config.get(`user:notion:${USER}`)).toBeUndefined();
+      expect(await w.orgTokens.get(w.orgId, USER, 'notion')).toBeUndefined();
+    });
+
+    it('no answer of these routes holds the session id or the token, and no method but the documented one reaches them', async () => {
+      const w = await signedIn();
+      const answers = [await w.as('POST', '/api/watched-pages', { page: PAGE_ID })];
+      for (const path of READS) answers.push(await w.as('GET', path));
+      for (const [method, path, body] of [...WRITES.slice(1), WRITES[0] as [string, string]]) answers.push(await w.as(method, path, body));
+      const said = JSON.stringify(answers.map((answer) => [answer.body, answer.headers, answer.cookies]));
+      expect(said).not.toContain(w.session);
+      expect(said).not.toContain(ACCESS_TOKEN);
+      for (const [method, path] of [['POST', '/api/me'], ['DELETE', '/api/me'], ['GET', '/api/session/sign-out'], ['PUT', '/api/watched-pages'], ['DELETE', '/api/watched-pages'], ['POST', '/api/my/meetings'], ['GET', '/api/connections/notion'], ['GET', '/api/account'], ['POST', '/api/account']] as const) {
+        expect((await w.as(method, path)).status, `${method} ${path}`).toBe(404);
+      }
+    });
+
+    it('where the public connection is not configured, every one of them is a plain 404', async () => {
+      const w = oauthSetup(false);
+      for (const path of READS) expect((await w.get(path)).status, path).toBe(404);
+      for (const [method, path] of WRITES) expect((await w.get(path, {}, { origin: SITE, 'x-requested-with': 'meetup' }, method)).status, path).toBe(404);
+    });
   });
 });

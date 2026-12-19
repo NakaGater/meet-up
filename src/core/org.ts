@@ -35,7 +35,29 @@ export function orgId(value: unknown): string {
 }
 
 /**
- * Something needs the workspace of an org that has no connection to it. Like a missing token, it fails
+ * A user of an org (account): the person a connection belongs to. A user id becomes part of storage keys
+ * and of the encryption context of a token like an org id does, and is held to the same rule (the id of
+ * a Notion user, a dashed UUID, fits it).
+ */
+export class InvalidUserIdError extends Error {
+  constructor() {
+    super('Invalid user id');
+    this.name = 'InvalidUserIdError';
+  }
+}
+
+export function isUserId(value: unknown): value is string {
+  return isOrgId(value);
+}
+
+/** `value` when it is a user id; `InvalidUserIdError` otherwise. */
+export function userId(value: unknown): string {
+  if (!isUserId(value)) throw new InvalidUserIdError();
+  return value;
+}
+
+/**
+ * Something needs the workspace of an org's user who has no connection to it. Like a missing token, it fails
  * what was about to be done; nobody else's connection is used in its place.
  */
 export class OrgNotConnectedError extends Error {

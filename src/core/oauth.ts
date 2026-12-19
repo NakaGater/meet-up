@@ -1,5 +1,6 @@
 /**
- * The OAuth install of the public Notion connection: what does not depend on I/O.
+ * The OAuth flow of the public Notion connection ("Sign in with Notion") and the cookies of a browser
+ * that goes through it: what does not depend on I/O.
  */
 
 /** Longest OAuth error code that is passed on; what Notion sends beyond the specification's alphabet is not. */
@@ -16,7 +17,7 @@ export function oauthErrorCode(value: unknown): string {
 /**
  * The exchange of an authorization code failed. `status` is the HTTP status of the answer (0 when there
  * was none) and `code` a short code: the OAuth error Notion named (see `oauthErrorCode`), 'network' when
- * nothing answered in time, 'malformed' for an answer without a token or a workspace. Neither the client
+ * nothing answered in time, 'malformed' for an answer without a token, a workspace or the person who authorised. Neither the client
  * secret, the code nor anything else of the request or the answer is ever part of it.
  */
 export class OAuthExchangeError extends Error {
@@ -38,7 +39,19 @@ export const OAUTH_COOKIE = '__Host-meetup-oauth';
  * request. `maxAgeSeconds` 0 removes the cookie.
  */
 export function stateCookie(state: string, maxAgeSeconds: number): string {
-  return `${OAUTH_COOKIE}=${state}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=Lax`;
+  return hostCookie(OAUTH_COOKIE, state, maxAgeSeconds);
+}
+
+/** Name of the cookie that holds the id of a signed-in browser's session (`__Host-`, like the state cookie). */
+export const SESSION_COOKIE = '__Host-meetup-session';
+
+/** The `Set-Cookie` value for the session cookie, with the attributes of the state cookie. `maxAgeSeconds` 0 removes it. */
+export function sessionCookie(sessionId: string, maxAgeSeconds: number): string {
+  return hostCookie(SESSION_COOKIE, sessionId, maxAgeSeconds);
+}
+
+function hostCookie(name: string, value: string, maxAgeSeconds: number): string {
+  return `${name}=${value}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=Lax`;
 }
 
 /** The value of cookie `name` in a `Cookie` header (the first one of that name); undefined when there is none. */

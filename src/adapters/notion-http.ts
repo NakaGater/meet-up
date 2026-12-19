@@ -214,6 +214,22 @@ export class HttpNotionGateway implements NotionGateway {
   }
 
   /** Every child block of `blockId`, following pagination from `cursor` on. */
+  /**
+   * ONE request, made once (it runs in the http function: a rate limit is not waited out): the first child
+   * of the page, which Notion lists only for a page the connection was given. "Not there" (404: no such
+   * page for this connection) and "not a block" (400) are a no; anything else rejects.
+   */
+  async canReadPage(pageId: string): Promise<boolean> {
+    const path = blockPath(pageId, '/children?page_size=1');
+    try {
+      await this.request('GET', path, undefined, 1);
+      return true;
+    } catch (error) {
+      if (isNoSuchBlock(error)) return false;
+      throw error;
+    }
+  }
+
   private async listChildren(blockId: string, cursor?: string): Promise<unknown[]> {
     // Stryker disable next-line ObjectLiteral: equivalent - 100 is also the page size Notion uses when none is asked for
     const query = new URLSearchParams({ page_size: String(PAGE_SIZE) });

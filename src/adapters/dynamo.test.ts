@@ -243,6 +243,16 @@ describe('storage written before there were organisations', () => {
     expect((await repo.getMeeting('m2'))?.orgId).toBe('acme');
   });
 
+  it('reads a meeting stored before meetings recorded whose connection reads them as one of nobody\'s: the deployment\'s own', async () => {
+    const s = await setup();
+    const { connectionUserId, ...old } = meeting({ id: 'm3' });
+    expect(connectionUserId).toBe('');
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m3', sk: 'META', writeCount: 0, orgId: 'default', data: old } }));
+    expect((await s.meetings(0).getMeeting('m3'))?.connectionUserId).toBe('');
+    await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m4', sk: 'META', writeCount: 0, orgId: 'acme', data: meeting({ id: 'm4', orgId: 'acme', connectionUserId: 'user-1' }) } }));
+    expect((await s.meetings(0).getMeeting('m4'))?.connectionUserId).toBe('user-1');
+  });
+
   it('goes on committing to such a meeting as the default org, refuses to commit it into another one, and stores the org from then on', async () => {
     const s = await setup();
     const repo = s.meetings(0);

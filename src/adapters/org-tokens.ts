@@ -1,24 +1,24 @@
 /**
- * The access tokens of the orgs' connections, at rest: one DynamoDB row per org and provider that holds
+ * The access tokens of the connections, at rest: one DynamoDB row per org, user and provider that holds
  * nothing but ciphertext, encrypted and decrypted by AWS KMS itself (`Encrypt` / `Decrypt`; a token is far
  * below the 4096 bytes KMS takes directly, so there is no data key to keep).
  *
- *  TOK#<orgId> / <provider>   { ct: binary, updatedAt }
+ *  TOK#<orgId> / <provider>#<userId>   { ct: binary, updatedAt }
  *
  * `<provider>` is a token kind (`TOKEN_KINDS`): `notion` / `slack` for the access token of a connection,
  * `notion-refresh` for the refresh token Notion hands out with one. Each is a row and a context of its own.
  *
- * ONE customer-managed key encrypts every token; what keeps the orgs apart is the encryption context
- * `{ orgId, provider }`, which is part of what KMS authenticates: the context is never stored, it is
- * rebuilt from the row's own key when the row is read. A ciphertext copied into the row of another org
- * (or of the other provider) is therefore asked for with a context it was not encrypted under, and KMS
- * refuses it. A read that KMS refuses, for this or any other reason, fails: nothing is returned.
+ * ONE customer-managed key encrypts every token; what keeps the orgs and their users apart is the encryption
+ * context `{ orgId, userId, provider }`, which is part of what KMS authenticates: the context is never
+ * stored, it is rebuilt from the row's own key when the row is read. A ciphertext copied into the row of
+ * another org, of another user of the same org or of the other provider is therefore asked for with a
+ * context it was not encrypted under, and KMS refuses it. A read that KMS refuses, for this or any other reason, fails: nothing is returned.
  *
  * Neither a token nor a ciphertext is ever part of an error or a log line.
  */
 import { DecryptCommand, EncryptCommand, type KMSClient } from '@aws-sdk/client-kms';
 import { DeleteCommand, GetCommand, PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { orgId as checkedOrgId } from '../core/org.js';
+import { orgId as checkedOrgId, userId as checkedUserId } from '../core/org.js';
 import { TOKEN_KINDS } from '../core/ports.js';
 import type { Clock, OrgTokenStore, TokenKind } from '../core/ports.js';
 
@@ -34,7 +34,7 @@ export class InvalidProviderError extends Error {
 
 /**
  * A stored connection could not be read: what is stored is no ciphertext, or KMS refused to decrypt it
- * for this org and provider. `reason` is the kind of the failure (an error name), never its content.
+ * for this org, user and provider. `reason` is the kind of the failure (an error name), never its content.
  */
 export class ConnectionUnreadableError extends Error {
   constructor(readonly reason: string) {
@@ -53,15 +53,21 @@ export class KmsOrgTokenStore implements OrgTokenStore {
     private readonly clock: Clock,
   ) {}
 
-  /** The row of the connection and the encryption context of its token: both from the same two checked values. */
-  private address(orgId: string, provider: TokenKind): { key: { pk: string; sk: string }; context: { orgId: string; provider: string } } {
+  /** The row of the connection and the encryption context of its token: both from the same three checked values. */
+  private address(
+    orgId: string,
+    userId: string,
+    provider: TokenKind,
+  ): { key: { pk: string; sk: string }; context: { orgId: string; userId: string; provider: string } } {
     const org = checkedOrgId(orgId);
+    const user = checkedUserId(userId);
     if (!TOKEN_KINDS.includes(provider)) throw new InvalidProviderError();
-    return { key: { pk: `${TOKENS}#${org}`, sk: provider }, context: { orgId: org, provider } };
+    // (Neither a provider nor a user id holds a `#`: two different connections never share a row.)
+    return { key: { pk: `${TOKENS}#${org}`, sk: `${provider}#${user}` }, context: { orgId: org, userId: user, provider } };
   }
 
-  async put(orgId: string, provider: TokenKind, token: string): Promise<void> {
-    const { key, context } = this.address(orgId, provider);
+  async put(orgId: string, userId: string, provider: TokenKind, token: string): Promise<void> {
+    const { key, context } = this.address(orgId, userId, provider);
     const out = await this.kms.send(
       new EncryptCommand({ KeyId: this.keyId, Plaintext: new TextEncoder().encode(token), EncryptionContext: context }),
     );
@@ -69,8 +75,8 @@ export class KmsOrgTokenStore implements OrgTokenStore {
     await this.doc.send(new PutCommand({ TableName: this.table, Item: { ...key, ct: out.CiphertextBlob, updatedAt: this.clock.now() } }));
   }
 
-  async get(orgId: string, provider: TokenKind): Promise<string | undefined> {
-    const { key, context } = this.address(orgId, provider);
+  async get(orgId: string, userId: string, provider: TokenKind): Promise<string | undefined> {
+    const { key, context } = this.address(orgId, userId, provider);
     const { Item } = await this.doc.send(new GetCommand({ TableName: this.table, Key: key, ConsistentRead: true }));
     if (Item === undefined) return undefined;
     const ciphertext: unknown = Item.ct;
@@ -86,8 +92,8 @@ export class KmsOrgTokenStore implements OrgTokenStore {
     return new TextDecoder().decode(plaintext);
   }
 
-  async delete(orgId: string, provider: TokenKind): Promise<void> {
-    const { key } = this.address(orgId, provider);
+  async delete(orgId: string, userId: string, provider: TokenKind): Promise<void> {
+    const { key } = this.address(orgId, userId, provider);
     await this.doc.send(new DeleteCommand({ TableName: this.table, Key: key }));
   }
 }
@@ -97,8 +103,9 @@ export class KmsOrgTokenStore implements OrgTokenStore {
  * connection of any org, and keeps none.
  */
 export const noOrgTokens: OrgTokenStore = {
-  get: async (orgId) => {
+  get: async (orgId, userId) => {
     checkedOrgId(orgId);
+    checkedUserId(userId);
     return undefined;
   },
   put: async () => {

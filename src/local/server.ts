@@ -178,6 +178,8 @@ interface Reply {
   status: number;
   headers: Record<string, string>;
   body: string | Buffer;
+  /** `Set-Cookie` values, one header each. */
+  cookies?: string[];
 }
 
 const CONTENT_TYPES = new Map([
@@ -311,7 +313,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
 
   const server = createServer((request, response) => {
     handle(request).then(
-      (reply) => response.writeHead(reply.status, { ...reply.headers, ...(reply.page ? framable : SECURITY_HEADERS) }).end(reply.body),
+      (reply) => response.writeHead(reply.status, { ...reply.headers, ...(reply.cookies ? { 'set-cookie': reply.cookies } : {}), ...(reply.page ? framable : SECURITY_HEADERS) }).end(reply.body),
       (error: unknown) => {
         // Only a request that broke off while its body was read gets here: there is nobody to answer.
         // Stryker disable next-line StringLiteral: log text
@@ -337,11 +339,12 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
 
   /**
    * The simulated Notion behind the public connection: the client secret it gave the connection (random
-   * per run), the one redirect URI registered for it, and the authorization codes it issued (code -> workspace).
+   * per run), the one redirect URI registered for it, and the authorization codes it issued (code -> the
+   * workspace and the user who consented).
    */
   const oauthSecret = `secret_${randomIds.randomId()}`;
   const oauthRedirect = `${url}${NOTION_OAUTH_CALLBACK_PATH}`;
-  const oauthCodes = new Map<string, string>();
+  const oauthCodes = new Map<string, { workspaceId: string; userId: string }>();
   const simulatedOAuth = new HttpNotionOAuthClient({
     clientId: OAUTH_SIM_CLIENT_ID,
     clientSecret: oauthSecret,
@@ -496,8 +499,8 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
   const notionOf = (body: Record<string, unknown>): FakeNotion => workspaceOf(field(body, 'workspace'));
 
   /**
-   * Plays Notion's authorize page: the user consents at once, for the workspace named in `workspace` (a
-   * new one when none is named), and the browser is sent back to the registered redirect URI with a code
+   * Plays Notion's authorize page: the user named in `user` (a new one when none is named) consents at
+   * once, for the workspace named in `workspace` (a new one when none is named), and the browser is sent back to the registered redirect URI with a code
    * for it; with `deny`, with `error=access_denied` instead. A request that does not name the connection
    * and its registered redirect URI goes nowhere.
    */
@@ -508,9 +511,10 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     if (query.has('deny')) back.set('error', 'access_denied');
     else {
       const workspaceId = notionId({ workspace: query.get('workspace') ?? undefined }, 'workspace');
+      const userId = notionId({ user: query.get('user') ?? undefined }, 'user');
       if (!world.notionWorkspaces.has(workspaceId)) world.notionWorkspaces.set(workspaceId, new FakeNotion());
       const code = randomIds.randomId();
-      oauthCodes.set(code, workspaceId);
+      oauthCodes.set(code, { workspaceId, userId });
       back.set('code', code);
     }
     return { status: 302, headers: { location: `${oauthRedirect}?${back.toString()}`, 'cache-control': 'no-store' }, body: '' };
@@ -519,17 +523,20 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
   /**
    * Plays Notion's token endpoint: the connection must present its client id and secret (401
    * `invalid_client` otherwise); a code is exchanged once, with the redirect URI it was issued for (400
-   * `invalid_grant` otherwise), for a NEW access token that opens the code's workspace.
+   * `invalid_grant` otherwise), for a NEW access token that opens the code's workspace; the answer names the
+   * user who consented as its owner, as Notion does for a connection installed for a user.
    */
   function simToken(authorization: string | undefined, raw: string): Reply {
     if (authorization !== `Basic ${Buffer.from(`${OAUTH_SIM_CLIENT_ID}:${oauthSecret}`).toString('base64')}`) return json(401, { error: 'invalid_client' });
     const { code, redirect_uri: redirectUri } = devBody(raw);
-    const workspaceId = oauthCodes.get(String(code));
+    const issued = oauthCodes.get(String(code));
     oauthCodes.delete(String(code));
-    if (workspaceId === undefined || redirectUri !== oauthRedirect) return json(400, { error: 'invalid_grant' });
+    if (issued === undefined || redirectUri !== oauthRedirect) return json(400, { error: 'invalid_grant' });
+    const { workspaceId, userId } = issued;
     const accessToken = `ntn_sim_${randomIds.randomId()}`;
     world.workspaces.attachNotion(accessToken, workspaceOf(workspaceId));
-    return json(200, { access_token: accessToken, token_type: 'bearer', bot_id: randomUUID(), workspace_id: workspaceId, workspace_name: 'simulated workspace' });
+    const owner = { type: 'user', user: { object: 'user', id: userId, name: 'simulated user', type: 'person' } };
+    return json(200, { access_token: accessToken, token_type: 'bearer', bot_id: randomUUID(), workspace_id: workspaceId, workspace_name: 'simulated workspace', owner });
   }
 
   /** The answer of a simulated OAuth endpoint; a request it cannot make sense of is answered 400. */
@@ -551,6 +558,15 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
         const title = field(body, 'title') || 'ミーティング';
         notionOf(body).addMeetingBlock({ pageId, blockId, title, state: 'in_progress', lastActivityAt: systemClock.now() });
         return { pageId, blockId };
+      },
+    ],
+    /** The user of a customer's workspace shares a page (a new one when none is named) with the public connection: it can be registered. */
+    [
+      'POST /dev/pages',
+      (body) => {
+        const pageId = notionId(body, 'pageId');
+        notionOf(body).sharePage(pageId);
+        return { pageId };
       },
     ],
     /** Appends one transcript line. */

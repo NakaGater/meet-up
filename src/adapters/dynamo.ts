@@ -15,7 +15,7 @@
  *  PURGE          / <meetingId>          { orgId? } a deletion that began and has not finished (third audit)
  *  CFG            / <key>                { value, ttl? }   or, for an atomic counter, { n, ttl }: system-wide entries, and those of the default org
  *  CFG#<orgId>    / <key>                the same, for the entries of any other org
- *  TOK#<orgId>    / <provider>           { ct, updatedAt }   an org's Notion / Slack token as KMS ciphertext (written by org-tokens.ts, not here)
+ *  TOK#<orgId>    / <provider>#<userId>  { ct, updatedAt }   the Notion / Slack token of a user of an org as KMS ciphertext (written by org-tokens.ts, not here)
  *
  * `ttl` (epoch seconds) is the table's time-to-live attribute: DynamoDB deletes the row
  * some time after it. Connections live 24 h; meeting data lives for the retention period.
@@ -230,10 +230,12 @@ function orgIndexKey(meeting: Pick<Meeting, 'id' | 'orgId' | 'createdAt'>): Key 
 
 const LATER_FIELD_DEFAULTS: Pick<
   Meeting,
-  'orgId' | 'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt' | 'linkPendingSince' | 'rotatedAt' | 'transcriptFileId' | 'threadSearchedTs' | 'resultBlockIds' | 'resultsPendingSince'
+  'orgId' | 'connectionUserId' | 'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt' | 'linkPendingSince' | 'rotatedAt' | 'transcriptFileId' | 'threadSearchedTs' | 'resultBlockIds' | 'resultsPendingSince'
 > = {
   // A meeting stored before there were orgs belongs to the default org.
   orgId: DEFAULT_ORG_ID,
+  // ... and before connections belonged to users: it is read with no user's connection.
+  connectionUserId: '',
   aiLockUntil: '',
   opWindowStart: '',
   opWindowCount: 0,

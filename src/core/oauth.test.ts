@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OAUTH_COOKIE, OAuthExchangeError, cookieValue, oauthErrorCode, stateCookie } from './oauth.js';
+import { OAUTH_COOKIE, OAuthExchangeError, SESSION_COOKIE, cookieValue, oauthErrorCode, sessionCookie, stateCookie } from './oauth.js';
 
 describe('oauthErrorCode', () => {
   it('passes on an error code spelled like the specification spells them', () => {
@@ -67,5 +67,20 @@ describe('cookieValue', () => {
     expect(cookieValue('kk=1; xk=2; a=k; k', 'k')).toBeUndefined();
     expect(cookieValue('=k', 'k')).toBeUndefined();
     expect(cookieValue('k', '')).toBeUndefined();
+  });
+});
+
+describe('the session cookie', () => {
+  it('is bound to this host over HTTPS for every path, hidden from scripts, and not sent with a request another site makes (only with a navigation)', () => {
+    expect(SESSION_COOKIE).toBe('__Host-meetup-session');
+    expect(sessionCookie('s3ssion', 2592000)).toBe('__Host-meetup-session=s3ssion; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax');
+    // No Domain attribute: a __Host- cookie must not have one, and a subdomain never gets it.
+    expect(sessionCookie('s3ssion', 1)).not.toMatch(/domain/i);
+  });
+
+  it('is removed by a maximum age of zero, and is found among the cookies of a request under its own name only', () => {
+    expect(sessionCookie('', 0)).toBe('__Host-meetup-session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax');
+    expect(cookieValue(`${OAUTH_COOKIE}=state; ${SESSION_COOKIE}=sess`, SESSION_COOKIE)).toBe('sess');
+    expect(cookieValue(`${OAUTH_COOKIE}=state; meetup-session=sess`, SESSION_COOKIE)).toBeUndefined();
   });
 });

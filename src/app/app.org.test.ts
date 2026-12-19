@@ -16,6 +16,9 @@ import type { SlackEventResult } from './app.js';
 import { defaultConfig } from './config.js';
 import type { AppConfig } from './config.js';
 
+/** The user of an org whose connection is meant, where a test is not about users. */
+const U = 'user-1';
+
 const ADMIN = 'admin-secret-0123456789-0123456789';
 const KEY = 'the-edit-key';
 const PAGE = 'page-1';
@@ -52,6 +55,7 @@ async function storeMeeting(w: World, over: Partial<Meeting> = {}, sourceKey?: s
     ...fixtureMeeting,
     id: 'acme-m1',
     orgId: 'acme',
+    connectionUserId: U,
     status: 'live',
     source: { type: 'push' },
     editKeyHash: hashKey(KEY),
@@ -205,7 +209,7 @@ describe('a log line that names a meeting names its org', () => {
   it('for a meeting of another org: through ticks that fail, history, rotation, deletion and the sweep that finishes it', async () => {
     const w = setup({ deleteRowsPerCall: 1, summarize: { ...defaultConfig().summarize, minChars: 1, maxWaitSeconds: 0 } });
     // The meeting's org reads its own Notion workspace, through its own connection.
-    await w.app.storeConnection('acme', 'notion', 'ntn_acme-token');
+    await w.app.storeConnection('acme', U, 'notion', 'ntn_acme-token');
     const notion = w.workspaces.notion('ntn_acme-token');
     notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk' });
     for (const text of ['budget-figure', 'hiring-plan', 'launch-date']) notion.appendTranscript('blk', text, 'Ann');

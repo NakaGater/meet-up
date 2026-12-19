@@ -543,6 +543,8 @@ describe('meeting detection', () => {
     expect(await stored(w, id)).toEqual({
       id,
       orgId: 'default',
+      // The default org's meetings are read with the deployment's own connection: no user's.
+      connectionUserId: '',
       title: 'Weekly sync',
       status: 'live',
       source: { type: 'notion', pageId: PAGE, blockId: 'blk' },

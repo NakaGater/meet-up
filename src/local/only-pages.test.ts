@@ -31,6 +31,7 @@ function inner(blocks: DetectedMeetingBlock[] = []) {
     updateBoardLink: async (...args) => void note('update', ...args),
     removeBoardLink: async (...args) => void note('remove', ...args),
     writeResults: async (...args) => (note('write', ...args), ['w1', 'w2']),
+    canReadPage: async (...args) => (note('can', ...args), true),
   };
   return { gateway, calls };
 }
@@ -149,6 +150,18 @@ describe('writing results', () => {
     const { gateway, calls } = inner();
     expect(await onlyPages(gateway, [LISTED]).writeResults(LISTED_HYPHENATED, ['old'], blocks)).toEqual(['w1', 'w2']);
     expect(calls).toEqual([{ method: 'write', args: [LISTED_HYPHENATED, ['old'], blocks] }]);
+  });
+});
+
+describe('whether a page can be read', () => {
+  it('asks the inner gateway about a listed page and gives its answer back; a page outside the list is a no without a call', async () => {
+    const { gateway, calls } = inner();
+    const wrapped = onlyPages(gateway, [LISTED]);
+    expect(await wrapped.canReadPage(LISTED_HYPHENATED)).toBe(true);
+    expect(await wrapped.canReadPage(OTHER)).toBe(false);
+    expect(calls).toEqual([{ method: 'can', args: [LISTED_HYPHENATED] }]);
+    gateway.canReadPage = async () => false;
+    expect(await wrapped.canReadPage(LISTED)).toBe(false);
   });
 });
 

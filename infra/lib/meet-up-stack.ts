@@ -123,7 +123,7 @@ const FUNCTION_SECRETS: Record<FunctionName, string[]> = {
 
 /**
  * The connections of the orgs (their Notion and Slack access tokens) are rows of the table that hold only
- * ciphertext made by ONE customer-managed KMS key, with the encryption context `{ orgId, provider }`
+ * ciphertext made by ONE customer-managed KMS key, with the encryption context `{ orgId, userId, provider }`
  * (src/adapters/org-tokens.ts). Which providers' tokens each function may DECRYPT: exactly those of the
  * workspaces it calls. ws calls neither and gets no access to the key at all (nor its ARN). `slack` is
  * added to http and tick when Slack huddles are on (the two functions that call Slack), and only then.
@@ -146,7 +146,7 @@ export const CONNECTION_ENCRYPT_FUNCTIONS: FunctionName[] = ['http'];
  */
 export const OAUTH_ENCRYPT_ONLY_PROVIDERS = ['notion-refresh'];
 /** The keys of the encryption context, as the adapter sends them. */
-export const CONNECTION_CONTEXT_KEYS = ['orgId', 'provider'];
+export const CONNECTION_CONTEXT_KEYS = ['orgId', 'userId', 'provider'];
 
 /** Item-level DynamoDB actions the adapters use. No Scan, no table administration. */
 const TABLE_RW_ACTIONS = [
@@ -527,12 +527,13 @@ export class MeetUpStack extends Stack {
         }),
       );
     }
-    // The orgs' connections: only with the full context `{ orgId, provider }` and no other key in it, and only
-    // for the providers the function calls. (IAM cannot tie `orgId` to a caller: every function acts for every
-    // org. What it does enforce: a ciphertext is only ever used as the token of the org and provider it names.)
+    // The orgs' connections: only with the full context `{ orgId, userId, provider }` and no other key in it,
+    // and only for the providers the function calls. (IAM cannot tie `orgId` or `userId` to a caller: every
+    // function acts for every org. What it does enforce: a ciphertext is only ever used as the token of the
+    // org, user and provider it names.)
     const connectionContext = (providers: string[]): Record<string, Record<string, unknown>> => ({
       StringEquals: { 'kms:EncryptionContext:provider': providers },
-      Null: { 'kms:EncryptionContext:orgId': 'false' },
+      Null: { 'kms:EncryptionContext:orgId': 'false', 'kms:EncryptionContext:userId': 'false' },
       'ForAllValues:StringEquals': { 'kms:EncryptionContextKeys': CONNECTION_CONTEXT_KEYS },
     });
     for (const [name, fn] of Object.entries(functions) as Array<[FunctionName, nodejs.NodejsFunction]>) {

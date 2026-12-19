@@ -9,7 +9,10 @@ const CLIENT_SECRET = 'secret_CLIENT-do-not-leak';
 const REDIRECT = 'https://board.example/oauth/notion/callback';
 const CODE = 'code-ABC-do-not-leak';
 const WORKSPACE = 'e202e8c9-0990-40af-855f-ff8f872b1ec6';
-const GRANT = { access_token: 'ntn_ACCESS-do-not-leak', token_type: 'bearer', bot_id: 'b0t', workspace_id: WORKSPACE, workspace_name: 'Acme' };
+const USER = '7c1e5f0a-1111-4222-8333-444455556666';
+/** As Notion answers for a connection installed for a user: the owner is the person who authorised. */
+const OWNER = { type: 'user', user: { object: 'user', id: USER, name: 'Ann Example', avatar_url: null, type: 'person', person: { email: 'ann@example.com' } } };
+const GRANT = { access_token: 'ntn_ACCESS-do-not-leak', token_type: 'bearer', bot_id: 'b0t', workspace_id: WORKSPACE, workspace_name: 'Acme', owner: OWNER };
 
 interface Call {
   url: string;
@@ -70,7 +73,7 @@ describe('authorizeUrl', () => {
 describe('exchangeCode', () => {
   it('posts the code and the redirect URI as JSON, authenticated with the client id and secret, and returns the grant', async () => {
     const { client, calls, deadlines, signal } = setup(Response.json(GRANT));
-    expect(await client.exchangeCode(CODE, REDIRECT)).toEqual({ accessToken: GRANT.access_token, workspaceId: WORKSPACE });
+    expect(await client.exchangeCode(CODE, REDIRECT)).toEqual({ accessToken: GRANT.access_token, workspaceId: WORKSPACE, userId: USER, userName: 'Ann Example' });
     expect(NOTION_TOKEN_URL).toBe('https://api.notion.com/v1/oauth/token');
     expect(calls).toEqual([
       {
@@ -112,11 +115,13 @@ describe('exchangeCode', () => {
     expect(await setup(Response.json({ ...GRANT, refresh_token: 'nrt_REFRESH' })).client.exchangeCode(CODE, REDIRECT)).toEqual({
       accessToken: GRANT.access_token,
       workspaceId: WORKSPACE,
+      userId: USER,
+      userName: 'Ann Example',
       refreshToken: 'nrt_REFRESH',
     });
     for (const refresh_token of [null, undefined, 5, { token: 'x' }]) {
       const grant = await setup(Response.json({ ...GRANT, refresh_token })).client.exchangeCode(CODE, REDIRECT);
-      expect(grant).toEqual({ accessToken: GRANT.access_token, workspaceId: WORKSPACE });
+      expect(grant).toEqual({ accessToken: GRANT.access_token, workspaceId: WORKSPACE, userId: USER, userName: 'Ann Example' });
       expect('refreshToken' in grant).toBe(false);
     }
   });
@@ -152,6 +157,26 @@ describe('exchangeCode', () => {
     for (const status of [201, 202, 400]) {
       const error = await failure(setup(Response.json(GRANT, { status })).client.exchangeCode(CODE, REDIRECT));
       expect({ status: error.status, code: error.code }).toEqual({ status, code: 'unknown' });
+    }
+  });
+
+  it('takes the id and the name of the person who authorised from the owner of the grant, and nothing else of the person', async () => {
+    const grant = await setup(Response.json(GRANT)).client.exchangeCode(CODE, REDIRECT);
+    expect(grant).toEqual({ accessToken: GRANT.access_token, workspaceId: WORKSPACE, userId: USER, userName: 'Ann Example' });
+    expect(JSON.stringify(grant)).not.toContain('ann@example.com');
+    // A person without a name (or with something that is no text for one) is a person all the same.
+    for (const name of [undefined, null, 7, { first: 'Ann' }]) {
+      const owner = { type: 'user', user: { object: 'user', id: USER, name } };
+      const unnamed = await setup(Response.json({ ...GRANT, owner })).client.exchangeCode(CODE, REDIRECT);
+      expect(unnamed).toEqual({ accessToken: GRANT.access_token, workspaceId: WORKSPACE, userId: USER });
+      expect('userName' in unnamed).toBe(false);
+    }
+  });
+
+  it('fails as malformed when the grant does not say who authorised: a connection installed for a workspace signs nobody in', async () => {
+    for (const owner of [undefined, null, 'user', { type: 'workspace', workspace: true }, { type: 'user' }, { type: 'user', user: null }, { type: 'user', user: { object: 'user' } }, { type: 'user', user: { id: 7 } }]) {
+      const error = await failure(setup(Response.json({ ...GRANT, owner })).client.exchangeCode(CODE, REDIRECT));
+      expect({ status: error.status, code: error.code }, JSON.stringify(owner)).toEqual({ status: 200, code: 'malformed' });
     }
   });
 

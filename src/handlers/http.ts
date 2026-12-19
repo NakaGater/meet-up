@@ -73,9 +73,9 @@ export function makeHttpHandler(app: () => Promise<App>, logger: Pick<Logger, 'e
     if (event.rawPath.startsWith(ADMIN_PREFIX) && (response.status === 401 || response.status === 403)) {
       logger.warn(ADMIN_REFUSED, { status: response.status });
     }
-    // ... and wants a cookie to set in a list of its own, not among the headers.
-    const { 'set-cookie': cookie, ...sent } = response.headers;
-    return { statusCode: response.status, headers: sent, ...(cookie === undefined ? {} : { cookies: [cookie] }), body: response.body };
+    // ... and wants the cookies to set in a list of their own, not among the headers.
+    const { status, headers: sent, cookies, body } = response;
+    return { statusCode: status, headers: sent, ...(cookies === undefined ? {} : { cookies }), body };
   };
 }
 

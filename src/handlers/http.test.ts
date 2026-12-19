@@ -626,6 +626,7 @@ describe('cameThroughCloudFront / lowerCaseHeaders / loggablePath', () => {
 
 describe('http handler: cookies (payload format 2.0)', () => {
   const WORKSPACE = 'aaaaaaaa-0000-4000-8000-00000000000a';
+  const USER = 'cccccccc-0000-4000-8000-00000000000c';
   const COOKIE = '__Host-meetup-oauth';
 
   /** The HTTP Lambda on an app that has the public Notion connection. */
@@ -633,7 +634,7 @@ describe('http handler: cookies (payload format 2.0)', () => {
     const w = createWorld();
     const notionOAuth: NotionOAuthClient = {
       authorizeUrl: (redirectUri, state) => `https://notion.example/authorize?redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`,
-      exchangeCode: async () => ({ accessToken: 'ntn_ACCESS-TOKEN', workspaceId: WORKSPACE }),
+      exchangeCode: async () => ({ accessToken: 'ntn_ACCESS-TOKEN', workspaceId: WORKSPACE, userId: USER }),
     };
     const app = createApp({ ...w, notionOAuth }, defaultConfig({ publicBaseUrl: 'https://board.example', adminKey: ADMIN_KEY }));
     const run = makeHttpHandler(async () => app, w.log, async () => ORIGIN_SECRET);
@@ -657,8 +658,18 @@ describe('http handler: cookies (payload format 2.0)', () => {
     const state = new URL((await call('/oauth/notion/start')).headers?.location as string).searchParams.get('state') as string;
     const done = await call('/oauth/notion/callback', { state, code: 'the-code' }, { cookies: ['theme=dark', `${COOKIE}=${state}`] });
     expect([done.statusCode, done.headers?.location]).toEqual([302, 'https://board.example/connected.html']);
-    expect(done.cookies).toEqual([`${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`]);
-    expect(await w.config.get(`orgmap:notion:${WORKSPACE}`)).toMatch(/^org_/);
+    // Two cookies, each an entry of its own (folded into one header, the second would be lost).
+    expect(done.cookies).toEqual([
+      `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
+      expect.stringMatching(/^__Host-meetup-session=[A-Za-z0-9_-]+; Path=\/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax$/),
+    ]);
+    expect(Object.keys(done.headers ?? {}).sort()).toEqual(['cache-control', 'content-type', 'location', 'referrer-policy', 'x-content-type-options']);
+    expect(await w.config.get(`user:notion:${USER}`)).toMatch(/^org_/);
+    // The session cookie comes back in the list of the next request, and is the caller.
+    const session = String(done.cookies?.[1]).split(';')[0] as string;
+    const me = await call('/api/me', {}, { cookies: ['theme=dark', session] });
+    expect([me.statusCode, JSON.parse(me.body as string).user]).toEqual([200, { id: USER, name: '' }]);
+    expect((await call('/api/me', {}, { cookies: ['theme=dark'] })).statusCode).toBe(401);
   });
 
   it('takes the cookies from that list alone: a cookie header of the event is not what the browser sent', async () => {
@@ -670,7 +681,7 @@ describe('http handler: cookies (payload format 2.0)', () => {
     // ... and without cookies there is no state.
     const none = await call('/oauth/notion/callback', { state, code: 'c' });
     expect(none.headers?.location).toBe('https://board.example/connect-failed.html');
-    expect(await w.config.get(`orgmap:notion:${WORKSPACE}`)).toBeUndefined();
+    expect(await w.config.get(`user:notion:${USER}`)).toBeUndefined();
   });
 
   it('sets no cookie with any other answer', async () => {

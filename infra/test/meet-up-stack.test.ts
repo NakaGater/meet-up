@@ -328,8 +328,8 @@ describe('MeetUpStack (default configuration)', () => {
         statementsFor(template, fns[name].fn).filter((s) => asArray(s.Resource).some((r) => render(r) === KEY_ARN));
       const contextOf = (providers: string[]) => ({
         StringEquals: { 'kms:EncryptionContext:provider': providers },
-        Null: { 'kms:EncryptionContext:orgId': 'false' },
-        'ForAllValues:StringEquals': { 'kms:EncryptionContextKeys': ['orgId', 'provider'] },
+        Null: { 'kms:EncryptionContext:orgId': 'false', 'kms:EncryptionContext:userId': 'false' },
+        'ForAllValues:StringEquals': { 'kms:EncryptionContextKeys': ['orgId', 'userId', 'provider'] },
       });
 
       it('is one symmetric customer-managed key, rotated, and kept when the stack is deleted', () => {

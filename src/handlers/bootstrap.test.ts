@@ -13,6 +13,9 @@ import { appConfigFromEnv, createRuntimeLoader, lazySummarizer, log, notionOAuth
 import { ADMIN_KEY, ORIGIN_SECRET, httpEvent, sqsEvent, wsEvent } from '../local/lambda-world.test.helper.js';
 import { SlackSimulator } from '../local/slack-sim.js';
 
+/** The user of an org whose connection is meant, where a test is not about users. */
+const U = 'user-1';
+
 // aws-sdk-client-mock's typings lag behind the installed AWS SDK (its runtime API is compatible),
 // so the mock is used through this minimal structural view. The SDK clients are the true boundary:
 // everything above them (adapters, application, handlers) is real.
@@ -209,13 +212,13 @@ describe('notionOAuthFromEnv', () => {
   });
 
   it("sends the browser to Notion with the client id, and exchanges a code at Notion with the id and the secret", async () => {
-    const fetcher = vi.fn(async () => new Response(JSON.stringify({ access_token: 'ntn_x', workspace_id: 'aaaaaaaa-0000-4000-8000-00000000000a' }), { status: 200 }));
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ access_token: 'ntn_x', workspace_id: 'aaaaaaaa-0000-4000-8000-00000000000a', owner: { type: 'user', user: { id: 'cccccccc-0000-4000-8000-00000000000c' } } }), { status: 200 }));
     const client = notionOAuthFromEnv({ NOTION_OAUTH_CLIENT_ID: CLIENT_ID }, { 'notion-oauth-client-secret': CLIENT_SECRET }, fetcher as unknown as typeof fetch);
     const url = new URL(client?.authorizeUrl('https://b/oauth/notion/callback', 'the-state') as string);
     expect(`${url.origin}${url.pathname}`).toBe('https://api.notion.com/v1/oauth/authorize');
     expect(url.searchParams.get('client_id')).toBe(CLIENT_ID);
     expect(url.toString()).not.toContain(CLIENT_SECRET);
-    expect(await client?.exchangeCode('the-code', 'https://b/oauth/notion/callback')).toEqual({ accessToken: 'ntn_x', workspaceId: 'aaaaaaaa-0000-4000-8000-00000000000a' });
+    expect(await client?.exchangeCode('the-code', 'https://b/oauth/notion/callback')).toEqual({ accessToken: 'ntn_x', workspaceId: 'aaaaaaaa-0000-4000-8000-00000000000a', userId: 'cccccccc-0000-4000-8000-00000000000c' });
     const [target, init] = fetcher.mock.calls[0] as unknown as [string, { headers: Record<string, string> }];
     expect(target).toBe('https://api.notion.com/v1/oauth/token');
     expect(init.headers.authorization).toBe(`Basic ${Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64')}`);
@@ -543,7 +546,7 @@ describe('the Lambda entry points, from environment variables to the AWS SDK', (
     const row = (meeting: Partial<Meeting>): Record<string, unknown> => ({
       writeCount: 0,
       orgId: 'acme',
-      data: { ...fixtureMeeting, orgId: 'acme', status: 'ended', ...meeting },
+      data: { ...fixtureMeeting, orgId: 'acme', connectionUserId: U, status: 'ended', ...meeting },
     });
     const MEETINGS: Record<string, Record<string, unknown>> = {
       'M#acme-notion': row({ id: 'acme-notion', source: { type: 'notion', pageId: 'page', blockId: 'blk' }, calloutBlockIds: ['11111111-2222-4333-8444-555555555555'] }),
@@ -574,13 +577,13 @@ describe('the Lambda entry points, from environment variables to the AWS SDK', (
     it('stores a token as ciphertext made with the key of CONNECTIONS_KMS_ARN, and acts for the org with what KMS decrypts', async () => {
       const w = world();
       const { app } = await createRuntimeLoader({ ...WIRING, SECRET_NAMES, CONNECTIONS_KMS_ARN: KEY_ARN })();
-      await app.storeConnection('acme', 'notion', ACME_NOTION);
-      await app.storeConnection('acme', 'slack', ACME_SLACK);
+      await app.storeConnection('acme', U, 'notion', ACME_NOTION);
+      await app.storeConnection('acme', U, 'slack', ACME_SLACK);
       expect(w.fake.calls).toEqual([
-        { operation: 'Encrypt', keyId: KEY_ARN, context: { orgId: 'acme', provider: 'notion' } },
-        { operation: 'Encrypt', keyId: KEY_ARN, context: { orgId: 'acme', provider: 'slack' } },
+        { operation: 'Encrypt', keyId: KEY_ARN, context: { orgId: 'acme', userId: U, provider: 'notion' } },
+        { operation: 'Encrypt', keyId: KEY_ARN, context: { orgId: 'acme', userId: U, provider: 'slack' } },
       ]);
-      const stored = w.rows.get('TOK#acme/notion') as { ct: Uint8Array; updatedAt: string };
+      const stored = w.rows.get(`TOK#acme/notion#${U}`) as { ct: Uint8Array; updatedAt: string };
       expect(stored.ct).toBeInstanceOf(Uint8Array);
       expect(Buffer.from(stored.ct).includes(Buffer.from(ACME_NOTION))).toBe(false);
       expect(Date.parse(stored.updatedAt)).toBeGreaterThan(Date.now() - 60_000);
@@ -594,8 +597,8 @@ describe('the Lambda entry points, from environment variables to the AWS SDK', (
         ['slack.com', `Bearer ${ACME_SLACK}`],
       ]);
       expect(w.fake.calls.slice(2)).toEqual([
-        { operation: 'Decrypt', keyId: KEY_ARN, context: { orgId: 'acme', provider: 'notion' } },
-        { operation: 'Decrypt', keyId: KEY_ARN, context: { orgId: 'acme', provider: 'slack' } },
+        { operation: 'Decrypt', keyId: KEY_ARN, context: { orgId: 'acme', userId: U, provider: 'notion' } },
+        { operation: 'Decrypt', keyId: KEY_ARN, context: { orgId: 'acme', userId: U, provider: 'slack' } },
       ]);
     });
 
@@ -612,9 +615,9 @@ describe('the Lambda entry points, from environment variables to the AWS SDK', (
     it.each([undefined, ''])('a function without CONNECTIONS_KMS_ARN (%j) has no connection of any org: nothing is sent, stored or asked of KMS', async (keyId) => {
       const w = world();
       // Even with a ciphertext row in the table.
-      w.rows.set('TOK#acme/notion', { pk: 'TOK#acme', sk: 'notion', ct: new Uint8Array([1, 2, 3]) });
+      w.rows.set(`TOK#acme/notion#${U}`, { pk: 'TOK#acme', sk: `notion#${U}`, ct: new Uint8Array([1, 2, 3]) });
       const { app } = await createRuntimeLoader({ ...WIRING, SECRET_NAMES, CONNECTIONS_KMS_ARN: keyId })();
-      await expect(app.storeConnection('acme', 'slack', ACME_SLACK)).rejects.toMatchObject({ name: 'ConnectionUnreadableError', reason: 'NoKey' });
+      await expect(app.storeConnection('acme', U, 'slack', ACME_SLACK)).rejects.toMatchObject({ name: 'ConnectionUnreadableError', reason: 'NoKey' });
       await app.deleteMeeting('acme-notion', ADMIN_KEY);
       await app.deleteMeeting('acme-slack', ADMIN_KEY);
       expect(w.requests).toEqual([]);

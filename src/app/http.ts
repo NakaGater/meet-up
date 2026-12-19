@@ -4,8 +4,10 @@
  */
 import { validateHumanOp } from '../core/board.js';
 import type { App, IngestSegment } from './app.js';
-import { OAUTH_COOKIE, cookieValue, stateCookie } from '../core/oauth.js';
+import { OAUTH_COOKIE, SESSION_COOKIE, cookieValue, sessionCookie, stateCookie } from '../core/oauth.js';
+import type { SessionCaller } from './accounts.js';
 import {
+  CSRF_HEADER,
   MAX_BODY_BYTES,
   MAX_SEQ,
   MAX_TOKEN_LABEL,
@@ -13,6 +15,7 @@ import {
   NOTION_OAUTH_START_PATH,
   OAUTH_STATE_SECONDS,
   RETRY_AFTER_SECONDS,
+  SESSION_SECONDS,
   TRANSCRIPT_MAX_PAGE_SIZE,
 } from './config.js';
 import { AppError, STATUS_BY_CODE } from './errors.js';
@@ -30,6 +33,8 @@ export interface HttpResponse {
   status: number;
   headers: Record<string, string>;
   body: string;
+  /** The `Set-Cookie` values of the answer, one header each (a transport must not fold them into one). Absent = none. */
+  cookies?: string[];
 }
 
 /** SEC-6: everything is served from one origin, so no response carries a CORS header. */
@@ -45,19 +50,47 @@ interface Reply {
   data?: unknown;
   /** Headers of this answer, in addition to those every answer carries. */
   headers?: Record<string, string>;
+  /** Cookies this answer sets or removes. */
+  cookies?: string[];
 }
 
 /**
- * Sends the browser on to `location` and sets (or, with `maxAgeSeconds` 0, removes) the state cookie of
- * the Notion install. The address the browser leaves may carry a code and a state: it is not passed on as
- * a referrer.
+ * Sends the browser on to `location` with `cookies`. The address the browser leaves may carry a code and
+ * a state: it is not passed on as a referrer.
  */
-const redirect = (location: string, state: string, maxAgeSeconds: number): Reply => ({
+const redirect = (location: string, cookies: string[]): Reply => ({
   status: 302,
-  headers: { location, 'set-cookie': stateCookie(state, maxAgeSeconds), 'referrer-policy': 'no-referrer' },
+  headers: { location, 'referrer-policy': 'no-referrer' },
+  cookies,
 });
 
 const NO_CONTENT: Reply = { status: 204 };
+/** The answer that also takes the session cookie out of the browser: the session is over. */
+const SIGNED_OUT: Reply = { status: 204, cookies: [sessionCookie('', 0)] };
+
+/**
+ * Who a request of a signed-in person says it is from (see accounts.ts): the session cookie, and the two
+ * headers of the CSRF defence. Nothing else of the request names an account or a user.
+ */
+const callerOf = (request: HttpRequest): SessionCaller => ({
+  session: cookieValue(request.headers.cookie, SESSION_COOKIE),
+  origin: request.headers.origin,
+  requestedWith: request.headers[CSRF_HEADER],
+});
+
+/**
+ * The page a request to register one names. A body that names none reads as no page, which the use case
+ * refuses AFTER it has looked at the caller: whoever is not signed in learns nothing from the body they sent.
+ */
+function pageIn(body: string): unknown {
+  let page: unknown;
+  try {
+    page = jsonObject(body).page;
+  } catch {
+    // Names no page.
+  }
+  return page;
+}
 
 const BEARER = /^Bearer\s+(\S+)$/i;
 
@@ -130,11 +163,11 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
   ],
   [
     'GET',
-    // The install of the public Notion connection begins here: on to Notion, with the state in a cookie of this browser.
+    // "Sign in with Notion" begins here: on to Notion, with the state in a cookie of this browser.
     NOTION_OAUTH_START_PATH,
     async (app) => {
       const { url, state } = await app.startNotionInstall();
-      return redirect(url, state, OAUTH_STATE_SECONDS);
+      return redirect(url, [stateCookie(state, OAUTH_STATE_SECONDS)]);
     },
   ],
   [
@@ -144,8 +177,45 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
     async (app, _id, _key, request) => {
       const { state, code, error } = request.query;
       const cookieState = cookieValue(request.headers.cookie, OAUTH_COOKIE);
-      const { redirectUrl } = await app.completeNotionInstall({ state, cookieState, code, error });
-      return redirect(redirectUrl, '', 0);
+      const cookieSession = cookieValue(request.headers.cookie, SESSION_COOKIE);
+      const { redirectUrl, session } = await app.completeNotionInstall({ state, cookieState, cookieSession, code, error });
+      // A person who signed in gets the cookie of the NEW session (the one the browser held is over, server-side).
+      const signedIn = session === undefined ? [] : [sessionCookie(session, SESSION_SECONDS)];
+      return redirect(redirectUrl, [stateCookie('', 0), ...signedIn]);
+    },
+  ],
+  // What a signed-in person does (accounts.ts). The session cookie says who; no path or body names an account.
+  ['GET', '/api/me', async (app, _id, _key, request) => ok(await app.me(callerOf(request)))],
+  [
+    'POST',
+    '/api/session/sign-out',
+    async (app, _id, _key, request) => {
+      await app.signOut(callerOf(request));
+      return SIGNED_OUT;
+    },
+  ],
+  ['GET', '/api/watched-pages', async (app, _id, _key, request) => ok(await app.listWatchedPages(callerOf(request)))],
+  [
+    'POST',
+    '/api/watched-pages',
+    async (app, _id, _key, request) => ok(await app.addWatchedPage(callerOf(request), pageIn(request.body))),
+  ],
+  ['DELETE', '/api/watched-pages/:id', async (app, id, _key, request) => ok(await app.removeWatchedPage(callerOf(request), id))],
+  ['GET', '/api/my/meetings', async (app, _id, _key, request) => ok(await app.listMyMeetings(callerOf(request), request.query.cursor))],
+  [
+    'DELETE',
+    '/api/connections/notion',
+    async (app, _id, _key, request) => {
+      await app.disconnectNotion(callerOf(request));
+      return NO_CONTENT;
+    },
+  ],
+  [
+    'DELETE',
+    '/api/account',
+    async (app, _id, _key, request) => {
+      await app.deleteAccount(callerOf(request));
+      return SIGNED_OUT;
     },
   ],
   ['GET', '/api/meetings/:id', async (app, id, key) => ok(await app.getSnapshot(id, key))],
@@ -275,5 +345,6 @@ export async function route(app: App, request: HttpRequest, onError?: (error: un
       reply = { status: 500, data: { error: 'internal' } };
     }
   }
-  return { status: reply.status, headers, body: reply.data === undefined ? '' : JSON.stringify(reply.data) };
+  const response = { status: reply.status, headers, body: reply.data === undefined ? '' : JSON.stringify(reply.data) };
+  return reply.cookies === undefined ? response : { ...response, cookies: reply.cookies };
 }

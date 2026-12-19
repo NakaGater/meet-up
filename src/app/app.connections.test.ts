@@ -23,6 +23,9 @@ import { defaultConfig } from './config.js';
 import type { AppConfig } from './config.js';
 import { AppError } from './errors.js';
 
+/** The user of an org whose connection is meant, where a test is not about users. */
+const U = 'user-1';
+
 const ADMIN = 'admin-secret-0123456789-0123456789';
 const KEY = 'the-edit-key';
 const PAGE = 'page-1';
@@ -45,8 +48,8 @@ async function setup(overrides: Partial<AppConfig> = {}) {
   });
   const app = createApp(world, config);
   for (const org of ['acme', 'beta'] as const) {
-    await app.storeConnection(org, 'notion', TOKENS[org].notion);
-    await app.storeConnection(org, 'slack', TOKENS[org].slack);
+    await app.storeConnection(org, U, 'notion', TOKENS[org].notion);
+    await app.storeConnection(org, U, 'slack', TOKENS[org].slack);
   }
   const notion: Record<Org, FakeNotion> = {
     acme: world.workspaces.notion(TOKENS.acme.notion),
@@ -92,6 +95,8 @@ async function storeMeeting(w: World, orgId: string, source: MeetingSource, over
     ...fixtureMeeting,
     id: `${orgId}-${source.type}`,
     orgId,
+    // Read and written with the connection of this user of the org (the default org's is the deployment's own).
+    connectionUserId: U,
     title: '',
     status: 'live',
     source,
@@ -322,8 +327,8 @@ describe('an org without a connection borrows none', () => {
 
   it('an org connected to one provider only uses neither its other connection nor that of anybody else for the other', async () => {
     const w = await setup();
-    await w.app.removeConnection('acme', 'slack');
-    await w.app.removeConnection('beta', 'notion');
+    await w.app.removeConnection('acme', U, 'slack');
+    await w.app.removeConnection('beta', U, 'notion');
     const acme = await storeMeeting(w, 'acme', slackSource(w));
     const beta = await storeMeeting(w, 'beta', notionSource);
     await w.app.tick(acme.id, 0);
@@ -349,7 +354,7 @@ describe('storing and removing a connection', () => {
     await w.app.tick(m.id, 0);
     expect(await texts(w, m.id)).toEqual([]);
 
-    await w.app.storeConnection('gamma', 'notion', 'ntn_GAMMA-first');
+    await w.app.storeConnection('gamma', U, 'notion', 'ntn_GAMMA-first');
     const first = w.workspaces.notion('ntn_GAMMA-first');
     first.addMeetingBlock({ pageId: PAGE, blockId: BLOCK });
     first.appendTranscript(BLOCK, 'gamma-first-line', 'Ann');
@@ -357,7 +362,7 @@ describe('storing and removing a connection', () => {
     expect(await texts(w, m.id)).toEqual(['gamma-first-line']);
 
     // Replaced within the time the first one is remembered: the app forgets it in this container.
-    await w.app.storeConnection('gamma', 'notion', 'ntn_GAMMA-second');
+    await w.app.storeConnection('gamma', U, 'notion', 'ntn_GAMMA-second');
     const second = w.workspaces.notion('ntn_GAMMA-second');
     second.addMeetingBlock({ pageId: PAGE, blockId: BLOCK });
     second.appendTranscript(BLOCK, 'gamma-second-line', 'Ann');
@@ -365,14 +370,14 @@ describe('storing and removing a connection', () => {
     await w.app.tick(m.id, 2);
     expect(await texts(w, m.id)).toEqual(['gamma-first-line', 'gamma-second-line']);
 
-    await w.app.removeConnection('gamma', 'notion');
+    await w.app.removeConnection('gamma', U, 'notion');
     second.appendTranscript(BLOCK, 'gamma-second-again', 'Ann');
     await w.app.tick(m.id, 3);
     expect(await texts(w, m.id)).toEqual(['gamma-first-line', 'gamma-second-line']);
     expect(warnings(w).at(-1)).toMatchObject({ orgId: 'gamma', error: 'OrgNotConnectedError' });
     // Removing it again, or one that never was, is fine.
-    await w.app.removeConnection('gamma', 'notion');
-    await w.app.removeConnection('delta', 'slack');
+    await w.app.removeConnection('gamma', U, 'notion');
+    await w.app.removeConnection('delta', U, 'slack');
   });
 
   it('in another container, a removed connection goes on being used for at most five minutes', async () => {
@@ -381,7 +386,7 @@ describe('storing and removing a connection', () => {
     // The other container has its own memory of connections, and the same stores.
     const other = createApp({ ...w, orgConnections: memoryOrgConnections(w, { notion: w.notion, slack: w.slack }) }, w.appConfig);
     await other.tick(m.id, 0);
-    await w.app.removeConnection('acme', 'notion');
+    await w.app.removeConnection('acme', U, 'notion');
     w.clock.advance(299 - w.appConfig.pollIntervalSeconds);
     w.nw.acme.appendTranscript(BLOCK, 'acme-late-line', 'Ann');
     const before = (await w.meetings.getMeeting(m.id)) as Meeting;
@@ -398,7 +403,7 @@ describe('storing and removing a connection', () => {
 
   it('logs that a connection was stored or removed, for which org and provider, and never the token', async () => {
     const w = await setup();
-    await w.app.removeConnection('beta', 'slack');
+    await w.app.removeConnection('beta', U, 'slack');
     const lines = w.log.entries.filter((entry) => entry.message.startsWith('connection'));
     expect(lines.map((entry) => ({ level: entry.level, ...entry.data }))).toEqual([
       { level: 'info', orgId: 'acme', provider: 'notion' },
@@ -422,8 +427,8 @@ describe('storing and removing a connection', () => {
     const put = vi.spyOn(w.orgTokens, 'put');
     const remove = vi.spyOn(w.orgTokens, 'delete');
     const forget = vi.spyOn(w.orgConnections, 'forget');
-    await expectAppError(w.app.storeConnection(org, provider, 'ntn_fine-token'), 'invalid');
-    await expectAppError(w.app.removeConnection(org, provider), 'invalid');
+    await expectAppError(w.app.storeConnection(org, U, provider, 'ntn_fine-token'), 'invalid');
+    await expectAppError(w.app.removeConnection(org, U, provider), 'invalid');
     expect(put).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
     expect(forget).not.toHaveBeenCalled();
@@ -434,10 +439,10 @@ describe('storing and removing a connection', () => {
     const w = await setup();
     const put = vi.spyOn(w.orgTokens, 'put');
     const remove = vi.spyOn(w.orgTokens, 'delete');
-    await expectAppError(w.app.storeConnection('default', 'notion', 'ntn_planted'), 'forbidden');
-    await expectAppError(w.app.removeConnection('default', 'slack'), 'forbidden');
+    await expectAppError(w.app.storeConnection('default', U, 'notion', 'ntn_planted'), 'forbidden');
+    await expectAppError(w.app.removeConnection('default', U, 'slack'), 'forbidden');
     // An invalid provider for the default org is still invalid first.
-    await expectAppError(w.app.storeConnection('default', 'github', 'ntn_planted'), 'invalid');
+    await expectAppError(w.app.storeConnection('default', U, 'github', 'ntn_planted'), 'invalid');
     expect(put).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
   });
@@ -458,20 +463,20 @@ describe('storing and removing a connection', () => {
   ])('refuses a token that is %s, and stores nothing', async (_what, token) => {
     const w = await setup();
     const put = vi.spyOn(w.orgTokens, 'put');
-    await expectAppError(w.app.storeConnection('gamma', 'notion', token), 'invalid');
+    await expectAppError(w.app.storeConnection('gamma', U, 'notion', token), 'invalid');
     expect(put).not.toHaveBeenCalled();
-    expect(await w.orgTokens.get('gamma', 'notion')).toBeUndefined();
+    expect(await w.orgTokens.get('gamma', U, 'notion')).toBeUndefined();
   });
 
   it('takes a token of every printable ASCII character, up to the longest length', async () => {
     const w = await setup();
     expect(MAX_CONNECTION_TOKEN_LENGTH).toBe(2048);
     const all = Array.from({ length: 0x7e - 0x21 + 1 }, (_, i) => String.fromCharCode(0x21 + i)).join('');
-    await w.app.storeConnection('gamma', 'notion', all);
-    expect(await w.orgTokens.get('gamma', 'notion')).toBe(all);
+    await w.app.storeConnection('gamma', U, 'notion', all);
+    expect(await w.orgTokens.get('gamma', U, 'notion')).toBe(all);
     const longest = 'x'.repeat(MAX_CONNECTION_TOKEN_LENGTH);
-    await w.app.storeConnection('gamma', 'slack', longest);
-    expect(await w.orgTokens.get('gamma', 'slack')).toBe(longest);
+    await w.app.storeConnection('gamma', U, 'slack', longest);
+    expect(await w.orgTokens.get('gamma', U, 'slack')).toBe(longest);
   });
 
   it('forgets nothing and logs nothing when the store refuses, and passes the failure on', async () => {
@@ -480,8 +485,8 @@ describe('storing and removing a connection', () => {
     const forget = vi.spyOn(w.orgConnections, 'forget');
     vi.spyOn(w.orgTokens, 'put').mockRejectedValue(new Error('store down'));
     vi.spyOn(w.orgTokens, 'delete').mockRejectedValue(new Error('store down'));
-    await expect(w.app.storeConnection('gamma', 'notion', 'ntn_fine-token')).rejects.toThrow('store down');
-    await expect(w.app.removeConnection('gamma', 'notion')).rejects.toThrow('store down');
+    await expect(w.app.storeConnection('gamma', U, 'notion', 'ntn_fine-token')).rejects.toThrow('store down');
+    await expect(w.app.removeConnection('gamma', U, 'notion')).rejects.toThrow('store down');
     expect(forget).not.toHaveBeenCalled();
     expect(w.log.entries).toHaveLength(lines);
   });
@@ -507,14 +512,14 @@ describe('no log line ever holds a token or a ciphertext', () => {
     const secrets: string[] = [TOKENS.acme.notion, TOKENS.acme.slack, TOKENS.beta.notion];
     const ciphertexts: Uint8Array[] = [];
     const remember = async (org: string, provider: string): Promise<Record<string, unknown>> => {
-      const row = (await doc.send(new GetCommand({ TableName: table, Key: { pk: `TOK#${org}`, sk: provider }, ConsistentRead: true }))).Item as Record<string, unknown>;
+      const row = (await doc.send(new GetCommand({ TableName: table, Key: { pk: `TOK#${org}`, sk: `${provider}#${U}` }, ConsistentRead: true }))).Item as Record<string, unknown>;
       ciphertexts.push(row.ct as Uint8Array);
       return row;
     };
 
-    await app.storeConnection('acme', 'notion', TOKENS.acme.notion);
-    await app.storeConnection('acme', 'slack', TOKENS.acme.slack);
-    await app.storeConnection('beta', 'notion', TOKENS.beta.notion);
+    await app.storeConnection('acme', U, 'notion', TOKENS.acme.notion);
+    await app.storeConnection('acme', U, 'slack', TOKENS.acme.slack);
+    await app.storeConnection('beta', U, 'notion', TOKENS.beta.notion);
     const acmeRow = await remember('acme', 'notion');
     await remember('acme', 'slack');
     await remember('beta', 'notion');
@@ -546,13 +551,13 @@ describe('no log line ever holds a token or a ciphertext', () => {
     kms.failure = denied;
     const beta = await storeMeeting(w, 'beta', notionSource);
     await app.tick(beta.id, 0);
-    await expect(app.storeConnection('beta', 'slack', 'xoxb-BETA-never-stored')).rejects.toBe(denied);
+    await expect(app.storeConnection('beta', U, 'slack', 'xoxb-BETA-never-stored')).rejects.toBe(denied);
     kms.failure = undefined;
 
-    await app.storeConnection('acme', 'notion', 'ntn_ACME-replacement-5555');
+    await app.storeConnection('acme', U, 'notion', 'ntn_ACME-replacement-5555');
     secrets.push('ntn_ACME-replacement-5555', 'xoxb-BETA-never-stored');
     await remember('acme', 'notion');
-    await app.removeConnection('acme', 'slack');
+    await app.removeConnection('acme', U, 'slack');
     await app.deleteMeeting(acme.id, ADMIN);
     await app.sweep();
 
@@ -585,7 +590,7 @@ describe('no log line ever holds a token or a ciphertext', () => {
       await w.app.rotateKeys(m.id, ADMIN);
       await w.app.deleteMeeting(m.id, ADMIN);
     }
-    await w.app.removeConnection('acme', 'notion');
+    await w.app.removeConnection('acme', U, 'notion');
     const logged = JSON.stringify(w.log.entries);
     expect(w.log.entries.length).toBeGreaterThan(12);
     for (const token of [...Object.values(TOKENS.acme), ...Object.values(TOKENS.beta), w.slackSim.botToken]) expect(logged).not.toContain(token);

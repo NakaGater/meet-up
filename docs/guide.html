@@ -19,7 +19,7 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#start">はじめに：この手引きの使い方</a></li><li><a href="#local">手元で 3 分で試す</a><ol><li><a href="#local-manual">自分で操作してみる</a></li><li><a href="#local-slack">Slack のハドルとして試す</a></li></ol></li><li><a href="#participant">参加者向け：ボードを使う</a><ol><li><a href="#views">3 つの見方</a></li><li><a href="#topbar">画面上部の部品</a></li><li><a href="#editing">カードを直す・足す・消す</a></li><li><a href="#decisions-ui">決定を確認する・差し戻す</a></li><li><a href="#summary-edit">要約と「次に決めるべきこと」</a></li><li><a href="#catchup">途中から参加したとき：「ここまでの要点」</a></li><li><a href="#replay">議論の流れをさかのぼる（タイムライン）</a></li><li><a href="#share">共有と持ち出し</a></li><li><a href="#shortcuts">ショートカット</a></li></ol></li><li><a href="#operator">運用者向け：デプロイから運用まで</a><ol><li><a href="#deploy">1. AWS への初回デプロイ</a></li><li><a href="#notion">2. Notion の設定</a></li><li><a href="#smoke">3. 動作確認（最初の 1 回）</a></li><li><a href="#slack-setup">4. Slack の設定（任意・未検証）</a></li><li><a href="#slack-use">Slack のハドルでの使い方</a></li><li><a href="#notion-oauth">5. ほかのワークスペースをつなぐ（任意・公開コネクション）</a></li><li><a href="#manual">手動でボードを作る（管理者）</a></li></ol></li><li><a href="#extension">Chrome 拡張（任意・実験的）</a></li><li><a href="#ops">運用</a><ol><li><a href="#ops-monitor">見るべきもの（監視とアラーム）</a></li><li><a href="#ops-logs">ログの読み方</a></li><li><a href="#ops-dlq">tick が止まった会議（DLQ）</a></li><li><a href="#ops-tuning">速さと費用の調整</a></li><li><a href="#ops-cost">費用の歯止め</a></li><li><a href="#ops-keys">キーの更新</a></li><li><a href="#ops-data">データの保存、履歴の消去、会議の削除</a></li><li><a href="#faq">困ったとき（FAQ・トラブルシューティング）</a></li><li><a href="#uninstall">撤去</a></li></ol></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#start">はじめに：この手引きの使い方</a></li><li><a href="#local">手元で 3 分で試す</a><ol><li><a href="#local-manual">自分で操作してみる</a></li><li><a href="#local-slack">Slack のハドルとして試す</a></li></ol></li><li><a href="#participant">参加者向け：ボードを使う</a><ol><li><a href="#views">3 つの見方</a></li><li><a href="#topbar">画面上部の部品</a></li><li><a href="#editing">カードを直す・足す・消す</a></li><li><a href="#decisions-ui">決定を確認する・差し戻す</a></li><li><a href="#summary-edit">要約と「次に決めるべきこと」</a></li><li><a href="#catchup">途中から参加したとき：「ここまでの要点」</a></li><li><a href="#replay">議論の流れをさかのぼる（タイムライン）</a></li><li><a href="#share">共有と持ち出し</a></li><li><a href="#shortcuts">ショートカット</a></li></ol></li><li><a href="#operator">運用者向け：デプロイから運用まで</a><ol><li><a href="#deploy">1. AWS への初回デプロイ</a></li><li><a href="#notion">2. Notion の設定</a></li><li><a href="#smoke">3. 動作確認（最初の 1 回）</a></li><li><a href="#slack-setup">4. Slack の設定（任意・未検証）</a></li><li><a href="#slack-use">Slack のハドルでの使い方</a></li><li><a href="#notion-oauth">5. Notion でサインインするアカウントを使えるようにする（任意・公開コネクション）</a></li><li><a href="#manual">手動でボードを作る（管理者）</a></li></ol></li><li><a href="#extension">Chrome 拡張（任意・実験的）</a></li><li><a href="#ops">運用</a><ol><li><a href="#ops-monitor">見るべきもの（監視とアラーム）</a></li><li><a href="#ops-logs">ログの読み方</a></li><li><a href="#ops-dlq">tick が止まった会議（DLQ）</a></li><li><a href="#ops-tuning">速さと費用の調整</a></li><li><a href="#ops-cost">費用の歯止め</a></li><li><a href="#ops-keys">キーの更新</a></li><li><a href="#ops-data">データの保存、履歴の消去、会議の削除</a></li><li><a href="#faq">困ったとき（FAQ・トラブルシューティング）</a></li><li><a href="#uninstall">撤去</a></li></ol></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">利用の手引き</li></ol></nav>
@@ -326,10 +326,10 @@ read -rs V &amp;&amp; aws ssm put-parameter --type SecureString --name /meet-up/
 <tr><th>リンクが返信されない</th><td>検知に失敗しています</td><td><a href="#faq">FAQ</a> の「ハドルを始めてもリンクが返信されない」</td></tr>
 </tbody></table></div>
 
-<h3 id="notion-oauth">5. ほかのワークスペースをつなぐ（任意・公開コネクション）<a class="anchor" href="#notion-oauth" aria-label="この見出しへのリンク">#</a></h3>
+<h3 id="notion-oauth">5. Notion でサインインするアカウントを使えるようにする（任意・公開コネクション）<a class="anchor" href="#notion-oauth" aria-label="この見出しへのリンク">#</a></h3>
 <div class="callout unverified"><span class="label">一部は未検証です</span>
-<p>認可の画面とトークンの交換は、本物の Notion で動くことを確かめました。<strong>公開コネクションの Webhook 購読が、接続した各ワークスペースのイベントを 1 つの URL に届けるか、OAuth の接続でミーティングノートの変更が Webhook になるかは、確かめていません</strong>（<a href="security.html#unverified">未検証事項</a>）。届かない場合でも、見張るページの定期巡回で検知できます。</p></div>
-<p>自分のワークスペース（手順 2 の内部インテグレーション）とは別に、ほかの Notion ワークスペースを「組織」としてつなぐ機能です。既定では無効で、次の 2 つを両方設定したときだけ経路ができます。設定しなければ <code>/oauth/notion/*</code> は 404 です。</p>
+<p>認可の画面とトークンの交換は、本物の Notion で動くことを確かめました。<strong>公開コネクションの Webhook 購読が、認可した各人に見えるページのイベントを 1 つの URL に届けるか、OAuth の接続でミーティングノートの変更が Webhook になるか、Notion が返すユーザー ID が同じ人に常に同じかは、確かめていません</strong>（<a href="security.html#unverified">未検証事項</a>）。届かない場合でも、登録したページの定期巡回で検知できます。</p></div>
+<p>自分のワークスペース（手順 2 の内部インテグレーション）とは別に、ほかの人が<strong>「Notion でサインイン」して自分のアカウントを作り、ページを登録して使う</strong>ための機能です。アカウントは人が作るもので、Notion のワークスペースとは無関係です（同じワークスペースの 2 人は、それぞれのアカウントになります）。登録したページでミーティングノートが始まると、だれの会議でも自動でボードができ、リンクがそのページに書かれます。<strong>会議の参加者はサインインしません</strong>。アカウントの画面はまだ無く、いまは API（<a href="api.html#ep-account">サインインした人の経路</a>）だけです。既定では無効で、次の 2 つを両方設定したときだけ経路ができます。設定しなければ <code>/oauth/notion/*</code> は 404 です。</p>
 <ol class="steps">
 <li><strong>公開コネクションを作る</strong>
 <p>Notion の設定で公開（Public）のコネクションを作り、権限は内部インテグレーションと同じ 3 つにします。リダイレクト URI に <code>https://&lt;SiteUrl&gt;/oauth/notion/callback</code> を、<strong>1 文字も違えずに</strong>登録します。発行される OAuth クライアント ID とクライアントシークレットを控えます。</p></li>
@@ -341,17 +341,26 @@ npx cdk deploy -c notionOAuthClientId=&lt;クライアント ID&gt; -c notionWor
 <pre><code>curl -s -X POST -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/connection-webhook-arm"
 # → {"webhookUrl":"https://…/webhooks/notion/&lt;別の秘密のパス&gt;","armedUntil":"…"}</code></pre>
 <p>Notion は購読ごとに別の検証トークンで署名するため、<strong>内部インテグレーションの URL とは別の URL</strong> です。公開コネクションの「Webhooks」タブでこの URL と、イベント <code>page.created</code>・<code>page.content_updated</code> を指定し、<code>GET /api/admin/setup</code> の <code>connection.verificationToken</code> を「Verify」欄に貼り付けます（手順 2 の 4〜5 と同じ流れです）。</p></li>
-<li><strong>つなぐ人に URL を渡す</strong>
-<p>つなぐワークスペースのメンバーが、ブラウザで <code>https://&lt;SiteUrl&gt;/oauth/notion/start</code> を開きます。Notion の画面でページを選んで許可すると「接続できました」のページに戻ります。失敗したときは「接続できませんでした」のページに戻り、理由はログの <code>notion install refused</code> に出ます（画面と URL には理由もトークンも出しません）。</p></li>
+<li><strong>使う人に URL を渡す（サインイン）</strong>
+<p>使う人が、ブラウザで <code>https://&lt;SiteUrl&gt;/oauth/notion/start</code> を開きます。Notion の画面で<strong>ボードを作りたいページを選んで</strong>許可すると「接続できました」のページに戻り、そのブラウザはサインインした状態になります（Cookie は 30 日、7 日使わなければ切れます）。失敗したときは「接続できませんでした」のページに戻り、理由はログの <code>notion install refused</code> に出ます（画面と URL には理由もトークンも出しません）。</p></li>
+<li><strong>ページを登録する</strong>
+<p>画面ができるまでは、サインインしたブラウザで、サイトのページ（たとえば「接続できました」のページ）の開発者ツールのコンソールから呼びます（同じオリジンからの要求だけが通ります）。</p>
+<pre><code>await (await fetch('/api/watched-pages', { method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-requested-with': 'meetup' },
+  body: JSON.stringify({ page: 'https://www.notion.so/…ページの URL…' }) })).json()
+// → {"pages":[{"pageId":"…","notionUrl":"…","registeredBy":"…","createdAt":"…"}]}
+await (await fetch('/api/my/meetings')).json()   // 自分の会議（ボードは notionUrl のページのリンクから開く）</code></pre></li>
 </ol>
 <div class="table-wrap"><table>
 <thead><tr><th>知っておくこと</th><th>内容</th></tr></thead>
 <tbody>
-<tr><th>検知のしかた</th><td>OAuth の接続では、ワークスペース全体のミーティングノートの検索が Notion に拒否されます（確認済み）。そのため、つないだ組織の会議は、Webhook（そのページのイベント）と、<strong>見張るページ</strong>（1 組織 20 ページまで）の定期巡回で検知します。許可の画面で選ばれなかったページは読めません。</td></tr>
-<tr><th>見張るページ・接続の解除</th><td>いまは HTTP の経路がありません（認可に使えるサインインがまだないため）。アプリ層のユースケース（<code>addWatchedPage</code>・<code>removeWatchedPage</code>・<code>listWatchedPages</code>・<code>disconnectNotion</code>）だけがあります。</td></tr>
-<tr><th>巡回の予算</th><td>1 回の巡回（1 分）で読む見張りページは全体で 16、1 組織 4、対象は 16 組織まで。順番に回るので、ページが多いと 1 ページあたりの間隔が延びます（<a href="architecture.html#adr-oauth">ADR-19</a>）。</td></tr>
-<tr><th>同時に動くボード</th><td>つないだ組織 1 つにつき 10 まで（<code>-c maxLiveMeetingsPerOrg=…</code>、1〜1,000）。超えた会議にはボードを作らず、空きができれば次のイベントか巡回で作ります。</td></tr>
-<tr><th>つなぎ直し</th><td>同じワークスペースをもう一度つなぐと、同じ組織のトークンが置き換わります。<strong>許可できるメンバーなら誰でも、そのワークスペースの接続を置き換えられます</strong>（組織の管理者という考え方は、サインインと一緒に後の段階で入ります）。解除したあとにつなぎ直すと、新しい組織になります。</td></tr>
+<tr><th>検知のしかた</th><td>OAuth の接続では、ワークスペース全体のミーティングノートの検索が Notion に拒否されます（確認済み）。そのため、アカウントの会議は、<strong>登録したページ</strong>（1 アカウント 20 ページまで）について、Webhook（そのページのイベント）と定期巡回で検知します。登録していないページの会議にはボードはできません。許可の画面で選ばれなかったページは読めず、登録もできません（404）。</td></tr>
+<tr><th>1 ページは 1 アカウント</th><td>1 つのページを登録できるのは、同時に 1 つのアカウントだけです。別のアカウントが登録済みのページは 409（<code>this page cannot be registered</code>。だれが登録しているかは出ません）。登録した人が削除する（<code>DELETE /api/watched-pages/&lt;ページ ID&gt;</code>）か、アカウントを削除すると空きます。</td></tr>
+<tr><th>だれの接続で読むか</th><td>ページは、<strong>登録した人の Notion 接続だけ</strong>で読みます。その人が接続を解除する（<code>DELETE /api/connections/notion</code>）か、Notion 側で取り消すと、ページは登録されたまま読まれなくなり、進行中の会議は「入力元に届かない」として時間切れで終わります。もう一度サインインすれば、また読まれます。</td></tr>
+<tr><th>サインアウト・アカウントの削除</th><td><code>POST /api/session/sign-out</code>、<code>DELETE /api/account</code>（どちらも <code>x-requested-with: meetup</code> が必要）。アカウントを削除すると、セッション・接続・登録したページが直ちに消え、会議は数分のうちに消えます。Notion のページに書かれたリンクの囲みは残ります（開けなくなります）。</td></tr>
+<tr><th>巡回の予算</th><td>1 回の巡回（1 分）で読む登録ページは全体で 16、1 アカウント 4、対象は 16 アカウントまで。順番に回るので、ページが多いと 1 ページあたりの間隔が延びます（<a href="architecture.html#adr-oauth">ADR-19</a>）。</td></tr>
+<tr><th>同時に動くボード</th><td>アカウント 1 つにつき 10 まで（<code>-c maxLiveMeetingsPerOrg=…</code>、1〜1,000）。超えた会議にはボードを作らず、空きができれば次のイベントか巡回で作ります。</td></tr>
+<tr><th>サインインし直し</th><td>同じ人がもう一度サインインすると、同じアカウントのその人のトークンが置き換わります（ほかの人のものには触れません）。別のワークスペースを選んで認可し直すと、接続はそのワークスペースのものに替わり、前のワークスペースのページは読めなくなります。アカウントを削除してからサインインすると、新しいアカウントになります。</td></tr>
 </tbody></table></div>
 
 <h3 id="manual">手動でボードを作る（管理者）<a class="anchor" href="#manual" aria-label="この見出しへのリンク">#</a></h3>

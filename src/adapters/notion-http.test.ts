@@ -365,6 +365,44 @@ describe('HttpNotionGateway.findMeetingBlocks', () => {
   });
 });
 
+describe('HttpNotionGateway.canReadPage', () => {
+  it('asks Notion once for the first child of the page, and says yes when Notion answers, with children or without', async () => {
+    const { api, gateway, sleeps } = setup();
+    expect(await gateway.canReadPage(PAGE)).toBe(true);
+    api.add(PAGE, paragraph('x1', 'intro'));
+    expect(await gateway.canReadPage(PAGE.replaceAll('-', '').toUpperCase())).toBe(true);
+    expect(api.seen.map((seen) => [seen.method, seen.url])).toEqual([
+      ['GET', `https://api.notion.com/v1/blocks/${PAGE}/children?page_size=1`],
+      ['GET', `https://api.notion.com/v1/blocks/${PAGE}/children?page_size=1`],
+    ]);
+    expect(sleeps).toEqual([]);
+  });
+
+  it.each([404, 400])('says no when Notion answers %d: no such page for this connection', async (status) => {
+    const { api, gateway } = setup();
+    api.script('GET', `/v1/blocks/${PAGE}/children`, { status });
+    expect(await gateway.canReadPage(PAGE)).toBe(false);
+    expect(api.seen).toHaveLength(1);
+  });
+
+  it.each([401, 403, 429, 500, 503])('fails when Notion answers %d, after the one request: whoever registers a page is not kept waiting for retries', async (status) => {
+    const { api, gateway, sleeps } = setup();
+    api.script('GET', `/v1/blocks/${PAGE}/children`, { status }, { status });
+    await expect(gateway.canReadPage(PAGE)).rejects.toMatchObject({ name: 'NotionHttpError', status });
+    expect(api.seen).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it('fails when Notion does not answer, and refuses what is no Notion id without a request', async () => {
+    const { api, gateway } = setup();
+    api.script('GET', `/v1/blocks/${PAGE}/children`, { throws: new Error('connection reset') });
+    await expect(gateway.canReadPage(PAGE)).rejects.toThrow('connection reset');
+    expect(api.seen).toHaveLength(1);
+    await expect(gateway.canReadPage('../users/me')).rejects.toBeInstanceOf(InvalidNotionIdError);
+    expect(api.seen).toHaveLength(1);
+  });
+});
+
 describe('HttpNotionGateway.fetchTranscript', () => {
   it('returns the title, the state and the segments of every page of the transcript, in order', async () => {
     const { api, gateway } = setup();

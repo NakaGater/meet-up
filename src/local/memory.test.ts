@@ -22,6 +22,9 @@ import {
 } from './memory.js';
 import { InvalidOrgIdError } from '../core/org.js';
 
+/** The user of an org whose connection is meant, where a test is not about users. */
+const U = 'user-1';
+
 function meeting(id: string, overrides: Partial<Meeting> = {}): Meeting {
   return { ...fixtureMeeting, id, title: 'Weekly', status: 'live', source: { type: 'push' }, revision: 0, writeCount: 0, ...overrides };
 }
@@ -722,6 +725,21 @@ describe('FakeNotion', () => {
     expect(notion.calls).toHaveLength(2);
   });
 
+  it('can read a page that was shared with it, or that a meeting note was put in, and no other; a scripted failure fails the question', async () => {
+    const notion = new FakeNotion();
+    expect(await notion.canReadPage('p1')).toBe(false);
+    notion.sharePage('p1');
+    notion.addMeetingBlock({ pageId: 'p2', blockId: 'b2' });
+    expect([await notion.canReadPage('p1'), await notion.canReadPage('p2'), await notion.canReadPage('b2'), await notion.canReadPage('p3')]).toEqual([true, true, false, false]);
+    // A shared page holds no meeting, and sharing it writes nothing.
+    expect(await notion.findMeetingBlocks('p1')).toEqual([]);
+    expect(notion.calls).toEqual([]);
+    notion.failures.canReadPage = new Error('ask down');
+    await expect(notion.canReadPage('p1')).rejects.toThrow('ask down');
+    delete notion.failures.canReadPage;
+    expect(await notion.canReadPage('p1')).toBe(true);
+  });
+
   it('fails the scripted method until the failure is cleared', async () => {
     const notion = new FakeNotion();
     notion.addMeetingBlock({ pageId: 'p1', blockId: 'b1' });
@@ -1059,46 +1077,46 @@ describe('createMemoryWorld: time without waiting (second audit)', () => {
 describe('MemoryOrgTokenStore', () => {
   it('keeps one token per org and provider, replaces it, and deletes only the one asked for', async () => {
     const store = new MemoryOrgTokenStore();
-    await store.put('acme', 'notion', 'ntn_acme');
-    await store.put('acme', 'slack', 'xoxb-acme');
-    await store.put('beta', 'notion', 'ntn_beta');
-    expect(await store.get('acme', 'notion')).toBe('ntn_acme');
-    expect(await store.get('acme', 'slack')).toBe('xoxb-acme');
-    expect(await store.get('beta', 'notion')).toBe('ntn_beta');
-    expect(await store.get('beta', 'slack')).toBeUndefined();
-    await store.put('acme', 'notion', 'ntn_acme_2');
-    expect(await store.get('acme', 'notion')).toBe('ntn_acme_2');
-    await store.delete('acme', 'notion');
-    await store.delete('acme', 'notion');
-    expect(await store.get('acme', 'notion')).toBeUndefined();
-    expect(await store.get('acme', 'slack')).toBe('xoxb-acme');
-    expect(await store.get('beta', 'notion')).toBe('ntn_beta');
+    await store.put('acme', U, 'notion', 'ntn_acme');
+    await store.put('acme', U, 'slack', 'xoxb-acme');
+    await store.put('beta', U, 'notion', 'ntn_beta');
+    expect(await store.get('acme', U, 'notion')).toBe('ntn_acme');
+    expect(await store.get('acme', U, 'slack')).toBe('xoxb-acme');
+    expect(await store.get('beta', U, 'notion')).toBe('ntn_beta');
+    expect(await store.get('beta', U, 'slack')).toBeUndefined();
+    await store.put('acme', U, 'notion', 'ntn_acme_2');
+    expect(await store.get('acme', U, 'notion')).toBe('ntn_acme_2');
+    await store.delete('acme', U, 'notion');
+    await store.delete('acme', U, 'notion');
+    expect(await store.get('acme', U, 'notion')).toBeUndefined();
+    expect(await store.get('acme', U, 'slack')).toBe('xoxb-acme');
+    expect(await store.get('beta', U, 'notion')).toBe('ntn_beta');
   });
 
   it('records every read, in order', async () => {
     const store = new MemoryOrgTokenStore();
-    await store.get('acme', 'notion');
-    await store.get('beta', 'slack');
+    await store.get('acme', U, 'notion');
+    await store.get('beta', U, 'slack');
     expect(store.reads).toEqual([
-      { orgId: 'acme', provider: 'notion' },
-      { orgId: 'beta', provider: 'slack' },
+      { orgId: 'acme', userId: U, provider: 'notion' },
+      { orgId: 'beta', userId: U, provider: 'slack' },
     ]);
   });
 
   it('keeps orgs whose ids run into the provider apart', async () => {
     const store = new MemoryOrgTokenStore();
-    await store.put('a', 'notion', 'one');
-    await store.put('a-notion', 'slack', 'two');
-    expect(await store.get('a', 'notion')).toBe('one');
-    expect(await store.get('a-notion', 'slack')).toBe('two');
-    expect(await store.get('a', 'slack')).toBeUndefined();
+    await store.put('a', U, 'notion', 'one');
+    await store.put('a-notion', U, 'slack', 'two');
+    expect(await store.get('a', U, 'notion')).toBe('one');
+    expect(await store.get('a-notion', U, 'slack')).toBe('two');
+    expect(await store.get('a', U, 'slack')).toBeUndefined();
   });
 
   it.each(['', 'a#b', 'a b', 'x'.repeat(65)])('refuses %j as an org, and records no read of it', async (org) => {
     const store = new MemoryOrgTokenStore();
-    await expect(store.put(org, 'notion', 't')).rejects.toBeInstanceOf(InvalidOrgIdError);
-    await expect(store.get(org, 'notion')).rejects.toBeInstanceOf(InvalidOrgIdError);
-    await expect(store.delete(org, 'notion')).rejects.toBeInstanceOf(InvalidOrgIdError);
+    await expect(store.put(org, U, 'notion', 't')).rejects.toBeInstanceOf(InvalidOrgIdError);
+    await expect(store.get(org, U, 'notion')).rejects.toBeInstanceOf(InvalidOrgIdError);
+    await expect(store.delete(org, U, 'notion')).rejects.toBeInstanceOf(InvalidOrgIdError);
     expect(store.reads).toEqual([]);
   });
 });
@@ -1168,33 +1186,33 @@ describe('memoryOrgConnections', () => {
     const world = createMemoryWorld();
     const other = new FakeNotion();
     const connections = memoryOrgConnections(world, { notion: other, slack: world.slack });
-    expect(await connections.notionFor('default')).toBe(other);
-    expect(await connections.slackFor('default')).toBe(world.slack);
-    expect(await connections.notionFor('acme')).toBeUndefined();
-    await world.orgTokens.put('acme', 'notion', 'ntn_acme');
-    await world.orgTokens.put('acme', 'slack', 'xoxb-acme');
-    expect(await connections.notionFor('acme')).toBe(world.workspaces.notion('ntn_acme'));
+    expect(await connections.notionFor('default', U)).toBe(other);
+    expect(await connections.slackFor('default', U)).toBe(world.slack);
+    expect(await connections.notionFor('acme', U)).toBeUndefined();
+    await world.orgTokens.put('acme', U, 'notion', 'ntn_acme');
+    await world.orgTokens.put('acme', U, 'slack', 'xoxb-acme');
+    expect(await connections.notionFor('acme', U)).toBe(world.workspaces.notion('ntn_acme'));
     const huddle = world.workspaces.slack('xoxb-acme').startHuddle();
-    await (await connections.slackFor('acme'))?.postBoardLink(huddle, 'https://board.example/#/m/1/k');
+    await (await connections.slackFor('acme', U))?.postBoardLink(huddle, 'https://board.example/#/m/1/k');
     expect(world.workspaces.slack('xoxb-acme').replies).toHaveLength(1);
     expect(world.slackSim.requests).toEqual([]);
     // On the world's clock: remembered for five minutes.
-    await world.orgTokens.delete('acme', 'notion');
+    await world.orgTokens.delete('acme', U, 'notion');
     world.clock.advance(299);
-    expect(await connections.notionFor('acme')).toBeDefined();
+    expect(await connections.notionFor('acme', U)).toBeDefined();
     world.clock.advance(1);
-    expect(await connections.notionFor('acme')).toBeUndefined();
+    expect(await connections.notionFor('acme', U)).toBeUndefined();
   });
 
   it('is what a memory world acts with: its own Notion and Slack are the default org\'s', async () => {
     const world = createMemoryWorld();
-    expect(await world.orgConnections.notionFor('default')).toBe(world.notion);
-    expect(await world.orgConnections.slackFor('default')).toBe(world.slack);
-    await world.orgTokens.put('acme', 'slack', 'xoxb-acme');
+    expect(await world.orgConnections.notionFor('default', U)).toBe(world.notion);
+    expect(await world.orgConnections.slackFor('default', U)).toBe(world.slack);
+    await world.orgTokens.put('acme', U, 'slack', 'xoxb-acme');
     const sim = world.workspaces.slack('xoxb-acme');
     const huddle = sim.startHuddle();
     sim.script('conversations.replies', { status: 429, headers: { 'retry-after': '3' } });
-    await (await world.orgConnections.slackFor('acme'))?.fetchHuddle(huddle);
+    await (await world.orgConnections.slackFor('acme', U))?.fetchHuddle(huddle);
     // The workspaces of the other orgs run on the world's clock and sleep.
     expect(huddle.messageTs.startsWith(String(Date.parse(world.clock.now()) / 1000 - 3))).toBe(true);
     expect(world.sleeps).toEqual([3000]);

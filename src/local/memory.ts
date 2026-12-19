@@ -23,7 +23,7 @@ import type {
   TickScheduler,
 } from '../core/ports.js';
 import { cursorPosition, listPosition, pageLimit } from '../core/listing.js';
-import { DEFAULT_ORG_ID, orgId as checkedOrgId } from '../core/org.js';
+import { DEFAULT_ORG_ID, orgId as checkedOrgId, userId as checkedUserId } from '../core/org.js';
 import { CachedOrgConnections } from '../adapters/org-connections.js';
 import { HttpSlackGateway } from '../adapters/slack-http.js';
 import { SlackSimulator } from './slack-sim.js';
@@ -341,6 +341,19 @@ export class FakeNotion implements NotionGateway {
   readonly calls: NotionCall[] = [];
   /** Set an error per method to make it reject until the entry is deleted. */
   readonly failures: Partial<Record<NotionMethod, Error>> = {};
+  /** The pages the connection was given without a meeting note in them (see `sharePage`). */
+  private readonly shared = new Set<string>();
+
+  /** The person the connection belongs to shares page `pageId` with it: from now on the connection can read it. */
+  sharePage(pageId: string): void {
+    this.shared.add(pageId);
+  }
+
+  /** Like Notion: a page the connection was given (`sharePage`), or one a meeting note was put in here. */
+  async canReadPage(pageId: string): Promise<boolean> {
+    this.failIfScripted('canReadPage');
+    return this.shared.has(pageId) || [...this.blocks.values()].some((entry) => entry.block.pageId === pageId);
+  }
 
   /**
    * Adds (or replaces) a meeting-notes block. Defaults: in progress, no title, no activity
@@ -649,24 +662,24 @@ export const silentLogger: Logger = { info() {}, warn() {}, error() {} };
 export class MemoryOrgTokenStore implements OrgTokenStore {
   private readonly tokens = new Map<string, string>();
   /** Every `get`, in order: what was read, and when a cached connection was read again. */
-  readonly reads: Array<{ orgId: string; provider: TokenKind }> = [];
+  readonly reads: Array<{ orgId: string; userId: string; provider: TokenKind }> = [];
 
-  private static key(orgId: string, provider: TokenKind): string {
-    return `${checkedOrgId(orgId)}#${provider}`;
+  private static key(orgId: string, userId: string, provider: TokenKind): string {
+    return `${checkedOrgId(orgId)}#${checkedUserId(userId)}#${provider}`;
   }
 
-  async put(orgId: string, provider: TokenKind, token: string): Promise<void> {
-    this.tokens.set(MemoryOrgTokenStore.key(orgId, provider), token);
+  async put(orgId: string, userId: string, provider: TokenKind, token: string): Promise<void> {
+    this.tokens.set(MemoryOrgTokenStore.key(orgId, userId, provider), token);
   }
 
-  async get(orgId: string, provider: TokenKind): Promise<string | undefined> {
-    const key = MemoryOrgTokenStore.key(orgId, provider);
-    this.reads.push({ orgId, provider });
+  async get(orgId: string, userId: string, provider: TokenKind): Promise<string | undefined> {
+    const key = MemoryOrgTokenStore.key(orgId, userId, provider);
+    this.reads.push({ orgId, userId, provider });
     return this.tokens.get(key);
   }
 
-  async delete(orgId: string, provider: TokenKind): Promise<void> {
-    this.tokens.delete(MemoryOrgTokenStore.key(orgId, provider));
+  async delete(orgId: string, userId: string, provider: TokenKind): Promise<void> {
+    this.tokens.delete(MemoryOrgTokenStore.key(orgId, userId, provider));
   }
 }
 

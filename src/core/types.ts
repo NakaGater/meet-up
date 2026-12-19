@@ -133,6 +133,12 @@ export interface Meeting {
    * changed: the repositories refuse a commit that carries another one.
    */
   orgId: string;
+  /**
+   * The user of the org whose connection the meeting's source is read and written with ('' = none: the
+   * default org's meetings use the deployment's own connection, a push meeting has no source). Set when
+   * the meeting is created and never changed; no other user's connection is ever used in its place.
+   */
+  connectionUserId: string;
   title: string;
   status: MeetingStatus;
   /** Where the transcript comes from. */

@@ -61,6 +61,7 @@ function world(steps: Step[], opts: { argv?: string[]; token?: string | undefine
     updateBoardLink: async () => {},
     removeBoardLink: async () => {},
     writeResults: async () => [],
+    canReadPage: async () => true,
   };
   const run = () =>
     runProbe({
@@ -370,6 +371,7 @@ function scripted(steps: Item[][], argv: string[]) {
     updateBoardLink: async () => {},
     removeBoardLink: async () => {},
     writeResults: async () => [],
+    canReadPage: async () => true,
   };
   const run = () =>
     runProbe({

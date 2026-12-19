@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ORG_ID, InvalidOrgIdError, isOrgId, MAX_ORG_ID_LENGTH, orgId, OrgNotConnectedError } from './org.js';
+import { DEFAULT_ORG_ID, InvalidOrgIdError, InvalidUserIdError, isOrgId, isUserId, MAX_ORG_ID_LENGTH, orgId, OrgNotConnectedError, userId } from './org.js';
 
 describe('org ids', () => {
   it.each([DEFAULT_ORG_ID, 'default', 'a', 'Z', '0', 'org_1', 'org-1', '-', '_', 'AbC-123_xyz', 'x'.repeat(64)])('takes %s for an org id', (value) => {
@@ -63,5 +63,26 @@ describe('OrgNotConnectedError', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error.name).toBe('OrgNotConnectedError');
     expect(error.message).toBe('The org has no connection to this workspace');
+  });
+});
+
+describe('a user id', () => {
+  it.each(['a', 'user-1', 'a1a1a1a1-0000-4000-8000-0000000000a1', 'x'.repeat(MAX_ORG_ID_LENGTH)])('%j is one: the characters and the length of an org id', (value) => {
+    expect(isUserId(value)).toBe(true);
+    expect(userId(value)).toBe(value);
+  });
+
+  it.each(['', 'a#b', 'a/b', 'a:b', 'a.b', 'a b', 'a\n', 'notion#user', 'x'.repeat(MAX_ORG_ID_LENGTH + 1), undefined, null, 7, ['a'], { id: 'a' }])('%j is none, and is refused without being repeated', (value) => {
+    expect(isUserId(value)).toBe(false);
+    let thrown: unknown;
+    try {
+      userId(value);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(InvalidUserIdError);
+    expect(thrown).toBeInstanceOf(Error);
+    expect(thrown).not.toBeInstanceOf(InvalidOrgIdError);
+    expect(thrown).toMatchObject({ name: 'InvalidUserIdError', message: 'Invalid user id' });
   });
 });

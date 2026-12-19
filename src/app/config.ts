@@ -231,26 +231,57 @@ export const OAUTH_STATE_SECONDS = 600;
 export const OAUTH_STATE_PREFIX = 'oauth:notion:state:';
 export const OAUTH_USED_PREFIX = 'oauth:notion:used:';
 /**
- * Whose workspace is whose. NOTION_ORG_PREFIX: system-wide config-store key `<prefix><workspace id>` whose
- * value is the id of the org of that NOTION workspace (the provider is part of the key: an id of another
- * provider's workspace is never looked up here). ORG_WORKSPACE_KEY: in the org's own key space, the id of
- * its Notion workspace. NEW_ORG_PREFIX: how the id of an org made by an install begins (so it is never `default`).
+ * Accounts and the people who sign in to them ("Sign in with Notion").
+ * USER_PREFIX: system-wide config-store key `<prefix><Notion user id>` whose value is the id of the
+ * account (org) the person signs in to. NEW_ORG_PREFIX: how the id of an account made by a first sign-in
+ * begins (so it is never `default`). MEMBER_PREFIX: in the account's own key space, one entry
+ * `<prefix><user id>` per member, a JSON record `{ role, name }` (today the one owner; more members with
+ * other roles fit the same shape). MAX_USER_NAME: the longest name kept of a person.
+ * PLAN: what every account is on until there are plans.
  */
-export const NOTION_ORG_PREFIX = 'orgmap:notion:';
-export const ORG_WORKSPACE_KEY = 'notion.workspaceId';
+export const USER_PREFIX = 'user:notion:';
 export const NEW_ORG_PREFIX = 'org_';
+export const MEMBER_PREFIX = 'member:';
+export const MAX_USER_NAME = 100;
+export const PLAN = 'free';
 /**
- * Watched pages: the Notion pages an org asked to have looked at by the sweep (an OAuth connection may
- * not ask Notion for "the recent meeting notes of the workspace", so the sweep reads these pages one by one).
- * WATCH_PREFIX: in the org's key space, one entry `<prefix><page id>` per page, at most MAX_WATCHED_PAGES.
- * WATCHERS_PREFIX: system-wide, one entry `<prefix><org id>` per org that has (or had) watched pages:
+ * Sessions. A session id is two random ids (at least 256 bits) and lives in the browser's cookie alone:
+ * SESSION_PREFIX is the system-wide key `<prefix><SHA-256 of the id>` of its row (`{ orgId, userId }`),
+ * which expires SESSION_SECONDS after sign-in whatever happens (absolute lifetime: 30 days);
+ * SESSION_SEEN_PREFIX the key of the mark of its last use, which is written again by every request that
+ * uses the session and expires after SESSION_IDLE_SECONDS (idle timeout: 7 days). A session counts only
+ * while both are there. The account's own key space lists its sessions under the same SESSION_PREFIX
+ * (so that deleting the account can end them all).
+ * CSRF_HEADER / CSRF_VALUE: the header every state-changing request of a session must carry (a web page
+ * of another origin cannot send it without a preflight, which is never answered: there is no CORS).
+ */
+export const SESSION_PREFIX = 'session:';
+export const SESSION_SEEN_PREFIX = 'session-seen:';
+export const SESSION_SECONDS = 30 * 24 * 3600;
+export const SESSION_IDLE_SECONDS = 7 * 24 * 3600;
+export const CSRF_HEADER = 'x-requested-with';
+export const CSRF_VALUE = 'meetup';
+/**
+ * Watched pages: the Notion pages an account registered. A meeting note that starts in one gets a board.
+ * (An OAuth connection may not ask Notion for "the recent meeting notes of the workspace", so the sweep
+ * reads these pages one by one.)
+ * WATCH_PREFIX: in the account's key space, one entry `<prefix><page id>` per page, a JSON record
+ * `{ userId, createdAt }` (who registered it, and when), at most MAX_WATCHED_PAGES.
+ * CLAIM_PREFIX: system-wide, `<prefix><page id>` = `{ orgId, userId }`: the ONE account that watches the
+ * page, and the user whose connection it is read with. Taken atomically; whatever is done for a page is
+ * done for the holder of its claim.
+ * WATCHERS_PREFIX: system-wide, one entry `<prefix><org id>` per account that has (or had) watched pages:
  * what the sweep goes through. WATCH_CURSOR_KEY (org) / SWEEP_ORG_CURSOR_KEY (system): where the sweep
- * goes on next time, among the org's pages and among the orgs.
- * The budget of one sweep: SWEEP_WATCH_READS pages read in all, SWEEP_WATCH_READS_PER_ORG of one org,
- * and at most SWEEP_WATCH_ORGS orgs given a turn. Reading a page is two requests to Notion (its children,
- * and the page itself as a block), more only for a page with over 100 top-level blocks.
+ * goes on next time, among the account's pages and among the accounts.
+ * The budget of one sweep: SWEEP_WATCH_READS pages read in all, SWEEP_WATCH_READS_PER_ORG of one account,
+ * and at most SWEEP_WATCH_ORGS accounts given a turn. Reading a page is two requests to Notion (its
+ * children, and the page itself as a block), more only for a page with over 100 top-level blocks.
+ * MY_MEETINGS_PAGE: how many of an account's meetings one page of "my meetings" looks at.
+ * ORG_PURGE_PREFIX: system-wide, one entry `<prefix><org id>` per deleted account whose meetings are
+ * still being deleted; the sweep deletes ORG_PURGE_MEETINGS of them per run until none is left.
  */
 export const WATCH_PREFIX = 'watch:notion:';
+export const CLAIM_PREFIX = 'claim:notion:';
 export const WATCHERS_PREFIX = 'watchers:notion:';
 export const WATCH_CURSOR_KEY = 'notion.watchCursor';
 export const SWEEP_ORG_CURSOR_KEY = 'sweep.notion.orgCursor';
@@ -258,6 +289,9 @@ export const MAX_WATCHED_PAGES = 20;
 export const SWEEP_WATCH_READS = 16;
 export const SWEEP_WATCH_READS_PER_ORG = 4;
 export const SWEEP_WATCH_ORGS = 16;
+export const MY_MEETINGS_PAGE = 50;
+export const ORG_PURGE_PREFIX = 'purge:org:';
+export const ORG_PURGE_MEETINGS = 5;
 /** Config-store key of the Notion webhook verification token. */
 export const VERIFICATION_TOKEN_KEY = 'notion.verificationToken';
 /** Config-store key holding the ISO time until which a webhook handshake is accepted (SEC-5). */

@@ -15,6 +15,9 @@ import type { CreatedMeeting } from './app.js';
 import { defaultConfig, RESULTS_RESYNC_SECONDS, RESULTS_RETRY_SECONDS } from './config.js';
 import type { AppConfig } from './config.js';
 
+/** The user of an org whose connection is meant, where a test is not about users. */
+const U = 'user-1';
+
 const ADMIN = 'admin-secret-0123456789-0123456789';
 const PAGE = '11111111-2222-4333-8444-555555555555';
 const BLOCK = 'blk';
@@ -366,6 +369,7 @@ describe('results of a meeting of an org', () => {
       ...fixtureMeeting,
       id: `${orgId}-meeting`,
       orgId,
+      connectionUserId: U,
       status: 'live',
       source,
       editKeyHash: hashKey(KEY),
@@ -387,7 +391,7 @@ describe('results of a meeting of an org', () => {
 
   it('go to the workspace of that org and to no other', async () => {
     const w = setup();
-    await w.app.storeConnection('acme', 'notion', ACME_TOKEN);
+    await w.app.storeConnection('acme', U, 'notion', ACME_TOKEN);
     const acme = w.workspaces.notion(ACME_TOKEN);
     for (const notion of [acme, w.notion]) notion.addMeetingBlock({ pageId: PAGE, blockId: BLOCK });
     const m = await storeMeeting(w, 'acme', { type: 'notion', pageId: PAGE, blockId: BLOCK });
