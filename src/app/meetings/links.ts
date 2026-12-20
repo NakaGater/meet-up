@@ -20,8 +20,8 @@ export function createLinks(k: Kernel, sources: SourceRegistry, accounts: Pick<A
   const linkBusy = (meeting: Meeting): boolean => secondsSince(meeting.rotatedAt) < ROTATE_MIN_INTERVAL_SECONDS;
   /**
    * Whether an ENDED meeting still has ticks, to settle its link (a live one always has them): only for a
-   * link that was posted (people hold it) and for LINK_RETRY_SECONDS since it became owed (never, when
-   * nothing is owed: see `secondsSince`).
+   * link that was posted (people hold it) and for LINK_RETRY_SECONDS since it became owed, or since its key
+   * was last replaced while it was (never, when nothing is owed: see `secondsSince`).
    */
   const linkOwed = (meeting: Meeting): boolean =>
     meeting.calloutBlockIds.length > 0 && secondsSince(meeting.linkPendingSince) < LINK_RETRY_SECONDS;
@@ -98,8 +98,9 @@ export function createLinks(k: Kernel, sources: SourceRegistry, accounts: Pick<A
     // the rotation is neither rate limited per second nor held up by the lease, and it out-retries a stream of ops.
     // S3: `stamp` is set when this rotation is the one writer of the link at the source ('' = another
     // write of it may still be under way: the key is replaced all the same, a key holder has to wait).
-    // `chained`: the link was owed already and is still being settled (third review, L3: its hour is not
-    // begun again, and an ended meeting has the ticks it needs).
+    // `chained`: the link was owed already and is still being settled (third review, L3: an ended meeting
+    // has the ticks it needs). Its hour begins again all the same (fourth review, N5): the new key gets
+    // as long as any, on the one chain of ticks.
     const { value: { stamp, chained }, meeting } = await transact<{ stamp: string; chained: boolean }>(
       meetingId,
       async (current) => {
@@ -109,7 +110,7 @@ export function createLinks(k: Kernel, sources: SourceRegistry, accounts: Pick<A
         const rotatedAt = busy ? current.rotatedAt : now;
         const chained = linkOwed(current);
         // The posted link is dead from this commit on: it is owed until it is rewritten.
-        const linkPendingSince = current.calloutBlockIds.length > 0 && !chained ? now : current.linkPendingSince;
+        const linkPendingSince = current.calloutBlockIds.length > 0 ? now : current.linkPendingSince;
         return { value: { stamp: busy ? '' : now, chained }, change: quietly({ editKeyHash, rotatedAt, linkPendingSince }) };
       },
       'ai',

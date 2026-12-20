@@ -13,7 +13,7 @@ import { hashKey } from '../core/auth.js';
 import type { ConfigStore } from '../core/ports.js';
 import type { Meeting } from '../core/types.js';
 import { meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
-import { DELETION_SCHEDULED, LAST_OWNER, NO_DELETION, READER_CANNOT_READ } from './accounts.js';
+import { DELETION_SCHEDULED, ERASURE_BEGUN, LAST_OWNER, NO_DELETION, READER_CANNOT_READ } from './accounts.js';
 import type { SessionCaller } from './accounts.js';
 import { JOINED, createApp } from './app.js';
 import { BOARD_COUNT_MAX, BOARD_COUNT_PAGE, DELETION_GRACE_SECONDS, INVITE_SECONDS, LINK_RETRY_SECONDS, MAX_INVITES, MAX_MEMBERS, OAUTH_STATE_SECONDS, ROTATE_LINKS_PAGE, STALE_CLAIM_SECONDS } from './config.js';
@@ -565,6 +565,73 @@ describe('joining an account', () => {
     expect((await t.app.me(e.read)).account).toMatchObject({ id: t.a.orgId, role: 'member' });
     expect((await t.app.listInvites(t.a.read)).invites).toEqual([]);
   });
+
+  /** Forces an interleaving: `action` runs once, right before the join writes what leads the person to the account joined. */
+  function beforeLeadOf(w: World, userId: string, action: () => Promise<unknown>): void {
+    let pending = true;
+    const once = async (): Promise<void> => {
+      if (!pending) return;
+      pending = false;
+      await action();
+    };
+    for (const method of ['set', 'setIfAbsent', 'replace'] as const) justBefore(w, undefined, method, `user:notion:${userId}`, once);
+  }
+
+  it('keeps nothing in the account that a plain sign-in of the same new person made while they joined (two tabs): it is erased as the empty account it is, and the join stands (fourth review, N1)', async () => {
+    const t = await teams();
+    const invite = await inviteToken(t, t.a);
+    let plain: Awaited<ReturnType<typeof attemptSignIn>> | undefined;
+    beforeLeadOf(t, USER_E, async () => {
+      plain = await attemptSignIn(t, USER_E, 'ntn_OTHER-TAB-OF-E', { refreshToken: 'nrt_OTHER-TAB-OF-E' });
+    });
+    const joined = await signIn(t, USER_E, TOKEN_E, { invite });
+    expect(plain?.redirectUrl).toBe(CONNECTED);
+    const made = plain?.orgId as string;
+    expect(made).not.toBe(t.a.orgId);
+    expect(await t.config.get(`user:notion:${USER_E}`)).toBe(t.a.orgId);
+    expect(await tokensOf(t, made, USER_E)).toEqual(NO_TOKENS);
+    expect(await keys(t, made)).toEqual([]);
+    await expectAppError(t.app.me(reading(plain?.session)), 'unauthorized');
+    expect(await t.app.me(joined.read)).toMatchObject({ account: { id: t.a.orgId, role: 'member' }, notion: { connected: true } });
+    expect(await tokensOf(t, t.a.orgId, USER_E)).toEqual([TOKEN_E, undefined, undefined]);
+    // The sweep finishes with it like with any erased account: nothing names it any more.
+    for (let turn = 0; turn < 2; turn += 1) await t.app.sweep();
+    expect((await t.config.list('')).filter((entry) => entry.key.includes(made) || entry.value.includes(made))).toEqual([]);
+  });
+
+  it.each([
+    ['account', 'holds something', async (t: Teams, e: Person) => register(t, e, PAGE_3)],
+    ['plan', 'is paid for', (t: Teams, e: Person) => t.app.setAccountPlan(ADMIN, e.orgId, { plan: 'team' })],
+  ])('refuses the join (%s) when the account the person got in another tab meanwhile %s: they stay in that one, a member of nothing else (fourth review, N1)', async (refusal, _why, fill) => {
+    const t = await teams();
+    const invite = await inviteToken(t, t.a);
+    let e: Person | undefined;
+    beforeLeadOf(t, USER_E, async () => {
+      e = await signIn(t, USER_E, TOKEN_E);
+      await fill(t, e);
+    });
+    expect(await attemptSignIn(t, USER_E, 'ntn_JOINING-TAB-OF-E', { invite })).toEqual({ redirectUrl: joinUrl(refusal) });
+    const own = e as Person;
+    expect(await t.config.get(`user:notion:${USER_E}`)).toBe(own.orgId);
+    expect((await membersOf(t, t.a)).map((member) => member.id)).toEqual([USER_A, USER_B]);
+    expect(await tokensOf(t, t.a.orgId, USER_E)).toEqual(NO_TOKENS);
+    expect(await t.app.me(own.read)).toMatchObject({ account: { id: own.orgId, role: 'owner' }, notion: { connected: true } });
+    expect(await t.config.get(`purge:org:${own.orgId}`)).toBeUndefined();
+  });
+
+  it('joins all the same when the empty account the person had is erased in that very moment: nothing leads them anywhere by then, and nothing is erased twice (fourth review, N1)', async () => {
+    const t = await teams();
+    const e = await signIn(t, USER_E, TOKEN_E);
+    const invite = await inviteToken(t, t.a);
+    beforeLeadOf(t, USER_E, async () => {
+      await deleteForGood(t, e);
+      for (let turn = 0; turn < 2; turn += 1) await t.app.sweep();
+    });
+    const joined = await signIn(t, USER_E, TOKEN_E, { invite });
+    expect(await t.config.get(`user:notion:${USER_E}`)).toBe(t.a.orgId);
+    expect((await t.app.me(joined.read)).account).toMatchObject({ id: t.a.orgId, role: 'member' });
+    expect((await t.config.list('purge:org:')).map((entry) => entry.key)).toEqual([]);
+  });
 });
 
 describe('signing in without an invitation', () => {
@@ -1115,7 +1182,7 @@ describe('an owner renews the links of all boards of the account (security revie
     expect(t.scheduler.ticks.map((tick) => tick.meetingId).sort()).toEqual([idOf(before), idOf(linkOf(t.b, pageId(902)))].sort());
   });
 
-  it('queues one tick for an ended board whose link is owed, however often the links are renewed, and the hour it is tried for is not begun again (third review, L3)', async () => {
+  it('queues one tick for an ended board whose link is owed, however often the links are renewed; each new key is tried for an hour of its own, on that one chain of ticks (third review, L3; fourth review, N5)', async () => {
     expect(LINK_RETRY_SECONDS).toBe(3600);
     const t = await teamWithPages();
     const ids = [idOf(linkOf(t.a, BLOCK)), idOf(linkOf(t.b, pageId(902)))].sort();
@@ -1123,17 +1190,25 @@ describe('an owner renews the links of all boards of the account (security revie
     t.scheduler.drain();
     t.clock.advance(60);
     for (const person of [t.a, t.b]) person.notion.failures.updateBoardLink = new Error('notion is down');
-    const first = t.clock.now();
+    let last = t.clock.now();
     for (let n = 0; n < 40; n += 1) {
+      last = t.clock.now();
       expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 0, pending: 2 });
       t.clock.advance(1);
     }
     expect(t.scheduler.ticks.map((tick) => [tick.meetingId, tick.delaySeconds, tick.seq]).sort()).toEqual(ids.map((id) => [id, 30, 0]));
-    for (const id of ids) expect((await t.meetings.getMeeting(id))?.linkPendingSince).toBe(first);
-    // The hour runs from when the link became owed: the chain stops then, whatever was asked for meanwhile.
-    t.clock.advance(LINK_RETRY_SECONDS - 41);
+    for (const id of ids) expect((await t.meetings.getMeeting(id))?.linkPendingSince).toBe(last);
+    // A renewal late in the hour: the new key has an hour of its own, and no second chain.
+    t.clock.advance(LINK_RETRY_SECONDS - 60);
+    await pump(t);
+    const late = t.clock.now();
     expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 0, pending: 2 });
-    expect(t.scheduler.ticks).toHaveLength(2);
+    expect(t.scheduler.ticks.map((tick) => tick.meetingId).sort()).toEqual(ids);
+    for (const id of ids) expect((await t.meetings.getMeeting(id))?.linkPendingSince).toBe(late);
+    // The hour runs from the last new key: the chain stops then.
+    t.clock.advance(LINK_RETRY_SECONDS - 1);
+    await pump(t);
+    expect(t.scheduler.ticks.map((tick) => tick.meetingId).sort()).toEqual(ids);
     t.clock.advance(1);
     await pump(t);
     expect(t.scheduler.ticks).toEqual([]);
@@ -1242,6 +1317,30 @@ describe('a member is removed, or leaves', () => {
     await t.app.sweep();
     await t.app.sweep();
     expect(await t.config.get(`claim:notion:${PAGE_2}`)).toBeDefined();
+  });
+
+  it('a removal that stopped half-way (the membership is gone, the token and the reader of the page are still there): the page needs a reader and is read with no connection at all, until an owner hands it over (fourth review, N2)', async () => {
+    const t = await teamWithPages();
+    const [meeting] = (await t.meetings.listMeetings(t.a.orgId, 10)).meetings.filter((found) => found.source.type === 'notion' && found.source.pageId === PAGE_2) as [Meeting];
+    // As far as the removal got: what leads Bob to the account, and his row.
+    await t.config.deleteIfEquals(`user:notion:${USER_B}`, t.a.orgId);
+    await t.config.forOrg(t.a.orgId).delete(`member:${USER_B}`);
+    expect(await t.orgTokens.get(t.a.orgId, USER_B, 'notion')).toBe(TOKEN_B);
+    expect((await pagesOf(t, t.a)).map(({ pageId: id, readerName, needsReader }) => [id, readerName, needsReader])).toEqual([[PAGE_2, '', true], [PAGE, 'Ann', false]]);
+    // Not read by an event, by the tick of its live meeting or by the sweep.
+    t.fromNowOn();
+    record(t.b.notion, PAGE_2, pageId(903));
+    await expect(deliver(t, t.hook, PAGE_2)).rejects.toMatchObject({ name: 'OrgNotConnectedError' });
+    t.b.notion.appendTranscript(pageId(902), 'said after Bob was removed', 'Bob');
+    t.clock.advance(301);
+    await t.app.tick(meeting.id, meeting.tickSeq);
+    for (let turn = 0; turn < 2; turn += 1) await t.app.sweep();
+    expect(t.calls(t.b.notion)).toEqual({});
+    expect(t.orgTokens.reads.filter((read) => read.userId === USER_B)).toEqual([]);
+    expect(await t.meetings.listSegments(meeting.id)).toEqual([]);
+    // The owner repairs it like any page that needs a reader.
+    t.a.notion.sharePage(PAGE_2);
+    expect((await t.app.setPageReader(t.a.write, PAGE_2, USER_A)).pages.map(({ readerName, needsReader }) => [readerName, needsReader])).toEqual([['Ann', false], ['Ann', false]]);
   });
 
   it('an owner removes another owner; nobody removes themself that way (leaving is its own request)', async () => {
@@ -1840,6 +1939,112 @@ describe('deleting an account is scheduled first', () => {
     await t.app.sweep();
     expect(await t.config.get(`purge:org:${t.a.orgId}`)).toBeUndefined();
     expect(await tokensOf(t, t.a.orgId, USER_B)).toEqual(NO_TOKENS);
+  });
+
+  it('a failure while one account is erased does not keep the sweep from the others: it is logged with the account and nothing else, and made good by a later sweep (fourth review, N3)', async () => {
+    const t = await scheduled();
+    await t.app.deleteAccount(t.c.write);
+    t.clock.advance(DELETION_GRACE_SECONDS);
+    const remove = t.orgTokens.delete.bind(t.orgTokens);
+    let down = true;
+    t.orgTokens.delete = async (orgId, ...rest) => {
+      if (down && orgId === t.a.orgId) throw new Error(`the store is down for ${USER_A}`);
+      return remove(orgId, ...rest);
+    };
+    t.fromNowOn();
+    await t.app.sweep();
+    expect(t.log.entries.filter((entry) => entry.level === 'error')).toEqual([{ level: 'error', message: 'erasing an account failed', data: { orgId: t.a.orgId } }]);
+    expect(await t.config.get(`deletion:org:${t.a.orgId}`)).toBeDefined();
+    expect(await t.config.get(`deletion:org:${t.c.orgId}`)).toBeUndefined();
+    expect(await t.config.get(`user:notion:${USER_C}`)).toBeUndefined();
+    down = false;
+    await t.app.sweep();
+    expect(await t.config.get(`deletion:org:${t.a.orgId}`)).toBeUndefined();
+    expect(await t.config.get(`user:notion:${USER_A}`)).toBeUndefined();
+  });
+
+  it('a failure while the meetings of one erased account are removed does not keep the sweep from the others, nor from detecting: logged, and made good by a later sweep (fourth review, N3)', async () => {
+    const t = await scheduled();
+    await store(t, t.c.orgId, USER_C, 7);
+    await deleteForGood(t, t.c);
+    await t.app.deleteAccountNow((await signIn(t, USER_A, TOKEN_A)).write);
+    const remove = t.meetings.deleteMeeting.bind(t.meetings);
+    const [first] = (await t.meetings.listMeetings(t.a.orgId, 1)).meetings as [Meeting];
+    let down = true;
+    t.meetings.deleteMeeting = async (meetingId, ...rest) => {
+      if (down && meetingId === first.id) throw new Error(`the store is down for ${USER_A}`);
+      return remove(meetingId, ...rest);
+    };
+    t.fromNowOn();
+    expect(await t.app.sweep()).toEqual([]);
+    expect(t.log.entries.filter((entry) => entry.level === 'error')).toEqual([{ level: 'error', message: 'removing what is left of a deleted account failed', data: { orgId: t.a.orgId } }]);
+    expect((await t.meetings.listMeetings(t.c.orgId, 10)).meetings).toEqual([]);
+    expect((await t.meetings.listMeetings(t.a.orgId, 10)).meetings).toHaveLength(2);
+    down = false;
+    for (let turn = 0; turn < 2; turn += 1) await t.app.sweep();
+    expect((await t.meetings.listMeetings(t.a.orgId, 10)).meetings).toEqual([]);
+    expect((await t.config.list('purge:org:')).map((entry) => entry.key)).toEqual([]);
+  });
+
+  it('an account whose tokens could not be removed when it was erased is erased all the same; the sweep removes them, as soon as it can (fourth review, N3)', async () => {
+    const t = await scheduled();
+    const a = await signIn(t, USER_A, TOKEN_A);
+    await t.orgTokens.put(t.a.orgId, USER_E, 'notion', 'stray');
+    const removeAll = t.orgTokens.deleteAll.bind(t.orgTokens);
+    let down = true;
+    t.orgTokens.deleteAll = async (orgId) => {
+      if (down) throw new Error(`the store is down for ${USER_A}`);
+      return removeAll(orgId);
+    };
+    t.fromNowOn();
+    await t.app.deleteAccountNow(a.write);
+    expect(t.log.entries.filter((entry) => entry.level === 'error')).toEqual([{ level: 'error', message: 'removing the tokens of an erased account failed', data: { orgId: t.a.orgId } }]);
+    expect(t.log.entries.at(-1)).toEqual({ level: 'info', message: 'account deleted', data: { orgId: t.a.orgId } });
+    expect((await t.config.list('')).filter((entry) => entry.key.includes(t.a.orgId) || entry.value.includes(t.a.orgId)).map((entry) => entry.key)).toEqual([`purge:org:${t.a.orgId}`]);
+    // While it cannot, the sweep goes on trying, and fails for nobody else.
+    for (let turn = 0; turn < 3; turn += 1) await t.app.sweep();
+    expect(await t.config.get(`purge:org:${t.a.orgId}`)).toBeDefined();
+    expect(await t.orgTokens.get(t.a.orgId, USER_E, 'notion')).toBe('stray');
+    down = false;
+    await t.app.sweep();
+    expect(await t.config.get(`purge:org:${t.a.orgId}`)).toBeUndefined();
+    expect(await t.orgTokens.get(t.a.orgId, USER_E, 'notion')).toBeUndefined();
+  });
+
+  it('an erasure that stopped half-way is not cancelled: the account stays scheduled for deletion, and "delete now" finishes it (fourth review, N4)', async () => {
+    const t = await scheduled();
+    const a = await signIn(t, USER_A, TOKEN_A);
+    justBefore(t, t.a.orgId, 'delete', 'plan', async () => {
+      throw new Error('the store is down');
+    });
+    await expect(t.app.deleteAccountNow(a.write)).rejects.toThrow('the store is down');
+    const refused = await expectAppError(t.app.cancelDeletion(a.write), 'conflict');
+    expect([refused.message, ERASURE_BEGUN]).toEqual(['the account is being erased', 'the account is being erased']);
+    expect((await t.app.me(a.read)).account.deletion).toMatchObject({ purgeAt: PURGE_AT });
+    await t.app.deleteAccountNow(a.write);
+    await expectAppError(t.app.me(a.read), 'unauthorized');
+    expect(await t.config.get(`user:notion:${USER_A}`)).toBeUndefined();
+  });
+
+  it('gives up its invitations before anything else when it is erased: nobody joins an account while it is taken apart (fourth review, N6)', async () => {
+    const t = await teams();
+    const e = await signIn(t, USER_E, TOKEN_E);
+    const stale = await inviteToken(t, e);
+    const invite = await inviteToken(t, t.a);
+    // Right when the erasure of E's empty account begins to take things away: somebody comes with its invitation.
+    const remove = t.orgTokens.delete.bind(t.orgTokens);
+    let late: string | undefined;
+    t.orgTokens.delete = async (orgId, ...rest) => {
+      if (late === undefined && orgId === e.orgId) {
+        late = 'asked';
+        late = await attemptSignIn(t, userIdOf(6), 'ntn_ACCESS-TOKEN-OF-F', { invite: stale }).then(({ redirectUrl }) => redirectUrl, (error: { code: string }) => error.code);
+      }
+      return remove(orgId, ...rest);
+    };
+    await signIn(t, USER_E, TOKEN_E, { invite });
+    expect(late).toBe('not_found');
+    expect(await t.config.get(`user:notion:${userIdOf(6)}`)).toBeUndefined();
+    expect(await keys(t, e.orgId)).toEqual([]);
   });
 
   it('erasing an account leaves alone what leads one of its people elsewhere by then, and the claim another account holds', async () => {

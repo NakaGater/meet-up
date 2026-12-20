@@ -50,6 +50,7 @@ import type { AppConfig } from './config.js';
 import type { Metering } from './metering.js';
 
 export { notionPageUrl } from './sources/notion-pages.js';
+export { ERASURE_BEGUN } from './accounts/lifecycle.js';
 export { LAST_OWNER } from './accounts/members.js';
 export { DELETION_SCHEDULED, NO_DELETION } from './accounts/sessions.js';
 export { PAGE_TAKEN, READER_CANNOT_READ } from './accounts/watching.js';
@@ -261,21 +262,25 @@ export interface Accounts {
    * they are. Says when it will be erased and how many boards that loses.
    */
   deleteAccount(caller: SessionCaller): Promise<{ deletion: Deletion } & BoardCount>;
-  /** Owner only, while the deletion is scheduled (`conflict` otherwise): it is not any more. */
+  /**
+   * Owner only, while the deletion is scheduled (`conflict` otherwise): it is not any more. `conflict` with
+   * ERASURE_BEGUN for an account whose erasure began and did not finish (`deleteAccountNow` finishes it).
+   */
   cancelDeletion(caller: SessionCaller): Promise<void>;
   /** Owner only, while the deletion is scheduled (`conflict` otherwise): the account is erased now (see `purgeOrgs`). */
   deleteAccountNow(caller: SessionCaller): Promise<void>;
 
   /**
    * Who a watched page is read for: the account that holds its claim and the page's reader ('' = it needs
-   * one). Undefined for a page nobody watches, and for a page of an account whose deletion is scheduled
+   * one: it has none, or one who is no member of the account). Undefined for a page nobody watches, and for a page of an account whose deletion is scheduled
    * (nothing is detected for it).
    */
   claimOf(pageId: string): Promise<PageClaim | undefined>;
   /**
    * The user whose connection a meeting of an account is read and written with NOW ('' = nobody's): the
    * reader of the watched resource `resourceId` it is from while the account lists that, otherwise the user
-   * it was created for; nobody while the account's deletion is scheduled.
+   * it was created for; nobody while the account's deletion is scheduled, and nobody in place of somebody
+   * who is no member of the account (any more).
    */
   readerOf(meeting: Pick<Meeting, 'orgId' | 'connectionUserId'>, resourceId: string): Promise<string>;
   /** Whether the deletion of account `orgId` is scheduled: nothing is detected for it, and its AI is stopped. */
@@ -316,7 +321,8 @@ export interface Accounts {
   /**
    * Erases the accounts whose scheduled deletion is due (their pages are freed, their members, sessions,
    * tokens, invitations and plan removed, what they used this month carried to their people), and returns
-   * the ids of the erased accounts whose meetings are still to be deleted.
+   * the ids of the erased accounts whose meetings are still to be deleted. An account that cannot be erased
+   * now is logged and left to the next sweep: it keeps no other waiting.
    */
   purgeOrgs(): Promise<string[]>;
   /** The meetings of deleted account `orgId` are all gone: so is, from now, everything else in its key space. */

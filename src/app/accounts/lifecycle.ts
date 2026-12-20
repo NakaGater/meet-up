@@ -38,6 +38,9 @@ import type { Sessions } from './sessions.js';
 import type { AccountStore } from './store.js';
 import type { WatchKeys } from '../../core/ports.js';
 
+/** What refusing to cancel a deletion says when the account is being erased already. */
+export const ERASURE_BEGUN = 'the account is being erased';
+
 export function createLifecycle(
   deps: Pick<Deps, 'orgTokens' | 'orgConnections' | 'meetings' | 'clock' | 'ids' | 'log'>,
   config: Pick<AppConfig, 'maxSignupsPerDay'>,
@@ -69,6 +72,9 @@ export function createLifecycle(
    */
   async function erase(orgId: string): Promise<void> {
     const space = spaceOf(orgId);
+    // Its invitations before anything else (fourth review, N6): nobody joins an account that is being
+    // taken apart, and whoever joined before this is one of the members below.
+    await dropInvites(orgId);
     const members = await memberIds(orgId);
     // 0. What the account used this month stays with its people (a new account does not start the month afresh).
     await metering.carryOut(orgId, members);
@@ -80,8 +86,7 @@ export function createLifecycle(
     // 2. The connections of its members. 3. Its meetings: the sweep deletes them, a few per run.
     for (const member of members) await removeTokens(orgId, member);
     await system.set(ORG_PURGE_PREFIX + orgId, clock.now());
-    // 4. Its invitations. 5. Its members, and what leads each of them to it (only while it does).
-    await dropInvites(orgId);
+    // 4. Its plan. 5. Its members, and what leads each of them to it (only while it does).
     await metering.forget(orgId);
     // (What leads to the account first: it never leads to an account without the person's membership.)
     for (const member of members) {
@@ -92,7 +97,14 @@ export function createLifecycle(
     // under way either finds that the person is no member (and takes back what it wrote), or wrote it
     // before this (`signIn`).
     await endSessions(orgId);
-    await orgTokens.deleteAll(orgId);
+    try {
+      await orgTokens.deleteAll(orgId);
+    } catch {
+      // Fourth review, N3: the account is erased all the same. The purge mark stands, and the sweep's
+      // last pass over the account removes the tokens (`purged`), again and again until it can.
+      // Stryker disable next-line StringLiteral: log text
+      log.error('removing the tokens of an erased account failed', { orgId });
+    }
     await system.delete(ORG_DELETION_PREFIX + orgId);
     // Stryker disable next-line StringLiteral: log text
     log.info('account deleted', { orgId });
@@ -156,6 +168,18 @@ export function createLifecycle(
     return (await meetings.listMeetings(orgId, 1)).meetings.length === 0;
   }
 
+  /**
+   * Why `userId` does not give up account `lead` (the one they are led to) by joining `orgId`; undefined
+   * when nothing stands in the way: it is no other account, or an empty one that nobody paid for.
+   */
+  async function kept(lead: string | undefined, orgId: string, userId: string): Promise<JoinRefusal | undefined> {
+    if (lead === undefined || lead === orgId) return undefined;
+    if (!(await isEmpty(lead, userId))) return 'account';
+    // What was paid for is not erased by the way: an account with a plan or added hours is not given up by joining.
+    const { plan, extraSeconds } = await metering.planOf(lead);
+    return plan !== DEFAULT_PLAN || extraSeconds > 0 ? 'plan' : undefined;
+  }
+
   /** A person joins with an invitation (see `Accounts.signIn`). Resolves with the account joined. */
   async function join(userId: string, name: string, hash: string): Promise<{ orgId: string } | { refused: JoinRefusal }> {
     const invite = await usableInvite(hash);
@@ -165,13 +189,8 @@ export function createLifecycle(
     const members = await memberIds(orgId);
     // A member already: signed in, and the invitation is somebody else's to use.
     if (current === orgId && members.includes(userId)) return { orgId };
-    const former = current === orgId ? undefined : current;
-    if (former !== undefined && !(await isEmpty(former, userId))) return { refused: 'account' };
-    // What was paid for is not erased by the way: an account with a plan or added hours is not given up by joining.
-    if (former !== undefined) {
-      const { plan, extraSeconds } = await metering.planOf(former);
-      if (plan !== DEFAULT_PLAN || extraSeconds > 0) return { refused: 'plan' };
-    }
+    const refused = await kept(current, orgId, userId);
+    if (refused !== undefined) return { refused };
     if (members.length >= MAX_MEMBERS) return { refused: 'full' };
     // Single use: whoever removes the invitation has it, atomically; anybody else finds none.
     if (!(await system.deleteIfEquals(INVITE_PREFIX + hash, invite.stored))) return { refused: 'invite' };
@@ -185,8 +204,18 @@ export function createLifecycle(
     }
     // From here on the person belongs to the account joined, and to no other: the sessions of the empty
     // one are over with this write, and what is left of it is erased (what it used goes with the person).
-    await system.set(USER_PREFIX + userId, orgId);
-    if (former !== undefined) await erase(former);
+    // Fourth review, N1: written only over what was read (compare-and-swap). Another sign-in of the
+    // person may have led them elsewhere meanwhile (two tabs): that account is the one given up then,
+    // if it may be; if not, the person stays there and is no member here.
+    let former = current;
+    while (!(await (former === undefined ? system.setIfAbsent(USER_PREFIX + userId, orgId) : system.replace(USER_PREFIX + userId, former, orgId)))) {
+      former = await system.get(USER_PREFIX + userId);
+      const late = await kept(former, orgId, userId);
+      if (late === undefined) continue;
+      await space.delete(MEMBER_PREFIX + userId);
+      return { refused: late };
+    }
+    if (former !== undefined && former !== orgId) await erase(former);
     // Stryker disable next-line StringLiteral: log text
     log.info('member joined the account', { orgId });
     return { orgId };
@@ -204,7 +233,16 @@ export function createLifecycle(
     async purgeOrgs() {
       const now = Date.parse(clock.now());
       for (const { key, value } of await system.list(ORG_DELETION_PREFIX)) {
-        if (now >= Date.parse((JSON.parse(value) as Deletion).purgeAt)) await erase(key.slice(ORG_DELETION_PREFIX.length));
+        if (now < Date.parse((JSON.parse(value) as Deletion).purgeAt)) continue;
+        const orgId = key.slice(ORG_DELETION_PREFIX.length);
+        try {
+          await erase(orgId);
+        } catch {
+          // Fourth review, N3: one account that cannot be erased now keeps no other waiting; the next
+          // sweep comes back to it. (The account and nothing else: an error may name a person.)
+          // Stryker disable next-line StringLiteral: log text
+          log.error('erasing an account failed', { orgId });
+        }
       }
       return (await system.list(ORG_PURGE_PREFIX)).map(({ key }) => key.slice(ORG_PURGE_PREFIX.length));
     },
@@ -319,6 +357,10 @@ export function createLifecycle(
 
     async cancelDeletion(caller) {
       const { orgId } = await deletingSession(caller, 'account.cancelDeletion');
+      // Fourth review, N4: an erasure that began (and stopped half-way) is not undone: the pages and
+      // the connections are gone already, nothing is counted for the account, and the sweep removes
+      // what is left. "Delete now" finishes it.
+      if ((await system.get(ORG_PURGE_PREFIX + orgId)) !== undefined) throw new AppError('conflict', ERASURE_BEGUN);
       await system.delete(ORG_DELETION_PREFIX + orgId);
       // Stryker disable next-line StringLiteral: log text
       log.info('account deletion cancelled', { orgId });

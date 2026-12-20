@@ -54,18 +54,22 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
       if (claim === undefined || (await deletionOf(claim.orgId)) !== undefined) return undefined;
       const entry = await spaceOf(claim.orgId).get(keys.watch + pageId);
       // (A page is never held by an account that does not list it: a claim without its entry is being made or removed.)
-      return entry === undefined ? undefined : { orgId: claim.orgId, userId: (JSON.parse(entry) as WatchEntry).userId };
+      if (entry === undefined) return undefined;
+      // Fourth review, N2: a reader who is no member (a removal that did not finish) reads nothing.
+      const { userId } = JSON.parse(entry) as WatchEntry;
+      return { orgId: claim.orgId, userId: (await memberIds(claim.orgId)).includes(userId) ? userId : NOBODY };
     },
 
     async readerOf({ orgId, connectionUserId }, resourceId) {
       if ((await deletionOf(orgId)) !== undefined) return NOBODY;
       const entry = await spaceOf(orgId).get(keys.watch + resourceId);
-      if (entry !== undefined) return (JSON.parse(entry) as WatchEntry).userId;
-      // A page the account does not watch (any more): the person the meeting was created for. In an
-      // account (an org that has members) only while they are one of them: nothing is read in the name
-      // of somebody who was taken out of it, whatever is still stored of them (third review, M1).
+      // The page's reader; of a page the account does not watch (any more), the person the meeting was
+      // created for. In an account (an org that has members) only while they are one of them: nothing
+      // is read in the name of somebody who was taken out of it, whatever is still stored of them
+      // (third review, M1; fourth review, N2: the same for the reader of a page).
+      const reader = entry === undefined ? connectionUserId : (JSON.parse(entry) as WatchEntry).userId;
       const members = await memberIds(orgId);
-      return members.length === 0 || members.includes(connectionUserId) ? connectionUserId : NOBODY;
+      return members.length === 0 || members.includes(reader) ? reader : NOBODY;
     },
 
     async unreadablePages(orgId) {

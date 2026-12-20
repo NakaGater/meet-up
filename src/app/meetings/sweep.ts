@@ -135,16 +135,23 @@ export function createSweep(k: Kernel, sources: SourceRegistry, accounts: Watchi
    */
   async function purgeDeletedAccounts(): Promise<void> {
     for (const orgId of await accounts.purgeOrgs()) {
-      const { meetings: left } = await meetings.listMeetings(orgId, ORG_PURGE_MEETINGS);
-      if (left.length === 0) await accounts.purged(orgId);
-      for (const meeting of left) {
-        const connected = await connections.listConnections(meeting.id);
-        await metering.forgetMeeting(meeting);
-        await meetings.deleteMeeting(meeting.id, config.deleteRowsPerCall);
-        await drop(connected);
+      try {
+        const { meetings: left } = await meetings.listMeetings(orgId, ORG_PURGE_MEETINGS);
+        if (left.length === 0) await accounts.purged(orgId);
+        for (const meeting of left) {
+          const connected = await connections.listConnections(meeting.id);
+          await metering.forgetMeeting(meeting);
+          await meetings.deleteMeeting(meeting.id, config.deleteRowsPerCall);
+          await drop(connected);
+        }
+        // Stryker disable next-line StringLiteral: log text
+        log.info('meetings of a deleted account removed', { orgId, meetings: left.length });
+      } catch {
+        // Fourth review, N3: one account that fails keeps no other waiting, and fails no sweep; its mark
+        // stands, so the next sweep comes back to it. (The account and nothing else: an error may name a person.)
+        // Stryker disable next-line StringLiteral: log text
+        log.error('removing what is left of a deleted account failed', { orgId });
       }
-      // Stryker disable next-line StringLiteral: log text
-      log.info('meetings of a deleted account removed', { orgId, meetings: left.length });
     }
   }
 
