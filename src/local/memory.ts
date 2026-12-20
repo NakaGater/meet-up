@@ -364,15 +364,27 @@ export class FakeNotion implements NotionGateway {
   readonly failures: Partial<Record<NotionMethod, Error>> = {};
   /** The pages the connection was given without a meeting note in them (see `sharePage`). */
   private readonly shared = new Set<string>();
+  private readonly titles = new Map<string, string | undefined>();
 
-  /** The person the connection belongs to shares page `pageId` with it: from now on the connection can read it. */
-  sharePage(pageId: string): void {
+  /** The person the connection belongs to shares page `pageId` (titled `title`, if given) with it: from now on the connection can read it. */
+  sharePage(pageId: string, title?: string): void {
     this.shared.add(pageId);
+    this.titles.set(pageId, title);
+  }
+
+  /** Like Notion: the title of a page that was shared with the connection under one. */
+  async pageTitle(pageId: string): Promise<string | undefined> {
+    this.failIfScripted('pageTitle');
+    return this.reads(pageId) ? this.titles.get(pageId) : undefined;
   }
 
   /** Like Notion: a page the connection was given (`sharePage`), or one a meeting note was put in here. */
   async canReadPage(pageId: string): Promise<boolean> {
     this.failIfScripted('canReadPage');
+    return this.reads(pageId);
+  }
+
+  private reads(pageId: string): boolean {
     return this.shared.has(pageId) || [...this.blocks.values()].some((entry) => entry.block.pageId === pageId);
   }
 

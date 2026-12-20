@@ -261,6 +261,19 @@ describe('watched pages', () => {
     expect(within(pages).getAllByText('12月1日（火）', { exact: false })).toHaveLength(2);
     expect(pages.textContent).toContain(page(1).pageId);
   });
+  it('names the link after the title of a page that has one, as text, and keeps the generic name for one that has none', async () => {
+    await open(fake({ pages: { ok: true, data: [{ ...page(1), title: '週次の定例' }, { ...page(2), title: '<img src=x onerror=alert(1)>' }, page(3)] } }));
+    const pages = section('登録したページ');
+    const links = within(pages).getAllByRole('link') as HTMLAnchorElement[];
+    expect(links.map((link) => [link.textContent, link.href])).toEqual([
+      ['週次の定例', page(1).notionUrl],
+      ['<img src=x onerror=alert(1)>', page(2).notionUrl],
+      ['Notion のページを開く', page(3).notionUrl],
+    ]);
+    expect(within(pages).getByRole('link', { name: '週次の定例' })).toBeTruthy();
+    expect(pages.querySelector('img')).toBeNull();
+    expect(pages.textContent).toContain(page(1).pageId);
+  });
   it('shows an empty state', async () => {
     await open();
     expect(within(section('登録したページ')).getByText('登録したページはまだありません。')).toBeTruthy();

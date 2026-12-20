@@ -51,6 +51,8 @@ class FakeNotionApi {
   maxPageSize = 100;
   /** The pages the connection was given. */
   readonly pages = new Set<string>();
+  /** What Notion answers as the `properties` of a page (a page that has none listed has an empty object). */
+  readonly properties = new Map<string, Json>();
   readonly seen: Seen[] = [];
 
   /** Adds `block` as the last child of `parentId` (a page or a block); returns it as stored. */
@@ -115,7 +117,7 @@ class FakeNotionApi {
     }
     // (Notion: a page is retrieved as a page; the id of a block that is no page is no page.)
     const page = /^\/v1\/pages\/([^/]+)$/.exec(path);
-    if (method === 'GET' && page) return this.pages.has(page[1] as string) ? [200, { object: 'page', id: page[1] }] : [404, { code: 'object_not_found' }];
+    if (method === 'GET' && page) return this.pages.has(page[1] as string) ? [200, { object: 'page', id: page[1], properties: this.properties.get(page[1] as string) ?? {} }] : [404, { code: 'object_not_found' }];
     const match = /^\/v1\/blocks\/([^/]+)(\/children)?$/.exec(path);
     if (!match) return [404, {}];
     const blockId = match[1] as string;
@@ -414,6 +416,56 @@ describe('HttpNotionGateway.canReadPage', () => {
     expect(api.seen).toHaveLength(1);
     await expect(gateway.canReadPage('../users/me')).rejects.toBeInstanceOf(InvalidNotionIdError);
     expect(api.seen).toHaveLength(1);
+  });
+});
+
+describe('HttpNotionGateway.pageTitle', () => {
+  const titled = (text: string): Json => ({ Name: { id: 'title', type: 'title', title: [{ plain_text: text }] } });
+
+  it('asks Notion once for the page, as canReadPage does, and returns its title', async () => {
+    const { api, gateway, sleeps } = setup();
+    api.pages.add(PAGE);
+    api.properties.set(PAGE, titled('週次の定例'));
+    expect(await gateway.pageTitle(PAGE)).toBe('週次の定例');
+    expect(api.seen.map((seen) => [seen.method, seen.url])).toEqual([['GET', `https://api.notion.com/v1/pages/${PAGE}`]]);
+    expect(sleeps).toEqual([]);
+  });
+
+  it('joins the pieces of a title, and finds the title among the other properties of a database page', async () => {
+    const { api, gateway } = setup();
+    api.pages.add(PAGE);
+    api.properties.set(PAGE, {
+      Status: { id: 's', type: 'select', select: { name: 'Done' } },
+      Name: { id: 'title', type: 'title', title: [{ plain_text: 'Plan ' }, { plain_text: 'B' }] },
+    });
+    expect(await gateway.pageTitle(PAGE)).toBe('Plan B');
+  });
+
+  it('takes the text of the pieces that have text, and nothing of the others', async () => {
+    const { api, gateway } = setup();
+    api.pages.add(PAGE);
+    api.properties.set(PAGE, { Name: { type: 'title', title: [{ plain_text: 'A' }, { plain_text: 5 }, {}, { plain_text: 'B' }] } });
+    expect(await gateway.pageTitle(PAGE)).toBe('AB');
+  });
+
+  it.each([
+    ['has no title property', {}],
+    ['has an empty title', { Name: { type: 'title', title: [] } }],
+    ['has a title that is blank', { Name: { type: 'title', title: [{ plain_text: '  ' }] } }],
+    ['has a title of an unexpected shape', { Name: { type: 'title', title: 'x' } }],
+  ])('has no title for a page that %s', async (_name, properties) => {
+    const { api, gateway } = setup();
+    api.pages.add(PAGE);
+    api.properties.set(PAGE, properties);
+    expect(await gateway.pageTitle(PAGE)).toBeUndefined();
+  });
+
+  it('has no title for a page the connection cannot read, and fails when Notion cannot be asked', async () => {
+    const { api, gateway } = setup();
+    expect(await gateway.pageTitle(PAGE)).toBeUndefined();
+    api.script('GET', `/v1/pages/${PAGE}`, { status: 503 });
+    await expect(gateway.pageTitle(PAGE)).rejects.toMatchObject({ name: 'NotionHttpError', status: 503 });
+    await expect(gateway.pageTitle('../users/me')).rejects.toBeInstanceOf(InvalidNotionIdError);
   });
 });
 

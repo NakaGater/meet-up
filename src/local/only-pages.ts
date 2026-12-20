@@ -47,6 +47,7 @@ export function onlyPages(gateway: NotionGateway, pageIds: string[]): NotionGate
     removeBoardLink: (ids) => gateway.removeBoardLink(ids),
     // A page outside the list is not there for this run, whatever the connection could read.
     canReadPage: async (pageId) => isAllowed(pageId) && gateway.canReadPage(pageId),
+    pageTitle: async (pageId) => (isAllowed(pageId) ? gateway.pageTitle(pageId) : undefined),
     writeResults: async (pageId, previous, blocks) => {
       if (!isAllowed(pageId)) throw new PageNotAllowedError();
       return gateway.writeResults(pageId, previous, blocks);

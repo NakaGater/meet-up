@@ -83,6 +83,11 @@ export interface WatchedPage {
   /** The page is not read: its reader left the account, was removed, or has no Notion connection. */
   needsReader: boolean;
   createdAt: string;
+  /**
+   * The page's title, when the CALLER's own connection reads the page (asked at Notion now, never stored).
+   * Absent for a page it cannot read, whoever else can, and when Notion does not answer in time.
+   */
+  title?: string;
 }
 
 export interface MyMeeting {

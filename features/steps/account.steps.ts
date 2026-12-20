@@ -86,6 +86,16 @@ When('利用者Aが、ページ{text}を登録する', async function (this: Mee
   await screen(this).getByRole('button', { name: '登録', exact: true }).click();
 });
 
+/** The page is titled at Notion (the title is the page's, not the meeting's), and its meeting is under way. */
+When('利用者Aが、Notionの題名が{text}のページを登録する', async function (this: MeetUpWorld, pageTitle: string) {
+  const state = tenant(this);
+  const first = (await dev('/dev/meetings', { workspace: state.workspace, title: '定例', pageTitle })) as { pageId: string; blockId: string };
+  state.note = first;
+  this.remember('blocks', [first.blockId]);
+  await box(this).fill(first.pageId);
+  await screen(this).getByRole('button', { name: '登録', exact: true }).click();
+});
+
 const linksIn = async (world: MeetUpWorld): Promise<BoardLink[]> => (await dev('/dev/workspace/state', { workspace: tenant(world).workspace })).boardLinks as BoardLink[];
 
 When('そのページで会議ノートが6回続けて始まり、そのたびにNotionの通知が届いてボードのリンクが貼られ、6回目より前の会議は録音が止まって終わる', async function (this: MeetUpWorld) {
@@ -193,19 +203,28 @@ Then('クリップボードには招待リンクが入っている', async funct
   equal(await screen(this).evaluate(() => navigator.clipboard.readText()), this.recall('invite'), 'the clipboard holds the link');
 });
 
-/** The invited person's browser: the simulated Notion is told through the query who consents (the person's user, or a stranger). */
-When('{person}が招待リンクを開く', async function (this: MeetUpWorld, name: string) {
-  const state = tenant(this);
+/** The invited person's browser: the simulated Notion is told through the query who consents (the person's user, or a stranger), and whose workspace it is. */
+async function openInvite(world: MeetUpWorld, name: string, workspace: string): Promise<void> {
+  const state = tenant(world);
   const user = name === '利用者A' ? state.users.A : name === '利用者B' ? state.users.B : randomUUID();
-  const context = await this.env.context();
+  const context = await world.env.context();
   await context.route('**/dev/notion/oauth/authorize*', (route: { request(): { url(): string }; continue(options: { url: string }): Promise<void> }) =>
-    route.continue({ url: `${route.request().url()}&workspace=${state.workspace}&user=${user}` }));
-  const page = await this.env.open(this.recall<string>('invite'), { context, board: false });
-  this.pages.set(name, page);
+    route.continue({ url: `${route.request().url()}&workspace=${workspace}&user=${user}` }));
+  const page = await world.env.open(world.recall<string>('invite'), { context, board: false });
+  world.pages.set(name, page);
   if (name === '利用者B') {
     state.contexts.B = context;
     state.pages.B = page;
   }
+}
+
+When('{person}が招待リンクを開く', async function (this: MeetUpWorld, name: string) {
+  await openInvite(this, name, tenant(this).workspace);
+});
+
+/** A colleague whose Notion connection is a workspace of their own: it reads nothing of the workspace of the person who invited them. */
+When('{person}が自分のNotionワークスペースで招待リンクを開く', async function (this: MeetUpWorld, name: string) {
+  await openInvite(this, name, randomUUID());
 });
 
 Then('{person}の画面のアドレスはアカウント画面だけで、トークンは含まれていない', function (this: MeetUpWorld, name: string) {

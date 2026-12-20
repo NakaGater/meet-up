@@ -1418,6 +1418,19 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       expect(w.errors).toEqual([]);
     });
 
+    it('GET /api/watched-pages carries the title of a page the caller\'s connection reads (as it was at Notion), and no title key for a page without one', async () => {
+      const w = await signedIn();
+      const other = '00000000-0000-4000-8000-0000000000e3';
+      w.notion.sharePage(PAGE_ID, '週次の定例');
+      w.notion.sharePage(other);
+      await w.as('POST', '/api/watched-pages', { page: PAGE_ID });
+      await w.as('POST', '/api/watched-pages', { page: other });
+      const listed = JSON.parse((await w.as('GET', '/api/watched-pages')).body).pages as Array<{ pageId: string; title?: string }>;
+      expect(listed.map((page) => [page.pageId, page.title])).toEqual([[PAGE_ID, '週次の定例'], [other, undefined]]);
+      expect('title' in (listed[1] as object)).toBe(false);
+      expect(w.errors).toEqual([]);
+    });
+
     it.each([
       ['no body', undefined, 400, 'invalid'],
       ['a body that is not JSON', 'page=1', 400, 'invalid'],

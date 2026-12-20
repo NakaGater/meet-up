@@ -263,7 +263,7 @@ function PagesSection({ client, me, members, refused }: { client: AccountClient;
             <li key={page.pageId}>
               <div class="acct-item">
                 <div class="acct-main">
-                  <NotionLink href={page.notionUrl}>Notion のページを開く</NotionLink>
+                  <NotionLink href={page.notionUrl}>{page.title ?? 'Notion のページを開く'}</NotionLink>
                   <span class="muted acct-id">{page.pageId}</span>
                 </div>
                 <span class="muted">

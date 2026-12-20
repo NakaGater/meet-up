@@ -558,6 +558,8 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
         const blockId = notionId(body, 'blockId');
         const title = field(body, 'title') || 'ミーティング';
         notionOf(body).addMeetingBlock({ pageId, blockId, title, state: 'in_progress', lastActivityAt: systemClock.now() });
+        // (`pageTitle`: what Notion shows as the title of the page, for those whose connection reads it.)
+        notionOf(body).sharePage(pageId, field(body, 'pageTitle'));
         return { pageId, blockId };
       },
     ],

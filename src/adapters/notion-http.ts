@@ -221,14 +221,28 @@ export class HttpNotionGateway implements NotionGateway {
    * connection) and "not an id" (400) are a no; anything else rejects.
    */
   async canReadPage(pageId: string): Promise<boolean> {
+    return (await this.retrievePage(pageId)) !== undefined;
+  }
+
+  /** The page as Notion retrieves it: undefined when it is not there for this connection. */
+  private async retrievePage(pageId: string): Promise<unknown> {
     const path = `/v1/pages/${requireNotionId(pageId)}`;
     try {
-      await this.request('GET', path, undefined, 1);
-      return true;
+      return await this.request('GET', path, undefined, 1);
     } catch (error) {
-      if (isNoSuchBlock(error)) return false;
+      if (isNoSuchBlock(error)) return undefined;
       throw error;
     }
+  }
+
+  /** The title of the page, from the same single request as `canReadPage`; undefined when the page is unreadable or has no title. */
+  async pageTitle(pageId: string): Promise<string | undefined> {
+    const page = (await this.retrievePage(pageId)) as { properties?: Record<string, { type?: string; title?: unknown }> } | undefined;
+    const property = Object.values(page?.properties ?? {}).find((candidate) => candidate.type === 'title');
+    // Stryker disable next-line ArrayDeclaration: equivalent - what is no list of pieces has no text, whatever stands in for it
+    const pieces = Array.isArray(property?.title) ? (property.title as { plain_text?: unknown }[]) : [];
+    const title = pieces.map((piece) => (typeof piece.plain_text === 'string' ? piece.plain_text : '')).join('').trim();
+    return title === '' ? undefined : title;
   }
 
   private async listChildren(blockId: string, cursor?: string): Promise<unknown[]> {

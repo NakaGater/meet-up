@@ -191,6 +191,11 @@ export interface NotionGateway {
    * any request, when `pageId` is not a Notion id).
    */
   canReadPage(pageId: string): Promise<boolean>;
+  /**
+   * The title of page `pageId` as this connection sees it (the same request as `canReadPage`); undefined
+   * when it cannot read the page or the page has none. Rejects as `canReadPage` does.
+   */
+  pageTitle(pageId: string): Promise<string | undefined>;
 }
 
 /** A huddle thread: the channel and the timestamp of the huddle thread message. */
@@ -456,6 +461,11 @@ export interface WatchedResourceKind<S extends MeetingSource = MeetingSource, D 
    * user without a connection, too; rejects when the source could not be asked.
    */
   canRead(orgId: string, userId: string, resourceId: string): Promise<boolean>;
+  /**
+   * The title of the resource as the connection of user `userId` of org `orgId` sees it; undefined for a
+   * user without a connection, a resource that connection cannot read, or one without a title.
+   */
+  titleOf(orgId: string, userId: string, resourceId: string): Promise<string | undefined>;
   /** Whether a failed read says, definitely, that the resource is not there for the connection it was read with. */
   isGone(error: unknown): boolean;
   /** Whether a meeting source names a resource of this kind. */

@@ -106,6 +106,11 @@ describe('the account client: answers', () => {
       expect(await me(usage)).toBeUndefined();
     }
   });
+  it('keeps the title of a page when the server sent one, as text, and none otherwise (also when it is not text)', async () => {
+    const read = async (title: unknown) => (await createAccountClient(server([200, { pages: [{ ...PAGE, title }] }]).fetch).watchedPages()) as { ok: true; data: Array<{ title?: string }> };
+    expect((await read('週次の定例')).data[0]?.title).toBe('週次の定例');
+    for (const title of [undefined, null, 7, { x: 1 }]) expect('title' in ((await read(title)).data[0] as object)).toBe(false);
+  });
   it('reads the pages, keeping what the screen shows', async () => {
     const result = await createAccountClient(server([200, { pages: [PAGE] }]).fetch).watchedPages();
     expect(result).toStrictEqual({ ok: true, data: [{ pageId: PAGE.pageId, notionUrl: PAGE.notionUrl, createdAt: PAGE.createdAt, readerId: 'u1', readerName: '田中', needsReader: false }] });

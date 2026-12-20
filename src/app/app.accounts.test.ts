@@ -341,7 +341,8 @@ describe('watched pages', () => {
     expect(await w.config.get(`claim:notion:${PAGE}`)).toBe(JSON.stringify({ orgId: a.orgId, userId: USER_A }));
     expect(await w.config.get(`watchers:notion:${a.orgId}`)).toBe(w.clock.now());
     // The page was looked at with the caller's own connection: one request each.
-    expect(w.calls(a.notion)).toEqual({ canReadPage: 2 });
+    // (The titles of the three lists answered: 1 page, 2, and 2.)
+    expect(w.calls(a.notion)).toEqual({ canReadPage: 2, pageTitle: 5 });
     expect(w.calls(w.notion)).toEqual({});
   });
 
@@ -352,7 +353,7 @@ describe('watched pages', () => {
     const before = await everything(w, [a]);
     expect(await w.app.addWatchedPage(a.write, PAGE)).toEqual(await w.app.listWatchedPages(a.read));
     expect(await everything(w, [a])).toBe(before);
-    expect(w.calls(a.notion)).toEqual({ canReadPage: 1 });
+    expect(w.calls(a.notion)).toEqual({ canReadPage: 1, pageTitle: 3 });
   });
 
   it.each(['', 'weekly', 'page-1', `${pageId(1)}x`, pageId(1).slice(1), '../../watch', 7, null, undefined, { id: pageId(1) }, [pageId(1)]])(

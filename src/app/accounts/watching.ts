@@ -7,7 +7,7 @@ import { InvalidPageError } from '../../core/listing.js';
 import type { WatchedResourceKind } from '../../core/ports.js';
 import type { Deps } from '../app.js';
 import type { Accounts, MyMeeting, WatchedPage } from '../accounts.js';
-import { CLAIM_SETTLE_SECONDS, MAX_WATCHED_PAGES, MY_MEETINGS_PAGE, STALE_CLAIM_SECONDS } from '../config.js';
+import { CLAIM_SETTLE_SECONDS, MAX_WATCHED_PAGES, MY_MEETINGS_PAGE, STALE_CLAIM_SECONDS, TITLE_BUDGET_MS } from '../config.js';
 import { AppError } from '../errors.js';
 import type { Sessions } from './sessions.js';
 import { NOBODY } from './store.js';
@@ -24,15 +24,40 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
   const { system, spaceOf, deletionOf, storedClaim, membersOf, memberIds, memberOf, entriesOf, putEntry, setReader, holds, claimedBy, unwatch } = store;
   const { activeSession, permit } = sessions;
 
-  /** The pages as every member of the account sees them: where, who reads, and whether somebody does. Nothing of what is in them. */
-  async function viewOf(orgId: string): Promise<{ pages: WatchedPage[] }> {
+  /**
+   * The titles `userId`'s OWN connection reads, by page id, all asked at once and waited for at most
+   * TITLE_BUDGET_MS. A page that fails, or is not answered in time, has none; nobody else's connection is used.
+   */
+  async function titlesOf(orgId: string, userId: string, pageIds: string[]): Promise<Map<string, string | undefined>> {
+    const found = new Map<string, string | undefined>();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const budget = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, TITLE_BUDGET_MS);
+    });
+    const asked = pageIds.map(async (pageId) => {
+      try {
+        found.set(pageId, await kind.titleOf(orgId, userId, pageId));
+      } catch {
+        // (No title: the page is listed as before.)
+      }
+    });
+    await Promise.race([Promise.all(asked), budget]);
+    clearTimeout(timer);
+    return new Map(found);
+  }
+
+  /** The pages as `userId` sees them: where, who reads, whether somebody does, and the title their own connection reads. Nothing else of what is in them. */
+  async function viewOf(orgId: string, userId: string): Promise<{ pages: WatchedPage[] }> {
     const members = new Map((await membersOf(orgId)).map((member) => [member.id, member.name]));
     /** Whether a reader can read: a member with a connection (asked once per reader). */
     const reads = new Map<string, boolean>();
     const pages: WatchedPage[] = [];
-    for (const { pageId, userId, createdAt } of await entriesOf(orgId)) {
-      if (!reads.has(userId)) reads.set(userId, members.has(userId) && (await orgTokens.get(orgId, userId, 'notion')) !== undefined);
-      pages.push({ pageId, notionUrl: kind.url(pageId), readerId: userId, readerName: members.get(userId) ?? '', needsReader: reads.get(userId) !== true, createdAt });
+    const entries = await entriesOf(orgId);
+    const titles = await titlesOf(orgId, userId, entries.map((entry) => entry.pageId));
+    for (const { pageId, userId: readerId, createdAt } of entries) {
+      if (!reads.has(readerId)) reads.set(readerId, members.has(readerId) && (await orgTokens.get(orgId, readerId, 'notion')) !== undefined);
+      const title = titles.get(pageId);
+      pages.push({ pageId, notionUrl: kind.url(pageId), readerId, readerName: members.get(readerId) ?? '', needsReader: reads.get(readerId) !== true, createdAt, ...(title === undefined ? {} : { title }) });
     }
     return { pages };
   }
@@ -124,8 +149,8 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
     },
 
     async listWatchedPages(caller) {
-      const { orgId } = permit(await activeSession(caller, false), 'resources.list');
-      return viewOf(orgId);
+      const { orgId, userId } = permit(await activeSession(caller, false), 'resources.list');
+      return viewOf(orgId, userId);
     },
 
     async addWatchedPage(caller, page) {
@@ -136,7 +161,7 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
       const listed = before.some((entry) => entry.pageId === pageId);
       const mine = (): Promise<boolean> => holds(orgId, pageId);
       if (listed) {
-        if (await mine()) return viewOf(orgId);
+        if (await mine()) return viewOf(orgId, userId);
       } else if (before.length >= MAX_WATCHED_PAGES) throw new AppError('full');
       // With the caller's OWN connection, and before anything is stored: a page the caller cannot see is
       // not there, whoever watches it.
@@ -163,23 +188,23 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
         await unwatch(orgId, pageId);
         throw new AppError('full');
       }
-      return viewOf(orgId);
+      return viewOf(orgId, userId);
     },
 
     async removeWatchedPage(caller, page) {
       const session = await activeSession(caller, true);
-      const { orgId } = session;
+      const { orgId, userId } = session;
       const pageId = kind.parse(page);
       const entry = (await entriesOf(orgId)).find((candidate) => candidate.pageId === pageId);
       if (entry === undefined) throw new AppError('not_found');
       permit(session, 'resources.remove', { own: entry.userId === session.userId });
       await unwatch(orgId, entry.pageId);
-      return viewOf(orgId);
+      return viewOf(orgId, userId);
     },
 
     async setPageReader(caller, page, target) {
       const session = await activeSession(caller, true);
-      const { orgId } = permit(session, 'resources.setReader', { own: target === session.userId });
+      const { orgId, userId } = permit(session, 'resources.setReader', { own: target === session.userId });
       const pageId = kind.parse(page);
       const entry = (await entriesOf(orgId)).find((candidate) => candidate.pageId === pageId);
       if (entry === undefined) throw new AppError('not_found');
@@ -192,7 +217,7 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
       await spaceOf(orgId).delete(keys.unreadable + entry.pageId);
       // Stryker disable next-line StringLiteral: log text
       log.info('reader of a watched page changed', { orgId });
-      return viewOf(orgId);
+      return viewOf(orgId, userId);
     },
 
     async listMyMeetings(caller, cursor) {

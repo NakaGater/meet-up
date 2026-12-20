@@ -32,6 +32,7 @@ function inner(blocks: DetectedMeetingBlock[] = []) {
     removeBoardLink: async (...args) => void note('remove', ...args),
     writeResults: async (...args) => (note('write', ...args), ['w1', 'w2']),
     canReadPage: async (...args) => (note('can', ...args), true),
+    pageTitle: async (...args) => (note('title', ...args), 'T'),
   };
   return { gateway, calls };
 }
@@ -162,6 +163,16 @@ describe('whether a page can be read', () => {
     expect(calls).toEqual([{ method: 'can', args: [LISTED_HYPHENATED] }]);
     gateway.canReadPage = async () => false;
     expect(await wrapped.canReadPage(LISTED)).toBe(false);
+  });
+});
+
+describe('pageTitle', () => {
+  it('asks the inner gateway about a listed page; a page outside the list has no title, without a call', async () => {
+    const { gateway, calls } = inner();
+    const wrapped = onlyPages(gateway, [LISTED]);
+    expect(await wrapped.pageTitle(LISTED_HYPHENATED)).toBe('T');
+    expect(await wrapped.pageTitle(OTHER)).toBeUndefined();
+    expect(calls).toEqual([{ method: 'title', args: [LISTED_HYPHENATED] }]);
   });
 });
 

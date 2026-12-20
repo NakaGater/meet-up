@@ -14,6 +14,8 @@ export interface WatchedPage {
   readerName: string;
   /** The page is not read: its reader left, or has no Notion connection. */
   needsReader: boolean;
+  /** The page's title at Notion, when the signed-in person's own connection reads it (untrusted text). */
+  title?: string;
 }
 
 export interface Member {
@@ -128,7 +130,7 @@ function listOf<T>(value: unknown, keep: (entry: Json) => T | undefined): T[] | 
 
 const parsePage = (entry: Json): WatchedPage | undefined =>
   isString(entry.pageId) && isString(entry.notionUrl) && isString(entry.createdAt) && isString(entry.readerId) && isString(entry.readerName) && typeof entry.needsReader === 'boolean'
-    ? { pageId: entry.pageId, notionUrl: entry.notionUrl, createdAt: entry.createdAt, readerId: entry.readerId, readerName: entry.readerName, needsReader: entry.needsReader }
+    ? { pageId: entry.pageId, notionUrl: entry.notionUrl, createdAt: entry.createdAt, readerId: entry.readerId, readerName: entry.readerName, needsReader: entry.needsReader, ...(isString(entry.title) ? { title: entry.title } : {}) }
     : undefined;
 
 const parseMember = (entry: Json): Member | undefined =>

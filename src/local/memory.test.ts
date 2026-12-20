@@ -740,6 +740,16 @@ describe('FakeNotion', () => {
     expect(await notion.canReadPage('p1')).toBe(true);
   });
 
+  it('gives the title of a page it can read, if it was given one (sharePage); of no other; a scripted failure fails the question', async () => {
+    const notion = new FakeNotion();
+    notion.sharePage('p1', '週次の定例');
+    notion.sharePage('p2');
+    notion.addMeetingBlock({ pageId: 'p3', blockId: 'b3' });
+    expect([await notion.pageTitle('p1'), await notion.pageTitle('p2'), await notion.pageTitle('p3'), await notion.pageTitle('p4')]).toEqual(['週次の定例', undefined, undefined, undefined]);
+    notion.failures.pageTitle = new Error('title down');
+    await expect(notion.pageTitle('p1')).rejects.toThrow('title down');
+  });
+
   it('fails the scripted method until the failure is cleared', async () => {
     const notion = new FakeNotion();
     notion.addMeetingBlock({ pageId: 'p1', blockId: 'b1' });

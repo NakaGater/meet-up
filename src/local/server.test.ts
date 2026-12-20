@@ -631,6 +631,15 @@ describe('local server: Notion simulator controls (/dev)', () => {
     expect(await server.world.notion.findMeetingBlocks(PAGE)).toMatchObject([{ blockId: BLOCK, title: '週次定例' }]);
   });
 
+  it('gives the page a title at Notion when one is named (pageTitle), and none otherwise', async () => {
+    const server = await start();
+    await call(server, 'POST', '/dev/meetings', { pageId: PAGE, blockId: BLOCK, pageTitle: '週次の定例' });
+    expect(await server.world.notion.pageTitle(PAGE)).toBe('週次の定例');
+    const other = (await call(server, 'POST', '/dev/meetings', {})).json.pageId as string;
+    expect(await server.world.notion.pageTitle(other)).toBeUndefined();
+    expect((await call(server, 'POST', '/dev/meetings', { pageTitle: 7 })).status).toBe(400);
+  });
+
   it('delivers a correctly signed Notion webhook through the real route, after an admin-armed verification handshake', async () => {
     const server = await start();
     const { pageId, blockId } = (await call(server, 'POST', '/dev/meetings', {})).json as Record<string, string>;
@@ -1449,6 +1458,7 @@ describe('local server: the whole loop', () => {
       removeBoardLink: (ids) => simulator.removeBoardLink(ids),
       writeResults: (pageId, previous, blocks) => simulator.writeResults(pageId, previous, blocks),
       canReadPage: (pageId) => simulator.canReadPage(pageId),
+      pageTitle: (pageId) => simulator.pageTitle(pageId),
       fetchTranscript: (blockId) => {
         polls += 1;
         return simulator.fetchTranscript(blockId);

@@ -8,7 +8,7 @@
  *  - membership widens nobody's view: a person is given the meetings of the pages THEY read, and of a
  *    colleague's page only that it is watched and by whom.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hashKey } from '../core/auth.js';
 import type { ConfigStore } from '../core/ports.js';
 import type { Meeting } from '../core/types.js';
@@ -16,7 +16,7 @@ import { meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
 import { DELETION_SCHEDULED, ERASURE_BEGUN, LAST_OWNER, NO_DELETION, READER_CANNOT_READ } from './accounts.js';
 import type { SessionCaller } from './accounts.js';
 import { JOINED, createApp } from './app.js';
-import { BOARD_COUNT_MAX, BOARD_COUNT_PAGE, DELETION_GRACE_SECONDS, INVITE_SECONDS, LINK_RETRY_SECONDS, MAX_INVITES, MAX_MEMBERS, OAUTH_STATE_SECONDS, ROTATE_LINKS_PAGE, STALE_CLAIM_SECONDS } from './config.js';
+import { BOARD_COUNT_MAX, BOARD_COUNT_PAGE, DELETION_GRACE_SECONDS, INVITE_SECONDS, LINK_RETRY_SECONDS, MAX_INVITES, MAX_MEMBERS, OAUTH_STATE_SECONDS, ROTATE_LINKS_PAGE, STALE_CLAIM_SECONDS, TITLE_BUDGET_MS } from './config.js';
 import {
   ADMIN,
   BLOCK,
@@ -1401,7 +1401,8 @@ describe('handing a page over to another reader', () => {
       { pageId: PAGE, notionUrl: `https://www.notion.so/${PAGE.replaceAll('-', '')}`, readerId: USER_B, readerName: 'Bob', needsReader: false, createdAt: created },
     ]);
     expect(t.calls(t.b.notion)).toEqual({ canReadPage: 1 });
-    expect(t.calls(t.a.notion)).toEqual({});
+    // (The caller's own connection is asked for the titles of the list that is answered, and for nothing else.)
+    expect(t.calls(t.a.notion)).toEqual({ pageTitle: 2 });
     // What changed is the account's own entry; the claim, system-wide, is as it was.
     expect(await t.config.forOrg(t.a.orgId).get(`watch:notion:${PAGE}`)).toBe(JSON.stringify({ userId: USER_B, createdAt: created }));
     expect(await t.config.get(`claim:notion:${PAGE}`)).toBe(claim);
@@ -2229,5 +2230,101 @@ describe('who may do what', () => {
 
   it('a sign-in ends on the "connected" page, a join on the account screen', () => {
     expect([CONNECTED, joinUrl('joined')]).toEqual([`${SITE}/connected.html`, `${SITE}/account.html?join=joined`]);
+  });
+});
+
+describe('the titles of the watched pages (read with the caller\'s own connection, at the time of the list, and kept nowhere)', () => {
+  const titlesOf = (pages: Array<{ pageId: string; title?: string }>): Array<[string, string | undefined]> => pages.map((page) => [page.pageId, page.title]);
+
+  afterEach(() => vi.useRealTimers());
+
+  it('shows the title of a page the caller\'s connection reads, and none for a page only its reader can read: membership widens nothing, owners included', async () => {
+    const t = await teams();
+    t.a.notion.sharePage(PAGE, 'Ann のページ');
+    t.b.notion.sharePage(PAGE_2, 'Bob の内緒のページ');
+    await t.app.addWatchedPage(t.a.write, PAGE);
+    await t.app.addWatchedPage(t.b.write, PAGE_2);
+    t.fromNowOn();
+    // The owner, whose connection cannot read Bob's page: no title for it.
+    expect(titlesOf((await t.app.listWatchedPages(t.a.read)).pages)).toEqual([[PAGE_2, undefined], [PAGE, 'Ann のページ']]);
+    // Bob's connection was not used for it, and Ann's was asked about both.
+    expect(t.calls(t.b.notion)).toEqual({});
+    expect(t.calls(t.a.notion)).toEqual({ pageTitle: 2 });
+    // The member, whose connection cannot read Ann's page: the same the other way round.
+    t.fromNowOn();
+    expect(titlesOf((await t.app.listWatchedPages(t.b.read)).pages)).toEqual([[PAGE_2, 'Bob の内緒のページ'], [PAGE, undefined]]);
+    expect(t.calls(t.a.notion)).toEqual({});
+  });
+
+  it('shows a title the caller can read even when another member reads the page, and never stores a title', async () => {
+    const t = await teams();
+    t.a.notion.sharePage(PAGE, 'Shared page');
+    t.b.notion.sharePage(PAGE, 'Shared page');
+    await t.app.addWatchedPage(t.b.write, PAGE);
+    expect(titlesOf((await t.app.listWatchedPages(t.a.read)).pages)).toEqual([[PAGE, 'Shared page']]);
+    expect(await stateOf(t, t.a.orgId, [USER_A, USER_B])).not.toContain('Shared page');
+  });
+
+  it('shows no title to a caller who has no connection (anymore)', async () => {
+    const t = await teams();
+    t.a.notion.sharePage(PAGE, 'Gone');
+    await t.app.addWatchedPage(t.a.write, PAGE);
+    await t.app.disconnectNotion(t.a.write);
+    expect(titlesOf((await t.app.listWatchedPages(t.a.read)).pages)).toEqual([[PAGE, undefined]]);
+  });
+
+  it('answers with the titles of the list after a page was added, removed or handed over, too', async () => {
+    const t = await teams();
+    t.a.notion.sharePage(PAGE, 'One');
+    t.a.notion.sharePage(PAGE_2, 'Two');
+    expect(titlesOf((await t.app.addWatchedPage(t.a.write, PAGE)).pages)).toEqual([[PAGE, 'One']]);
+    expect(titlesOf((await t.app.addWatchedPage(t.a.write, PAGE_2)).pages)).toEqual([[PAGE_2, 'Two'], [PAGE, 'One']]);
+    t.b.notion.sharePage(PAGE_2);
+    expect(titlesOf((await t.app.setPageReader(t.a.write, PAGE_2, USER_B)).pages)).toEqual([[PAGE_2, 'Two'], [PAGE, 'One']]);
+    expect(titlesOf((await t.app.removeWatchedPage(t.a.write, PAGE_2)).pages)).toEqual([[PAGE, 'One']]);
+  });
+
+  it('a page whose title cannot be read does not fail the list: the others keep theirs', async () => {
+    const t = await teams();
+    t.a.notion.sharePage(PAGE, 'One');
+    t.a.notion.sharePage(PAGE_2, 'Two');
+    await t.app.addWatchedPage(t.a.write, PAGE);
+    await t.app.addWatchedPage(t.a.write, PAGE_2);
+    const original = t.a.notion.pageTitle.bind(t.a.notion);
+    t.a.notion.pageTitle = async (id) => (id === PAGE ? Promise.reject(new Error('notion down')) : original(id));
+    expect(titlesOf((await t.app.listWatchedPages(t.a.read)).pages)).toEqual([[PAGE_2, 'Two'], [PAGE, undefined]]);
+  });
+
+  it('asks for all the titles at once and waits for them no longer than the budget: a Notion that does not answer leaves the list without titles, and the titles that came stay', async () => {
+    vi.useFakeTimers();
+    const t = await teams();
+    t.a.notion.sharePage(PAGE, 'Slow');
+    t.a.notion.sharePage(PAGE_2, 'Quick');
+    await t.app.addWatchedPage(t.a.write, PAGE);
+    await t.app.addWatchedPage(t.a.write, PAGE_2);
+    const original = t.a.notion.pageTitle.bind(t.a.notion);
+    const started: string[] = [];
+    t.a.notion.pageTitle = (id) => {
+      started.push(id);
+      return id === PAGE ? new Promise<string | undefined>(() => {}) : original(id);
+    };
+    let listed: Array<[string, string | undefined]> | undefined;
+    const pending = t.app.listWatchedPages(t.a.read).then(({ pages }) => (listed = titlesOf(pages)));
+    await vi.advanceTimersByTimeAsync(TITLE_BUDGET_MS - 1);
+    expect(listed).toBeUndefined();
+    // Both were asked before either answered.
+    expect(started.sort()).toEqual([PAGE_2, PAGE]);
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(listed).toEqual([[PAGE_2, 'Quick'], [PAGE, undefined]]);
+  });
+
+  it('does not keep a timer waiting once the titles are in', async () => {
+    vi.useFakeTimers();
+    const t = await teams();
+    t.a.notion.sharePage(PAGE, 'One');
+    await t.app.addWatchedPage(t.a.write, PAGE);
+    await t.app.listWatchedPages(t.a.read);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -35,7 +35,7 @@ export const PAGE = '11111111-2222-4333-8444-555555555555';
 export const BLOCK = '99999999-2222-4333-8444-555555555555';
 export const TOKEN_A = 'ntn_ACCESS-TOKEN-OF-A-do-not-leak';
 export const TOKEN_B = 'ntn_ACCESS-TOKEN-OF-B-do-not-leak';
-export const NOTION_METHODS = ['listRecentMeetingBlocks', 'findMeetingBlocks', 'fetchTranscript', 'postBoardLink', 'updateBoardLink', 'removeBoardLink', 'writeResults', 'canReadPage'] as const;
+export const NOTION_METHODS = ['listRecentMeetingBlocks', 'findMeetingBlocks', 'fetchTranscript', 'postBoardLink', 'updateBoardLink', 'removeBoardLink', 'writeResults', 'canReadPage', 'pageTitle'] as const;
 
 export const pageId = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 export const userIdOf = (n: number): string => `eeeeeeee-0000-4000-8000-${String(n).padStart(12, '0')}`;

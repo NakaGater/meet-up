@@ -39,6 +39,7 @@ export function notionPages(orgConnections: OrgConnections): WatchedResourceKind
     parse: parseNotionPageId,
     url: notionPageUrl,
     canRead: async (orgId, userId, pageId) => (await (await orgConnections.notionFor(orgId, userId))?.canReadPage(pageId)) === true,
+    titleOf: async (orgId, userId, pageId) => (await gatewayOf(orgId, userId)).pageTitle(pageId),
     isGone: isDefinitelyUnreadable,
     covers: (source): source is NotionSource => source.type === 'notion',
     idOf: (source) => source.pageId,

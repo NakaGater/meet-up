@@ -376,6 +376,8 @@ export const WATCHERS_PREFIX = 'watchers:notion:';
 export const WATCH_CURSOR_KEY = 'notion.watchCursor';
 export const SWEEP_ORG_CURSOR_KEY = 'sweep.notion.orgCursor';
 export const MAX_WATCHED_PAGES = 20;
+/** How long a list of watched pages waits, in all, for the titles of its pages (read from Notion, never stored). */
+export const TITLE_BUDGET_MS = 2000;
 export const SWEEP_WATCH_READS = 16;
 export const SWEEP_WATCH_READS_PER_ORG = 4;
 export const SWEEP_WATCH_ORGS = 16;
