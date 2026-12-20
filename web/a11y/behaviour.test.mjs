@@ -176,6 +176,7 @@ describe('Dialog', () => {
         await page.keyboard.press('Enter');
         const dialog = page.getByRole('dialog', { name: '表示名の変更' });
         assert.equal(await dialog.getAttribute('aria-modal'), 'true');
+        await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'dialog', null, { timeout: 2000 }).catch(() => {});
         assert.equal(await dialog.evaluate((el) => el === document.activeElement), true, 'the dialog does not hold the focus');
         for (let i = 0; i < 8; i++) {
           await page.keyboard.press('Tab');
@@ -243,6 +244,8 @@ describe('Menu', () => {
         assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
         const menu = page.getByRole('menu', { name: 'その他の操作' });
         assert.equal(await menu.count(), 1);
+        // the focus moves in an effect, a moment after the menu is drawn
+        await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem', null, { timeout: 2000 });
         assert.equal((await active(page)).text, '元に戻す');
         await page.keyboard.press('ArrowDown');
         // "やり直す" is disabled and so skipped
