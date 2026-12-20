@@ -32,11 +32,13 @@ export function MenuButton({ label, menuLabel = label, icon, open, onOpenChange,
     const menu = (wrap.current as HTMLElement).querySelector('[role="menu"]');
     if (menu) stepFocus(menu, 1);
   }, [open, menuLabel]);
-  const closeIfOutside = (target: EventTarget | null): void => {
-    if (!(wrap.current as HTMLElement).contains(target as Node)) onOpenChange(false);
+  // The element comes from the event where there is one: or is the one of the mount: an event may still arrive as the menu is taken off the page, when the ref is empty already.
+  const closeIfOutside = (within: Element, target: EventTarget | null): void => {
+    if (!within.contains(target as Node)) onOpenChange(false);
   };
   useMount(() => {
-    const listen = (event: MouseEvent): void => closeIfOutside(event.target);
+    const within = wrap.current as HTMLElement;
+    const listen = (event: MouseEvent): void => closeIfOutside(within, event.target);
     document.addEventListener('mousedown', listen);
     return () => document.removeEventListener('mousedown', listen);
   });
@@ -53,7 +55,7 @@ export function MenuButton({ label, menuLabel = label, icon, open, onOpenChange,
     }
   };
   return (
-    <div class="menuwrap" ref={wrap} onFocusOut={(event) => event.relatedTarget && closeIfOutside(event.relatedTarget)}>
+    <div class="menuwrap" ref={wrap} onFocusOut={(event) => event.relatedTarget && closeIfOutside(event.currentTarget, event.relatedTarget)}>
       <ToolbarButton iconOnly ref={toggle} label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => onOpenChange(!open)}>
         {icon}
       </ToolbarButton>

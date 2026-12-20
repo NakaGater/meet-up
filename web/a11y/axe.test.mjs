@@ -40,6 +40,8 @@ describe('axe-core on every story, light and dark', () => {
       it(`${story.title} / ${story.name} [${theme}]`, async () => {
         const opened = await openStory(browser, server.origin, story.id, theme);
         try {
+          // Colours are measured at rest, not on the way in (a dialog fades in): every animation that ends is awaited.
+          await opened.page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime)).map((animation) => animation.finished.catch(() => undefined))));
           await opened.page.evaluate(axe);
           const results = await opened.page.evaluate(
             async ({ tags, off }) => {
