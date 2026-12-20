@@ -887,6 +887,8 @@ body.demo-page #demo { height: 100%; }
 .banner-body p { margin: 0; }
 .banner-next { color: var(--c-text-secondary); }
 .banner .ui-link { white-space: nowrap; }
+/* A link that stands by itself in a banner (not in a sentence) is a target of its own: 24 px high (WCAG 2.5.8). */
+.banner > .ui-link { display: inline-flex; align-items: center; min-height: 24px; }
 
 /* ---------- the plan section of the account screen ---------- */
 .acct-meter { display: block; width: 100%; max-width: 280px; height: 8px; margin-top: var(--sp-4); border: 0; border-radius: var(--r-pill); overflow: hidden; background: var(--c-border); accent-color: var(--c-text); appearance: none; }
