@@ -202,7 +202,7 @@ export function createKernel(deps: Deps, config: AppConfig) {
   async function tryTransact<T>(
     meetingId: string,
     step: (meeting: Meeting) => Promise<Step<T>>,
-    writer: Writer,
+    writer?: Writer,
   ): Promise<{ value: T; meeting: Meeting } | undefined> {
     // (Whoever is not the AI is treated as a person: limited and made to wait.)
     const ai = writer === 'ai';
@@ -238,8 +238,7 @@ export function createKernel(deps: Deps, config: AppConfig) {
   async function transact<T>(
     meetingId: string,
     step: (meeting: Meeting) => Promise<Step<T>>,
-    // Stryker disable next-line StringLiteral: equivalent, every writer but 'ai' is treated as a person
-    writer: Writer = 'human',
+    writer?: Writer,
   ): Promise<{ value: T; meeting: Meeting }> {
     const done = await tryTransact(meetingId, step, writer);
     if (!done) throw new AppError('not_found');

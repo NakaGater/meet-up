@@ -67,7 +67,7 @@ export function createTranscripts(k: Kernel, sources: SourceRegistry) {
     meetingId: string,
     source: IngestSegment[],
     title: string,
-    writer: Writer,
+    writer?: Writer,
     sourceState?: SourceTranscript['state'],
     speakerCounts = true,
   ): Promise<{ meeting: Meeting; stored: number; refused: number }> {
@@ -150,8 +150,6 @@ export function createTranscripts(k: Kernel, sources: SourceRegistry) {
         meetingId,
         segments,
         '',
-        // Stryker disable next-line StringLiteral: equivalent, every writer but 'ai' is treated as a person
-        'human',
       );
       if (refused > 0) throw new AppError(
         'full',
