@@ -6,7 +6,7 @@ import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { configFromContext, type StackConfig } from '../lib/config.js';
-import { ACCESS_LOG_FORMAT, CONTENT_SECURITY_POLICY, MeetUpStack, NOTION_FRAME_ANCESTORS, OAUTH_ENCRYPT_ONLY_PROVIDERS, OAUTH_PATH, OAUTH_ROUTES, PERMISSIONS_POLICY, UNFRAMED_PAGES, framableContentSecurityPolicy } from '../lib/meet-up-stack.js';
+import { ACCESS_LOG_FORMAT, CONTENT_SECURITY_POLICY, MeetUpStack, NOTION_FRAME_ANCESTORS, OAUTH_ENCRYPT_ONLY_PROVIDERS, OAUTH_PATH, OAUTH_ROUTES, PERMISSIONS_POLICY, SELF_FRAMED_PAGES, UNFRAMED_PAGES, framableContentSecurityPolicy } from '../lib/meet-up-stack.js';
 import { MeetUpWafStack, WAF_PATH_CLASSES } from '../lib/waf-stack.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -557,7 +557,7 @@ describe('MeetUpStack (default configuration)', () => {
       expect(apiOrigin.CustomOriginConfig.OriginSSLProtocols).toEqual(['TLSv1.2']);
       expect(apiOrigin).not.toHaveProperty('OriginPath');
 
-      const behaviors = (dist.CacheBehaviors as any[]).filter((b) => b.PathPattern !== '/ws');
+      const behaviors = (dist.CacheBehaviors as any[]).filter((b) => b.PathPattern !== '/ws' && b.PathPattern !== '/demo.html');
       expect(behaviors.map((b) => b.PathPattern).sort()).toEqual(['/api/*', '/webhooks/*']);
       for (const b of behaviors) {
         expect(b).toMatchObject({
@@ -649,21 +649,22 @@ describe('MeetUpStack (default configuration)', () => {
     it('sends the security headers of SEC-6 with every response of every behaviour', () => {
       const dist = distributionConfig(template);
       const policies = template.findResources('AWS::CloudFront::ResponseHeadersPolicy') as Record<string, Resource>;
-      expect(Object.keys(policies)).toHaveLength(2);
+      expect(Object.keys(policies)).toHaveLength(3);
       const behaviors = [dist.DefaultCacheBehavior, ...(dist.CacheBehaviors as any[])];
-      expect(behaviors).toHaveLength(4);
+      expect(behaviors).toHaveLength(5);
       for (const behavior of behaviors) {
         const policy = policies[behavior.ResponseHeadersPolicyId.Ref]!.Properties.ResponseHeadersPolicyConfig;
+        // One page differs in one thing: the demo of the landing page is shown in a frame by the site itself (and by nobody else).
+        const own = behavior.PathPattern === '/demo.html';
         expect(policy.SecurityHeadersConfig).toEqual({
           ContentSecurityPolicy: {
-            ContentSecurityPolicy:
-              "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            ContentSecurityPolicy: `default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors ${own ? "'self'" : "'none'"}; base-uri 'none'; form-action 'none'`,
             Override: true,
           },
           StrictTransportSecurity: { AccessControlMaxAgeSec: 63072000, IncludeSubdomains: true, Override: true },
           ContentTypeOptions: { Override: true },
           ReferrerPolicy: { ReferrerPolicy: 'no-referrer', Override: true },
-          FrameOptions: { FrameOption: 'DENY', Override: true },
+          FrameOptions: { FrameOption: own ? 'SAMEORIGIN' : 'DENY', Override: true },
         });
         const custom = policy.CustomHeadersConfig.Items as Array<{ Header: string; Value: string; Override: boolean }>;
         expect(custom.find((h) => h.Header === 'Permissions-Policy')).toEqual({
@@ -687,10 +688,32 @@ describe('MeetUpStack (default configuration)', () => {
         (policies[behavior.ResponseHeadersPolicyId.Ref]!.Properties.ResponseHeadersPolicyConfig.CustomHeadersConfig.Items as any[]).find(
           (h) => h.Header === 'Cache-Control',
         );
-      for (const behavior of dist.CacheBehaviors as any[]) {
+      const pages = (dist.CacheBehaviors as any[]).filter((b) => b.PathPattern.endsWith('.html'));
+      expect(pages.map((b) => b.PathPattern)).toEqual(['/demo.html']);
+      for (const behavior of (dist.CacheBehaviors as any[]).filter((b) => !pages.includes(b))) {
         expect(cacheControl(behavior)).toEqual({ Header: 'Cache-Control', Value: 'no-store', Override: true });
       }
       expect(cacheControl(dist.DefaultCacheBehavior)).toBeUndefined();
+      expect(cacheControl(pages[0])).toBeUndefined();
+    });
+
+    it('lets the demo of the landing page be shown in a frame by the site itself and by no other origin; it is served like the rest of the site', () => {
+      expect(SELF_FRAMED_PAGES).toEqual(['/demo.html']);
+      for (const stack of [template, synth({ notionEmbed: true })]) {
+        const dist = distributionConfig(stack);
+        const policies = stack.findResources('AWS::CloudFront::ResponseHeadersPolicy') as Record<string, Resource>;
+        const behavior = (dist.CacheBehaviors as any[]).find((b) => b.PathPattern === '/demo.html')!;
+        const { SecurityHeadersConfig, CustomHeadersConfig, Comment } = policies[behavior.ResponseHeadersPolicyId.Ref]!.Properties.ResponseHeadersPolicyConfig;
+        expect(Comment).toBe('meet-up: security headers (the demo of the landing page: framed by the site itself only)');
+        expect(SecurityHeadersConfig.ContentSecurityPolicy.ContentSecurityPolicy).toBe(
+          "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+        );
+        expect(SecurityHeadersConfig.FrameOptions).toEqual({ FrameOption: 'SAMEORIGIN', Override: true });
+        expect(CustomHeadersConfig.Items).toEqual([{ Header: 'Permissions-Policy', Value: PERMISSIONS_POLICY, Override: true }]);
+        const { PathPattern: _path, ResponseHeadersPolicyId: _policy, ...served } = behavior;
+        const { ResponseHeadersPolicyId: _sitePolicy, ...siteServed } = dist.DefaultCacheBehavior;
+        expect(served).toEqual(siteServed);
+      }
     });
 
     it('uses the CloudFront default certificate and no WAF unless configured', () => {
@@ -925,11 +948,12 @@ describe('MeetUpStack configuration flags', () => {
     it('lets nothing but the board be framed: the account screen and the pages a sign-in ends on keep DENY and frame-ancestors none (security review, L4)', () => {
       // Every page of the site but the board itself.
       const pages = fs.readdirSync(path.resolve(infraDir, '..', 'web')).filter((name) => name.endsWith('.html') && name !== 'index.html').map((name) => `/${name}`).sort();
-      expect(pages).toEqual(['/account.html', '/connect-failed.html', '/connected.html', '/privacy.html', '/terms.html', '/tokushoho.html', '/welcome.html']);
-      expect([...UNFRAMED_PAGES].sort()).toEqual(pages);
+      expect(pages).toEqual(['/account.html', '/connect-failed.html', '/connected.html', '/demo.html', '/privacy.html', '/terms.html', '/tokushoho.html', '/welcome.html']);
+      // (The demo of the landing page is framed by the site itself, with or without the embedded board: see above.)
+      expect([...UNFRAMED_PAGES, ...SELF_FRAMED_PAGES].sort()).toEqual(pages);
       const behaviors = distributionConfig(embedded).CacheBehaviors as any[];
       const site = distributionConfig(embedded).DefaultCacheBehavior;
-      for (const page of pages) {
+      for (const page of UNFRAMED_PAGES) {
         const behavior = behaviors.find((b) => b.PathPattern === page)!;
         const { SecurityHeadersConfig, CustomHeadersConfig } = policyOf(embedded, behavior);
         expect(SecurityHeadersConfig.ContentSecurityPolicy.ContentSecurityPolicy).toBe(STRICT_CSP);
@@ -941,11 +965,11 @@ describe('MeetUpStack configuration flags', () => {
         expect(served).toEqual(siteServed);
       }
       // Without the embedded board every page is unframable by the site's own policy: no behaviour is added.
-      expect((distributionConfig(synth()).CacheBehaviors as any[]).map((b) => b.PathPattern).sort()).toEqual(['/api/*', '/webhooks/*', '/ws']);
+      expect((distributionConfig(synth()).CacheBehaviors as any[]).map((b) => b.PathPattern).sort()).toEqual(['/api/*', '/demo.html', '/webhooks/*', '/ws']);
     });
 
     it('keeps API, webhook and WebSocket answers unframable', () => {
-      const behaviors = (distributionConfig(embedded).CacheBehaviors as any[]).filter((b) => !UNFRAMED_PAGES.includes(b.PathPattern));
+      const behaviors = (distributionConfig(embedded).CacheBehaviors as any[]).filter((b) => !b.PathPattern.endsWith('.html'));
       expect(behaviors).toHaveLength(3);
       for (const behavior of behaviors) {
         const { SecurityHeadersConfig } = policyOf(embedded, behavior);

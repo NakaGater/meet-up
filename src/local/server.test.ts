@@ -332,6 +332,28 @@ describe('local server: response headers (SEC-6, SEC-7)', () => {
   });
 });
 
+describe('local server: the demo of the landing page in a frame of the landing page', () => {
+  const OWN = "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
+
+  it.each([[undefined], [['https://www.notion.so']]])('lets the site itself, and nobody else, show demo.html in a frame (allowed origins of the board: %j)', async (frameAncestors) => {
+    for (const name of ['demo.html', 'welcome.html', 'demo.htm', 'mydemo.html']) await writeFile(path.join(webRoot, name), '<!doctype html><title>page</title>');
+    await mkdir(path.join(webRoot, 'demo.html.d'), { recursive: true });
+    await writeFile(path.join(webRoot, 'demo.html.d', 'index.html'), '<!doctype html><title>page</title>');
+    await writeFile(path.join(webRoot, 'demo.html.d', 'demo.html'), '<!doctype html><title>page</title>');
+    const server = await start(frameAncestors ? { frameAncestors } : {});
+    const demo = await send(server, 'GET', '/demo.html');
+    expect(demo.status).toBe(200);
+    expect(demo.headers).toMatchObject({ ...SECURITY_HEADERS, 'content-security-policy': OWN, 'x-frame-options': 'SAMEORIGIN' });
+    // The page that shows it, and every other page, is framed by nobody.
+    for (const pathname of ['/welcome.html', '/mydemo.html']) expect((await send(server, 'GET', pathname)).headers).toMatchObject(SECURITY_HEADERS);
+    expect((await send(server, 'GET', '/demo.htm')).headers['x-frame-options']).not.toBe('SAMEORIGIN');
+    expect((await send(server, 'GET', '/demo.html.d/')).headers['x-frame-options']).not.toBe('SAMEORIGIN');
+    const nested = await send(server, 'GET', '/demo.html.d/demo.html');
+    expect(nested.status).toBe(200);
+    expect(nested.headers).toMatchObject(SECURITY_HEADERS);
+  });
+});
+
 describe('local server: the board in a frame of Notion (embedded board)', () => {
   const NOTION = 'https://www.notion.so';
   const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors https://www.notion.so; base-uri 'none'; form-action 'none'";

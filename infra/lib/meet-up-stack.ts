@@ -139,9 +139,15 @@ export const OAUTH_ROUTES = ['/oauth/notion/start', '/oauth/notion/callback'];
 export const OAUTH_PATH = '/oauth/*';
 /**
  * Security review, L4: the pages of the site that are never shown in a frame, also with `notionEmbed`
- * (every page but the board document): the account screen, where a sign-in ends, and the legal pages.
+ * (every page but the board document and `SELF_FRAMED_PAGES`): the account screen, where a sign-in ends, the legal pages and the landing page.
  */
 export const UNFRAMED_PAGES = ['/account.html', '/connected.html', '/connect-failed.html', '/terms.html', '/privacy.html', '/tokushoho.html', '/welcome.html'];
+/**
+ * The one page that is shown in a frame by the site itself, and by no other origin: the demo of the landing
+ * page (welcome.html shows demo.html in an iframe). It holds no account and no meeting: the board in it runs
+ * on a meeting scripted in the page.
+ */
+export const SELF_FRAMED_PAGES = ['/demo.html'];
 export const SLACK_CONNECTION_FUNCTIONS: FunctionName[] = ['http', 'tick'];
 /** A token is stored (encrypted) only where a connection is made: the http function. */
 export const CONNECTION_ENCRYPT_FUNCTIONS: FunctionName[] = ['http'];
@@ -286,6 +292,16 @@ export class MeetUpStack extends Stack {
           customHeadersBehavior: { customHeaders: [permissionsPolicy] },
         })
       : undefined;
+    // The demo of the landing page is framed by the landing page: by this origin, by no other, with or without the embedded board.
+    const demoHeaders = new cloudfront.ResponseHeadersPolicy(this, 'DemoHeaders', {
+      comment: 'meet-up: security headers (the demo of the landing page: framed by the site itself only)',
+      securityHeadersBehavior: {
+        ...securityHeadersBehavior,
+        contentSecurityPolicy: { contentSecurityPolicy: framableContentSecurityPolicy(["'self'"]), override: true },
+        frameOptions: { frameOption: cloudfront.HeadersFrameOption.SAMEORIGIN, override: true },
+      },
+      customHeadersBehavior: { customHeaders: [permissionsPolicy] },
+    });
     // API answers carry meeting content: additionally never stored by browsers or intermediaries.
     const apiHeaders = new cloudfront.ResponseHeadersPolicy(this, 'ApiHeaders', {
       comment: 'meet-up: security headers + no-store (API, webhook, WebSocket)',
@@ -387,6 +403,7 @@ export class MeetUpStack extends Stack {
       additionalBehaviors: {
         // L4: with the embedded board, only the board may be framed; the other pages keep the strict headers.
         ...Object.fromEntries(pageHeaders === undefined ? [] : UNFRAMED_PAGES.map((page) => [page, { ...siteBehavior, responseHeadersPolicy: pageHeaders }])),
+        ...Object.fromEntries(SELF_FRAMED_PAGES.map((page) => [page, { ...siteBehavior, responseHeadersPolicy: demoHeaders }])),
         '/api/*': apiBehavior,
         '/webhooks/*': apiBehavior,
         // The install of the public Notion connection (only when it is on; otherwise the path is the site's, a 403/404 of the bucket).

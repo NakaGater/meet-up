@@ -167,6 +167,16 @@ export function pageHeaders(frameAncestors: readonly string[] = []): Record<stri
   };
 }
 
+/**
+ * The headers of the demo of the landing page (demo.html, which welcome.html shows in an iframe): as
+ * `SECURITY_HEADERS`, but the site itself, and no other origin, may show it in a frame. As in production.
+ */
+const OWN_FRAME_HEADERS: Record<string, string> = {
+  ...SECURITY_HEADERS,
+  'content-security-policy': (SECURITY_HEADERS['content-security-policy'] as string).replace("frame-ancestors 'none'", "frame-ancestors 'self'"),
+  'x-frame-options': 'SAMEORIGIN',
+};
+
 /** Largest WebSocket frame accepted, as at the gateway in production (32 KiB); a larger one ends the connection. */
 export const MAX_WS_FRAME_BYTES = 32 * 1024;
 /** Idle time after which the gateway in production drops a WebSocket. */
@@ -175,6 +185,8 @@ const WS_IDLE_MS = 600_000;
 interface Reply {
   /** Set on a file of the web board (its document and assets, no other page): the one kind of answer that `frameAncestors` may show in a frame. */
   page?: true;
+  /** Set on the demo of the landing page: the one answer the site itself may show in a frame. */
+  own?: true;
   status: number;
   headers: Record<string, string>;
   body: string | Buffer;
@@ -277,6 +289,7 @@ async function staticFile(webRoot: string, pathname: string): Promise<Reply> {
     return {
       // Security review, L4: of the pages only the board itself; the account screen and where a sign-in ends are never framed.
       ...(path.extname(file).toLowerCase() === '.html' && path.basename(file) !== 'index.html' ? {} : { page: true }),
+      ...(file === path.join(webRoot, 'demo.html') ? { own: true } : {}),
       status: 200,
       headers: {
         'content-type': CONTENT_TYPES.get(path.extname(file)) ?? 'application/octet-stream',
@@ -314,7 +327,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
 
   const server = createServer((request, response) => {
     handle(request).then(
-      (reply) => response.writeHead(reply.status, { ...reply.headers, ...(reply.cookies ? { 'set-cookie': reply.cookies } : {}), ...(reply.page ? framable : SECURITY_HEADERS) }).end(reply.body),
+      (reply) => response.writeHead(reply.status, { ...reply.headers, ...(reply.cookies ? { 'set-cookie': reply.cookies } : {}), ...(reply.own ? OWN_FRAME_HEADERS : reply.page ? framable : SECURITY_HEADERS) }).end(reply.body),
       (error: unknown) => {
         // Only a request that broke off while its body was read gets here: there is nobody to answer.
         // Stryker disable next-line StringLiteral: log text
