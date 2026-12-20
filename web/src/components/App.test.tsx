@@ -83,6 +83,10 @@ describe('App: getting in', () => {
     expect(h.backend.requests[0]).toBe('GET ');
     expect(h.backend.authHeaders[0]).toBe('Bearer k1');
   });
+  it('leads from a notice of the plan limit to the plans by way of the configured API', async () => {
+    await app({ apiBaseUrl: 'https://api.example' }, makeSnapshot([], { aiPaused: 'plan' }));
+    expect(screen.getByRole('link', { name: 'プランを見る' }).getAttribute('href')).toBe('https://api.example/api/go/plans?from=board');
+  });
   it('restores what this device dismissed, and remembers new dismissals', async () => {
     const h = await app({ hash: '#/m/m1/k1/outline', stored: { 'meetup.dismissed.m1': JSON.stringify(['low_confidence:i307']) } });
     expect(button('要確認 1 件')).toBeTruthy();

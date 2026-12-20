@@ -1387,7 +1387,7 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
           'referrer-policy': 'no-referrer',
         });
         expect((await go('notion')).headers.location).toBe('https://board.example/welcome.html#pricing');
-        expect((await go('account')).headers.location).toBe('https://board.example/account.html#plan');
+        expect((await go('account')).headers.location).toBe('https://board.example/welcome.html#pricing');
         // Nothing of the request decides where it leads: an unknown origin is refused, and no other parameter is read.
         expect((await go('board', { to: 'https://evil.example', next: '//evil.example', url: 'https://evil.example' })).headers.location).toBe('https://board.example/welcome.html#pricing');
         for (const from of [undefined, '', 'https://evil.example', '//evil.example', 'boards']) {

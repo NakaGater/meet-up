@@ -150,6 +150,8 @@ export interface AppOptions {
   stored?: Record<string, string>;
   /** Runs before the app is rendered. */
   prepare?: (backend: FakeBackend) => void;
+  /** Where the API is (default '': this site). */
+  apiBaseUrl?: string;
   /** The map view to inject (default: a stub that shows the title). */
   MapView?: (props: MapViewProps) => JSX.Element;
 }
@@ -188,8 +190,8 @@ export async function renderApp(snapshot: BoardSnapshot = makeSnapshot(), option
     copied: [],
     clipboardFails: false,
     env: {
-      config: { apiBaseUrl: '', wsUrl: 'wss://board.example/ws' },
-      fetch: (url, init) => backend.fetch(url, init),
+      config: { apiBaseUrl: options.apiBaseUrl ?? '', wsUrl: 'wss://board.example/ws' },
+      fetch: (url, init) => backend.fetch(url.slice((options.apiBaseUrl ?? '').length), init),
       WebSocket: backend.WebSocket,
       timers,
       storage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => void storage.set(key, value) },

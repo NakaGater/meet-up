@@ -6,15 +6,15 @@
  * Everything the API says is rendered as text (never as markup); an address of Notion becomes a link only when
  * it is one (`notionHref`). Nothing is kept in the browser: the session is the server's cookie.
  */
-import { Fragment } from 'preact';
 import type { ComponentChildren, JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { formatDateTime } from '../time.js';
-import { DELETE_WORD, PAGE_LIMIT, SIGN_IN_PATH, SESSION_OVER_NOTICE, boardsLabel, failureText, isDeleteWord, notionHref, planLabel, scheduledNotice, stateLabel, usageFacts, usageNotice, viewAfterMe } from './account.js';
+import { DELETE_WORD, PAGE_LIMIT, SIGN_IN_PATH, SESSION_OVER_NOTICE, boardsLabel, failureText, isDeleteWord, notionHref, planLabel, scheduledNotice, stateLabel, viewAfterMe } from './account.js';
 import type { Action, BoardCount, Me, View } from './account.js';
 import type { AccountClient, Member, MyMeeting, Result, WatchedPage } from './client.js';
 import { Confirm, Problem, useBusy, useOnce } from './parts.js';
 import type { Refused } from './parts.js';
+import { PlanSection } from './Plan.js';
 import { DeletionScheduled, JoinLanding, MembersSection } from './Team.js';
 import { Button, ButtonLink } from '../ui/Button.js';
 import { PRODUCT_NAME } from '../ui/brand.js';
@@ -37,6 +37,8 @@ interface Props {
   go?(url: string): void;
   /** Puts text on the clipboard. */
   copy?(text: string): Promise<void>;
+  /** The address asked for the plan section (`#plan`): it is brought into view once it is there. */
+  revealPlan?: boolean;
 }
 
 /** A link to Notion when the address is one of Notion's, otherwise the text alone. */
@@ -54,7 +56,7 @@ function NotionLink({ href, children }: { href: string; children: ComponentChild
 const nowhere = (): void => undefined;
 const noClipboard = (): Promise<void> => Promise.reject(new Error());
 
-export function AccountPage({ client, invite, notice, origin, go = nowhere, copy = noClipboard }: Props): JSX.Element {
+export function AccountPage({ client, invite, notice, origin, go = nowhere, copy = noClipboard, revealPlan = false }: Props): JSX.Element {
   const [view, setView] = useState<View>({ kind: 'loading' });
   /** The invitation the person is asked about, until they answered. */
   const [asked, setAsked] = useState(invite);
@@ -88,7 +90,7 @@ export function AccountPage({ client, invite, notice, origin, go = nowhere, copy
         </>
       )}
       {view.kind === 'out' && <SignedOut notice={view.notice} />}
-      {view.kind === 'in' && <SignedIn client={client} me={view.me} copy={copy} onMe={(me) => setView({ kind: 'in', me })} onOut={(why) => setView({ kind: 'out', notice: why })} />}
+      {view.kind === 'in' && <SignedIn client={client} me={view.me} copy={copy} revealPlan={revealPlan} onMe={(me) => setView({ kind: 'in', me })} onOut={(why) => setView({ kind: 'out', notice: why })} />}
     </main>
   );
 }
@@ -116,14 +118,12 @@ interface SignedInProps {
   onMe(me: Me): void;
   /** The screen goes back to the signed-out view, with a word on why. */
   onOut(notice?: string): void;
+  revealPlan: boolean;
 }
 
-function SignedIn({ client, me, copy, onMe, onOut }: SignedInProps): JSX.Element {
+function SignedIn({ client, me, copy, onMe, onOut, revealPlan }: SignedInProps): JSX.Element {
   /** The members of the account: the members card shows them, and a page is handed over to one of them. */
   const [members, setMembers] = useState<Member[]>();
-  /** This month's usage: the lines of the card, and the words for a limit that is reached. */
-  const facts = me.usage === undefined ? [] : usageFacts(me.usage);
-  const limitNotice = me.usage === undefined ? '' : usageNotice(me.usage);
   /** What a failed request does: the session being over ends the screen; any other failure is worded where it happened. */
   const refused = (action: Action, result: Result<unknown> & { ok: false }): string | undefined => {
     if (result.status === 401) {
@@ -143,19 +143,9 @@ function SignedIn({ client, me, copy, onMe, onOut }: SignedInProps): JSX.Element
           <dd>{me.name === '' ? '（名前なし）' : me.name}</dd>
           <dt>プラン</dt>
           <dd>{planLabel(me.plan)}</dd>
-          {facts.map(({ term, text }) => (
-            <Fragment key={term}>
-              <dt>{term}</dt>
-              <dd>{text}</dd>
-            </Fragment>
-          ))}
         </dl>
-        {limitNotice !== '' && (
-          <Notice tone="danger" role="status">
-            {limitNotice}
-          </Notice>
-        )}
       </Card>
+      <PlanSection client={client} me={me} onMe={onMe} refused={refused} reveal={revealPlan} />
       <ConnectionSection client={client} me={me} onMe={onMe} refused={refused} />
       <MembersSection client={client} me={me} members={members} onMembers={setMembers} copy={copy} onOut={onOut} refused={refused} />
       <PagesSection client={client} me={me} members={members ?? []} refused={refused} />

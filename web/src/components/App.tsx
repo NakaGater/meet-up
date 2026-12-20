@@ -21,6 +21,7 @@ import { FocusView } from './focus/FocusView.js';
 import { OutlineView } from './outline/OutlineView.js';
 import { Panel } from './panel/Panel.js';
 import { Banners } from './shell/Banners.js';
+import { plansHref } from '../usage.js';
 import { HelpDialog, NameDialog, ShareDialog } from './shell/dialogs.js';
 import { NameForm } from './shell/NameForm.js';
 import { Toasts } from './shell/Toasts.js';
@@ -148,7 +149,7 @@ function Shell({ env, MapView, route, prefs, store, ctx }: SessionProps & { stor
         ボードの内容へ移動
       </button>
       <TopBar ctx={ctx} ui={ui} />
-      <Banners ctx={ctx} />
+      <Banners ctx={ctx} plansUrl={plansHref(env.config.apiBaseUrl, 'board')} />
       <div class="main">
         <main id="view" tabIndex={-1} ref={main} aria-label={VIEW_LABEL[view]}>
           <View ctx={ctx} ui={ui} />

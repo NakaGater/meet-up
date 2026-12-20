@@ -106,6 +106,41 @@ describe('the account client: answers', () => {
       expect(await me(usage)).toBeUndefined();
     }
   });
+  it('reads what the server warns of shortly before a limit, when it is a warning it knows', async () => {
+    const warning = async (value: unknown) => {
+      const result = await createAccountClient(server([200, { ...ME, account: { ...ME.account, usage: { usedSeconds: 1, periodEnd: 'e', warning: value } } }]).fetch).me();
+      return result.ok ? result.data.usage : 'refused';
+    };
+    for (const known of ['one_left', 'last_one', 'hours']) expect(await warning(known)).toStrictEqual({ usedSeconds: 1, periodEnd: 'e', warning: known });
+    for (const other of ['', 'soon', 7, null, undefined]) expect(await warning(other)).toStrictEqual({ usedSeconds: 1, periodEnd: 'e' });
+  });
+  it('reads the address left for the plan announcement as the server shows it, and none when it cannot be read', async () => {
+    const interest = async (planInterest: unknown) => {
+      const result = await createAccountClient(server([200, { ...ME, planInterest }]).fetch).me();
+      return result.ok ? ('planInterest' in result.data ? result.data.planInterest : 'none') : 'refused';
+    };
+    const AT = '2026-12-01T00:00:00.000Z';
+    expect(await interest({ email: 'a***@example.com', plan: 'team', registeredAt: AT, more: 1 })).toStrictEqual({ email: 'a***@example.com', registeredAt: AT, plan: 'team' });
+    expect(await interest({ email: 'a***@example.com', registeredAt: AT })).toStrictEqual({ email: 'a***@example.com', registeredAt: AT });
+    expect(await interest({ email: 'a***@example.com', plan: 7, registeredAt: AT })).toStrictEqual({ email: 'a***@example.com', registeredAt: AT });
+    for (const unreadable of [undefined, null, 'x', [], { email: 7, registeredAt: AT }, { email: 'a***@example.com' }, { registeredAt: AT }, { email: 'a***@example.com', registeredAt: 5 }]) expect(await interest(unreadable)).toBe('none');
+  });
+  it('asks to be told when paid plans begin, names a plan only when one was chosen, and withdraws', async () => {
+    const AT = '2026-12-01T00:00:00.000Z';
+    const s = server([200, { interest: { email: 'a***@example.com', plan: 'team', registeredAt: AT } }], [200, { interest: { email: 'a***@example.com', registeredAt: AT } }], [204, null], [400, { error: 'invalid' }], [200, { interest: { email: 7 } }], [200, {}]);
+    const client = createAccountClient(s.fetch);
+    expect(await client.setPlanInterest('a@example.com', 'team')).toStrictEqual({ ok: true, data: { email: 'a***@example.com', registeredAt: AT, plan: 'team' } });
+    expect(await client.setPlanInterest('a@example.com', '')).toStrictEqual({ ok: true, data: { email: 'a***@example.com', registeredAt: AT } });
+    expect(await client.removePlanInterest()).toEqual({ ok: true, data: null });
+    expect(await client.setPlanInterest('nobody', '')).toMatchObject({ ok: false, status: 400 });
+    expect(await client.setPlanInterest('a@example.com', '')).toEqual({ ok: false, status: 0 });
+    expect(await client.setPlanInterest('a@example.com', '')).toEqual({ ok: false, status: 0 });
+    expect(s.calls.slice(0, 3).map((call) => [call.method, call.url, call.headers['X-Requested-With'], call.credentials, call.body])).toEqual([
+      ['PUT', '/api/account/plan-interest', 'meetup', 'same-origin', '{"email":"a@example.com","plan":"team"}'],
+      ['PUT', '/api/account/plan-interest', 'meetup', 'same-origin', '{"email":"a@example.com"}'],
+      ['DELETE', '/api/account/plan-interest', 'meetup', 'same-origin', undefined],
+    ]);
+  });
   it('keeps the title of a page when the server sent one, as text, and none otherwise (also when it is not text)', async () => {
     const read = async (title: unknown) => (await createAccountClient(server([200, { pages: [{ ...PAGE, title }] }]).fetch).watchedPages()) as { ok: true; data: Array<{ title?: string }> };
     expect((await read('週次の定例')).data[0]?.title).toBe('週次の定例');

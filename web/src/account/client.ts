@@ -3,7 +3,7 @@
  * cookie the browser holds); one that changes something carries the header only a page of this site sends.
  * Answers are checked for their shape: whatever does not fit is "no usable answer" (status 0).
  */
-import type { BoardCount, Me, Role, Usage } from './account.js';
+import type { BoardCount, Me, PlanInterest, Role, Usage } from './account.js';
 
 export interface WatchedPage {
   pageId: string;
@@ -74,6 +74,9 @@ export interface AccountClient {
   rotateLinks(): Promise<Result<{ rotated: number; pending: number }>>;
   cancelDeletion(): Promise<Result<null>>;
   deleteNow(): Promise<Result<null>>;
+  /** Asks to be told when paid plans begin (`plan` '' = none named): the answer is what is stored, with the address masked. */
+  setPlanInterest(email: string, plan: string): Promise<Result<PlanInterest>>;
+  removePlanInterest(): Promise<Result<null>>;
 }
 
 /** The header (name and value) of a request that changes something: the server's CSRF defence reads it. */
@@ -87,6 +90,14 @@ const NO_ANSWER: Result<never> = { ok: false, status: 0 };
 
 const isCount = (value: unknown): value is number => Number.isFinite(value) && (value as number) >= 0;
 
+const WARNINGS = ['one_left', 'last_one', 'hours'] as const;
+
+/** The address a person left for the plan announcement (masked by the server), when it is what the endpoint promises. */
+function parseInterest(value: unknown): PlanInterest | undefined {
+  if (!isObject(value) || !isString(value.email) || !isString(value.registeredAt)) return undefined;
+  return { email: value.email, registeredAt: value.registeredAt, ...(isString(value.plan) ? { plan: value.plan } : {}) };
+}
+
 /** The usage of the month, when it is what the endpoint promises; an optional limit that is not a count is left out. */
 function parseUsage(value: unknown): Usage | undefined {
   if (!isObject(value) || !isCount(value.usedSeconds) || !isString(value.periodEnd)) return undefined;
@@ -94,6 +105,8 @@ function parseUsage(value: unknown): Usage | undefined {
   if (isCount(value.limitSeconds)) usage.limitSeconds = value.limitSeconds;
   if (isCount(value.meetingsUsed)) usage.meetingsUsed = value.meetingsUsed;
   if (isCount(value.meetingsLimit)) usage.meetingsLimit = value.meetingsLimit;
+  const warning = WARNINGS.find((known) => known === value.warning);
+  if (warning !== undefined) usage.warning = warning;
   return usage;
 }
 
@@ -119,6 +132,9 @@ function parseMe(body: unknown): Me | undefined {
     if (count === undefined || !isString((account.deletion as Json).purgeAt)) return undefined;
     me.deletion = { ...count, purgeAt: (account.deletion as Json).purgeAt as string };
   }
+  // (An address that cannot be read is not shown; the rest of the screen is.)
+  const planInterest = parseInterest(body.planInterest);
+  if (planInterest !== undefined) me.planInterest = planInterest;
   return me;
 }
 
@@ -242,5 +258,7 @@ export function createAccountClient(fetchFn: FetchLike): AccountClient {
     },
     cancelDeletion: () => nothing('POST', '/api/account/deletion/cancel'),
     deleteNow: () => nothing('POST', '/api/account/deletion/now'),
+    setPlanInterest: (email, plan) => read('PUT', '/api/account/plan-interest', (body) => parseInterest(body.interest), plan === '' ? { email } : { email, plan }),
+    removePlanInterest: () => nothing('DELETE', '/api/account/plan-interest'),
   };
 }

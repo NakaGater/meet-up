@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DELETE_WORD, INVITE_LIMIT, MEETING_LIMIT_NOTICE, MEMBER_LIMIT, PAGE_LIMIT, SESSION_OVER_NOTICE, TIME_LIMIT_NOTICE, durationLabel, authorizeHref, boardsLabel, dayLabel, failureText, inviteFrom, isDeleteWord, joinNotice, notionHref, roleLabel, scheduledNotice, planLabel, resetLabel, rotateNotice, stateLabel, usageFacts, usageNotice, viewAfterMe } from './account.js';
+import { DELETE_WORD, INVITE_LIMIT, MEETING_LIMIT_NOTICE, MEMBER_LIMIT, PAGE_LIMIT, SESSION_OVER_NOTICE, TIME_LIMIT_NOTICE, durationLabel, authorizeHref, boardsLabel, dayLabel, failureText, inviteFrom, isDeleteWord, joinNotice, notionHref, roleLabel, scheduledNotice, planLabel, resetLabel, rotateNotice, stateLabel, usageFacts, usageNotice, viewAfterMe, EMAIL_INVALID, INTEREST_CONSENT, PAID_PLANS, planRows, usageMeters, usageWarningNotice, yen } from './account.js';
 import type { Action } from './account.js';
 
 describe('notionHref', () => {
@@ -169,6 +169,61 @@ describe('usage of the month', () => {
     expect(usageNotice({ usedSeconds: 0, limitSeconds: 0, meetingsUsed: 5, meetingsLimit: 5, periodEnd: END })).toBe(TIME_LIMIT_NOTICE);
     expect(TIME_LIMIT_NOTICE).toContain('今月の利用上限に達しました');
     expect(MEETING_LIMIT_NOTICE).toContain('今月の会議数の上限に達しました');
+  });
+});
+
+describe('shortly before a limit, the bars, and the plans', () => {
+  const END = '2026-01-31T15:00:00.000Z';
+
+  it('says what the server warns of, as a sentence, and nothing without a warning', () => {
+    expect(usageWarningNotice({ usedSeconds: 0, meetingsUsed: 4, meetingsLimit: 5, warning: 'one_left', periodEnd: END })).toBe('今月の無料枠はあと 1 件です。');
+    expect(usageWarningNotice({ usedSeconds: 0, meetingsUsed: 4, meetingsLimit: 5, warning: 'last_one', periodEnd: END })).toBe('この会議が今月最後の 1 件です。');
+    expect(usageWarningNotice({ usedSeconds: 28_800, limitSeconds: 36_000, warning: 'hours', periodEnd: END })).toBe('今月の AI 利用時間の 80% を使いました。');
+    expect(usageWarningNotice({ usedSeconds: 0, meetingsUsed: 1, meetingsLimit: 5, periodEnd: END })).toBe('');
+  });
+
+  it('says nothing of a warning where the limit itself is what is said', () => {
+    expect(usageWarningNotice({ usedSeconds: 0, meetingsUsed: 5, meetingsLimit: 5, warning: 'last_one', periodEnd: END })).toBe('');
+    expect(usageWarningNotice({ usedSeconds: 36_000, limitSeconds: 36_000, warning: 'hours', periodEnd: END })).toBe('');
+  });
+
+  it('draws one bar for each count that has a limit, never beyond its end', () => {
+    expect(usageMeters({ usedSeconds: 4800, meetingsUsed: 3, meetingsLimit: 5, periodEnd: END })).toEqual([{ term: '今月の会議', value: 3, max: 5 }]);
+    expect(usageMeters({ usedSeconds: 4800, limitSeconds: 36_000, periodEnd: END })).toEqual([{ term: '今月の AI 利用時間', value: 4800, max: 36_000 }]);
+    expect(usageMeters({ usedSeconds: 40_000, limitSeconds: 36_000, meetingsUsed: 9, meetingsLimit: 5, periodEnd: END })).toEqual([
+      { term: '今月の会議', value: 5, max: 5 },
+      { term: '今月の AI 利用時間', value: 36_000, max: 36_000 },
+    ]);
+    expect(usageMeters({ usedSeconds: 0, meetingsLimit: 5, periodEnd: END })).toEqual([{ term: '今月の会議', value: 0, max: 5 }]);
+    expect(usageMeters({ usedSeconds: 60, meetingsUsed: 2, periodEnd: END })).toEqual([]);
+  });
+
+  it('writes a price in yen with the thousands apart', () => {
+    expect([0, 980, 4980, 14_800].map(yen)).toEqual(['¥0', '¥980', '¥4,980', '¥14,800']);
+  });
+
+  it('lists every plan with its planned price and what it allows, and marks the one the account is on', () => {
+    expect(planRows('team')).toEqual([
+      { id: 'free', name: '無料プラン', price: '¥0 / 月', allows: 'AI が整理する会議は月 5 件まで（1 件あたり 60 分まで）', current: false },
+      { id: 'personal', name: 'パーソナルプラン', price: '¥980 / 月', allows: 'AI の利用時間 月 10 時間', current: false },
+      { id: 'team', name: 'チームプラン', price: '¥4,980 / 月', allows: 'AI の利用時間 月 40 時間', current: true },
+      { id: 'business', name: 'ビジネスプラン', price: '¥14,800 / 月', allows: 'AI の利用時間 月 150 時間', current: false },
+    ]);
+    expect(planRows('free').map((row) => row.current)).toEqual([true, false, false, false]);
+    expect(planRows('other').some((row) => row.current)).toBe(false);
+  });
+
+  it('offers the paid plans to ask about, and says what leaving an address means', () => {
+    expect(PAID_PLANS).toEqual(['personal', 'team', 'business']);
+    expect(INTEREST_CONSENT).toBe('入力したメールアドレスは、有料プランの開始をお知らせするためだけに保存します。いつでも取り消せます。');
+  });
+
+  it('says what is wrong with an address the server did not take, and what failed otherwise', () => {
+    expect(failureText('interest', 400)).toBe(EMAIL_INVALID);
+    expect(EMAIL_INVALID).toBe('メールアドレスの形式を確認してください（例：name@example.com）。');
+    expect(failureText('withdraw', 400)).not.toBe(EMAIL_INVALID);
+    expect(failureText('interest', 500)).toContain('お知らせの登録ができませんでした。');
+    expect(failureText('withdraw', 500)).toContain('お知らせの登録を取り消せませんでした。');
   });
 });
 

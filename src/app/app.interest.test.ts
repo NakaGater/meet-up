@@ -278,12 +278,12 @@ describe('the operator\'s list', () => {
 });
 
 describe('「プランを見る」: the one way to the plans, counted', () => {
-  it('leads to the pricing section of the site, or to the plan section of the account screen, and counts where from', async () => {
+  it('leads to the pricing section of the site, wherever from, and counts where from', async () => {
     const w = setup();
     expect(await w.app.openPlans('board')).toBe(`${SITE}/welcome.html#pricing`);
     expect(await w.app.openPlans('notion')).toBe(`${SITE}/welcome.html#pricing`);
     expect(await w.app.openPlans('notion')).toBe(`${SITE}/welcome.html#pricing`);
-    expect(await w.app.openPlans('account')).toBe(`${SITE}/account.html#plan`);
+    expect(await w.app.openPlans('account')).toBe(`${SITE}/welcome.html#pricing`);
     expect((await funnel(w)).plansOpened).toEqual({ board: 1, notion: 2, account: 1 });
   });
 

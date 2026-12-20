@@ -19,7 +19,7 @@ import { isOrgId } from '../core/org.js';
 import type { OrgTokenStore } from '../core/ports.js';
 import type { Accounts, SessionCaller } from './accounts.js';
 import type { Deps } from './app.js';
-import { ACCOUNT_PLAN_PATH, INTEREST_KIND, INTEREST_PAGE, INTEREST_PREFIX, PLANS_FROM, PRICING_PATH } from './config.js';
+import { INTEREST_KIND, INTEREST_PAGE, INTEREST_PREFIX, PLANS_FROM, PRICING_PATH } from './config.js';
 import type { AppConfig } from './config.js';
 import { AppError } from './errors.js';
 import type { Funnel } from './funnel.js';
@@ -167,14 +167,15 @@ export function createInterest(
     },
 
     /**
-     * 「プランを見る」 was followed from `from`: counts it and names the page of this site to go to.
+     * 「プランを見る」 was followed from `from`: counts it and names the ONE page of this site it leads to
+     * (the pricing section; nothing of the request is part of the address).
      * `invalid`, and nothing counted, for any origin that is not one of PLANS_FROM.
      */
     async openPlans(from: unknown): Promise<string> {
       const known = PLANS_FROM.find((name) => name === from);
       if (known === undefined) throw new AppError('invalid');
       await funnel.count(`plans.${known}`);
-      return config.publicBaseUrl + (known === 'account' ? ACCOUNT_PLAN_PATH : PRICING_PATH);
+      return config.publicBaseUrl + PRICING_PATH;
     },
   };
 }

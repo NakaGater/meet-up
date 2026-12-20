@@ -2,7 +2,10 @@
  * The account screen's pure rules: which links may be shown, what a refusal says in words, what the screen
  * shows after an answer. No browser, no network.
  */
+import { PLANS, PLAN_IDS, PLAN_PRICES_YEN } from '../../../src/core/plans.js';
+import type { UsageWarning } from '../../../src/core/plans.js';
 import { PRODUCT_NAME } from '../ui/brand.js';
+import { warningText } from '../usage.js';
 import type { Result } from './client.js';
 
 /** Only addresses at the Notion web app are rendered as links; anything else the API says is shown as text. */
@@ -45,7 +48,9 @@ export type Action =
   | 'revoke'
   | 'join'
   | 'cancel'
-  | 'rotate';
+  | 'rotate'
+  | 'interest'
+  | 'withdraw';
 
 /** The number of members an account may have, and of invite links that may be outstanding (the server's limits; this is for the words). */
 export const MEMBER_LIMIT = 50;
@@ -71,8 +76,12 @@ const BY_ACTION: Record<Action, string> = {
   join: '参加の手続きを始められませんでした。',
   cancel: '削除を取り消せませんでした。',
   rotate: '会議ボードのリンクを更新できませんでした。',
+  interest: 'お知らせの登録ができませんでした。',
+  withdraw: 'お知らせの登録を取り消せませんでした。',
 };
 
+/** What the e-mail field says when the server did not take the address. */
+export const EMAIL_INVALID = 'メールアドレスの形式を確認してください（例：name@example.com）。';
 const OWNER_NEEDED = 'アカウントにはオーナーが 1 人以上必要です。先にほかのメンバーをオーナーにしてください（1 人だけのアカウントは、アカウントの削除をご利用ください）。';
 const INVITE_UNUSABLE = 'この招待リンクは使えません（使用済み・期限切れ・取り消し済みのいずれかです）。招待した人に、新しいリンクを依頼してください。';
 
@@ -105,6 +114,7 @@ export function failureText(action: Action, status: number, code?: string): stri
   if (action === 'invite' && status === 409) return `有効な招待リンクは ${INVITE_LIMIT} 件までです。使わないリンクを取り消してから、もう一度お試しください。`;
   if (action === 'revoke' && status === 404) return 'この招待リンクはすでに無効です。';
   if (action === 'join' && (status === 404 || status === 400)) return INVITE_UNUSABLE;
+  if (action === 'interest' && status === 400) return EMAIL_INVALID;
   if (status === 403) return `${BY_ACTION[action]}この操作ができるのは、アカウントのオーナーだけです。`;
   if (status === 503) return `${BY_ACTION[action]}Notion かサーバーが混み合っています。${TRY_LATER}`;
   if (status === 429) return `${BY_ACTION[action]}操作が続いたため受け付けられませんでした。${TRY_LATER}`;
@@ -118,8 +128,18 @@ export interface Usage {
   limitSeconds?: number;
   meetingsUsed?: number;
   meetingsLimit?: number;
+  /** What the server says shortly before a limit of the month (absent = nothing). */
+  warning?: Exclude<UsageWarning, ''>;
   /** ISO time at which the month ends and the counts start again. */
   periodEnd: string;
+}
+
+/** The address the person left to be told when paid plans begin, as the server shows it: masked. */
+export interface PlanInterest {
+  email: string;
+  /** The plan they asked about, when they named one. */
+  plan?: string;
+  registeredAt: string;
 }
 
 export type Role = 'owner' | 'member';
@@ -141,6 +161,8 @@ export interface Me {
   usage?: Usage;
   /** Present while the deletion of the account is scheduled: when it is erased, and what that loses. */
   deletion?: BoardCount & { purgeAt: string };
+  /** Present when the person asked to be told when paid plans begin. */
+  planInterest?: PlanInterest;
 }
 
 /** `オーナー` / `メンバー`. */
@@ -279,6 +301,40 @@ export function usageNotice(usage: Usage): string {
   if ((usage.meetingsUsed ?? 0) >= (usage.meetingsLimit ?? Infinity)) return MEETING_LIMIT_NOTICE;
   return '';
 }
+
+/** What the person is told shortly before a limit ('' = nothing; nothing either where the limit itself is what is said). */
+export function usageWarningNotice(usage: Usage): string {
+  const text = usageNotice(usage) === '' ? warningText(usage.warning) : '';
+  return text === '' ? '' : `${text}。`;
+}
+
+/** The bars of the usage of this month: one for each count that has a limit, under the term of its line (`usageFacts`). */
+export function usageMeters(usage: Usage): Array<{ term: string; value: number; max: number }> {
+  const meters: Array<{ term: string; value: number; max: number }> = [];
+  if (usage.meetingsLimit !== undefined) meters.push({ term: '今月の会議', value: Math.min(usage.meetingsUsed ?? 0, usage.meetingsLimit), max: usage.meetingsLimit });
+  if (usage.limitSeconds !== undefined) meters.push({ term: '今月の AI 利用時間', value: Math.min(usage.usedSeconds, usage.limitSeconds), max: usage.limitSeconds });
+  return meters;
+}
+
+/** The plans somebody can ask to hear about: the ones that are paid for. */
+export const PAID_PLANS = PLAN_IDS.filter((id) => id !== 'free');
+
+/** `¥4,980`. */
+export function yen(amount: number): string {
+  return `¥${amount.toLocaleString('en-US')}`;
+}
+
+/** The plan table, from the one place that says what a plan allows and is planned to cost (core/plans.ts). */
+export function planRows(current: string): Array<{ id: string; name: string; price: string; allows: string; current: boolean }> {
+  return PLAN_IDS.map((id) => {
+    const { monthlyMeetings, meetingSeconds, monthlySeconds } = PLANS[id];
+    const allows = monthlySeconds === undefined ? `AI が整理する会議は月 ${monthlyMeetings} 件まで（1 件あたり ${(meetingSeconds as number) / 60} 分まで）` : `AI の利用時間 月 ${monthlySeconds / 3600} 時間`;
+    return { id, name: planLabel(id), price: `${yen(PLAN_PRICES_YEN[id])} / 月`, allows, current: id === current };
+  });
+}
+
+/** What the person consents to when they leave an address. */
+export const INTEREST_CONSENT = '入力したメールアドレスは、有料プランの開始をお知らせするためだけに保存します。いつでも取り消せます。';
 
 /** The state of a meeting as a person reads it. */
 export function stateLabel(state: string): string {

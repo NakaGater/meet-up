@@ -880,3 +880,24 @@ body.demo-page #demo { height: 100%; }
 .demo-board .top { gap: var(--sp-8); grid-template-columns: minmax(0, 1fr) auto auto; }
 .demo-board .tbtn:not([data-icon]) > span:not(.n), .demo-board .brand, .demo-board .tbtn[data-hide-phone] { display: none; }
 .demo-board .tbtn:not([data-icon]) { padding: 0 var(--sp-8); }
+
+/* ---------- limits of the plan (board banner) ---------- */
+/* A notice of more than a line: the text reads as text (left-aligned, a comfortable measure), the way on is quieter than what still works. */
+.banner-body { display: grid; gap: var(--sp-2); max-width: 78ch; text-align: left; line-height: 1.6; }
+.banner-body p { margin: 0; }
+.banner-next { color: var(--c-text-secondary); }
+.banner .ui-link { white-space: nowrap; }
+
+/* ---------- the plan section of the account screen ---------- */
+.acct-meter { display: block; width: 100%; max-width: 280px; height: 8px; margin-top: var(--sp-4); border: 0; border-radius: var(--r-pill); overflow: hidden; background: var(--c-border); accent-color: var(--c-text); appearance: none; }
+.acct-meter::-webkit-progress-bar { background: var(--c-border); } .acct-meter::-webkit-progress-value { background: var(--c-text); border-radius: var(--r-pill); } .acct-meter::-moz-progress-bar { background: var(--c-text); }
+.acct .ui-notice { margin-top: var(--sp-12); }
+.acct-scroll { overflow-x: auto; }
+.acct-plans { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.acct-plans th, .acct-plans td { text-align: left; padding: var(--sp-8) var(--sp-12) var(--sp-8) 0; border-bottom: 1px solid var(--c-border); vertical-align: top; }
+.acct-plans thead th { font-size: var(--fs-xs); font-weight: var(--fw-bold); color: var(--c-muted); }
+.acct-plans tbody th { font-weight: var(--fw-bold); white-space: nowrap; } .acct-plans td:nth-child(2) { white-space: nowrap; }
+.acct-now { display: block; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--c-text-secondary); }
+.acct-plans + p, .acct-scroll + p { margin-top: var(--sp-8); }
+.acct-interest { margin-top: var(--sp-16); padding-top: var(--sp-4); border-top: 1px solid var(--c-border); }
+.acct-interest .field { display: grid; gap: var(--sp-4); max-width: 420px; }

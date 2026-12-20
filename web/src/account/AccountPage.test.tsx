@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { AccountPage } from './AccountPage.js';
 import type { AccountClient, Invite, Member, MyMeeting, Result, WatchedPage } from './client.js';
 import { MEETING_LIMIT_NOTICE, TIME_LIMIT_NOTICE, scheduledNotice } from './account.js';
-import type { BoardCount, Me } from './account.js';
+import type { BoardCount, Me, PlanInterest } from './account.js';
 
 afterEach(cleanup);
 
@@ -56,6 +56,8 @@ function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; meeting
     rotate: { ok: true, data: { rotated: 4, pending: 0 } } as Result<{ rotated: number; pending: number }>,
     cancel: { ok: true, data: null } as Result<null>,
     now: { ok: true, data: null } as Result<null>,
+    interest: { ok: true, data: { email: 'h***@example.com', registeredAt: '2026-12-10T00:00:00.000Z' } } as Result<PlanInterest>,
+    withdraw: { ok: true, data: null } as Result<null>,
   };
   let meetingCall = 0;
   /** While held, the answers of the calls named (all when none is named) wait for `release()`. */
@@ -92,6 +94,8 @@ function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; meeting
     rotateLinks: () => answer('rotate', () => (calls.push('rotate'), state.rotate)),
     cancelDeletion: () => answer('cancel', () => (calls.push('cancel'), state.cancel)),
     deleteNow: () => answer('now', () => (calls.push('now'), state.now)),
+    setPlanInterest: (email, plan) => answer('interest', () => (calls.push(`interest ${email} ${plan}`.trim()), state.interest)),
+    removePlanInterest: () => answer('withdraw', () => (calls.push('withdraw'), state.withdraw)),
   };
   return {
     client,
@@ -178,34 +182,222 @@ describe('not signed in', () => {
   });
 });
 
-describe('signed in: the usage of the month', () => {
+describe('signed in: the plan and the usage of the month', () => {
   const END = '2026-01-31T15:00:00.000Z';
-  const facts = (): string[] => [...section('サインイン中').querySelectorAll('dt, dd')].map((node) => node.textContent ?? '');
+  const PLAN = 'プランと利用状況';
+  const facts = (): string[] => [...section(PLAN).querySelectorAll('dt, dd')].map((node) => node.textContent ?? '');
+  const statuses = (): string[] => within(section(PLAN)).queryAllByRole('status').map((node) => node.textContent ?? '');
+  const meters = (): Array<[string | null, number, number]> => [...section(PLAN).querySelectorAll('progress')].map((bar) => [bar.getAttribute('aria-label'), bar.value, bar.max]);
 
-  it('shows nothing of usage when the server said nothing of it', async () => {
-    await open();
-    expect(facts()).toEqual(['名前', '田中 花子', 'プラン', '無料プラン']);
+  it('the card of who is signed in says the name and the plan, and nothing of usage', async () => {
+    await open(fake({ me: { ok: true, data: { ...ME, usage: { usedSeconds: 4800, meetingsUsed: 3, meetingsLimit: 5, periodEnd: END } } } }));
+    expect([...section('サインイン中').querySelectorAll('dt, dd')].map((node) => node.textContent)).toEqual(['名前', '田中 花子', 'プラン', '無料プラン']);
     expect(within(section('サインイン中')).queryByRole('status')).toBeNull();
   });
 
-  it('free plan: the meetings used of five, the time used, and the day the counts start again', async () => {
+  it('shows nothing of usage when the server said nothing of it', async () => {
+    await open();
+    expect(facts()).toEqual(['現在のプラン', '無料プラン']);
+    expect(statuses()).toEqual([]);
+    expect(meters()).toEqual([]);
+  });
+
+  it('free plan: the meetings used of five (in words and as a bar), the time used, and the day the counts start again', async () => {
     await open(fake({ me: { ok: true, data: { ...ME, usage: { usedSeconds: 4800, meetingsUsed: 3, meetingsLimit: 5, periodEnd: END } } } }));
-    expect(facts()).toEqual(['名前', '田中 花子', 'プラン', '無料プラン', '今月の会議', '3 / 5 回', '今月の AI 利用時間', '1時間20分', '次のリセット', '2月1日（日本時間）']);
-    expect(within(section('サインイン中')).queryByRole('status')).toBeNull();
+    expect(facts()).toEqual(['現在のプラン', '無料プラン', '今月の会議', '3 / 5 回', '今月の AI 利用時間', '1時間20分', '次のリセット', '2月1日（日本時間）']);
+    // The bar says in words what it shows: it is never the only carrier.
+    expect(meters()).toEqual([['今月の会議 3 / 5 回', 3, 5]]);
+    expect(statuses()).toEqual([]);
   });
 
   it('paid plan: the time used of the limit', async () => {
     await open(fake({ me: { ok: true, data: { ...ME, plan: 'team', usage: { usedSeconds: 3600, limitSeconds: 144_000, periodEnd: END } } } }));
-    expect(facts()).toEqual(['名前', '田中 花子', 'プラン', 'チームプラン', '今月の AI 利用時間', '1時間 / 40時間', '次のリセット', '2月1日（日本時間）']);
-    expect(within(section('サインイン中')).queryByRole('status')).toBeNull();
+    expect(facts()).toEqual(['現在のプラン', 'チームプラン', '今月の AI 利用時間', '1時間 / 40時間', '次のリセット', '2月1日（日本時間）']);
+    expect(meters()).toEqual([['今月の AI 利用時間 1時間 / 40時間', 3600, 144_000]]);
+    expect(statuses()).toEqual([]);
   });
 
-  it('says in the card when the limit of the month is reached', async () => {
+  it('says in the section when the limit of the month is reached: a state, not an alarm', async () => {
     await open(fake({ me: { ok: true, data: { ...ME, plan: 'personal', usage: { usedSeconds: 36_000, limitSeconds: 36_000, periodEnd: END } } } }));
-    expect(within(section('サインイン中')).getByRole('status').textContent).toBe(TIME_LIMIT_NOTICE);
+    expect(statuses()).toEqual([TIME_LIMIT_NOTICE]);
+    expect(within(section(PLAN)).getByRole('status').dataset.tone).toBe('warning');
     cleanup();
-    await open(fake({ me: { ok: true, data: { ...ME, usage: { usedSeconds: 0, meetingsUsed: 5, meetingsLimit: 5, periodEnd: END } } } }));
-    expect(within(section('サインイン中')).getByRole('status').textContent).toBe(MEETING_LIMIT_NOTICE);
+    await open(fake({ me: { ok: true, data: { ...ME, usage: { usedSeconds: 0, meetingsUsed: 5, meetingsLimit: 5, warning: 'last_one', periodEnd: END } } } }));
+    expect(statuses()).toEqual([MEETING_LIMIT_NOTICE]);
+  });
+
+  it('says shortly before the limit how much is left, quietly', async () => {
+    await open(fake({ me: { ok: true, data: { ...ME, usage: { usedSeconds: 0, meetingsUsed: 4, meetingsLimit: 5, warning: 'one_left', periodEnd: END } } } }));
+    expect(statuses()).toEqual(['今月の無料枠はあと 1 件です。']);
+    expect(within(section(PLAN)).getByRole('status').dataset.tone).toBe('info');
+    cleanup();
+    await open(fake({ me: { ok: true, data: { ...ME, plan: 'personal', usage: { usedSeconds: 30_000, limitSeconds: 36_000, warning: 'hours', periodEnd: END } } } }));
+    expect(statuses()).toEqual(['今月の AI 利用時間の 80% を使いました。']);
+  });
+
+  it('lists the plans with their planned prices, marks the one the account is on, and says that the prices are planned', async () => {
+    await open(fake({ me: { ok: true, data: { ...ME, plan: 'team' } } }));
+    const table = within(section(PLAN)).getByRole('table', { name: 'プランの一覧' });
+    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['プラン', '予定価格', 'AI による整理']);
+    const rows = within(table).getAllByRole('row').slice(1).map((row) => [...row.children].map((cell) => cell.textContent));
+    expect(rows).toEqual([
+      ['無料プラン', '¥0 / 月', 'AI が整理する会議は月 5 件まで（1 件あたり 60 分まで）'],
+      ['パーソナルプラン', '¥980 / 月', 'AI の利用時間 月 10 時間'],
+      ['チームプラン現在のプラン', '¥4,980 / 月', 'AI の利用時間 月 40 時間'],
+      ['ビジネスプラン', '¥14,800 / 月', 'AI の利用時間 月 150 時間'],
+    ]);
+    expect(within(table).getAllByRole('rowheader')).toHaveLength(4);
+    expect(document.getElementById(table.getAttribute('aria-describedby') as string)?.textContent).toBe('予定価格・ベータ期間中は無料でお試しいただけます（変更の可能性があります）');
+    expect(within(section(PLAN)).getByText(/有料プランのお申し込みは、まだできません。/)).toBeTruthy();
+    expect(within(section(PLAN)).getByRole('link', { name: '料金のページを見る' }).getAttribute('href')).toBe('/api/go/plans?from=account');
+  });
+
+  it('is the section an address with #plan leads to: brought into view once, and only when asked', async () => {
+    const shown: string[] = [];
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element): void {
+      shown.push(this.id);
+    };
+    await open();
+    expect(shown).toEqual([]);
+    cleanup();
+    render(<AccountPage client={fake().client} revealPlan />);
+    await settle();
+    expect(shown).toEqual(['plan']);
+    expect(section(PLAN).id).toBe('plan');
+  });
+});
+
+describe('signed in: asking to be told when paid plans begin', () => {
+  const PLAN = 'プランと利用状況';
+  const inPlan = () => within(section(PLAN));
+  const emailBox = (): HTMLInputElement => inPlan().getByLabelText('メールアドレス') as HTMLInputElement;
+  const REGISTERED: PlanInterest = { email: 'h***@example.com', plan: 'team', registeredAt: '2026-12-10T00:00:00.000Z' };
+
+  it('offers a small form: an e-mail field, an optional plan, what the address is used for, and one button', async () => {
+    await open();
+    expect(inPlan().getByRole('heading', { level: 3, name: '有料プランが始まったら知らせる' })).toBeTruthy();
+    const box = emailBox();
+    expect([box.type, box.required, box.maxLength, box.autocomplete]).toEqual(['email', true, 254, 'email']);
+    const select = inPlan().getByLabelText('関心のあるプラン（任意）') as HTMLSelectElement;
+    expect([...select.options].map((option) => [option.value, option.textContent])).toEqual([['', 'まだ決めていない'], ['personal', 'パーソナルプラン'], ['team', 'チームプラン'], ['business', 'ビジネスプラン']]);
+    expect(inPlan().getByText('入力したメールアドレスは、有料プランの開始をお知らせするためだけに保存します。いつでも取り消せます。')).toBeTruthy();
+    // Nothing to send yet.
+    expect((button('知らせてもらう') as HTMLButtonElement).disabled).toBe(true);
+    expect(inPlan().queryByRole('status')).toBeNull();
+    expect(inPlan().queryByRole('alert')).toBeNull();
+  });
+
+  it('sends the address (trimmed) and the plan, and then shows the address masked, as the server answered, with the way to take it back', async () => {
+    const h = await open();
+    h.state.interest = { ok: true, data: REGISTERED };
+    await h.user.type(emailBox(), '  hanako@example.com ');
+    await h.user.selectOptions(inPlan().getByLabelText('関心のあるプラン（任意）'), 'team');
+    await h.user.click(button('知らせてもらう'));
+    await settle();
+    expect(h.calls).toContain('interest hanako@example.com team');
+    expect(inPlan().getByRole('status').textContent).toBe('h***@example.com に、有料プランの開始をお知らせします。関心のあるプラン：チームプラン。');
+    expect(inPlan().queryByLabelText('メールアドレス')).toBeNull();
+    expect(section(PLAN).textContent).not.toContain('hanako');
+    expect(button('取り消す')).toBeTruthy();
+  });
+
+  it('sends no plan when none was chosen, and says nothing of one afterwards', async () => {
+    const h = await open();
+    await h.user.type(emailBox(), 'hanako@example.com');
+    await h.user.click(button('知らせてもらう'));
+    await settle();
+    expect(h.calls).toContain('interest hanako@example.com');
+    expect(inPlan().getByRole('status').textContent).toBe('h***@example.com に、有料プランの開始をお知らせします。');
+  });
+
+  it('shows what is registered when the screen opens, and takes it back at once on request', async () => {
+    const h = await open(fake({ me: { ok: true, data: { ...ME, planInterest: REGISTERED } } }));
+    expect(inPlan().getByRole('status').textContent).toContain('h***@example.com');
+    expect(inPlan().queryByLabelText('メールアドレス')).toBeNull();
+    await h.user.click(button('取り消す'));
+    await settle();
+    expect(h.calls).toContain('withdraw');
+    expect(inPlan().getByRole('status').textContent).toBe('お知らせの登録を取り消しました。保存していたメールアドレスは削除しました。');
+    expect(emailBox().value).toBe('');
+    expect(section(PLAN).textContent).not.toContain('h***@example.com');
+    // Registering again says what is registered, and no longer that something was taken back.
+    await h.user.type(emailBox(), 'hanako@example.com');
+    await h.user.click(button('知らせてもらう'));
+    await settle();
+    expect(inPlan().getAllByRole('status').map((node) => node.textContent)).toEqual(['h***@example.com に、有料プランの開始をお知らせします。']);
+  });
+
+  it('says at the field when the server did not take the address, keeps what was typed, and clears the message when it is taken', async () => {
+    const h = await open();
+    h.state.interest = { ok: false, status: 400, code: 'invalid' };
+    await h.user.type(emailBox(), 'hanako@example');
+    await h.user.click(button('知らせてもらう'));
+    await settle();
+    expect(inPlan().getByRole('alert').textContent).toBe('メールアドレスの形式を確認してください（例：name@example.com）。');
+    expect([emailBox().getAttribute('aria-invalid'), emailBox().value]).toEqual(['true', 'hanako@example']);
+    expect(document.getElementById(emailBox().getAttribute('aria-describedby') as string)?.textContent).toContain('形式を確認');
+    h.state.interest = { ok: true, data: REGISTERED };
+    await h.user.type(emailBox(), '.com');
+    await h.user.click(button('知らせてもらう'));
+    await settle();
+    expect(inPlan().queryByRole('alert')).toBeNull();
+    expect(inPlan().getByRole('status').textContent).toContain('h***@example.com');
+  });
+
+  it('says under the form when the request failed for another reason, and that is gone after one that worked', async () => {
+    const h = await open();
+    h.state.interest = { ok: false, status: 503 };
+    await h.user.type(emailBox(), 'hanako@example.com');
+    await h.user.click(button('知らせてもらう'));
+    await settle();
+    expect(inPlan().getByRole('alert').textContent).toBe('お知らせの登録ができませんでした。Notion かサーバーが混み合っています。しばらくしてから、もう一度お試しください。');
+    expect(emailBox().getAttribute('aria-invalid')).toBeNull();
+    expect(emailBox().value).toBe('hanako@example.com');
+    h.state.interest = { ok: false, status: 400 };
+    await h.user.click(button('知らせてもらう'));
+    await settle();
+    expect(inPlan().getAllByRole('alert').map((node) => node.textContent)).toEqual(['メールアドレスの形式を確認してください（例：name@example.com）。']);
+    h.state.interest = { ok: true, data: REGISTERED };
+    await h.user.click(button('知らせてもらう'));
+    await settle();
+    expect(inPlan().queryByRole('alert')).toBeNull();
+  });
+
+  it('says when taking it back failed, and what is registered stays shown; a later success clears the message', async () => {
+    const h = await open(fake({ me: { ok: true, data: { ...ME, planInterest: REGISTERED } } }));
+    h.state.withdraw = { ok: false, status: 0 };
+    await h.user.click(button('取り消す'));
+    await settle();
+    expect(inPlan().getByRole('alert').textContent).toBe('お知らせの登録を取り消せませんでした。通信状況を確認して、もう一度お試しください。');
+    expect(inPlan().getByRole('status').textContent).toContain('h***@example.com');
+    h.state.withdraw = { ok: true, data: null };
+    await h.user.click(button('取り消す'));
+    await settle();
+    expect(inPlan().queryByRole('alert')).toBeNull();
+  });
+
+  it('ends the screen when the session is over', async () => {
+    const h = await open();
+    h.state.interest = { ok: false, status: 401 };
+    await h.user.type(emailBox(), 'hanako@example.com');
+    await h.user.click(button('知らせてもらう'));
+    await settle();
+    expect(screen.getByRole('heading', { level: 2, name: 'サインインしていません' })).toBeTruthy();
+  });
+
+  it('cannot be sent twice while a request is on its way, for the form and for taking it back', async () => {
+    const h = await open();
+    await h.user.type(emailBox(), 'hanako@example.com');
+    h.hold('interest');
+    await h.user.click(button('知らせてもらう'));
+    expect((button('知らせてもらう') as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    h.hold('withdraw');
+    await h.user.click(button('取り消す'));
+    expect((button('取り消す') as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    expect((button('知らせてもらう') as HTMLButtonElement).disabled).toBe(true);
+    expect(h.calls.filter((call) => call.startsWith('interest') || call === 'withdraw')).toEqual(['interest hanako@example.com', 'withdraw']);
   });
 });
 
@@ -987,9 +1179,9 @@ describe('who reads a watched page', () => {
   it('offers nobody while the members are not here yet', async () => {
     const h = await open(fake({ pages: { ok: true, data: [page(1)] } }), 'members');
     await h.user.click(button(/の読み取り担当を変更$/));
-    expect((screen.getByRole('combobox') as HTMLSelectElement).options).toHaveLength(0);
+    expect((screen.getByLabelText('このページを読み取るメンバー') as HTMLSelectElement).options).toHaveLength(0);
     await h.release();
-    expect((screen.getByRole('combobox') as HTMLSelectElement).options).toHaveLength(1);
+    expect((screen.getByLabelText('このページを読み取るメンバー') as HTMLSelectElement).options).toHaveLength(1);
   });
   it('names a member without a name in the choice, and can be called off', async () => {
     const h = await open(fake({ members: { ok: true, data: [MEMBER, { ...COLLEAGUE, name: '' }] }, pages: { ok: true, data: [page(1)] } }));

@@ -15,6 +15,8 @@ const root = join(import.meta.dirname, '..');
 const files = [...sources(join(root, 'src')), ...sources(join(root, 'dev')), join(root, 'index.html'), join(root, 'account.html')];
 /** The one component that makes links: the account screen (links to Notion, and the way in). */
 const LINKING = join(root, 'src/account/AccountPage.tsx');
+/** ... and the two that link to the plans: the board's banners and the plan section of the account screen. */
+const PLANS_LINKING = [join(root, 'src/components/shell/Banners.tsx'), join(root, 'src/account/Plan.tsx')];
 
 describe('rendered text is never interpreted as markup or code', () => {
   it('finds the sources it is meant to check', () => {
@@ -35,8 +37,17 @@ describe('rendered text is never interpreted as markup or code', () => {
     expect(offenders).toEqual([]);
   });
   it('builds no href / src / action from data (the only link is the stylesheet in the page)', () => {
-    const offenders = files.filter((file) => file !== LINKING && file.endsWith('.tsx') && /\b(href|src|action|formAction|xlinkHref)\s*=/.test(readFileSync(file, 'utf8')));
+    const offenders = files.filter((file) => file !== LINKING && !PLANS_LINKING.includes(file) && file.endsWith('.tsx') && /\b(href|src|action|formAction|xlinkHref)\s*=/.test(readFileSync(file, 'utf8')));
     expect(offenders).toEqual([]);
+  });
+  it('lets the board and the plan section link to the plans only: the fixed counting address of this site (`plansHref`), never anything the API said', () => {
+    const attributesOf = (file: string): string[] => [...readFileSync(file, 'utf8').matchAll(/\b(href|src|action|formAction|xlinkHref)\s*=\s*(\{[^}]*\}|"[^"]*")/g)].map((found) => `${found[1]}=${found[2]}`);
+    const [banners, plan, app] = [...PLANS_LINKING, join(root, 'src/components/App.tsx')] as [string, string, string];
+    // (`PlansLink` takes `plansUrl` as its `href` prop: the board's shell makes it from the deployment's own configuration.)
+    expect(attributesOf(banners).sort()).toEqual(['href={href}', 'href={plansUrl}', 'href={plansUrl}']);
+    expect(readFileSync(app, 'utf8')).toMatch(/<Banners ctx=\{ctx\} plansUrl=\{plansHref\(env\.config\.apiBaseUrl, 'board'\)\} \/>/);
+    expect(readFileSync(banners, 'utf8')).toMatch(/plansUrl = plansHref\(''\, 'board'\)/);
+    expect(attributesOf(plan)).toEqual(["href={plansHref('', 'account')}"]);
   });
   it('lets the account screen make links only from the validated Notion address or the fixed sign-in path', () => {
     const source = readFileSync(LINKING, 'utf8');

@@ -23,6 +23,7 @@ render(
     origin={location.origin}
     go={(url) => location.assign(url)}
     copy={(text) => navigator.clipboard.writeText(text)}
+    revealPlan={location.hash === '#plan'}
   />,
   document.getElementById('app') as HTMLElement,
 );
