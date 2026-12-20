@@ -287,10 +287,11 @@ export function stateLabel(state: string): string {
 }
 
 /** What an owner is told after the links of all boards were renewed. */
-export function rotateNotice({ rotated, skipped }: { rotated: number; skipped: number }): string {
-  const done = `${rotated} 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。`;
-  if (skipped === 0) return done;
-  return `${done}${skipped} 件は変更できませんでした（リンクは元のままです）。ページに読み取り担当がいないか、Notion に書き込めなかったためです。読み取り担当を決めてから、もう一度実行してください。`;
+export function rotateNotice({ rotated, pending }: { rotated: number; pending: number }): string {
+  // (Every board has its new key, also one whose new link is not in its page yet: the old links open nothing.)
+  const done = `${rotated + pending} 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。`;
+  if (pending === 0) return done;
+  return `${done}このうち ${pending} 件は、新しいリンクをまだ Notion のページに書けていません（ページに読み取り担当がいないか、Notion に書き込めなかったためです）。読み取り担当を決めると、新しいリンクが書き込まれます。終了した会議で 1 時間たっても書き込まれないときは、もう一度実行してください。`;
 }
 
 /** What an owner is told after a member was removed: the links are not renewed by themselves. */

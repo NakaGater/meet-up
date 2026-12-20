@@ -857,7 +857,7 @@ describe('an owner renews the links of all boards of the account (security revie
     t.clock.advance(60);
     t.scheduler.drain();
     t.fromNowOn();
-    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 2, skipped: 0 });
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 2, pending: 0 });
     const after = [linkOf(t.a, BLOCK), linkOf(t.b, pageId(902))];
     for (const n of [0, 1]) {
       expect(after[n]).not.toBe(before[n]);
@@ -867,34 +867,49 @@ describe('an owner renews the links of all boards of the account (security revie
     // Each page was written with its own reader's connection, once, and with nobody else's.
     expect([t.calls(t.a.notion), t.calls(t.b.notion), t.calls(t.c.notion)]).toEqual([{ updateBoardLink: 1 }, { updateBoardLink: 1 }, {}]);
     expect(t.broadcaster.closed).toEqual(['c1']);
-    expect(t.log.entries.at(-1)).toEqual({ level: 'info', message: 'board links of the account renewed', data: { orgId: t.a.orgId, rotated: 2, skipped: 0 } });
+    expect(t.log.entries.at(-1)).toEqual({ level: 'info', message: 'board links of the account renewed', data: { orgId: t.a.orgId, rotated: 2, pending: 0 } });
     // (A live board has its ticks: none is queued for it.)
     expect(t.scheduler.ticks).toEqual([]);
   });
 
-  it('skips, and counts, a board whose page has no reader: its link stays as it is and still opens, and nothing is written for it', async () => {
+  it('gives a board whose page has no reader its new key all the same (the old link opens nothing from that moment) and counts its link as still to be written; it is written once somebody reads the page again', async () => {
     const t = await teamWithPages();
     const before = [linkOf(t.a, BLOCK), linkOf(t.b, pageId(902))];
     await t.app.removeMember(t.a.write, USER_B);
     t.clock.advance(60);
     t.fromNowOn();
-    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 1, skipped: 1 });
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 1, pending: 1 });
     expect(t.calls(t.b.notion)).toEqual({});
-    expect(linkOf(t.b, pageId(902))).toBe(before[1]);
-    expect([await opens(t, before[0] as string), await opens(t, before[1] as string)]).toEqual([false, true]);
-    expect(t.log.entries.at(-1)?.data).toEqual({ orgId: t.a.orgId, rotated: 1, skipped: 1 });
+    expect([await opens(t, before[0] as string), await opens(t, before[1] as string)]).toEqual([false, false]);
+    expect(t.log.entries.at(-1)?.data).toEqual({ orgId: t.a.orgId, rotated: 1, pending: 1 });
+    // Nobody reads the page: the ticks have nobody's connection to write with.
+    t.clock.advance(60);
+    await pump(t);
+    expect(t.a.notion.calls.filter((call) => call.method === 'updateBoardLink')).toHaveLength(1);
+    // The owner takes the page over: the next tick writes a link that opens the board, with the owner's connection.
+    t.a.notion.sharePage(PAGE_2);
+    await t.app.setPageReader(t.a.write, PAGE_2, USER_A);
+    t.clock.advance(60);
+    await pump(t);
+    const written = t.a.notion.calls.filter((call) => call.method === 'updateBoardLink').at(-1) as { url: string };
+    expect([idOf(written.url), await opens(t, written.url)]).toEqual([idOf(before[1] as string), true]);
+    expect(t.calls(t.b.notion)).toEqual({});
   });
 
-  it('skips a board whose link could not be written (Notion failed): the key it had stays valid', async () => {
+  it('gives a board whose link could not be written (Notion failed) its new key all the same; the page gets a link that opens the board as soon as Notion answers again', async () => {
     const t = await teamWithPages();
     const before = linkOf(t.a, BLOCK);
     t.clock.advance(60);
     t.a.notion.failures.updateBoardLink = new Error('notion is down');
-    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 1, skipped: 1 });
-    expect([linkOf(t.a, BLOCK), await opens(t, before)]).toEqual([before, true]);
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 1, pending: 1 });
+    expect([linkOf(t.a, BLOCK), await opens(t, before)]).toEqual([before, false]);
+    delete t.a.notion.failures.updateBoardLink;
+    t.clock.advance(60);
+    await pump(t);
+    expect([linkOf(t.a, BLOCK) === before, await opens(t, linkOf(t.a, BLOCK))]).toEqual([false, true]);
   });
 
-  it('skips a board whose key somebody else replaced while its link was being written: that key is the board\'s, and the board is not counted as renewed', async () => {
+  it('counts as still to be written the link of a board whose key somebody else replaced while it was being written: that key is the board\'s', async () => {
     const t = await teamWithPages();
     const before = linkOf(t.a, BLOCK);
     t.clock.advance(60);
@@ -904,7 +919,7 @@ describe('an owner renews the links of all boards of the account (security revie
       operators = (await t.app.rotateKeys(idOf(before), ADMIN)).url;
       return update(...args);
     };
-    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 1, skipped: 1 });
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 1, pending: 1 });
     expect([await opens(t, before), await opens(t, operators), await opens(t, linkOf(t.a, BLOCK))]).toEqual([false, true, false]);
   });
 
@@ -916,14 +931,29 @@ describe('an owner renews the links of all boards of the account (security revie
     await expect(t.app.rotateBoardLinks(t.a.write)).rejects.toThrow('table unavailable');
   });
 
-  it('skips a board whose link was written within the last 30 seconds (another write of it may be under way)', async () => {
+  it('replaces the key of a board whose link was written within the last 30 seconds as well (another write of it may be under way: this one waits for the tick)', async () => {
     const t = await teamWithPages();
     t.clock.advance(60);
-    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 2, skipped: 0 });
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 2, pending: 0 });
+    const before = [linkOf(t.a, BLOCK), linkOf(t.b, pageId(902))];
     t.clock.advance(29);
-    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 0, skipped: 2 });
+    t.fromNowOn();
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 0, pending: 2 });
+    expect([t.calls(t.a.notion), t.calls(t.b.notion)]).toEqual([{}, {}]);
+    expect([await opens(t, before[0] as string), await opens(t, before[1] as string)]).toEqual([false, false]);
     t.clock.advance(1);
-    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 2, skipped: 0 });
+    await pump(t);
+    expect([await opens(t, linkOf(t.a, BLOCK)), await opens(t, linkOf(t.b, pageId(902)))]).toEqual([true, true]);
+    t.clock.advance(30);
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 2, pending: 0 });
+  });
+
+  it('counts a board whose link was never posted as renewed: its key is new, and there is nothing to write', async () => {
+    const t = await teams();
+    const meeting = await store(t, t.a.orgId, USER_A, 1);
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 1, pending: 0 });
+    await expectAppError(t.app.getSnapshot(meeting.id, 'key-1'), 'not_found');
+    expect(t.scheduler.ticks).toEqual([]);
   });
 
   it('goes through the boards 3 at a time, newest first: an answer that is not the last says where to go on, and going on finishes', async () => {
@@ -938,23 +968,23 @@ describe('an owner renews the links of all boards of the account (security revie
     t.clock.advance(60);
     const before = [linkOf(t.a, BLOCK), linkOf(t.b, pageId(902)), linkOf(t.a, pageId(903)), linkOf(t.a, pageId(904))];
     const first = await t.app.rotateBoardLinks(t.a.write);
-    expect(first).toEqual({ rotated: 3, skipped: 0, next: expect.any(String) });
+    expect(first).toEqual({ rotated: 3, pending: 0, next: expect.any(String) });
     expect(await Promise.all(before.map((url) => opens(t, url)))).toEqual([true, false, false, false]);
     const last = await t.app.rotateBoardLinks(t.a.write, first.next);
-    expect(last).toEqual({ rotated: 1, skipped: 0 });
+    expect(last).toEqual({ rotated: 1, pending: 0 });
     expect('next' in last).toBe(false);
     expect(await Promise.all(before.map((url) => opens(t, url)))).toEqual([false, false, false, false]);
     await expectAppError(t.app.rotateBoardLinks(t.a.write, 'no cursor'), 'invalid');
     await expectAppError(t.app.rotateBoardLinks(t.a.write, 7), 'invalid');
   });
 
-  it('renews the link of a board that ended, too; a tick is queued for it first, in case this request does not finish', async () => {
+  it('renews the link of a board that ended, too; a tick is queued for it before the link is written, in case this request does not finish', async () => {
     const t = await teamWithPages();
     const before = linkOf(t.a, BLOCK);
     await endLive(t, t.a.orgId);
     t.scheduler.drain();
     t.clock.advance(60);
-    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 2, skipped: 0 });
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 2, pending: 0 });
     expect([await opens(t, before), await opens(t, linkOf(t.a, BLOCK))]).toEqual([false, true]);
     expect(t.scheduler.ticks.map((tick) => [tick.delaySeconds, tick.seq]).sort()).toEqual([[30, 0], [30, 0]]);
     expect(t.scheduler.ticks.map((tick) => tick.meetingId).sort()).toEqual([idOf(before), idOf(linkOf(t.b, pageId(902)))].sort());
@@ -962,7 +992,7 @@ describe('an owner renews the links of all boards of the account (security revie
 
   it('an account without boards: nothing to do', async () => {
     const t = await teams();
-    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 0, skipped: 0 });
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 0, pending: 0 });
   });
 });
 

@@ -286,7 +286,7 @@ export function MembersSection({ client, me, members, onMembers, copy, onOut, re
           <h3>会議ボードのリンク</h3>
           <p class="muted">会議ボードは、リンクを知っている人なら誰でも開けます。メンバーを外したあとなど、これまでのリンクを使えなくしたいときは、すべての会議ボードのリンクを新しくできます（自動では行われません）。</p>
           <Confirm label="すべての会議ボードのリンクを新しくする" question="すべての会議ボードのリンクを新しくしますか？" confirmLabel="リンクを新しくする" busy={busy} onConfirm={() => void run(async () => take('rotate', await client.rotateLinks(), () => undefined, rotateNotice))}>
-            <p class="muted">Notion のページにあるリンクは、新しいものに書き換えられます。古いリンクでは開けなくなります（開いている人は、新しいリンクで開き直す必要があります）。読み取り担当がいないページの会議ボードは、変更されません。</p>
+            <p class="muted">Notion のページにあるリンクは、新しいものに書き換えられます。古いリンクでは開けなくなります（開いている人は、新しいリンクで開き直す必要があります）。読み取り担当がいないページの会議ボードも、古いリンクでは開けなくなります。新しいリンクは、読み取り担当が決まってから Notion のページに書き込まれます。</p>
           </Confirm>
         </>
       )}

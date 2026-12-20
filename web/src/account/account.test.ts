@@ -293,11 +293,11 @@ describe('an invite link', () => {
 });
 
 describe('rotateNotice', () => {
-  it('says how many links were renewed, and how many boards were left as they are, with what to do about them', () => {
-    expect(rotateNotice({ rotated: 4, skipped: 0 })).toBe('4 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。');
-    expect(rotateNotice({ rotated: 0, skipped: 0 })).toBe('0 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。');
-    expect(rotateNotice({ rotated: 4, skipped: 1 })).toBe(
-      '4 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。1 件は変更できませんでした（リンクは元のままです）。ページに読み取り担当がいないか、Notion に書き込めなかったためです。読み取り担当を決めてから、もう一度実行してください。',
+  it('says how many boards have a new link (every one of them: the old links open nothing), and of how many the new link is not in the Notion page yet, with what to do about them', () => {
+    expect(rotateNotice({ rotated: 4, pending: 0 })).toBe('4 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。');
+    expect(rotateNotice({ rotated: 0, pending: 0 })).toBe('0 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。');
+    expect(rotateNotice({ rotated: 4, pending: 1 })).toBe(
+      '5 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。このうち 1 件は、新しいリンクをまだ Notion のページに書けていません（ページに読み取り担当がいないか、Notion に書き込めなかったためです）。読み取り担当を決めると、新しいリンクが書き込まれます。終了した会議で 1 時間たっても書き込まれないときは、もう一度実行してください。',
     );
   });
 });

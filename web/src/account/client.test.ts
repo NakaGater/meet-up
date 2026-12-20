@@ -190,22 +190,22 @@ describe('the account client: the team', () => {
   });
 
   it('renews the links of all boards a few at a time: it goes on where the server says until there is no more, and adds up what was done', async () => {
-    const s = server([200, { rotated: 3, skipped: 0, next: 'c/1' }], [200, { rotated: 1, skipped: 2, next: 'c2' }], [200, { rotated: 0, skipped: 1 }]);
-    expect(await createAccountClient(s.fetch).rotateLinks()).toStrictEqual({ ok: true, data: { rotated: 4, skipped: 3 } });
+    const s = server([200, { rotated: 3, pending: 0, next: 'c/1' }], [200, { rotated: 1, pending: 2, next: 'c2' }], [200, { rotated: 0, pending: 1 }]);
+    expect(await createAccountClient(s.fetch).rotateLinks()).toStrictEqual({ ok: true, data: { rotated: 4, pending: 3 } });
     expect(s.calls.map((call) => [call.method, call.url, call.headers['X-Requested-With'], call.body])).toEqual([
       ['POST', '/api/account/rotate-links', 'meetup', undefined],
       ['POST', '/api/account/rotate-links', 'meetup', '{"cursor":"c/1"}'],
       ['POST', '/api/account/rotate-links', 'meetup', '{"cursor":"c2"}'],
     ]);
     // One answer is the whole of it when the server names no continuation (one that is no text is none).
-    expect(await createAccountClient(server([200, { rotated: 2, skipped: 1, next: 7 }]).fetch).rotateLinks()).toStrictEqual({ ok: true, data: { rotated: 2, skipped: 1 } });
+    expect(await createAccountClient(server([200, { rotated: 2, pending: 1, next: 7 }]).fetch).rotateLinks()).toStrictEqual({ ok: true, data: { rotated: 2, pending: 1 } });
   });
 
   it('renewing the links stops at the first request that fails or answers something else, and says so', async () => {
-    const s = server([200, { rotated: 3, skipped: 0, next: 'c1' }], [403, { error: 'forbidden' }], [200, { rotated: 1, skipped: 0 }]);
+    const s = server([200, { rotated: 3, pending: 0, next: 'c1' }], [403, { error: 'forbidden' }], [200, { rotated: 1, pending: 0 }]);
     expect(await createAccountClient(s.fetch).rotateLinks()).toEqual({ ok: false, status: 403, code: 'forbidden' });
     expect(s.calls).toHaveLength(2);
-    for (const bad of [{ rotated: '1', skipped: 0 }, { rotated: 1 }, { rotated: -1, skipped: 0 }, { rotated: 1, skipped: -1 }, [], 'garbage']) {
+    for (const bad of [{ rotated: '1', pending: 0 }, { rotated: 1 }, { rotated: -1, pending: 0 }, { rotated: 1, pending: -1 }, [], 'garbage']) {
       expect(await createAccountClient(server([200, bad]).fetch).rotateLinks()).toEqual(none);
     }
   });

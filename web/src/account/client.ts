@@ -69,7 +69,7 @@ export interface AccountClient {
   beginJoin(invite: string): Promise<Result<string>>;
   deletionPreview(): Promise<Result<BoardCount>>;
   /** Renews the links of all boards of the account (as many requests as it takes): how many got a new link, how many were left as they are. */
-  rotateLinks(): Promise<Result<{ rotated: number; skipped: number }>>;
+  rotateLinks(): Promise<Result<{ rotated: number; pending: number }>>;
   cancelDeletion(): Promise<Result<null>>;
   deleteNow(): Promise<Result<null>>;
 }
@@ -227,13 +227,13 @@ export function createAccountClient(fetchFn: FetchLike): AccountClient {
     beginJoin: (invite) => read('POST', '/api/join', (body) => (isString(body.url) ? body.url : undefined), { invite }),
     deletionPreview: () => read('GET', '/api/account/deletion', parseCount),
     async rotateLinks() {
-      const done = { rotated: 0, skipped: 0 };
+      const done = { rotated: 0, pending: 0 };
       let cursor: string | undefined;
       do {
-        const result = await read('POST', '/api/account/rotate-links', (body) => (isCount(body.rotated) && isCount(body.skipped) ? { rotated: body.rotated, skipped: body.skipped, next: body.next } : undefined), cursor && { cursor });
+        const result = await read('POST', '/api/account/rotate-links', (body) => (isCount(body.rotated) && isCount(body.pending) ? { rotated: body.rotated, pending: body.pending, next: body.next } : undefined), cursor && { cursor });
         if (!result.ok) return result;
         done.rotated += result.data.rotated;
-        done.skipped += result.data.skipped;
+        done.pending += result.data.pending;
         cursor = isString(result.data.next) ? result.data.next : undefined;
       } while (cursor !== undefined);
       return { ok: true, data: done };

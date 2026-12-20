@@ -53,7 +53,7 @@ function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; meeting
     revoke: { ok: true, data: [] } as Result<Invite[]>,
     reader: undefined as Result<WatchedPage[]> | undefined,
     join: { ok: true, data: 'https://api.notion.com/v1/oauth/authorize?state=s' } as Result<string>,
-    rotate: { ok: true, data: { rotated: 4, skipped: 0 } } as Result<{ rotated: number; skipped: number }>,
+    rotate: { ok: true, data: { rotated: 4, pending: 0 } } as Result<{ rotated: number; pending: number }>,
     cancel: { ok: true, data: null } as Result<null>,
     now: { ok: true, data: null } as Result<null>,
   };
@@ -767,7 +767,7 @@ describe('the members of the account', () => {
     const ask = screen.getByRole('group', { name: 'すべての会議ボードのリンクを新しくしますか？' });
     expect(ask.textContent).toContain('Notion のページにあるリンクは、新しいものに書き換えられます');
     expect(ask.textContent).toContain('古いリンクでは開けなくなります');
-    expect(ask.textContent).toContain('読み取り担当がいないページの会議ボードは、変更されません');
+    expect(ask.textContent).toContain('読み取り担当がいないページの会議ボードも、古いリンクでは開けなくなります。新しいリンクは、読み取り担当が決まってから Notion のページに書き込まれます。');
     expect(h.calls).not.toContain('rotate');
     h.hold('rotate');
     await h.user.click(within(ask).getByRole('button', { name: 'リンクを新しくする' }));
@@ -787,9 +787,9 @@ describe('the members of the account', () => {
     expect(within(card()).getByRole('alert').textContent).toContain('会議ボードのリンクを更新できませんでした。');
     expect(within(card()).queryByRole('status')).toBeNull();
     // The next one that works says what it did, and the complaint is gone.
-    h.state.rotate = { ok: true, data: { rotated: 1, skipped: 1 } };
+    h.state.rotate = { ok: true, data: { rotated: 1, pending: 1 } };
     await h.user.click(button('リンクを新しくする'));
-    expect(within(card()).getByRole('status').textContent).toContain('1 件は変更できませんでした');
+    expect(within(card()).getByRole('status').textContent).toContain('2 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。このうち 1 件は、新しいリンクをまだ Notion のページに書けていません');
     expect(within(card()).queryByRole('alert')).toBeNull();
   });
   it('shows a member the list, and nothing that only an owner may do', async () => {

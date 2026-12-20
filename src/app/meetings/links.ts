@@ -60,17 +60,15 @@ export function createLinks(k: Kernel, sources: SourceRegistry, accounts: Pick<A
    * current key is stored: its link cannot be written again) and then, in `confirmLink`, makes that key
    * the meeting's; everyone connected has to come back with it. A write that fails changes nothing: the
    * current key stays valid and the next tick after ROTATE_MIN_INTERVAL_SECONDS tries again.
-   * `renew`: the same for a link that is not owed (all links of an account are renewed). Resolves with
-   * whether the meeting has a new key now.
    */
-  async function settleLink(meetingId: string, renew = false): Promise<boolean> {
+  async function settleLink(meetingId: string): Promise<void> {
     const stamp = clock.now();
     const { value: claimed, meeting: current } = await transact<true | undefined>(
       meetingId,
-      async (fresh) => ((renew || fresh.linkPendingSince !== '') && !linkBusy(fresh) ? { value: true, change: quietly({ rotatedAt: stamp }) } : UNCHANGED),
+      async (fresh) => (fresh.linkPendingSince !== '' && !linkBusy(fresh) ? { value: true, change: quietly({ rotatedAt: stamp }) } : UNCHANGED),
       'ai',
     );
-    if (!claimed) return false;
+    if (!claimed) return;
     const key = ids.randomId();
     let posted: string[];
     try {
@@ -78,13 +76,59 @@ export function createLinks(k: Kernel, sources: SourceRegistry, accounts: Pick<A
     } catch (error) {
       // Stryker disable next-line StringLiteral: log text
       log.warn('settling the board link failed', { ...ref(current), error: errorName(error) });
-      return false;
+      return;
     }
-    if (!(await confirmLink(meetingId, stamp, current.editKeyHash, posted, { editKeyHash: hashKey(key) }))) return false;
+    if (!(await confirmLink(meetingId, stamp, current.editKeyHash, posted, { editKeyHash: hashKey(key) }))) return;
     await drop(await connections.listConnections(meetingId));
     // Stryker disable next-line StringLiteral: log text
     log.info('board link settled with a new key', ref(current));
-    return true;
+  }
+
+  /**
+   * Gives the meeting a new key, at once and whatever becomes of its link: the old key opens nothing from
+   * this commit on, and everyone connected is dropped. Then the link at the source is rewritten, once;
+   * where that cannot be done now (nobody reads the page, the source fails, another write of the link may
+   * still be under way) the link stays OWED and the tick settles it. `always`: also while another write
+   * may be under way (`rate_limited` otherwise). Resolves with the new link, and whether it is still owed.
+   */
+  async function rotate(meetingId: string, always: boolean): Promise<{ url: string; owed: boolean }> {
+    const key = ids.randomId();
+    const editKeyHash = hashKey(key);
+    // Revoking a key must not depend on the good will of whoever holds it: like the system's own writes,
+    // the rotation is neither rate limited per second nor held up by the lease, and it out-retries a stream of ops.
+    // S3: `stamp` is set when this rotation is the one writer of the link at the source ('' = another
+    // write of it may still be under way: the key is replaced all the same, a key holder has to wait).
+    const { value: stamp, meeting } = await transact<string>(
+      meetingId,
+      async (current) => {
+        const busy = linkBusy(current);
+        if (busy && !always) throw new AppError('rate_limited');
+        const now = clock.now();
+        const rotatedAt = busy ? current.rotatedAt : now;
+        // The posted link is dead from this commit on: it is owed until it is rewritten.
+        const linkPendingSince = current.calloutBlockIds.length > 0 ? now : current.linkPendingSince;
+        return { value: busy ? '' : now, change: quietly({ editKeyHash, rotatedAt, linkPendingSince }) };
+      },
+      'ai',
+    );
+    const url = boardUrl(meetingId, key);
+    // Everyone connected got in with the old key: they have to come back with the new one.
+    await drop(await connections.listConnections(meetingId));
+    let owed = meeting.linkPendingSince !== '';
+    if (owed) {
+      // An ended meeting has no tick chain: one is started for the owed link, before the link is
+      // written, so that it is settled whatever becomes of this call. (It stops at once when nothing is owed.)
+      if (meeting.status === 'ended') await scheduler.scheduleTick(meetingId, ROTATE_MIN_INTERVAL_SECONDS, meeting.tickSeq);
+      try {
+        if (stamp !== '') owed = !(await confirmLink(meetingId, stamp, editKeyHash, await writeLink(meeting, url)));
+      } catch (error) {
+        // Stryker disable next-line StringLiteral: log text
+        log.warn('rewriting the board link failed', { ...ref(meeting), error: errorName(error) });
+      }
+    }
+    // Stryker disable next-line StringLiteral: log text
+    log.info('meeting key rotated', ref(meeting));
+    return { url, owed };
   }
 
   const routes: Pick<App, 'rotateKeys' | 'rotateBoardLinks'> = {
@@ -98,60 +142,19 @@ export function createLinks(k: Kernel, sources: SourceRegistry, accounts: Pick<A
         if (error instanceof InvalidPageError) throw new AppError('invalid');
         throw error;
       }
-      let rotated = 0;
-      for (const meeting of page.meetings) {
-        // (An ended meeting has no tick chain: one is started first, as in `rotateKeys`.)
-        if (meeting.status === 'ended') await scheduler.scheduleTick(meeting.id, ROTATE_MIN_INTERVAL_SECONDS, meeting.tickSeq);
-        // The link is written with the connection of whoever reads the page now; a board whose link
-        // cannot be written (no reader, Notion failed, another write under way) keeps its key.
-        if (await settleLink(meeting.id, true)) rotated += 1;
-      }
-      const skipped = page.meetings.length - rotated;
+      // Every board gets its new key (that is what the owner asked for: the old links are dead); a link
+      // that could not be written now is counted apart, and written by the board's ticks.
+      let pending = 0;
+      for (const meeting of page.meetings) if ((await rotate(meeting.id, true)).owed) pending += 1;
+      const rotated = page.meetings.length - pending;
       // Stryker disable next-line StringLiteral: log text
-      log.info('board links of the account renewed', { orgId, rotated, skipped });
-      return page.next === undefined ? { rotated, skipped } : { rotated, skipped, next: page.next };
+      log.info('board links of the account renewed', { orgId, rotated, pending });
+      return page.next === undefined ? { rotated, pending } : { rotated, pending, next: page.next };
     },
-
 
     async rotateKeys(meetingId, credential) {
       if (!(await authorizeOwner(meetingId, credential))) throw new AppError('not_found');
-      const admin = isAdmin(credential);
-      const key = ids.randomId();
-      const editKeyHash = hashKey(key);
-      // Revoking a key must not depend on the good will of whoever holds it: like the system's own writes,
-      // the rotation is neither rate limited per second nor held up by the lease, and it out-retries a stream of ops.
-      // S3: `stamp` is set when this rotation is the one writer of the link at the source ('' = another
-      // write of it may still be under way: the admin's key is rotated all the same, a key holder has to wait).
-      const { value: stamp, meeting } = await transact<string>(
-        meetingId,
-        async (current) => {
-          const busy = linkBusy(current);
-          if (busy && !admin) throw new AppError('rate_limited');
-          const now = clock.now();
-          const rotatedAt = busy ? current.rotatedAt : now;
-          // The posted link is dead from this commit on: it is owed until it is rewritten.
-          const linkPendingSince = current.calloutBlockIds.length > 0 ? now : current.linkPendingSince;
-          return { value: busy ? '' : now, change: quietly({ editKeyHash, rotatedAt, linkPendingSince }) };
-        },
-        'ai',
-      );
-      const url = boardUrl(meetingId, key);
-      // Everyone connected got in with the old key: they have to come back with the new one.
-      await drop(await connections.listConnections(meetingId));
-      if (meeting.linkPendingSince !== '') {
-        // An ended meeting has no tick chain: one is started for the owed link, before the link is
-        // written, so that it is settled whatever becomes of this call. (It stops at once when nothing is owed.)
-        if (meeting.status === 'ended') await scheduler.scheduleTick(meetingId, ROTATE_MIN_INTERVAL_SECONDS, meeting.tickSeq);
-        try {
-          if (stamp !== '') await confirmLink(meetingId, stamp, editKeyHash, await writeLink(meeting, url));
-        } catch (error) {
-          // Stryker disable next-line StringLiteral: log text
-          log.warn('rewriting the board link failed', { ...ref(meeting), error: errorName(error) });
-        }
-      }
-      // Stryker disable next-line StringLiteral: log text
-      log.info('meeting key rotated', ref(meeting));
-      return { url };
+      return { url: (await rotate(meetingId, isAdmin(credential))).url };
     },
   };
 

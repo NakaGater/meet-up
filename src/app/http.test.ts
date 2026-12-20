@@ -1333,7 +1333,7 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       const w = await signedIn();
       for (const body of [undefined, '{}', '']) {
         const response = await w.as('POST', '/api/account/rotate-links', body);
-        expect([response.status, JSON.parse(response.body)]).toEqual([200, { rotated: 0, skipped: 0 }]);
+        expect([response.status, JSON.parse(response.body)]).toEqual([200, { rotated: 0, pending: 0 }]);
       }
       expect((await w.as('POST', '/api/account/rotate-links', '{"cursor":"no cursor"}')).status).toBe(400);
       expect((await w.as('POST', '/api/account/rotate-links', '{"cursor":7}')).status).toBe(400);

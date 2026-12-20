@@ -7,7 +7,7 @@ import { Given, Then, When } from '@cucumber/cucumber';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ADMIN_KEY, BASE, authHeader, parseBoardUrl } from '../support/app.js';
-import { check, equal, http } from '../support/harness.js';
+import { check, equal, eventually, http } from '../support/harness.js';
 import type { BoardLink } from '../support/harness.js';
 import { startLocalServer } from '../../src/local/server.js';
 import { api, linksIn, pageOf, tenant } from '../support/tenant.js';
@@ -66,16 +66,40 @@ Then('利用者Bはそのページを登録でき、利用者Bの登録したペ
 
 /* ---------- renewing the links of all boards ---------- */
 
-Then('ページのボードのリンクは新しいものに貼り替えられ、古いリンクでは会議が開かない', async function (this: MeetUpWorld) {
-  const state = tenant(this);
-  const [link] = (await linksIn(state.workspace)) as BoardLink[];
+/** The page holds the link of the same meeting with a new key, the old key opens nothing and the new one opens the meeting. */
+async function renewed(world: MeetUpWorld, link: BoardLink): Promise<void> {
+  const state = tenant(world);
   const before = parseBoardUrl(state.linkA!.url);
-  const after = parseBoardUrl((link as BoardLink).url);
+  const after = parseBoardUrl(link.url);
   check(after.key !== before.key && after.meetingId === before.meetingId, 'the page holds the link of the same meeting with a new key');
-  check([401, 403, 404].includes((await http('GET', `${BASE}/api/meetings/${before.meetingId}`, undefined, authHeader(before.key))).status), 'the old key opens nothing');
+  check(refused((await http('GET', `${BASE}/api/meetings/${before.meetingId}`, undefined, authHeader(before.key))).status), 'the old key opens nothing');
   equal((await http('GET', `${BASE}/api/meetings/${after.meetingId}`, undefined, authHeader(after.key))).status, 200, 'the new key opens the meeting');
-  state.linkA = link as BoardLink;
+  state.linkA = link;
   state.meetingA = after;
+}
+const refused = (status: number): boolean => [401, 403, 404].includes(status);
+
+Then('ページのボードのリンクは新しいものに貼り替えられ、古いリンクでは会議が開かない', async function (this: MeetUpWorld) {
+  const [link] = (await linksIn(tenant(this).workspace)) as BoardLink[];
+  await renewed(this, link as BoardLink);
+});
+
+/** The link that was owed is written by a tick of the board, once its page has a reader. */
+Then('やがてページのボードのリンクは新しいものに貼り替えられ、古いリンクでは会議が開かない', async function (this: MeetUpWorld) {
+  const state = tenant(this);
+  const links = await eventually('the page holds a new link', () => linksIn(state.workspace), (found) => found.length === 1 && found[0]!.url !== state.linkA!.url, 60000);
+  await renewed(this, links[0] as BoardLink);
+});
+
+Then('ページのボードのリンクは元のままだが、そのリンクではもう会議が開かない', async function (this: MeetUpWorld) {
+  const state = tenant(this);
+  equal(await linksIn(state.workspace), [state.linkA], 'the link in the page is as it was');
+  check(refused((await http('GET', `${BASE}/api/meetings/${state.meetingA!.meetingId}`, undefined, authHeader(state.meetingA!.key))).status), 'and it opens nothing any more');
+});
+
+When('利用者Aが、登録したページの読み取り担当を引き継ぐ', async function (this: MeetUpWorld) {
+  const state = tenant(this);
+  equal((await api(pageOf(this, 'A'), 'PUT', `/api/watched-pages/${state.note!.pageId}/reader`, { userId: state.users.A })).status, 200, 'A reads the page from now on');
 });
 
 Then('ページのボードのリンクは元のままで、そのリンクで今までどおり会議が開く', async function (this: MeetUpWorld) {
