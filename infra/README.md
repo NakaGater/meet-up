@@ -131,7 +131,9 @@ variable); expect 403s during the few minutes in between.
 | `summarizeMinChars` | unset (app default `600`) | `SUMMARIZE_MIN_CHARS`: new transcript characters that trigger a summarizer call at once. Whole number, 1–3600 |
 | `summarizeMaxWaitSeconds` | unset (app default `60`) | `SUMMARIZE_MAX_WAIT_SECONDS`: longest wait before a smaller backlog is summarized. Whole number, 1–3600 |
 | `maxLiveHuddles` / `maxLiveHuddlesPerChannel` | unset (app default `20` / `3`) | `MAX_LIVE_HUDDLES` / `MAX_LIVE_HUDDLES_PER_CHANNEL`: boards of Slack huddles that may be live at once, in the deployment / in one channel. A huddle above either gets no board (one log line). Whole number, 1–1000 |
-| `monthlyAiHoursCap` | unset (no cap) | `MONTHLY_AI_HOURS_CAP`: safety valve of usage metering. The most hours of AI time all metered accounts together (every account but the default org) may use in one calendar month (Asia/Tokyo). When reached, every metered account stops being summarized until the next month and one error line (`the system-wide monthly cap of AI time is reached: ...`) is logged. Whole number, 1–1000000 |
+| `monthlyAiHoursCap` | unset (no cap); **required with `notionOAuthClientId`** | `MONTHLY_AI_HOURS_CAP`: the pool of the free plan. The most hours of AI time all accounts on the free plan together may use in one calendar month (Asia/Tokyo). When reached, every account on the free plan stops being summarized until the next month and one error line (`the system-wide monthly cap of AI time is reached: ...`) is logged; paid plans neither count nor stop. Whole number, 1–1000000 |
+| `maxSignupsPerDay` | unset (no brake); **required with `notionOAuthClientId`** | `MAX_SIGNUPS_PER_DAY`: the most new accounts that may be made per day (Asia/Tokyo). Above it the first sign-in of a new person ends on the failure page (`connect-failed.html#signups`); people who have an account, or join one by invitation, are never stopped. One error line per day. Whole number, 1–100000. The stack refuses to synthesize with `notionOAuthClientId` unless this and `monthlyAiHoursCap` are both given |
+| `maxLiveAccountMeetings` | unset (app default `100`) | `MAX_LIVE_ACCOUNT_MEETINGS`: live boards all accounts together (never the default org) may have at a time. 1 to 10000 |
 | `pointInTimeRecovery` | `true` | DynamoDB PITR (billed on table size; `false` to switch off) |
 | `presenceEnabled` | `true` | `PRESENCE_ENABLED`: relay of cursors / selections between participants |
 | `notionResults` | `true` | `NOTION_RESULTS_ENABLED`: when a Notion meeting ends (and when its board is changed afterwards) its results (final summary, decisions, open issues, actions as to-dos) are written to the end of the meeting's Notion page, replacing the section written before. `false` writes nothing but the board link |
@@ -140,6 +142,7 @@ variable); expect 403s during the few minutes in between.
 | `alarmEmail` | unset | SNS e-mail for the CloudWatch alarms (confirm the subscription mail) |
 | `httpRateLimit` / `httpBurstLimit` | `200` / `400` | throttling of the board API (`/api/*`), shared by all callers: a backstop sized by `httpConcurrency`; the per-IP WAF limit is what binds one client |
 | `webhookRateLimit` / `webhookBurstLimit` | `5` / `20` | throttling of `POST /webhooks/notion/{token}` |
+| `oauthRateLimit` / `oauthBurstLimit` | `20` / `40` | throttling of each of `GET /oauth/notion/start` and `GET /oauth/notion/callback` (shared by everybody who signs in; ten times what WAF lets one IP send to `/oauth/*`, which is in the webhook class together with `/api/join`) |
 | `adminRateLimit` / `adminBurstLimit` | `1` / `5` | throttling of `/api/admin/*` |
 | `wsRateLimit` / `wsBurstLimit` | `50` / `100` | WebSocket throttling (handshakes and messages), shared; the app closes a connection beyond 30 frames per 10 s |
 | `httpConcurrency` / `wsConcurrency` / `tickConcurrency` / `sweepConcurrency` | `20` / `20` / `10` / `1` | reserved concurrency per Lambda; `0` = none |
@@ -147,7 +150,7 @@ variable); expect 403s during the few minutes in between.
 | `wafRateLimit` / `wafWebhookRateLimit` / `wafWsRateLimit` / `wafAdminRateLimit` | `3000` / `600` / `100` / `50` | requests per 5 minutes from one IP above which WAF answers that IP 429 (`{"error":"rate_limited"}`, `Retry-After: 30`); paths are URL-decoded and normalised before they are classed: everything else (board API, site) / `/webhooks/*` / WebSocket handshakes (`/ws`) / `/api/admin/*`. 10 to 2,000,000,000 |
 | `accessLogs` | `true` | API Gateway access logs of the HTTP API and the WebSocket stage (see "Access logs" below); `false` to switch off |
 | `slackTeamId` + `slackAppId` | unset (Slack huddles **off**) | the one Slack workspace (`T…`) and the one Slack app (`A…`) whose events are acted on. Both or neither. Only with them: the route `POST /webhooks/slack/events` (throttled like the Notion webhook, own bucket), `SLACK_TEAM_ID` / `SLACK_APP_ID` on the http function, and the Slack secrets named for and readable by http (`slack-signing-secret`, `slack-bot-token`) and tick (`slack-bot-token`). See "Slack huddles" in the runbook |
-| `notionOAuthClientId` | unset (Notion OAuth install **off**) | the OAuth client id of the public Notion connection. Only with it: the routes `GET /oauth/notion/start` and `GET /oauth/notion/callback` (throttled like the webhooks), the CloudFront behaviour `/oauth/*`, `NOTION_OAUTH_CLIENT_ID` on the http function, the secret `notion-oauth-client-secret` named for and readable by http, and `kms:Encrypt` for the provider `notion-refresh` (http only; no function may decrypt it). See "Other Notion workspaces" in the runbook |
+| `notionOAuthClientId` | unset (Notion OAuth install **off**) | the OAuth client id of the public Notion connection. Only with it: the routes `GET /oauth/notion/start` and `GET /oauth/notion/callback` (throttled by `oauthRateLimit`), the CloudFront behaviour `/oauth/*`, `NOTION_OAUTH_CLIENT_ID` on the http function, the secret `notion-oauth-client-secret` named for and readable by http, and `kms:Encrypt` for the provider `notion-refresh` (http only; no function may decrypt it). See "Other Notion workspaces" in the runbook |
 | `notionWorkspaceId` | unset | the id (UUID) of the deployment's own Notion workspace: an OAuth install of it is refused and its events at the connection webhook are ignored. Optional |
 | `maxLiveMeetingsPerOrg` | unset (app default `10`) | `MAX_LIVE_MEETINGS_PER_ORG`: live boards one connected org (never the default org) may have at a time. 1 to 1000 |
 | `domainName` + `certificateArn` | unset | custom domain with an ACM certificate from us-east-1; minimum TLS 1.2 (`TLSv1.2_2021`). Both or neither |
@@ -369,7 +372,7 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
 
      ```sh
      read -rs V && aws ssm put-parameter --type SecureString --name /meet-up/notion-oauth-client-secret --value "$V"
-     npx cdk deploy ... -c notionOAuthClientId=<client id> [-c notionWorkspaceId=<uuid of your own workspace>]
+     npx cdk deploy ... -c notionOAuthClientId=<client id> -c monthlyAiHoursCap=300 -c maxSignupsPerDay=50 [-c notionWorkspaceId=<uuid of your own workspace>]
      ```
 
      Without the client id the routes do not exist (404) and no function may read the secret.

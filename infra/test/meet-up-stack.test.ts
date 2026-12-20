@@ -1438,7 +1438,7 @@ describe('MeetUpStack configuration flags', () => {
       ['no pool of AI hours for the free plan', { maxSignupsPerDay: 50 }],
       ['no brake on new accounts per day', { monthlyAiHoursCap: 300 }],
       ['neither', {}],
-    ])('refuses to synthesize with a client id and %s: anybody could sign up and use the AI at the operator\'s cost without a bound', (_what, caps) => {
+    ])('refuses to synthesize with a client id and %s: anybody could sign up and use the AI at the cost of the operator without a bound', (_what, caps) => {
       expect(() => synth({ notionOAuthClientId: CLIENT_ID, ...caps })).toThrow(
         'with "notionOAuthClientId" (anybody can sign up) both "monthlyAiHoursCap" and "maxSignupsPerDay" must be given',
       );
