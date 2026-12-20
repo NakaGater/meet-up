@@ -120,7 +120,9 @@ export function createTicks(
           if (current.summarizedSeq >= toSeq) return UNCHANGED;
           const failures = current.summarizeFailures + 1;
           const skip = failures >= config.maxSummarizeFailures;
-          const set: Partial<Meeting> = { summarizeFailures: skip ? 0 : failures, lastSummarizeAttemptAt: clock.now() };
+          const now = clock.now();
+          // Metering: a call that failed is counted like one whose result was stored (a failure somebody induces is not free).
+          const set: Partial<Meeting> = { ...(isMetered(current) ? metered(current, now) : {}), summarizeFailures: skip ? 0 : failures, lastSummarizeAttemptAt: now };
           if (skip) set.summarizedSeq = toSeq;
           return { value: skip, change: quietly(set) };
         },

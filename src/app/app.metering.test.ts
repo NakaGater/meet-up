@@ -138,19 +138,37 @@ describe('what is metered', () => {
     expect((await stored(w, board.id)).usage).toEqual({ [JAN]: 660 + 661 });
   });
 
-  it('counts nothing for a call of the summarizer that failed: the time is counted with the next result that is stored', async () => {
+  it('counts a call of the summarizer that failed like one that was stored (a failure that somebody induces is not free), and the next one from there', async () => {
     const w = await one();
     const board = await begin(w, w.a);
     w.summarizer.enqueue(new Error('model down'));
     await say(w, w.a, 60);
     expect(calls(w)).toBe(1);
-    expect(await stored(w, board.id)).toMatchObject({ usage: {}, meteredAt: '', summarizeFailures: 1 });
-    expect(await accountSeconds(w, w.a)).toBe(0);
-    // (The retry waits out its backoff of two minutes.)
+    expect(await stored(w, board.id)).toMatchObject({ usage: { [JAN]: 60 }, meteredAt: w.clock.now(), summarizeFailures: 1 });
+    // (The retry waits out its backoff of two minutes; the tick that makes it adds the failed call's time to the totals first.)
     w.clock.advance(120);
     await pump(w);
     expect(calls(w)).toBe(2);
     expect((await stored(w, board.id)).usage).toEqual({ [JAN]: 180 });
+    expect(await accountSeconds(w, w.a)).toBe(180);
+  });
+
+  it('counts a failed call at most one gap, like any call, and nothing for a failure whose transcript somebody else digested meanwhile', async () => {
+    const w = await one();
+    const board = await begin(w, w.a);
+    w.clock.advance(3600);
+    w.summarizer.enqueue(new Error('model down'));
+    await say(w, w.a, 60);
+    expect((await stored(w, board.id)).usage).toEqual({ [JAN]: 300 });
+    // The default org is not metered, whatever fails.
+    const d = setup();
+    d.notion.addMeetingBlock({ pageId: PAGE, blockId: BLOCK });
+    const [own] = await d.app.sweep();
+    d.summarizer.enqueue(new Error('model down'));
+    d.notion.appendTranscript(BLOCK, SPEECH, 'Ann');
+    d.clock.advance(60);
+    await pump(d);
+    expect(await d.meetings.getMeeting((own as { meetingId: string }).meetingId)).toMatchObject({ usage: {}, meteredAt: '', summarizeFailures: 1 });
   });
 
   it('meters every account by itself: what A uses is never in what B used', async () => {
@@ -507,10 +525,9 @@ describe('at the limit, the meeting itself goes on', () => {
   });
 });
 
-describe("the operator's cap on the whole system", () => {
+describe("the operator's pool of AI time for the free plan", () => {
   it('is off by default: no total, however large, stops an account that is within its plan', async () => {
     const w = await one();
-    await plan(w, w.a, 'business');
     await w.config.advance(`usage:${JAN}:m:others`, 0, 1_000_000 * HOUR, `usage:${JAN}:seconds`, TTL);
     const board = await begin(w, w.a);
     await say(w, w.a, 60);
@@ -519,16 +536,15 @@ describe("the operator's cap on the whole system", () => {
     expect(errors(w)).toEqual([]);
   });
 
-  it('stops the AI for every metered account once all of them together reach it, and says so in ONE error line per month that names no customer', async () => {
+  it('stops the AI for every account on the free plan once they reach it together, and says so in ONE error line per month that names no customer', async () => {
     const w = setup({ monthlyAiHoursCap: 2 });
     at(w, '2026-01-31T14:00:00.000Z');
     const { a, b } = await twoPeople(w);
-    await plan(w, a, 'business');
     await w.config.advance(`usage:${JAN}:m:others`, 0, 2 * HOUR - 1, `usage:${JAN}:seconds`, TTL);
     const ofA = await begin(w, a, blockId(1));
     const ofB = await begin(w, b, blockId(2), pageId(7));
     expect([await paused(w, ofA), await paused(w, ofB)]).toEqual(['', '']);
-    // One second is left in the system: A's call is made, and reaches the cap.
+    // One second is left in the pool: A's call is made, and reaches it.
     await say(w, a, 60, blockId(1));
     expect(calls(w)).toBe(1);
     expect(await systemSeconds(w)).toBe(2 * HOUR + 59);
@@ -538,9 +554,7 @@ describe("the operator's cap on the whole system", () => {
     expect(calls(w)).toBe(1);
     expect(await paused(w, ofB)).toBe('plan');
     expect(errors(w)).toEqual([{ level: 'error', message: expect.any(String), data: { period: JAN, capHours: 2 } }]);
-    // The accounts themselves are far from their own limits.
-    expect(await usageOf(w, a)).toMatchObject({ usedSeconds: 60, limitSeconds: 150 * HOUR });
-    // A new month: everybody goes on (A and B each get the call they were refused); and the cap is announced again when it is reached again.
+    // A new month: everybody goes on (A and B each get the call they were refused); and the pool is announced again when it is used up again.
     at(w, '2026-01-31T15:00:00.000Z');
     await pump(w);
     expect(calls(w)).toBe(3);
@@ -556,7 +570,31 @@ describe("the operator's cap on the whole system", () => {
     expect((await w.config.list('usage-cap-logged:')).map((entry) => entry.key)).toEqual([`usage-cap-logged:${JAN}`, `usage-cap-logged:${FEB}`]);
   });
 
-  it('stops exactly at the cap, and not one second before', async () => {
+  it('never stops a paid plan, and nothing a paid plan uses counts toward it: free accounts cannot switch the AI off for paying ones', async () => {
+    const w = setup({ monthlyAiHoursCap: 1 });
+    const { a, b } = await twoPeople(w);
+    await plan(w, a, 'personal');
+    // The free accounts used the pool up.
+    await w.config.advance(`usage:${JAN}:m:others`, 0, HOUR, `usage:${JAN}:seconds`, TTL);
+    const ofA = await begin(w, a, blockId(1));
+    const ofB = await begin(w, b, blockId(2), pageId(7));
+    expect([await paused(w, ofA), await paused(w, ofB)]).toEqual(['', 'plan']);
+    await say(w, a, 60, blockId(1));
+    await say(w, a, 60, blockId(1));
+    expect(calls(w)).toBe(2);
+    expect(await paused(w, ofA)).toBe('');
+    expect(await accountSeconds(w, a)).toBe(120);
+    // The paying account's time is its own: neither the pool nor a row of the system holds it.
+    expect(await systemSeconds(w)).toBe(HOUR);
+    expect(await w.config.counter(`usage:${JAN}:m:${ofA.id}`)).toBe(0);
+    // Back on the free plan, the account is in the pool like everybody on it.
+    await plan(w, a, 'free');
+    await say(w, a, 60, blockId(1));
+    expect(calls(w)).toBe(2);
+    expect(await paused(w, ofA)).toBe('plan');
+  });
+
+  it('stops exactly at the pool, and not one second before', async () => {
     const w = await one({ monthlyAiHoursCap: 1 });
     await w.config.advance(`usage:${JAN}:m:others`, 0, HOUR, `usage:${JAN}:seconds`, TTL);
     const board = await begin(w, w.a);
@@ -634,7 +672,8 @@ describe('nothing is counted twice, nothing is lost', () => {
       await Promise.all(w.scheduler.drain().map((tick) => w.app.tick(tick.meetingId, tick.seq)));
     }
     expect(calls(w)).toBe(12);
-    expect([await accountSeconds(w, w.a), await systemSeconds(w)]).toEqual([720, 720]);
+    // (A paid plan: all of it is the account's, none of it the pool's.)
+    expect([await accountSeconds(w, w.a), await systemSeconds(w)]).toEqual([720, 0]);
     expect((await usageOf(w, w.a)).usedSeconds).toBe(720);
   });
 

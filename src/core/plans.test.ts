@@ -24,7 +24,7 @@ describe('the plans', () => {
   it('are these four, with these limits; an account starts on the free one', () => {
     expect(PLAN_IDS).toEqual(['free', 'personal', 'team', 'business']);
     expect(PLANS).toEqual({
-      free: { monthlyMeetings: 5, meetingSeconds: 60 * 60 },
+      free: { monthlyMeetings: 5, meetingSeconds: 60 * 60, liveMeetings: 2, pooled: true },
       personal: { monthlySeconds: 10 * HOUR },
       team: { monthlySeconds: 40 * HOUR },
       business: { monthlySeconds: 150 * HOUR },
@@ -160,13 +160,14 @@ describe('stopReason: when the AI must stop', () => {
     expect(stopReason(PLANS.free, 2 * HOUR, 0, { ...idle, ordinal: 6 })).toBe('meetings');
   });
 
-  it("stops everybody at the operator's cap, when there is one", () => {
-    expect(stopReason(PLANS.business, 0, 100, { ...idle, systemSeconds: 99 })).toBe('');
-    expect(stopReason(PLANS.business, 0, 100, { ...idle, systemSeconds: 100 })).toBe('system');
+  it("stops the free plan at the operator's pool, when there is one, and no paid plan ever", () => {
+    expect(stopReason(PLANS.free, 0, 100, { ...idle, systemSeconds: 99 })).toBe('');
+    expect(stopReason(PLANS.free, 0, 100, { ...idle, systemSeconds: 100 })).toBe('system');
     expect(stopReason(PLANS.free, 0, 100, { ...idle, systemSeconds: 101 })).toBe('system');
-    // No cap (0): no total stops anybody; not even none at all.
-    expect(stopReason(PLANS.business, 0, 0, { ...idle, systemSeconds: 0 })).toBe('');
-    expect(stopReason(PLANS.business, 0, 0, { ...idle, systemSeconds: 999_999_999 })).toBe('');
+    for (const plan of ['personal', 'team', 'business'] as const) expect(stopReason(PLANS[plan], 0, 100, { ...idle, systemSeconds: 999_999_999 })).toBe('');
+    // No pool (0): no total stops anybody; not even none at all.
+    expect(stopReason(PLANS.free, 0, 0, { ...idle, systemSeconds: 0 })).toBe('');
+    expect(stopReason(PLANS.free, 0, 0, { ...idle, systemSeconds: 999_999_999 })).toBe('');
   });
 
   it("names the account's own limit before the system's", () => {
@@ -174,6 +175,7 @@ describe('stopReason: when the AI must stop', () => {
     expect(stopReason(PLANS.free, 0, 100, all)).toBe('meetings');
     expect(stopReason(PLANS.free, 0, 100, { ...all, ordinal: 5 })).toBe('meeting_time');
     expect(stopReason(PLANS.personal, 0, 100, all)).toBe('month');
+    expect(stopReason(PLANS.free, 0, 100, { ...all, ordinal: 5, meetingSeconds: 0 })).toBe('system');
   });
 });
 

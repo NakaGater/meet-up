@@ -1140,7 +1140,8 @@ describe('deleting an account is scheduled first', () => {
     expect(w.summarizer.inputs).toHaveLength(1);
     expect(w.calls(again.notion)).toEqual({});
     expect((await w.meetings.listSegments(meetingId)).map((segment) => segment.text)).toEqual([SPEECH]);
-    expect((await w.app.me(again.read)).account.usage.usedSeconds).toBe(0);
+    // (The call that failed before the deletion was scheduled is counted; nothing is after it.)
+    expect((await w.app.me(again.read)).account.usage.usedSeconds).toBe(60);
     await w.app.cancelDeletion(again.write);
     w.clock.advance(120);
     await pump(w);

@@ -100,10 +100,11 @@ export interface AppConfig {
    */
   maxLiveMeetingsPerOrg: number;
   /**
-   * The operator's safety valve: most hours of metered AI time (core/plans.ts) of ALL metered accounts
-   * together per calendar month; 0 (the default) = no cap. Once the month's total reaches it, the AI stops
-   * for every metered account exactly as at an account's own limit, and one error line is logged per
-   * month. The default org is not metered and not stopped.
+   * The operator's pool for the free plan: most hours of metered AI time (core/plans.ts) of all accounts
+   * on the free plan together per calendar month; 0 (the default) = no cap. Once the month's total reaches
+   * it, the AI stops for every account on the free plan exactly as at an account's own limit, and one
+   * error line is logged per month. A paid plan neither counts toward it nor is stopped by it; the default
+   * org is not metered and not stopped.
    */
   monthlyAiHoursCap: number;
 }
