@@ -24,6 +24,7 @@ export const EXPECTED_CONSOLE_ERRORS: Record<string, RegExp> = {
   '@expects-refusals-and-conflict': /status of (401|403|404|409)/,
   '@expects-conflict': /status of 409/,
   '@expects-throttling': /status of (429|503)/,
+  '@expects-invalid-input': /status of 400/,
   '@expects-frame-refusal': /frame-ancestors|Refused to (frame|display)|X-Frame-Options/i,
 };
 

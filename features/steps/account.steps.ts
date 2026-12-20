@@ -5,12 +5,11 @@ import { mkdirSync } from 'node:fs';
 import { check, equal, eventually, http, visible } from '../support/harness.js';
 import type { BoardLink } from '../support/harness.js';
 import { dev, SESSION } from '../support/tenant.js';
-import { RESULTS_HEADING } from '../../src/core/results.js';
-import { USAGE_LIMIT_NOTICE } from '../../src/core/plans.js';
+import { RESULTS_HEADING, RESULTS_STOPPED } from '../../src/core/results.js';
 import type { PageBlock } from './notion-results.steps.js';
 import { SHOTS } from '../support/app.js';
-import { BASE, boardWhere, parseBoardUrl, sim, snapshot } from '../support/app.js';
-import { cookiesOf, pageOf, tenant } from '../support/tenant.js';
+import { ADMIN_KEY, BASE, authHeader, boardWhere, parseBoardUrl, sim, snapshot } from '../support/app.js';
+import { api, cookiesOf, pageOf, tenant } from '../support/tenant.js';
 import type { MeetUpWorld } from '../support/world.js';
 
 const screen = (world: MeetUpWorld) => pageOf(world, 'A');
@@ -98,14 +97,15 @@ When('利用者Aが、Notionの題名が{text}のページを登録する', asyn
 
 const linksIn = async (world: MeetUpWorld): Promise<BoardLink[]> => (await dev('/dev/workspace/state', { workspace: tenant(world).workspace })).boardLinks as BoardLink[];
 
-When('そのページで会議ノートが6回続けて始まり、そのたびにNotionの通知が届いてボードのリンクが貼られ、6回目より前の会議は録音が止まって終わる', async function (this: MeetUpWorld) {
+When('そのページで会議ノートが{int}回続けて始まり、そのたびにNotionの通知が届いてボードのリンクが貼られ、{int}回目より前の会議は録音が止まって終わる', async function (this: MeetUpWorld, count: number, last: number) {
+  equal(last, count, 'the last meeting is the one that stays open');
   const state = tenant(this);
   const blocks = this.recall<string[]>('blocks');
-  for (let n = 1; n <= 6; n += 1) {
+  for (let n = 1; n <= count; n += 1) {
     if (n > 1) blocks.push(((await dev('/dev/meetings', { workspace: state.workspace, pageId: state.note!.pageId, title: `${n} 回目の会議` })) as { blockId: string }).blockId);
     await dev('/dev/webhook', { pageId: state.note!.pageId, workspace: state.workspace });
     const links = await eventually(`the board link of meeting ${n}`, () => linksIn(this), (found) => found.length === n);
-    if (n === 6) continue;
+    if (n === count) continue;
     // a free account may have two live boards at a time: each meeting ends before the next one starts
     await dev('/dev/end', { workspace: state.workspace, blockId: blocks[n - 1] as string });
     const link = links.find((entry) => entry.blockId === blocks[n - 1]) as BoardLink;
@@ -167,9 +167,83 @@ const blocksOfPage = async (world: MeetUpWorld): Promise<PageBlock[]> => {
 
 Then('Notionのページに結果の欄が{int}つ書かれ、{int}回目の会議の結果の欄はAIが止まったことを伝えている', async function (this: MeetUpWorld, sections: number, n: number) {
   const blocks = await eventually('the results sections in the page', () => blocksOfPage(this), (found) => found.filter((entry) => entry.block.type === 'heading' && entry.block.text === RESULTS_HEADING).length === sections);
-  const notices = blocks.filter((entry) => entry.block.text.startsWith(USAGE_LIMIT_NOTICE));
+  const notices = blocks.filter((entry) => entry.block.text === RESULTS_STOPPED);
   equal(notices.length, 1, `only the section of meeting ${n}, whose AI the plan stopped, says so`);
+  this.remember('stopped', notices[0]);
   check(blocks.every((entry) => entry.ours), 'every block of the sections is one the app created');
+});
+
+/* ---------- from a limit to the plans ---------- */
+
+When('{int}回目の会議の録音が止まって終わり、{int}回目の会議ノートが始まってボードのリンクが貼られる', async function (this: MeetUpWorld, ended: number, next: number) {
+  const state = tenant(this);
+  const blocks = this.recall<string[]>('blocks');
+  await dev('/dev/end', { workspace: state.workspace, blockId: blocks[ended - 1] as string });
+  await boardWhere(parseBoardUrl(linkOf(this, ended).url), `meeting ${ended} ended`, (found) => found.meeting.status === 'ended');
+  blocks.push(((await dev('/dev/meetings', { workspace: state.workspace, pageId: state.note!.pageId, title: `${next} 回目の会議` })) as { blockId: string }).blockId);
+  await dev('/dev/webhook', { pageId: state.note!.pageId, workspace: state.workspace });
+  this.remember('links', await eventually(`the board link of meeting ${next}`, () => linksIn(this), (found) => found.length === next));
+});
+
+const PRICING = `${BASE}/welcome.html#pricing`;
+
+/** The link opens a tab of its own (the meeting goes on in this one): it is followed in one. */
+Then('{person}の画面の{text}リンクをたどると、紹介ページの料金の欄が開く', async function (this: MeetUpWorld, name: string, text: string) {
+  const page = this.page(name);
+  const link = page.getByRole('link', { name: text, exact: true });
+  equal([await link.getAttribute('target'), await link.getAttribute('rel')], ['_blank', 'noopener noreferrer'], 'the link opens a tab of its own and hands this page to nobody');
+  const opened = await page.context().newPage();
+  await opened.goto(new URL((await link.getAttribute('href')) as string, page.url()).href);
+  equal(opened.url(), PRICING, 'the link leads to the pricing section of this site');
+  await visible(opened.locator('#pricing').getByRole('heading', { name: '料金', exact: true }), 'the pricing section');
+  await opened.close();
+});
+
+Then('その1行の{text}のリンクは、ページ全体で1つだけで、たどると紹介ページの料金の欄に行き着く', async function (this: MeetUpWorld, text: string) {
+  const linked = (await blocksOfPage(this)).filter((entry) => entry.block.type === 'paragraph' && entry.block.link !== undefined);
+  equal(linked.map((entry) => entry.id), [this.recall<PageBlock>('stopped').id], 'the one line of the meeting the plan stopped is the only one with a link');
+  const link = (linked[0] as PageBlock).block as { link: { text: string; url: string } };
+  equal([link.link.text, link.link.url], [text, `${BASE}/api/go/plans?from=notion`], 'the link is on the last words and goes by way of this site');
+  const answer = await fetch(link.link.url, { redirect: 'manual' });
+  equal([answer.status, answer.headers.get('location'), answer.headers.get('set-cookie')], [302, PRICING, null], 'it redirects to the pricing section and sets nothing');
+});
+
+Then('運用者の今月の集計には、上限で止まった会議と、ボードとNotionからの「プランを見る」が数えられている', async function () {
+  const { status, body } = await http('GET', `${BASE}/api/admin/funnel`, undefined, authHeader(ADMIN_KEY));
+  equal(status, 200, 'the operator reads the funnel of the month');
+  const funnel = body as { stopped: { meetings: number }; plansOpened: { board: number; notion: number } };
+  check(funnel.stopped.meetings >= 1 && funnel.plansOpened.board >= 1 && funnel.plansOpened.notion >= 1, `the funnel counted the stop and both ways to the plans: ${JSON.stringify(funnel)}`);
+  equal((await http('GET', `${BASE}/api/admin/funnel`)).status, 401, 'nobody without the admin key reads it');
+});
+
+/** Every entry of the operator's list (all its pages). */
+async function interestList(): Promise<Array<{ accountId: string; plan: string; email: string }>> {
+  const all: Array<{ accountId: string; plan: string; email: string }> = [];
+  for (let cursor: string | undefined, first = true; first || cursor !== undefined; first = false) {
+    const { status, body } = await http('GET', `${BASE}/api/admin/plan-interest${cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`}`, undefined, authHeader(ADMIN_KEY));
+    equal(status, 200, 'the operator reads the list');
+    all.push(...(body.interests as typeof all));
+    cursor = body.next as string | undefined;
+  }
+  return all;
+}
+
+/** The account of the scenario's sign-in (remembered: after its deletion nobody is signed in to ask). */
+async function accountOf(world: MeetUpWorld): Promise<string> {
+  const state = tenant(world);
+  state.meAccountId ??= ((await api(screen(world), 'GET', '/api/me')).body as { account: { id: string } }).account.id;
+  return state.meAccountId;
+}
+
+Then('運用者の一覧には、利用者Aのアカウントの申し込みが、メールアドレス{text}とプラン{text}で載っている', async function (this: MeetUpWorld, email: string, plan: string) {
+  const accountId = await accountOf(this);
+  equal((await interestList()).filter((entry) => entry.accountId === accountId).map((entry) => [entry.email, entry.plan]), [[email, plan]], 'the operator sees the address the person left, once');
+});
+
+Then('運用者の一覧に、利用者Aのアカウントの申し込みはない', async function (this: MeetUpWorld) {
+  const accountId = await accountOf(this);
+  equal((await interestList()).filter((entry) => entry.accountId === accountId), [], 'nothing of the account is in the list');
+  equal((await http('GET', `${BASE}/api/admin/plan-interest`)).status, 401, 'nobody without the admin key reads the list');
 });
 
 /* ---------- registering what is not a page ---------- */
