@@ -433,8 +433,40 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 <p>404 はそのページにミーティングノートがない場合、409 はすでにボードがある、または録音中でも直近に終了してもいない場合です。</p>
 
 <h3 id="landing-page">紹介ページ（最初に見る 1 ページ）<a class="anchor" href="#landing-page" aria-label="この見出しへのリンク">#</a></h3>
-<p><code>web/welcome.html</code>（<code>https://&lt;SiteUrl&gt;/welcome.html</code>）は、初めて来た人が最初に見る静的な 1 ページです。Notion のインテグレーション審査に出す公開 URL にも使えます。見出しと説明、実際のボードの画面、使い方の 3 手順、読むもの・保存するもの、予定の料金、法務の草案とアカウント画面へのリンクだけで、スクリプトはありません。主ボタン「Notion でサインイン」は、アカウント画面と同じ <code>/oauth/notion/start</code> に進みます。ボードのリンク（<code>/#/m/…</code>）や Notion への埋め込みには触れず、会議のリンクが正しくない画面からこのページへ行けます（<code>/</code> をリンクなしで開いたときに見えるのは、その画面です）。プラン名と上限は <code>src/core/plans.ts</code> と同じ値、価格は草案（利用規約・特定商取引法の表記と同じ）で、課金は未実装なので購入のボタンはありません。画像は <code>docs/assets/screenshots</code> のボードの画面を縮めたもの（<code>web/welcome-board-light.png</code>、<code>-dark.png</code>）で、ダークのときはダークの画像に替わります。</p>
-<p><strong>公開前に運営者が確認すること</strong>：(1) サービス名（<code>web/src/ui/brand.json</code> のみ。ページはビルドで置き換わります）、(2) 4 つのプランの価格（税込か税別か）と、「予定価格・ベータ期間中は無料でお試しいただけます（変更の可能性があります）」の文言がベータの扱いと合っていること（ベータが終わったらこの文言と価格を見直す）、(3) 「読むもの・保存するもの」が <a href="security.html">セキュリティ</a>とプライバシーポリシーの記載と一致していること、(4) 検索に載せたいときは <code>noindex</code>（ほかのページと同じ）を外すこと。このページはデプロイでも「フレームに入れない」ページ（<code>UNFRAMED_PAGES</code>）に含まれ、<code>npm run a11y</code> が、ライト・ダークと幅 320 px で axe による検査、キーボードで主ボタンとリンクに届くこと、横スクロールが出ないことを確かめます（利用規約などの草案 3 ページも同じ検査です）。</p>
+<p><code>web/welcome.html</code>（<code>https://&lt;SiteUrl&gt;/welcome.html</code>）は、初めて来た人が最初に見る 1 ページです。Notion のインテグレーション審査に出す公開 URL にも使えます。主ボタン「無料で始める」（ヘッダー、最初の画面、Free プラン、ページの最後の 4 か所）は、アカウント画面と同じ <code>/oauth/notion/start</code> に進みます。ボードのリンク（<code>/#/m/…</code>）や Notion への埋め込みには触れず、会議のリンクが正しくない画面からこのページへ行けます（<code>/</code> をリンクなしで開いたときに見えるのは、その画面です）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>順</th><th>部分</th><th>内容と、その根拠</th></tr></thead>
+<tbody>
+<tr><th>1</th><td>最初の画面</td><td>見出し「会議が終わる前に、何が決まったかが見えている。」、説明、主ボタン、「デモを見る」、安心材料の 4 点（無料プランは月 5 会議・1 回 60 分まで＝<code>src/core/plans.ts</code>、クレジットカード不要＝課金は未実装、インストール不要、会議にボットは参加しない＝Notion が書いた文字起こしを読むだけ）。文字とボタンは静的な HTML で、スクリプトを待たずに表示されます</td></tr>
+<tr><th>2</th><td>デモ <code>#demo</code></td><td>下の「デモ」のとおり。文章での説明（<code>&lt;details&gt;</code>）と、デモを飛ばすリンクが付きます</td></tr>
+<tr><th>3</th><td>課題と転換</td><td>3 つの困りごとと、「会議の『あと』ではなく、『あいだ』に効かせる。」</td></tr>
+<tr><th>4</th><td>比較表</td><td>「会議のあとに届く AI 議事録との違い」。他社の名前は出さず、一般的な型との違いだけを書いています</td></tr>
+<tr><th>5</th><td>できること <code>#features</code></td><td>5 つの場面（論点と選択肢、仮決定と確定、未決とアクション、ここまでの要点、Notion に結果が残る）と、小さな 6 項目。画像は実際のボードの画面（<code>web/welcome-*.webp</code>、ライトとダーク）。Notion のページの図だけは実物の画面ではなく模式図で、「イメージ」と明記しています</td></tr>
+<tr><th>6</th><td>始め方 <code>#how</code></td><td>3 ステップ（サインイン、ページの登録、いつもどおり会議を始める）</td></tr>
+<tr><th>7</th><td>読むもの・保存するもの <code>#data</code></td><td>6 項目。<a href="security.html">セキュリティ</a>とプライバシーポリシーの記載に合わせてあります（文字起こしの文は保存する・音声は扱わない、など）</td></tr>
+<tr><th>8</th><td>料金 <code>#pricing</code></td><td>Free を大きく、有料の 3 つは「予定価格」。課金は未実装なので購入のボタンはありません</td></tr>
+<tr><th>9</th><td>よくある質問 <code>#faq</code></td><td>8 問（<code>&lt;details&gt;</code>）。Notion 側のプランの条件は断定せず、Notion の案内を見るように書いています</td></tr>
+<tr><th>10</th><td>最後の帯とフッター</td><td>「次の会議を、決まる会議に。」と主ボタン、法務の草案とアカウント画面へのリンク</td></tr>
+</tbody></table></div>
+<p><strong>デモ</strong>は録画ではなく、<strong>製品と同じボード</strong>です。<code>web/demo.html</code>（束は <code>assets/demo.js</code>。紹介ページとは別の束で、紹介ページが <code>loading="lazy"</code> の iframe で読み込みます）が、製品の <code>&lt;App&gt;</code>・ストア・部品をそのまま描き、サーバーの代わりにページの中の会議（<code>web/src/demo/backend.ts</code>）につなぎます。この会議は、台本（<code>web/src/demo/script.ts</code>：発言と、それに対して AI が返す操作）を、サーバーと同じ規則（<code>src/core/board.ts</code> の <code>applyAiResult</code>・<code>applyHumanOp</code>）でボードに当てます。だから「AI は仮決定まで、確定は人」「人が直した内容を AI は上書きしない」も製品と同じに動き、再生を止めたとき・終わったあとは、見ている人がそのままカードを直し、仮決定を確定し、付箋を足せます。通信は一切なく、AI も動いていません（台本の会議は架空で、そのことはページの文章にも書いてあります）。編集はそのページの中だけで、読み込み直すと消えます。</p>
+<ul>
+<li><strong>再生の規則</strong>（<code>web/src/demo/Demo.tsx</code>）：デモが画面に入ったときにだけ始まり、画面から外れると止まり、戻ると続きます。「一時停止／再生」「最後まで進める」「もう一度再生」があり、ボードをクリックしても止まります。終わったら繰り返さず、最後の仮決定を見る人が確定できる状態で止まります。OS で「動きを減らす」を選んでいる人には、完成したボードと「再生」ボタンだけを出し、押されるまで何も動かしません。フォーカスは奪いません。</li>
+<li><strong>スクリプトなしのとき</strong>：最初の画面と本文はそのまま読め、デモの枠にはボードの画像（<code>web/welcome-board-light.png</code>・<code>-dark.png</code>）が出ます。</li>
+<li><strong>ヘッダー</strong>：上に貼り付く細いヘッダーの主ボタンは、最初の画面の主ボタンが見えなくなってから現れます（<code>web/src/welcome/main.ts</code>。スクリプトなしでは常に表示）。</li>
+<li><strong>フレームとヘッダー</strong>：<code>/demo.html</code> だけは、同じサイトからに限ってフレームに入れられます（<code>frame-ancestors 'self'</code> と <code>X-Frame-Options: SAMEORIGIN</code>。デプロイでは <code>SELF_FRAMED_PAGES</code>、ローカルサーバーも同じ）。紹介ページ自体はこれまでどおり <code>UNFRAMED_PAGES</code> で、どこからもフレームに入れられません。CSP は変えていません（スクリプトと画像は同じオリジンだけ、インラインなし、外部の読み込みなし）。</li>
+<li><strong>画像の撮り直し</strong>：ボードの見た目や台本を変えたら、<code>node scripts/build-web.mjs &amp;&amp; node web/dev/lp-shots.mjs</code> で、デモ自身から <code>web/welcome-*.webp</code> と共有用の <code>web/welcome-og.png</code>（1200×630）を撮り直します（Playwright が必要。<code>docs/assets/screenshots</code> には触れません）。</li>
+<li><strong>検査</strong>：<code>npm run a11y</code> が、紹介ページとデモを、ライト・ダーク、幅 1000・360・320 px で axe にかけ、h1 が 1 つ、横スクロールなし、Tab で主ボタンとリンクに届く（デモは飛ばせる）、デモがキーボードで止まる・進む・やり直せる、画面に入るまで始まらない、「動きを減らす」では何も動かない、エラーや失敗した読み込みがない、を確かめます。<code>features/welcome/landing.feature</code>（W1）は、見出し、デモに仮決定が出ること、見る人がそれを確定できること、料金の文言、「無料で始める」から Notion のサインインを通ってアカウント画面に着くことを通しで確かめます。</li>
+</ul>
+<p><strong>公開前に運営者が確認すること</strong>：</p>
+<ol>
+<li><strong>実物での確認がまだです。</strong>このリポジトリは実際の Notion・AI・AWS につないで動かしたことがなく、「録音中のミーティングノートの文字起こしを Notion が API で返すか」も未確認です（<a href="index.html">概要</a>に、実環境で未確認の点の一覧があります）。紹介ページの中心の主張「会議のあいだにボードになる」はこれに依存します。実物で確かめるまで公開しない、または結果に合わせて文言（見出し、デモの説明、比較表）を直してください。</li>
+<li>サービス名（<code>web/src/ui/brand.json</code> のみ。ページはビルドで置き換わります）。</li>
+<li>4 つのプランの価格（税込か税別か）と、「予定価格・ベータ期間中は無料でお試しいただけます（変更の可能性があります）」の文言がベータの扱いと合っていること。ベータが終わったら、この文言・価格・「クレジットカード不要」を見直します。</li>
+<li>「読むもの・保存するもの」とよくある質問が、<a href="security.html">セキュリティ</a>とプライバシーポリシーの記載と一致していること。とくに会議データの保存期間（現在の設定は 90 日で、確定値は未決）と、退会後 30 日の猶予。</li>
+<li>Notion 側の条件（AI ミーティングノートを使えるプランなど）は Notion が決めるもので、このページでは断定していません。案内できる公式の説明があれば、よくある質問に足してください。</li>
+<li>共有したときの画像（<code>og:image</code>）は絶対 URL が必要です。ビルドのときに <code>SITE_URL=https://&lt;SiteUrl&gt;</code> を渡すと <code>&#123;&#123;origin&#125;&#125;</code> が置き換わります（渡さないと相対の URL になり、SNS では画像が出ません）。</li>
+<li>検索に載せたいときは <code>noindex</code>（ほかのページと同じ）を外すこと。アクセス解析は入れていません（入れるなら、CSP と外部送信規律の確認が先です）。</li>
+</ol>
 
 <h3 id="legal-drafts">公開前の法務ページ（草案）<a class="anchor" href="#legal-drafts" aria-label="この見出しへのリンク">#</a></h3>
 <p>有料で公開する前に必要な 3 つのページの<strong>草案</strong>が <code>web/</code> にあります。どれも専門家（弁護士）の確認前で、<strong>まだ効力はありません</strong>。各ページの先頭に「草案 — 専門家の確認前です。まだ効力はありません」の帯があり、<code>noindex</code> で、アプリの画面からはリンクしていません（サイトのビルドには含まれ、直接の URL では開けます。内容が決まり、弁護士の確認が済んでから、帯を外してリンクしてください）。</p>

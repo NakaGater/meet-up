@@ -17,11 +17,19 @@
 <tbody>
 <tr><th>色（役割）</th><td><code>--c-bg</code> <code>--c-surface</code> <code>--c-text</code> <code>--c-muted</code> <code>--c-accent</code> <code>--c-danger</code> <code>--c-success</code> <code>--c-warning</code> <code>--c-focus</code> <code>--c-border-control</code></td><td>役割で選ぶ。値で選ばない。入力欄の枠は <code>--c-border-control</code>（3:1 以上）、飾りの罫線は <code>--c-border</code></td></tr>
 <tr><th>色（カードの種類）</th><td><code>--kind-issue</code> <code>--kind-pro</code> <code>--kind-con</code> <code>--kind-decision</code> <code>--kind-open</code> <code>--kind-action</code> <code>--kind-fact</code> <code>--kind-parking</code> <code>--kind-note</code></td><td>ボードの語彙。種類の色はカードの薄い地色（<code>--tint</code>）の上でも 4.5:1 以上</td></tr>
-<tr><th>文字</th><td><code>--font-sans</code> <code>--fs-2xs</code>〜<code>--fs-6xl</code> <code>--fw-*</code> <code>--lh-*</code></td><td>本文の既定は 14px。小さい字は補助の情報だけ</td></tr>
-<tr><th>余白・角丸</th><td><code>--sp-2</code>〜<code>--sp-64</code> <code>--r-2</code>〜<code>--r-24</code> <code>--r-pill</code></td><td>段階の値だけを使う</td></tr>
+<tr><th>文字</th><td><code>--font-sans</code> <code>--fs-2xs</code>〜<code>--fs-6xl</code> <code>--fs-hero</code> <code>--fw-*</code> <code>--lh-*</code></td><td>本文の既定は 14px。小さい字は補助の情報だけ</td></tr>
+<tr><th>余白・角丸</th><td><code>--sp-2</code>〜<code>--sp-96</code> <code>--r-2</code>〜<code>--r-24</code> <code>--r-pill</code></td><td>段階の値だけを使う</td></tr>
 <tr><th>影・動き・重なり</th><td><code>--shadow-1</code>〜<code>3</code> <code>--dur-*</code> <code>--ease-*</code> <code>--z-*</code></td><td><code>prefers-reduced-motion</code> のときは動きを止める</td></tr>
 <tr><th>大きさ・分かれ目</th><td><code>--target-min</code> (24px) <code>--control-h</code> <code>--bp-phone</code> <code>--bp-compact</code> <code>--bp-tablet</code> <code>--bp-wide</code></td><td>操作できるものは 24 × 24 px 以上</td></tr>
 </tbody></table></div>
+<h3 id="landing-tokens">紹介ページのためのトークンと型</h3>
+<p>紹介ページ（<code>web/welcome.html</code>、<code>styles.css</code> の <code>.lp-*</code>）も同じトークンだけで組んであります。このページのために足したトークンは 2 つです：<code>--fs-hero</code>（最初の画面の見出し。<code>clamp(34px, 5.6vw, 68px)</code> で、360 px の画面から 1440 px まで 1 つの値で決まります）と <code>--sp-96</code>（節と節のあいだ）。</p>
+<ul>
+<li><strong>文字</strong>：見出しは <code>word-break: auto-phrase</code> と <code>text-wrap: balance</code> で、日本語を文節で折り返します（対応していないブラウザでは通常の折り返し）。本文は <code>text-wrap: pretty</code>。見出しの強調（<code>.lp-mark</code>）は太い下線で、背景のグラデーションは使いません（文字の背景がグラデーションだと、コントラストを機械で測れないため）。</li>
+<li><strong>色</strong>：新しい色はありません。節ごとの小さなラベル（<code>.lp-kind</code>）やデモの進み具合は、ボードのカードと同じ「種類の色」（<code>--kind-*</code>）を使い、紹介ページとボードが同じものに見えるようにしています。</li>
+<li><strong>幅</strong>：本文の列は最大 1160 px。区切りは <code>styles.css</code> の既存の 2 つ（900 px、720 px）だけを使います。デモの枠は高さを先に決めてあり（<code>clamp</code>）、読み込みで下の内容が動きません。</li>
+<li><strong>デモの中</strong>（<code>.demo-*</code>）：操作の帯・会議ノート・ボードの 3 つの格子。ボードは製品の部品そのままで、枠の幅に合わせた調整（上の帯を詰める、フォーカス表示を 1 列にする）だけを <code>.demo-board</code> の下に書いています。</li>
+</ul>
 <h3 id="contrast-fixes">アクセシビリティのために変えた色</h3>
 <p>見た目はほぼそのままに、WCAG 2.2 AA（文字 4.5:1、文字でない境界 3:1）を満たさなかった値だけを動かしました。比は WCAG の相対輝度の式で計算した値です（Storybook の「基礎 / 色」にも同じ計算が出ます）。</p>
 <div class="table-wrap"><table>
@@ -60,7 +68,7 @@
 </tbody></table></div>
 <figure class="shot"><div class="frame"><img src="assets/screenshots/ds-button.png" alt="Storybook のボタンの種類。主、通常、強調、危険、塗りの危険、控えめが並んでいる" loading="lazy"></div><figcaption>図：Storybook の Button（種類）。状態・大きさ・ダークも別の Story にあります。</figcaption></figure>
 <figure class="shot"><div class="frame"><img src="assets/screenshots/ds-board-card-dark.png" alt="ダークテーマの組み合わせの例。賛成、懸念、未解決のカード" loading="lazy"></div><figcaption>図：組み合わせの例「ボードのカード」（ダーク）。ライトと切り替えて確かめられます。</figcaption></figure>
-<p>スクリプトのない静的ページ（紹介ページ、利用規約など）は、<code>data-theme</code> を付けられないので、ビルドのとき（<code>scripts/build-web.mjs</code>）に、ダークの値を <code>prefers-color-scheme: dark</code> のときだけ <code>:root:not([data-theme])</code> にも当てます（値の写しは作らず、<code>tokens.css</code> のダークの塊をそのまま使います）。</p>
+<p>自分でテーマを持たないページ（紹介ページとそのデモ、利用規約など）は、<code>data-theme</code> を付けられないので、ビルドのとき（<code>scripts/build-web.mjs</code>）に、ダークの値を <code>prefers-color-scheme: dark</code> のときだけ <code>:root:not([data-theme])</code> にも当てます（値の写しは作らず、<code>tokens.css</code> のダークの塊をそのまま使います）。</p>
 <div class="callout"><span class="label">Storybook</span><p><code>npm run storybook</code> で開発用、<code>npm run storybook:build</code> で静的な出力（<code>dist/storybook</code>、git には入りません）。全部品の全種類・全状態をライトとダークで見られ、「基礎」（色とコントラスト比、文字、余白・角・影・動き、ブランド）と組み合わせの例（ボードのカード、アカウント画面の節、確認ダイアログ）があります。Story は製品の束（<code>dist/web</code>）にも、ミューテーションテストの対象にも入りません。</p></div>
 </section>
 
@@ -73,6 +81,7 @@
 <tr><th>axe-core の規則（WCAG 2.0/2.1/2.2 の A・AA とベストプラクティス）</th><td><code>web/a11y/axe.test.mjs</code>。<strong>すべての Story を、ライトとダークの両方で</strong>検査。色のコントラストは実ブラウザで評価し、「判定不能」が残れば失敗（例外は確信度が低いカードの斜線だけで、最悪値を <code>tokens.test.ts</code> が計算で確かめる）。コントラストとターゲットサイズが実際に評価された件数の下限も検査し、検査が空振りしても失敗します</td></tr>
 <tr><th>キーボード操作・フォーカスの見え方・ターゲットサイズ 24px</th><td><code>web/a11y/behaviour.test.mjs</code>：全 Story で Tab が届くこと、フォーカスリングが見えること、24 × 24 px 以上であること</td></tr>
 <tr><th>部品ごとの振る舞い</th><td>同じファイル：ダイアログ（フォーカスの移動・閉じ込め・戻り・Esc）、メニュー（矢印・折り返し・Esc・外クリック）、タブ（ローヴィング tabindex・矢印・Home/End・<code>aria-controls</code>）、入力欄（名前・ヒント・エラーの関連付け、<code>aria-invalid</code>）、ボタン（<code>aria-busy</code>）、<code>prefers-reduced-motion</code></td></tr>
+<tr><th>紹介ページ・そのデモ・法務の草案（ビルドした実際のページ）</th><td><code>web/a11y/pages.test.mjs</code>：ライトとダーク、幅 1000・360・320 px で axe。h1 が 1 つ、横スクロールなし、Tab で主ボタンとリンクに届く。デモは、キーボードで止まる・進む・やり直せる、画面に入るまで始まらない、「動きを減らす」では何も動かない。デモのボードで測れない 2 か所（仮決定の斜線の地、枠の外に流れた発言）と、製品の部品に由来する 2 つの指摘（論点の見出しの段、時刻のボタンの名前。どちらも AA の不適合ではありません）は、理由を書いた上でテストの中に列挙しています</td></tr>
 <tr><th>部品に Story があること</th><td><code>web/src/ui/coverage.test.ts</code>（vitest）：<code>web/src/ui/</code> の部品ファイルに同名の Story がなければ失敗。Story が a11y の検査を外す設定を持っても失敗</td></tr>
 <tr><th>CSS にトークンだけを使うこと</th><td><code>web/src/ui/tokens.test.ts</code></td></tr>
 </tbody></table></div>
