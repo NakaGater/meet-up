@@ -15,7 +15,7 @@ The main stack, `MeetUpStack`, fully serverless and pay-per-use, plus (by defaul
 | S3 + CloudFront | private bucket (OAC); **one origin for everything**: `/api/*`, `/webhooks/*` -> HTTP API, `/ws` -> WebSocket API, the rest -> S3; security headers on every behaviour; `PriceClass_200` |
 | CloudWatch alarms | DLQ not empty, errors of each Lambda, refused admin requests, 4xx burst; e-mail through SNS with `-c alarmEmail=you@example.com` |
 | AWS Budgets | monthly cost budget, only with `-c budgetEmail=you@example.com` (`-c budgetUsd=25`) |
-| AWS WAF (**on by default**) | second stack `MeetUpWafStack` in us-east-1: per-IP rate limits per class of path + two AWS managed rule groups; **11 USD/month** + 0.60 USD per million requests; `-c wafEnabled=false` to opt out |
+| AWS WAF (**on by default**) | second stack `MeetUpWafStack` in us-east-1: per-IP rate limits per class of path + two AWS managed rule groups; **12 USD/month** + 0.60 USD per million requests; `-c wafEnabled=false` to opt out |
 
 Outputs: `SiteUrl`, `WsUrl`, `DistributionDomainName`, `TableName` (and `AlarmTopicArn` with `alarmEmail`).
 There is no `WebhookUrl` output: the webhook URL ends in a secret path that only `POST /api/admin/webhook-arm` hands out (runbook step 5).
@@ -142,12 +142,12 @@ variable); expect 403s during the few minutes in between.
 | `alarmEmail` | unset | SNS e-mail for the CloudWatch alarms (confirm the subscription mail) |
 | `httpRateLimit` / `httpBurstLimit` | `200` / `400` | throttling of the board API (`/api/*`), shared by all callers: a backstop sized by `httpConcurrency`; the per-IP WAF limit is what binds one client |
 | `webhookRateLimit` / `webhookBurstLimit` | `5` / `20` | throttling of `POST /webhooks/notion/{token}` |
-| `oauthRateLimit` / `oauthBurstLimit` | `20` / `40` | throttling of each of `GET /oauth/notion/start` and `GET /oauth/notion/callback` (shared by everybody who signs in; ten times what WAF lets one IP send to `/oauth/*`, which is in the webhook class together with `/api/join`) |
+| `oauthRateLimit` / `oauthBurstLimit` | `20` / `40` | throttling of each of `GET /oauth/notion/start` and `GET /oauth/notion/callback` (shared by everybody who signs in; 100 times what WAF lets one IP send to `/oauth/*`, which is in the sign-in class together with `/api/join`) |
 | `adminRateLimit` / `adminBurstLimit` | `1` / `5` | throttling of `/api/admin/*` |
 | `wsRateLimit` / `wsBurstLimit` | `50` / `100` | WebSocket throttling (handshakes and messages), shared; the app closes a connection beyond 30 frames per 10 s |
 | `httpConcurrency` / `wsConcurrency` / `tickConcurrency` / `sweepConcurrency` | `20` / `20` / `10` / `1` | reserved concurrency per Lambda; `0` = none |
-| `wafEnabled` | `true` | AWS WAF web ACL on the distribution (see "AWS WAF" below). **11 USD/month** (5 web ACL + 6 rules) plus 0.60 USD per million requests. Deploys `MeetUpWafStack` in us-east-1 (bootstrap that region too). `false` = no web ACL, one stack |
-| `wafRateLimit` / `wafWebhookRateLimit` / `wafWsRateLimit` / `wafAdminRateLimit` | `3000` / `600` / `100` / `50` | requests per 5 minutes from one IP above which WAF answers that IP 429 (`{"error":"rate_limited"}`, `Retry-After: 30`); paths are URL-decoded and normalised before they are classed: everything else (board API, site) / `/webhooks/*` / WebSocket handshakes (`/ws`) / `/api/admin/*`. 10 to 2,000,000,000 |
+| `wafEnabled` | `true` | AWS WAF web ACL on the distribution (see "AWS WAF" below). **12 USD/month** (5 web ACL + 7 rules) plus 0.60 USD per million requests. Deploys `MeetUpWafStack` in us-east-1 (bootstrap that region too). `false` = no web ACL, one stack |
+| `wafRateLimit` / `wafWebhookRateLimit` / `wafSigninRateLimit` / `wafWsRateLimit` / `wafAdminRateLimit` | `3000` / `600` / `60` / `100` / `50` | requests per 5 minutes from one IP above which WAF answers that IP 429 (`{"error":"rate_limited"}`, `Retry-After: 30`); paths are URL-decoded and normalised before they are classed: everything else (board API, site) / `/webhooks/*` / `/oauth/*` and `/api/join` (sign-in) / WebSocket handshakes (`/ws`) / `/api/admin/*`. 10 to 2,000,000,000 |
 | `accessLogs` | `true` | API Gateway access logs of the HTTP API and the WebSocket stage (see "Access logs" below); `false` to switch off |
 | `slackTeamId` + `slackAppId` | unset (Slack huddles **off**) | the one Slack workspace (`T…`) and the one Slack app (`A…`) whose events are acted on. Both or neither. Only with them: the route `POST /webhooks/slack/events` (throttled like the Notion webhook, own bucket), `SLACK_TEAM_ID` / `SLACK_APP_ID` on the http function, and the Slack secrets named for and readable by http (`slack-signing-secret`, `slack-bot-token`) and tick (`slack-bot-token`). See "Slack huddles" in the runbook |
 | `notionOAuthClientId` | unset (Notion OAuth install **off**) | the OAuth client id of the public Notion connection. Only with it: the routes `GET /oauth/notion/start` and `GET /oauth/notion/callback` (throttled by `oauthRateLimit`), the CloudFront behaviour `/oauth/*`, `NOTION_OAUTH_CLIENT_ID` on the http function, the secret `notion-oauth-client-secret` named for and readable by http, and `kms:Encrypt` for the provider `notion-refresh` (http only; no function may decrypt it). See "Other Notion workspaces" in the runbook |
@@ -164,10 +164,10 @@ front of CloudFront adds per-client limits and filters. Rules in order:
 
 | # | Rule | Action |
 |---|---|---|
-| 0-2 | rate limit per IP for `/api/admin/*` (50 / 5 min), `/webhooks/*` (600), `/ws` handshakes (100) | block (429) |
-| 3 | rate limit per IP for everything else (3000 / 5 min) | block (429) |
-| 4 | `AWSManagedRulesKnownBadInputsRuleSet` (Log4j/JNDI strings, exploit probes) | **block** |
-| 5 | `AWSManagedRulesCommonRuleSet` | **count only** |
+| 0-3 | rate limit per IP for `/api/admin/*` (50 / 5 min), `/webhooks/*` (600), `/oauth/*` and `/api/join` (60), `/ws` handshakes (100) | block (429) |
+| 4 | rate limit per IP for everything else (3000 / 5 min) | block (429) |
+| 5 | `AWSManagedRulesKnownBadInputsRuleSet` (Log4j/JNDI strings, exploit probes) | **block** |
+| 6 | `AWSManagedRulesCommonRuleSet` | **count only** |
 
 The common rule set only counts because several of its rules match this API by design: `SizeRestrictions_BODY`
 refuses bodies over 8 KB (the transcript ingest sends up to 256 KB), and the XSS / generic body rules match
@@ -176,7 +176,7 @@ switch single rules to block per deployment once you have looked at them. Severa
 address share one rate limit: raise `wafRateLimit` / `wafWsRateLimit` for a large office.
 
 Sampled requests and WAF logging are **off on purpose**: both record full request URIs, and the path of a
-webhook request ends in a secret. Opting out (`-c wafEnabled=false`) saves 11 USD/month and leaves the
+webhook request ends in a secret. Opting out (`-c wafEnabled=false`) saves 12 USD/month and leaves the
 shared API Gateway throttles, reserved concurrency and the app's own limits (per-meeting write rate, LLM
 budget, connection caps) as the only protection against a flood from a single address.
 
@@ -431,13 +431,13 @@ Headline numbers of the v2 model (Tokyo, list prices, 60-minute meetings; `npm r
 
 | Scenario | per meeting (marginal) | month, list | month, after always-free allowances |
 |---|---|---|---|
-| idle (0 meetings) | - | $12.51 | $11.06 |
-| small (20 meetings, 6 participants) | $0.111 | $14.75 | $13.14 |
-| medium (100 meetings, 8 participants) | $0.126 | $25.19 | $22.81 |
-| large (500 meetings, 10 participants) | $0.144 | $85.08 | $78.66 |
+| idle (0 meetings) | - | $14.51 | $13.06 |
+| small (20 meetings, 6 participants) | $0.097 | $16.47 | $14.86 |
+| medium (100 meetings, 8 participants) | $0.112 | $25.76 | $23.43 |
+| large (500 meetings, 10 participants) | $0.130 | $79.88 | $73.73 |
 
-Of every month, **$11.00 is AWS WAF** (web ACL $5 + 6 rules; on by default since the second security audit).
-With `-c wafEnabled=false` the months are $1.51 / $3.75 / $14.18 / $74.02 at list price. API Gateway access
+Of every month, **$12.00 is AWS WAF** (web ACL $5 + 7 rules; on by default since the second security audit).
+With `-c wafEnabled=false` the months are $2.51 / $4.46 / $13.75 / $67.82 at list price. API Gateway access
 logs (also on by default) are the difference to the earlier numbers: under half a cent per meeting.
 
 What changed against v1 (medium went from $0.050 to $0.126 per meeting): the LLM prompt of the discussion map

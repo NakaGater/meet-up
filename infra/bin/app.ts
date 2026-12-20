@@ -38,6 +38,7 @@ const waf = config.wafEnabled
       rateLimits: {
         general: config.wafRateLimit,
         webhook: config.wafWebhookRateLimit,
+        signin: config.wafSigninRateLimit,
         ws: config.wafWsRateLimit,
         admin: config.wafAdminRateLimit,
       },

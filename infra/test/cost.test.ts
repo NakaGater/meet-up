@@ -92,7 +92,7 @@ function unitModel(): CostModel {
       connections: { kmsRequestsPerMeetingHour: 0 },
       storage: { ddbKbPerMeetingHour: 1024, retentionMonths: 12, pointInTimeRecovery: false },
       // Off in the unit model so the hand-checked figures below stay simple; see 'WAF and access logs'.
-      waf: { enabled: false, rules: 6 },
+      waf: { enabled: false, rules: 7 },
       accessLog: { enabled: false, lineKb: 1024 },
     },
     scenarios: [{ name: 'only', meetingsPerMonth: 10, durationMinutes: 60, viewers: 4 }],
@@ -331,13 +331,13 @@ describe('WAF and access logs (second audit)', () => {
   it('WAF: one web ACL and its rules all month, and every CloudFront request inspected once', () => {
     const a = withAssumptions(model, { waf: { enabled: true } }).assumptions;
     const idle = idleUsage(a);
-    expect([idle.wafWebAcls, idle.wafRules, idle.wafRequests]).toEqual([1, 6, 0]);
+    expect([idle.wafWebAcls, idle.wafRules, idle.wafRequests]).toEqual([1, 7, 0]);
     const u = meetingUsage(a, meeting);
     expect(u.wafRequests).toBe(u.cloudFrontRequests);
     // 30 edits + 10 webhooks + 4 viewers x (3 API reads + 5 SPA files + 1 handshake)
     expect(u.wafRequests).toBe(30 + 10 + 4 * 9);
     const month = monthlyUsage(a, model.scenarios[0]!);
-    expect([month.wafWebAcls, month.wafRules, month.wafRequests]).toEqual([1, 6, 760]);
+    expect([month.wafWebAcls, month.wafRules, month.wafRequests]).toEqual([1, 7, 760]);
   });
 
   it('WAF is priced per web ACL, per rule and per request, without any allowance', () => {
@@ -345,9 +345,9 @@ describe('WAF and access logs (second audit)', () => {
     priced.prices.wafWebAclMonth.value = 5;
     priced.prices.wafRuleMonth.value = 2;
     priced.prices.wafRequest.value = 3;
-    const usage = { ...emptyUsage(), wafWebAcls: 1, wafRules: 6, wafRequests: 100 };
-    expect(cost(priceUsage(usage, priced, { freeTier: false }), 'WAF')).toBe(5 + 12 + 300);
-    expect(cost(priceUsage(usage, priced, { freeTier: true }), 'WAF')).toBe(5 + 12 + 300);
+    const usage = { ...emptyUsage(), wafWebAcls: 1, wafRules: 7, wafRequests: 100 };
+    expect(cost(priceUsage(usage, priced, { freeTier: false }), 'WAF')).toBe(5 + 14 + 300);
+    expect(cost(priceUsage(usage, priced, { freeTier: true }), 'WAF')).toBe(5 + 14 + 300);
   });
 
   it('access logs: one line per HTTP request and per WebSocket route invocation, presence included', () => {
@@ -362,8 +362,8 @@ describe('WAF and access logs (second audit)', () => {
     const on = withAssumptions(model, { waf: { enabled: true }, accessLog: { enabled: true } });
     const scenario = on.scenarios[0]!;
     const byName = Object.fromEntries(costLevers(on, scenario).map((l) => [l.name, l.monthlySaving]));
-    // 1 web ACL + 6 rules + 760 requests, each at 1
-    expect(byName['Turn AWS WAF off']).toBeCloseTo(767, 6);
+    // 1 web ACL + 7 rules + 760 requests, each at 1
+    expect(byName['Turn AWS WAF off']).toBeCloseTo(768, 6);
     // 10 meetings x 60 lines x 1 MB, ingested at 1 per GB and stored for half a month at 1 per GB-month
     expect(byName['Turn API Gateway access logs off']).toBeCloseTo((600 / 1024) * 1.5, 6);
     const off = Object.fromEntries(costLevers(model, scenario).map((l) => [l.name, l.monthlySaving]));
@@ -696,8 +696,8 @@ describe('formatting', () => {
     for (const text of ['idle', 'small', 'medium', 'large', 'Top cost drivers', 'Cost-reduction levers', 'not verified', 'prices.llmInputPerMTok']) {
       expect(report).toContain(text);
     }
-    expect(report).toMatch(/^medium\s+100\s+60\s+8\s+\$0\.1116\s+\$24\.76\s+\$22\.43\s+\$0\.2476$/m);
-    expect(report).toMatch(/^idle\s+0\s+-\s+-\s+-\s+\$13\.51\s+\$12\.06\s+-$/m);
+    expect(report).toMatch(/^medium\s+100\s+60\s+8\s+\$0\.1116\s+\$25\.76\s+\$23\.43\s+\$0\.2576$/m);
+    expect(report).toMatch(/^idle\s+0\s+-\s+-\s+-\s+\$14\.51\s+\$13\.06\s+-$/m);
   });
 });
 
@@ -754,17 +754,17 @@ describe('docs/cost-model.json (the published model)', () => {
 
   it('reproduces the published headline numbers', () => {
     const idle = computeIdle(model);
-    // Second audit: WAF (on by default) adds a fixed 11 USD/month, access logs a little per request.
+    // Second audit: WAF (on by default) adds a fixed 12 USD/month (7 rules since the sign-in class), access logs a little per request.
     // Organisations, stage 2: the customer-managed KMS key of the orgs' connections adds a fixed 1 USD/month.
-    expect(idle.monthlyWithoutFreeTier).toBeCloseTo(13.5085, 4);
-    expect(idle.monthlyWithFreeTier).toBeCloseTo(12.0617, 4);
+    expect(idle.monthlyWithoutFreeTier).toBeCloseTo(14.5085, 4);
+    expect(idle.monthlyWithFreeTier).toBeCloseTo(13.0617, 4);
 
     const expected = {
       // Third audit, R1: every presence frame is now a write (the frame counter) instead of a read.
       // Stage 2: + 1 USD/month for the key, + 24 KMS requests (0.000072 USD) per meeting-hour.
-      small: { perMeeting: 0.097, list: 15.4666, free: 13.8621 },
-      medium: { perMeeting: 0.1116, list: 24.7564, free: 22.4272 },
-      large: { perMeeting: 0.1299, list: 78.8802, free: 72.7340 },
+      small: { perMeeting: 0.097, list: 16.4666, free: 14.8621 },
+      medium: { perMeeting: 0.1116, list: 25.7564, free: 23.4272 },
+      large: { perMeeting: 0.1299, list: 79.8802, free: 73.7340 },
     };
     for (const [name, e] of Object.entries(expected)) {
       const r = scenario(name);
@@ -784,9 +784,9 @@ describe('docs/cost-model.json (the published model)', () => {
     // 7 alarms x $0.10 + 1 custom metric x $0.30 + the sweep's log lines
     expect(cost(idle.linesWithoutFreeTier, 'CloudWatch (logs, alarms)')).toBeCloseTo(1.0 + 0.0319908, 6);
     expect(cost(idle.linesWithFreeTier, 'CloudWatch (logs, alarms)')).toBe(0);
-    // 1 web ACL x $5 + 6 rules x $1: no allowance applies.
-    expect(cost(idle.linesWithoutFreeTier, 'WAF')).toBe(11);
-    expect(cost(idle.linesWithFreeTier, 'WAF')).toBe(11);
+    // 1 web ACL x $5 + 7 rules x $1: no allowance applies.
+    expect(cost(idle.linesWithoutFreeTier, 'WAF')).toBe(12);
+    expect(cost(idle.linesWithFreeTier, 'WAF')).toBe(12);
     // The customer-managed KMS key: 1 USD, no allowance applies (the ~1,000 SSM decrypts are 0.003 USD, free with the allowance).
     expect(cost(idle.linesWithoutFreeTier, 'Other (S3, KMS, egress, EventBridge)')).toBeCloseTo(1 + 0.003 + 0.005 * model.prices.s3StorageGbMonth.value, 9);
     expect(cost(idle.linesWithFreeTier, 'Other (S3, KMS, egress, EventBridge)')).toBeCloseTo(1 + 0.005 * model.prices.s3StorageGbMonth.value, 9);
@@ -819,13 +819,13 @@ describe('docs/cost-model.json (the published model)', () => {
     expect(medium.monthlyWithFreeTier).toBeCloseTo(unconnected.monthlyWithFreeTier, 12);
   });
 
-  it('WAF costs 11 USD a month plus 0.60 USD per million requests; access logs well under a cent per meeting', () => {
-    expect(model.assumptions.waf).toMatchObject({ enabled: true, rules: 6 });
+  it('WAF costs 12 USD a month plus 0.60 USD per million requests; access logs well under a cent per meeting', () => {
+    expect(model.assumptions.waf).toMatchObject({ enabled: true, rules: 7 });
     expect(model.assumptions.accessLog).toMatchObject({ enabled: true, lineKb: 0.15 });
     const medium = scenario('medium');
     // Per meeting: 8 viewers x (6 SPA files + 2 handshakes + 3 API reads) + 30 edits + 60 webhooks.
     expect(medium.usage.wafRequests).toBe(100 * 178);
-    expect(cost(medium.linesWithoutFreeTier, 'WAF')).toBeCloseTo(11 + 17_800 * 0.0000006, 9);
+    expect(cost(medium.linesWithoutFreeTier, 'WAF')).toBeCloseTo(12 + 17_800 * 0.0000006, 9);
     const noLogs = computeScenario(withAssumptions(model, { accessLog: { enabled: false } }), model.scenarios.find((s) => s.name === 'medium')!);
     // (114 HTTP requests + 48 connection events + 2,880 presence messages) x 0.15 KB x $0.76/GB ingested + half a GB-month stored
     const lines = 114 + 48 + 2_880;

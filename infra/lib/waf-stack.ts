@@ -5,8 +5,10 @@ import type { Construct } from 'constructs';
 export interface WafRateLimits {
   /** Everything that is in no other class: the board API and the site itself. */
   readonly general: number;
-  /** `/webhooks/*`, and what else anybody can call without a key: `/oauth/*` and `/api/join`. */
+  /** `/webhooks/*`: what anybody can call without a key (the path holds the secret, not the caller). */
   readonly webhook: number;
+  /** The sign-in round trip (`/oauth/*`) and the first step of joining (`/api/join`): callable without a key, and shared by all callers through a route throttle. */
+  readonly signin: number;
   /** WebSocket handshakes (`/ws`). Frames on an open socket never reach WAF. */
   readonly ws: number;
   /** `/api/admin/*`: the strictest, it guards the admin key against guessing. */
@@ -29,10 +31,13 @@ export const WAF_RATE_LIMITED = { status: 429, bodyKey: 'rateLimited', body: '{"
 /** Path prefixes of the classes that have their own rate limit (the general class is "none of these"). */
 export const WAF_PATH_CLASSES = {
   admin: ['/api/admin/'],
-  // Security review, M3: with the webhooks, what anybody can call without a key: the sign-in round trip
+  webhook: ['/webhooks/'],
+  // Security review, M3: what anybody can call without a key besides the webhooks: the sign-in round trip
   // (`/oauth/*`) and the first step of joining (`/api/join`). The route throttle of the sign-in routes is
   // shared by all callers: this per-address limit, far below it, is what keeps one address from using it up.
-  webhook: ['/webhooks/', '/oauth/', '/api/join'],
+  // Its own class (not the webhook one) so that a person signing in is not counted with Slack's deliveries
+  // and the limit can be much tighter.
+  signin: ['/oauth/', '/api/join'],
   ws: ['/ws'],
 } as const;
 
@@ -41,19 +46,19 @@ export const WAF_PATH_CLASSES = {
  * `-c wafEnabled=false`). A web ACL for CloudFront must be created in us-east-1, hence its own stack.
  *
  * Rules, in order of evaluation:
- *  0-2  one rate-based rule per client IP for each class of path that has its own limit (admin,
- *       webhook, WebSocket handshake), scoped down to that path prefix. Third audit, I2: the prefix is
+ *  0-3  one rate-based rule per client IP for each class of path that has its own limit (admin,
+ *       webhook, sign-in, WebSocket handshake), scoped down to that path prefix. Third audit, I2: the prefix is
  *       compared with the path as the origin will understand it, not as it was sent: URL-decoded and
  *       normalised (`/api/%61dmin/x`, `/api//admin/x`, `/api/./admin/x`, `/x/../api/admin/x` are all in
  *       the admin class). Not lower-cased: paths are case-sensitive at CloudFront and API Gateway alike,
  *       `/api/Admin/x` is no admin route (the function answers 404) and belongs to the general class;
- *  3    one for everything else. API Gateway throttling is shared by all callers of a route; these
+ *  4    one for everything else. API Gateway throttling is shared by all callers of a route; these
  *       rules are what stops ONE address from using it up (third audit, I1: they are the binding
  *       limit, the route throttles a backstop far above them; see `DEFAULT_CONFIG` in config.ts).
  *       A blocked address is answered 429 `{"error":"rate_limited"}` with `Retry-After` (WAF_RATE_LIMITED).
- *  4    AWSManagedRulesKnownBadInputsRuleSet, BLOCKING: request patterns that are never legitimate
+ *  5    AWSManagedRulesKnownBadInputsRuleSet, BLOCKING: request patterns that are never legitimate
  *       here (Log4j / JNDI strings, known exploit probes, bad hosts and paths).
- *  5    AWSManagedRulesCommonRuleSet, COUNT only: it holds rules that a JSON API carrying free
+ *  6    AWSManagedRulesCommonRuleSet, COUNT only: it holds rules that a JSON API carrying free
  *       meeting text trips by design (SizeRestrictions_BODY refuses bodies over 8 KB, the transcript
  *       ingest sends up to 256 KB; the cross-site-scripting and generic body rules match ordinary
  *       prose and code quoted in a note). In count mode its matches show up as metrics, to judge
@@ -73,7 +78,7 @@ export const WAF_PATH_CLASSES = {
  * readable with `wafv2:GetSampledRequests`; the path of a webhook request ends in the secret of the
  * webhook URL (N4), which must not be recorded anywhere. For the same reason no WAF logging is set up.
  *
- * Cost: 5 USD (web ACL) + 6 x 1 USD (rules; a managed rule group counts as one) = 11 USD/month, plus
+ * Cost: 5 USD (web ACL) + 7 x 1 USD (rules; a managed rule group counts as one) = 12 USD/month, plus
  * 0.60 USD per million requests (about 1,050 of the 1,500 WCU the base price includes; the two text
  * transformations of the third audit cost 10 WCU each per rule that uses them, the custom response nothing).
  */
@@ -132,12 +137,13 @@ export class MeetUpWafStack extends Stack {
       rules: [
         rateRule('RateLimitAdminPerIp', 0, props.rateLimits.admin, inClass(WAF_PATH_CLASSES.admin)),
         rateRule('RateLimitWebhookPerIp', 1, props.rateLimits.webhook, inClass(WAF_PATH_CLASSES.webhook)),
-        rateRule('RateLimitWsPerIp', 2, props.rateLimits.ws, inClass(WAF_PATH_CLASSES.ws)),
-        rateRule('RateLimitPerIp', 3, props.rateLimits.general, {
+        rateRule('RateLimitSigninPerIp', 2, props.rateLimits.signin, inClass(WAF_PATH_CLASSES.signin)),
+        rateRule('RateLimitWsPerIp', 3, props.rateLimits.ws, inClass(WAF_PATH_CLASSES.ws)),
+        rateRule('RateLimitPerIp', 4, props.rateLimits.general, {
           notStatement: { statement: inClass(Object.values(WAF_PATH_CLASSES).flat()) },
         }),
-        managed('AWSManagedRulesKnownBadInputsRuleSet', 4, false),
-        managed('AWSManagedRulesCommonRuleSet', 5, true),
+        managed('AWSManagedRulesKnownBadInputsRuleSet', 5, false),
+        managed('AWSManagedRulesCommonRuleSet', 6, true),
       ],
     });
     this.webAclArn = acl.attrArn;

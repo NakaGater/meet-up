@@ -12,7 +12,8 @@
     "LLM cost uses the Anthropic first-party Claude Haiku 5.5 price as a proxy for Bedrock (see prices.llm*). Bedrock regional / JP-geo endpoints carry a 10% premium over the global endpoint according to Anthropic's Bedrock documentation: set assumptions.llm.endpointPriceMultiplier to 1.1 to model that.",
     "v2 (2026-12-16): the WebSocket API is an origin of the CloudFront distribution (frames to browsers are CloudFront data transfer, each connection is one CloudFront request); presence relay, replay-event storage, larger LLM prompts (docs/ux.html), point-in-time recovery and CloudWatch alarms are part of the model. Reserved Lambda concurrency, API Gateway throttling, DynamoDB deletion protection and the response-headers policy cost nothing.",
     "v2.1 (2026-12-16, second security audit): AWS WAF (web ACL + 6 rules + per-request fee) and API Gateway access logs are on by default and part of the model (assumptions.waf, assumptions.accessLog). WAF adds a fixed 11 USD/month: it is now the largest part of the idle cost and can be turned off with -c wafEnabled=false.",
-    "v2.2 (2026-12-17): the summarizer defaults are 600 characters / 60 s (was 400 / 45), so 60 calls per meeting hour instead of 80; each call carries more input (context up to 1,500 characters, +1,000 uncached tokens; system prompt +700 cached tokens). asOf of the prices is unchanged."
+    "v2.2 (2026-12-17): the summarizer defaults are 600 characters / 60 s (was 400 / 45), so 60 calls per meeting hour instead of 80; each call carries more input (context up to 1,500 characters, +1,000 uncached tokens; system prompt +700 cached tokens). asOf of the prices is unchanged.",
+    "v2.3 (2026-12-20): the sign-in routes (/oauth/*, /api/join) have their own WAF rate rule (wafSigninRateLimit, 60 per 5 minutes and IP) instead of sharing the webhook class: 7 WAF rules instead of 6, +1 USD/month, 12 USD/month fixed for WAF."
   ],
   "prices": {
     "lambdaArmGbSecond": {
@@ -420,8 +421,8 @@
     },
     "waf": {
       "enabled": true,
-      "rules": 6,
-      "$comment": "Second audit (N5): AWS WAF is ON by default (-c wafEnabled=false turns it off). One web ACL at CloudFront (5 USD/month) with 6 rules (1 USD/month each): four per-IP rate-based rules (admin, webhook, WebSocket handshake, everything else) and the two free AWS managed rule groups (Known bad inputs: block; Common rule set: count). 11 USD/month whether or not there are meetings, plus 0.60 USD per million requests that reach CloudFront (SPA files, API calls, WebSocket handshakes; WebSocket frames are not inspected). The web ACL uses about 1,050 of the 1,500 WCU included in the base request price. Third audit (I1, I2): the rate rules answer 429 with a JSON body instead of 403 and compare paths after URL-decoding and normalising them; neither changes the price, nor do the new default limits (3,000 / 600 / 100 / 50 requests per 5 minutes and IP)."
+      "rules": 7,
+      "$comment": "Second audit (N5): AWS WAF is ON by default (-c wafEnabled=false turns it off). One web ACL at CloudFront (5 USD/month) with 7 rules (1 USD/month each): five per-IP rate-based rules (admin, webhook, sign-in, WebSocket handshake, everything else) and the two free AWS managed rule groups (Known bad inputs: block; Common rule set: count). 12 USD/month whether or not there are meetings, plus 0.60 USD per million requests that reach CloudFront (SPA files, API calls, WebSocket handshakes; WebSocket frames are not inspected). The web ACL uses about 1,050 of the 1,500 WCU included in the base request price. Third audit (I1, I2): the rate rules answer 429 with a JSON body instead of 403 and compare paths after URL-decoding and normalising them; neither changes the price, nor do the new default limits (3,000 / 600 / 60 sign-in / 100 / 50 requests per 5 minutes and IP)."
     },
     "accessLog": {
       "enabled": true,

@@ -35,7 +35,7 @@ export interface StackConfig {
   adminBurstLimit: number;
   /**
    * Security review, M3: the throttle of each of the two sign-in routes (`GET /oauth/notion/start`, `.../callback`),
-   * shared by everybody who signs in. Far above what the WAF lets one address send (`wafWebhookRateLimit`,
+   * shared by everybody who signs in. Far above what the WAF lets one address send (`wafSigninRateLimit`,
    * whose class these paths are in), so that one address cannot keep the others from signing in.
    */
   oauthRateLimit: number;
@@ -71,17 +71,18 @@ export interface StackConfig {
    */
   notionEmbed: boolean;
   /**
-   * Attach an AWS WAF web ACL to the distribution (second audit, N5: on by default; 11 USD/month plus
+   * Attach an AWS WAF web ACL to the distribution (second audit, N5: on by default; 12 USD/month plus
    * 0.60 USD per million requests): per-IP rate limits per class of path and two AWS managed rule groups.
    */
   wafEnabled: boolean;
   /**
    * Requests per 5 minutes from one client IP above which WAF blocks that IP, per class of path:
    * `wafRateLimit` = everything not named below (the board API and the site), `wafWebhookRateLimit` =
-   * `/webhooks/*`, `wafWsRateLimit` = WebSocket handshakes (`/ws`), `wafAdminRateLimit` = `/api/admin/*`.
+   * `/webhooks/*`, `wafSigninRateLimit` = `/oauth/*` and `/api/join`, `wafWsRateLimit` = WebSocket handshakes (`/ws`), `wafAdminRateLimit` = `/api/admin/*`.
    */
   wafRateLimit: number;
   wafWebhookRateLimit: number;
+  wafSigninRateLimit: number;
   wafWsRateLimit: number;
   wafAdminRateLimit: number;
   /**
@@ -207,7 +208,7 @@ export const DEFAULT_CONFIG: StackConfig = {
   sweepEnabled: true,
   sweepRateMinutes: 1,
   llmProvider: 'bedrock',
-  // Above the idle cost with WAF on (about 12.5 USD/month): a budget that alerts every month says nothing.
+  // Above the idle cost with WAF on (about 14.5 USD/month): a budget that alerts every month says nothing.
   budgetUsd: 25,
   httpRateLimit: 200,
   httpBurstLimit: 400,
@@ -215,7 +216,7 @@ export const DEFAULT_CONFIG: StackConfig = {
   webhookBurstLimit: 20,
   adminRateLimit: 1,
   adminBurstLimit: 5,
-  // 20 requests/s: 10 times the 2 requests/s (600 per 5 minutes) one address is allowed by the WAF.
+  // 20 requests/s: 100 times the 0.2 requests/s (60 per 5 minutes) one address is allowed by the WAF.
   oauthRateLimit: 20,
   oauthBurstLimit: 40,
   wsRateLimit: 50,
@@ -230,6 +231,9 @@ export const DEFAULT_CONFIG: StackConfig = {
   wafEnabled: true,
   wafRateLimit: 3000,
   wafWebhookRateLimit: 600,
+  // 60 per 5 minutes = one sign-in or join every 5 seconds from one address: a person does it once; a NAT of
+  // 10 people signing in together uses about 30 (start + callback each).
+  wafSigninRateLimit: 60,
   wafWsRateLimit: 100,
   wafAdminRateLimit: 50,
   accessLogs: true,
@@ -391,6 +395,7 @@ export function configFromContext(get: Lookup): StackConfig {
     wafEnabled: bool(get('wafEnabled'), d.wafEnabled, 'wafEnabled'),
     wafRateLimit: wafRate(get('wafRateLimit'), d.wafRateLimit),
     wafWebhookRateLimit: wafRate(get('wafWebhookRateLimit'), d.wafWebhookRateLimit, 'wafWebhookRateLimit'),
+    wafSigninRateLimit: wafRate(get('wafSigninRateLimit'), d.wafSigninRateLimit, 'wafSigninRateLimit'),
     wafWsRateLimit: wafRate(get('wafWsRateLimit'), d.wafWsRateLimit, 'wafWsRateLimit'),
     wafAdminRateLimit: wafRate(get('wafAdminRateLimit'), d.wafAdminRateLimit, 'wafAdminRateLimit'),
     accessLogs: bool(get('accessLogs'), d.accessLogs, 'accessLogs'),

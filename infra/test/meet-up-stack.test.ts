@@ -925,7 +925,7 @@ describe('MeetUpStack configuration flags', () => {
     it('lets nothing but the board be framed: the account screen and the pages a sign-in ends on keep DENY and frame-ancestors none (security review, L4)', () => {
       // Every page of the site but the board itself.
       const pages = fs.readdirSync(path.resolve(infraDir, '..', 'web')).filter((name) => name.endsWith('.html') && name !== 'index.html').map((name) => `/${name}`).sort();
-      expect(pages).toEqual(['/account.html', '/connect-failed.html', '/connected.html', '/privacy.html', '/terms.html', '/tokushoho.html']);
+      expect(pages).toEqual(['/account.html', '/connect-failed.html', '/connected.html', '/privacy.html', '/terms.html', '/tokushoho.html', '/welcome.html']);
       expect([...UNFRAMED_PAGES].sort()).toEqual(pages);
       const behaviors = distributionConfig(embedded).CacheBehaviors as any[];
       const site = distributionConfig(embedded).DefaultCacheBehavior;
@@ -1043,7 +1043,7 @@ describe('MeetUpStack configuration flags', () => {
     const app = new App();
     const stack = new MeetUpWafStack(app, 'Waf', {
       env: { account: '111111111111', region: 'us-east-1' },
-      rateLimits: { general: 750, webhook: 400, ws: 200, admin: 20 },
+      rateLimits: { general: 750, webhook: 400, signin: 30, ws: 200, admin: 20 },
     });
     const template = Template.fromStack(stack);
     const acl = (): Record<string, any> => Object.values(template.findResources('AWS::WAFv2::WebACL') as Record<string, Resource>)[0]!.Properties;
@@ -1069,26 +1069,37 @@ describe('MeetUpStack configuration flags', () => {
       expect(stack.resolve(stack.webAclArn)).toEqual({ 'Fn::GetAtt': [expect.stringMatching(/^WebAcl/), 'Arn'] });
     });
 
-    it('has six rules with distinct priorities, in this order', () => {
+    it('has seven rules with distinct priorities, in this order', () => {
       expect((acl().Rules as Array<Record<string, any>>).map((r) => [r.Priority, r.Name])).toEqual([
         [0, 'RateLimitAdminPerIp'],
         [1, 'RateLimitWebhookPerIp'],
-        [2, 'RateLimitWsPerIp'],
-        [3, 'RateLimitPerIp'],
-        [4, 'AWSManagedRulesKnownBadInputsRuleSet'],
-        [5, 'AWSManagedRulesCommonRuleSet'],
+        [2, 'RateLimitSigninPerIp'],
+        [3, 'RateLimitWsPerIp'],
+        [4, 'RateLimitPerIp'],
+        [5, 'AWSManagedRulesKnownBadInputsRuleSet'],
+        [6, 'AWSManagedRulesCommonRuleSet'],
       ]);
     });
 
-    it('the sign-in routes and the first step of joining are in the class of the webhooks: what anybody can call without a key has the per-address limit of that class, not the general one (security review, M3)', () => {
+    it('the webhook class holds only /webhooks/: it no longer matches the sign-in routes or /api/join', () => {
       expect(rule('RateLimitWebhookPerIp')).toMatchObject({
+        Action: tooMany,
+        Statement: { RateBasedStatement: { Limit: 400, AggregateKeyType: 'IP', EvaluationWindowSec: 300, ScopeDownStatement: startsWith('/webhooks/') } },
+      });
+      const text = JSON.stringify(rule('RateLimitWebhookPerIp'));
+      expect(text).not.toContain('/oauth/');
+      expect(text).not.toContain('/api/join');
+    });
+
+    it('the sign-in routes and the first step of joining have a rate rule of their own, with the configured limit (security review, M3)', () => {
+      expect(rule('RateLimitSigninPerIp')).toMatchObject({
         Action: tooMany,
         Statement: {
           RateBasedStatement: {
-            Limit: 400,
+            Limit: 30,
             AggregateKeyType: 'IP',
             EvaluationWindowSec: 300,
-            ScopeDownStatement: { OrStatement: { Statements: [startsWith('/webhooks/'), startsWith('/oauth/'), startsWith('/api/join')] } },
+            ScopeDownStatement: { OrStatement: { Statements: [startsWith('/oauth/'), startsWith('/api/join')] } },
           },
         },
       });
@@ -1106,8 +1117,8 @@ describe('MeetUpStack configuration flags', () => {
       });
     });
 
-    it('the general rate limit covers exactly what the three classes do not', () => {
-      expect(WAF_PATH_CLASSES).toEqual({ admin: ['/api/admin/'], webhook: ['/webhooks/', '/oauth/', '/api/join'], ws: ['/ws'] });
+    it('the general rate limit covers exactly what the four classes do not', () => {
+      expect(WAF_PATH_CLASSES).toEqual({ admin: ['/api/admin/'], webhook: ['/webhooks/'], signin: ['/oauth/', '/api/join'], ws: ['/ws'] });
       expect(rule('RateLimitPerIp')).toMatchObject({
         Action: tooMany,
         Statement: {
@@ -1127,7 +1138,7 @@ describe('MeetUpStack configuration flags', () => {
       expect(acl().CustomResponseBodies).toEqual({ rateLimited: { ContentType: 'APPLICATION_JSON', Content: '{"error":"rate_limited"}' } });
       expect(JSON.parse(acl().CustomResponseBodies.rateLimited.Content)).toEqual({ error: 'rate_limited' });
       const rateRules = (acl().Rules as Array<Record<string, any>>).filter((r) => r.Statement.RateBasedStatement);
-      expect(rateRules).toHaveLength(4);
+      expect(rateRules).toHaveLength(5);
       for (const r of rateRules) expect([r.Name, r.Action]).toEqual([r.Name, tooMany]);
     });
 
@@ -1164,9 +1175,9 @@ describe('MeetUpStack configuration flags', () => {
 
     it('never samples requests (a sampled webhook request would record the secret path), and logs nowhere', () => {
       const configs = [acl().VisibilityConfig, ...(acl().Rules as Array<Record<string, any>>).map((r) => r.VisibilityConfig)];
-      expect(configs).toHaveLength(7);
+      expect(configs).toHaveLength(8);
       for (const config of configs) expect(config).toMatchObject({ SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true });
-      expect(new Set(configs.map((c) => c.MetricName)).size).toBe(7);
+      expect(new Set(configs.map((c) => c.MetricName)).size).toBe(8);
       template.resourceCountIs('AWS::WAFv2::LoggingConfiguration', 0);
     });
   });
@@ -1474,7 +1485,7 @@ describe('MeetUpStack configuration flags', () => {
       const defaults = Object.values(synth(ON).findResources('AWS::ApiGatewayV2::Stage', { Properties: { StageName: '$default' } }) as Record<string, Resource>)[0]!;
       expect(defaults.Properties.RouteSettings[START]).toEqual({ ThrottlingRateLimit: 20, ThrottlingBurstLimit: 40 });
       expect(defaults.Properties.RouteSettings[CALLBACK]).toEqual({ ThrottlingRateLimit: 20, ThrottlingBurstLimit: 40 });
-      expect(configFromContext(() => undefined)).toMatchObject({ oauthRateLimit: 20, oauthBurstLimit: 40, wafWebhookRateLimit: 600 });
+      expect(configFromContext(() => undefined)).toMatchObject({ oauthRateLimit: 20, oauthBurstLimit: 40, wafWebhookRateLimit: 600, wafSigninRateLimit: 60 });
     });
 
     it('sends /oauth/* to the API at the edge: never cached, with the query string and the cookie, HTTPS only', () => {
@@ -1709,6 +1720,7 @@ describe('configFromContext', () => {
       wafEnabled: true,
       wafRateLimit: 3000,
       wafWebhookRateLimit: 600,
+      wafSigninRateLimit: 60,
       wafWsRateLimit: 100,
       wafAdminRateLimit: 50,
       accessLogs: true,
@@ -1824,6 +1836,7 @@ describe('configFromContext', () => {
         wafEnabled: 'false',
         wafRateLimit: '300',
         wafWebhookRateLimit: '10',
+        wafSigninRateLimit: '15',
         wafWsRateLimit: 2_000_000_000,
         wafAdminRateLimit: '11',
         accessLogs: 'false',
@@ -1846,6 +1859,7 @@ describe('configFromContext', () => {
       wafEnabled: false,
       wafRateLimit: 300,
       wafWebhookRateLimit: 10,
+      wafSigninRateLimit: 15,
       wafWsRateLimit: 2_000_000_000,
       wafAdminRateLimit: 11,
       accessLogs: false,
@@ -1929,6 +1943,8 @@ describe('configFromContext', () => {
     ['wafRateLimit', '2.5'],
     ['wafRateLimit', '2000000001'],
     ['wafWebhookRateLimit', '9'],
+    ['wafSigninRateLimit', '9'],
+    ['wafSigninRateLimit', 'often'],
     ['wafWsRateLimit', '0'],
     ['wafAdminRateLimit', '2000000001'],
     ['wafAdminRateLimit', 'many'],
