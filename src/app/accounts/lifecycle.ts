@@ -22,9 +22,12 @@ import {
   SESSION_PREFIX,
   SESSION_SECONDS,
   SESSION_SEEN_PREFIX,
+  SIGNUPS_COUNTED_PREFIX,
   SIGNUPS_PREFIX,
   SIGNUPS_REPORTED_PREFIX,
   SIGNUPS_SECONDS,
+  SIGNUP_ADMITTED,
+  SIGNUP_COUNTING,
   USER_PREFIX,
 } from '../config.js';
 import type { AppConfig } from '../config.js';
@@ -91,12 +94,21 @@ export function createLifecycle(
     log.info('account deleted', { orgId });
   }
 
-  /** Whether one more account may be made today (`AppConfig.maxSignupsPerDay`): counted here, atomically. */
-  async function mayMakeAccount(): Promise<boolean> {
+  /**
+   * Whether `userId` may make an account today (`AppConfig.maxSignupsPerDay`). The day counts people, not
+   * accounts: a person takes a place once (the mark first, atomically, then the count), and whoever has
+   * one makes an account again without taking another. Of whoever is refused nothing is kept.
+   */
+  async function mayMakeAccount(userId: string): Promise<boolean> {
     const { maxSignupsPerDay } = config;
     if (maxSignupsPerDay === 0) return true;
     const day = usageDay(clock.now());
-    if ((await system.increment(SIGNUPS_PREFIX + day, SIGNUPS_SECONDS)) <= maxSignupsPerDay) return true;
+    const mark = `${SIGNUPS_COUNTED_PREFIX}${day}:${userId}`;
+    // Somebody else has the mark: this person was counted today (and let in or not), or is being counted
+    // right now by another sign-in of theirs, which is the one that goes on.
+    if (!(await system.setIfAbsent(mark, SIGNUP_COUNTING, SIGNUPS_SECONDS))) return (await system.get(mark)) === SIGNUP_ADMITTED;
+    if ((await system.increment(SIGNUPS_PREFIX + day, SIGNUPS_SECONDS)) <= maxSignupsPerDay) return system.replace(mark, SIGNUP_COUNTING, SIGNUP_ADMITTED);
+    await system.delete(mark);
     if (await system.setIfAbsent(SIGNUPS_REPORTED_PREFIX + day, clock.now(), SIGNUPS_SECONDS)) {
       // Stryker disable next-line StringLiteral: log text
       log.error('the limit of new accounts per day is reached: nobody new can sign up until tomorrow (Tokyo)', { day, maxSignupsPerDay });
@@ -110,7 +122,7 @@ export function createLifecycle(
     // What leads to an account of which the person is no member (a removal or an erasure that did not
     // finish) leads nowhere: nobody becomes a member, let alone an owner, by signing in.
     if (lead !== undefined && (await memberIds(lead)).includes(userId)) return { orgId: lead, created: false };
-    if (!(await mayMakeAccount())) return { failed: 'signups' };
+    if (!(await mayMakeAccount(userId))) return { failed: 'signups' };
     // A new one, with the person as its owner: only here is anybody made an owner by signing in. The
     // owner's row first, so that what leads to an account always finds its member.
     const fresh = NEW_ORG_PREFIX + ids.randomId();
@@ -204,13 +216,13 @@ export function createLifecycle(
       // writes one that is not: whoever was taken out of the account meanwhile is signed in nowhere.
       // (A member from before the day of joining was recorded gets today.)
       if (!(await changeMember(orgId, userId, ({ role, joinedAt = clock.now() }) => ({ role, name, joinedAt })))) return { failed: 'membership' };
-      // While the deletion of the account is scheduled nothing of it is read, and no token is taken in.
-      if ((await deletionOf(orgId)) === undefined) {
-        await orgTokens.put(orgId, userId, 'notion', person.accessToken);
-        if (person.refreshToken === undefined) await orgTokens.delete(orgId, userId, 'notion-refresh');
-        else await orgTokens.put(orgId, userId, 'notion-refresh', person.refreshToken);
-        orgConnections.forget(orgId, userId, 'notion');
-      }
+      await orgTokens.put(orgId, userId, 'notion', person.accessToken);
+      if (person.refreshToken === undefined) await orgTokens.delete(orgId, userId, 'notion-refresh');
+      else await orgTokens.put(orgId, userId, 'notion-refresh', person.refreshToken);
+      orgConnections.forget(orgId, userId, 'notion');
+      // While the deletion of the account is scheduled no token is kept. Asked after the token was stored:
+      // a deletion that is scheduled in this very moment finds the token and removes it, or is found here.
+      if ((await deletionOf(orgId)) !== undefined) await removeTokens(orgId, userId);
       // Deleting an account does not reset the month: what the person's deleted account used counts here.
       await metering.carryIn(orgId, userId);
       // Rotation: a session id from before the sign-in is worth nothing after it, and the new one is made

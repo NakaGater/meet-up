@@ -30,6 +30,7 @@ import {
   USER_B,
   attemptSignIn,
   connectionWebhook,
+  deleteForGood,
   deliver,
   endLive,
   expectAppError,
@@ -682,6 +683,44 @@ describe('the brake on new accounts (the operator sets how many may be made per 
     const done = await Promise.all(people.map((userId, n) => attemptSignIn(w, userId, `ntn_RACER-${n}`)));
     expect(done.map((result) => result.redirectUrl).sort()).toEqual([STOPPED, STOPPED, STOPPED, CONNECTED, CONNECTED]);
     expect((await keys(w)).filter((key) => key.startsWith('user:notion:'))).toHaveLength(2);
+  });
+
+  it('counts people, not accounts: whoever deletes their account and makes a new one, however often, takes one place of the day', async () => {
+    const w = setup({ maxSignupsPerDay: 2 });
+    for (let n = 0; n < 4; n += 1) await deleteForGood(w, await signIn(w, USER_A, TOKEN_A));
+    expect(await w.config.counter('signups:2026-01-01')).toBe(1);
+    // The other place of the day is still there for somebody new, and the day is full with them.
+    await signIn(w, USER_B, TOKEN_B);
+    expect((await attemptSignIn(w, USER_C, TOKEN_C)).redirectUrl).toBe(STOPPED);
+    // Whoever was counted today makes an account again even on a full day.
+    await signIn(w, USER_A, TOKEN_A);
+    // What says that a person was counted names the person and the day and nothing else, and runs out with the count.
+    const mark = `signups:counted:2026-01-01:${USER_A}`;
+    expect((await keys(w)).filter((key) => key.startsWith('signups:'))).toEqual([mark, `signups:counted:2026-01-01:${USER_B}`, 'signups:reported:2026-01-01']);
+    w.clock.advance(2 * DAY - 1);
+    expect(await w.config.get(mark)).toBe('admitted');
+    w.clock.advance(1);
+    expect(await w.config.get(mark)).toBeUndefined();
+  });
+
+  it('takes one place for a person whose first sign-ins arrive at the same moment, and makes them one account', async () => {
+    const w = setup({ maxSignupsPerDay: 2 });
+    const done = await Promise.all([1, 2, 3].map(() => attemptSignIn(w, USER_A, TOKEN_A)));
+    // (Only the one that is counted goes on: the others cannot know yet whether it will be let in.)
+    expect(done.map((result) => result.redirectUrl).sort()).toEqual([STOPPED, STOPPED, CONNECTED]);
+    expect(await w.config.counter('signups:2026-01-01')).toBe(1);
+    expect((await signIn(w, USER_A, TOKEN_A)).orgId).toBe(done.find((result) => result.orgId !== undefined)?.orgId);
+    await signIn(w, USER_B, TOKEN_B);
+  });
+
+  it('lets nobody in on a full day by trying twice at the same moment, and keeps nothing of who was refused', async () => {
+    const w = setup({ maxSignupsPerDay: 1 });
+    await signIn(w, USER_A, TOKEN_A);
+    const before = await keys(w);
+    const done = await Promise.all([1, 2].map(() => attemptSignIn(w, USER_C, TOKEN_C)));
+    expect(done).toEqual([{ redirectUrl: STOPPED }, { redirectUrl: STOPPED }]);
+    expect((await attemptSignIn(w, USER_C, TOKEN_C)).redirectUrl).toBe(STOPPED);
+    expect((await keys(w)).filter((key) => !before.includes(key) && !key.startsWith('oauth:'))).toEqual(['signups:reported:2026-01-01']);
   });
 
   it('is off unless the operator sets it (0)', async () => {
@@ -1428,6 +1467,23 @@ describe('deleting an account is scheduled first', () => {
     }
     expect(w.calls(a.notion)).toEqual({});
     expect(w.summarizer.inputs).toEqual([]);
+  });
+
+  it('keeps no token of a sign-in that was storing it in the moment the deletion was scheduled', async () => {
+    const w = setup();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    const put = w.orgTokens.put.bind(w.orgTokens);
+    let once = true;
+    w.orgTokens.put = async (...args) => {
+      if (once) {
+        once = false;
+        await w.app.deleteAccount(a.write);
+      }
+      return put(...args);
+    };
+    const again = await signIn(w, USER_A, TOKEN_A, { refreshToken: 'nrt_REFRESH-OF-A' });
+    for (const kind of ['notion', 'notion-refresh'] as const) expect(await w.orgTokens.get(a.orgId, USER_A, kind)).toBeUndefined();
+    expect((await w.app.me(again.read)).notion).toEqual({ connected: false });
   });
 
   it('keeps no token of anybody who signs in while it is scheduled: the session is all they get, with or without a refresh token', async () => {

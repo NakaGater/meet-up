@@ -1039,7 +1039,7 @@ describe('the cap on live boards is per account', () => {
     expect(await meetingsOf(w, w.a)).toHaveLength(1);
   });
 
-  it('all accounts together have at most as many live boards as the operator set; the boards of the default org neither count nor are capped', async () => {
+  it('the accounts on the free plan together have at most as many live boards as the operator set; the boards of the default org neither count nor are capped', async () => {
     const w = setup({ maxLiveAccountMeetings: 2 });
     const { a, b } = await twoPeople(w);
     const own = await webhook(w);
@@ -1060,7 +1060,7 @@ describe('the cap on live boards is per account', () => {
     await meet(b, 6);
     expect((await liveOf(w)).length).toBe(5);
     expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([
-      { level: 'warn', message: 'too many live boards of all accounts: this meeting gets none for now', data: { orgId: b.orgId } },
+      { level: 'warn', message: 'too many live boards of the accounts on the free plan: this meeting gets none for now', data: { orgId: b.orgId } },
     ]);
     expect(w.calls(b.notion).postBoardLink).toBeUndefined();
     // The default org still gets its boards.
@@ -1072,6 +1072,38 @@ describe('the cap on live boards is per account', () => {
     await w.meetings.commit({ ...(first as NonNullable<typeof first>), status: 'ended', writeCount: (first?.writeCount as number) + 1 }, first?.writeCount as number, []);
     await deliver(w, path, pageId(6));
     expect((await w.meetings.listMeetings(b.orgId, 10)).meetings).toHaveLength(2);
+  });
+
+  it('an account that pays is never refused a board because the free ones filled theirs, and its boards take no room of theirs', async () => {
+    const w = setup({ maxLiveAccountMeetings: 2 });
+    const { a, b } = await twoPeople(w);
+    const paid = await signIn(w, userIdOf(3), 'ntn_ACCESS-TOKEN-OF-WHO-PAYS');
+    await w.app.setAccountPlan(ADMIN, paid.orgId, { plan: 'business' });
+    const path = await connectionWebhook(w);
+    let n = 0;
+    const meet = async (person: Person) => {
+      n += 1;
+      record(person.notion, pageId(n), pageId(n).replace(/^0/, 'b'));
+      await w.app.addWatchedPage(person.write, pageId(n));
+      await deliver(w, path, pageId(n));
+    };
+    const liveBoards = async (person: Person) => (await liveOf(w)).filter((meeting) => meeting.orgId === person.orgId).length;
+    // Three boards of the one that pays: more than the free plans may have together, and none of theirs.
+    for (let board = 0; board < 3; board += 1) await meet(paid);
+    await meet(a);
+    await meet(b);
+    expect([await liveBoards(paid), await liveBoards(a), await liveBoards(b)]).toEqual([3, 1, 1]);
+    // The free plans are full now; the one that pays is not.
+    w.fromNowOn();
+    await meet(b);
+    await meet(paid);
+    expect([await liveBoards(paid), await liveBoards(a), await liveBoards(b)]).toEqual([4, 1, 1]);
+    expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([
+      { level: 'warn', message: 'too many live boards of the accounts on the free plan: this meeting gets none for now', data: { orgId: b.orgId } },
+    ]);
+    // Its own limit still holds for it (the operator's cap per account).
+    for (let board = 0; board < 8; board += 1) await meet(paid);
+    expect(await liveBoards(paid)).toBe(w.appConfig.maxLiveMeetingsPerOrg);
   });
 
   it('holds for boards the sweep would make as well', async () => {

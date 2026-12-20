@@ -50,24 +50,29 @@ export function createNotionSource({ k, creation, accounts, metering, publicConn
   /**
    * What keeps one more board of account `orgId` from going live ('' = nothing): `org`, the account has as
    * many as it may (the lower of `AppConfig.maxLiveMeetingsPerOrg` and its plan's `liveMeetings`), or
-   * `all`, the accounts together have `AppConfig.maxLiveAccountMeetings`. The default org's boards count for neither.
+   * `pool`, the accounts on a pooled plan (the free one) together have `AppConfig.maxLiveAccountMeetings`.
+   * Like the pool of AI hours, that cap is the pooled plans' alone: the boards of an account that pays
+   * neither count toward it nor are refused by it. The default org's boards count for neither.
    */
-  async function fullFor(orgId: string): Promise<'' | 'org' | 'all'> {
+  async function fullFor(orgId: string): Promise<'' | 'org' | 'pool'> {
+    const planOf = async (id: string) => PLANS[(await metering.planOf(id)).plan];
+    const plan = await planOf(orgId);
     let own = 0;
-    let all = 0;
+    let pool = 0;
     for (const meetingId of await meetings.listLiveMeetingIds()) {
       const live = (await meetings.getMeeting(meetingId))?.orgId ?? DEFAULT_ORG_ID;
-      if (live !== DEFAULT_ORG_ID) all += 1;
       if (live === orgId) own += 1;
+      // (An account that pays asks for no other account's plan: the pool is not its business.)
+      if (plan.pooled === true && live !== DEFAULT_ORG_ID && (await planOf(live)).pooled === true) pool += 1;
     }
-    if (all >= config.maxLiveAccountMeetings) return 'all';
-    const { liveMeetings = config.maxLiveMeetingsPerOrg } = PLANS[(await metering.planOf(orgId)).plan];
+    if (pool >= config.maxLiveAccountMeetings) return 'pool';
+    const { liveMeetings = config.maxLiveMeetingsPerOrg } = plan;
     return own >= Math.min(liveMeetings, config.maxLiveMeetingsPerOrg) ? 'org' : '';
   }
   /** What the log says of a board that was not made. */
   const FULL = {
     org: 'too many live boards of the org: this meeting gets none for now',
-    all: 'too many live boards of all accounts: this meeting gets none for now',
+    pool: 'too many live boards of the accounts on the free plan: this meeting gets none for now',
   };
 
   const provider: MeetingSourceProvider<NotionSource, DetectedMeetingBlock> = {

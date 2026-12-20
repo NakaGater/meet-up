@@ -115,8 +115,10 @@ export interface AppConfig {
    */
   maxSignupsPerDay: number;
   /**
-   * Most live boards all orgs other than the default one may have together: beyond it a meeting gets no
-   * board until another ended (as with `maxLiveMeetingsPerOrg`, and checked the same way).
+   * Most live boards the accounts on a pooled plan (the free one) may have together: beyond it a meeting
+   * of such an account gets no board until another of them ended (as with `maxLiveMeetingsPerOrg`, and
+   * checked the same way). Like `monthlyAiHoursCap` it is the free plan's pool: an account that pays
+   * neither counts toward it nor is refused by it, and the default org has no part in it.
    */
   maxLiveAccountMeetings: number;
 }
@@ -275,7 +277,15 @@ export const USER_PREFIX = 'user:notion:';
 export const SIGNUPS_PREFIX = 'signups:';
 /** Set once the day's limit was reported in the log: followed by the day. */
 export const SIGNUPS_REPORTED_PREFIX = 'signups:reported:';
-/** How long both are kept. */
+/**
+ * Who was counted on a day (the day counts people, not accounts): followed by `<day>:<Notion user id>`.
+ * SIGNUP_COUNTING while the person is being counted, SIGNUP_ADMITTED once they have a place of the day.
+ * Nothing else is kept of the person, and nothing of whoever was refused.
+ */
+export const SIGNUPS_COUNTED_PREFIX = 'signups:counted:';
+export const SIGNUP_COUNTING = 'counting';
+export const SIGNUP_ADMITTED = 'admitted';
+/** How long all of them are kept. */
 export const SIGNUPS_SECONDS = 2 * 24 * 3600;
 export const NEW_ORG_PREFIX = 'org_';
 export const MEMBER_PREFIX = 'member:';
