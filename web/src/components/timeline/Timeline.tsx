@@ -11,6 +11,7 @@ import { clockAt } from '../../time.js';
 import type { Ctx, ViewProps } from '../ctx.js';
 import { TimelineIcon } from '../icons.js';
 import { buildTimeline, cursorAtIndex, historyNotes, indexAtTime, indexOfCursor, momentAt, percent } from './model.js';
+import { Button } from '../../ui/Button.js';
 
 const NOTE = { idle: '', loading: '履歴を読み込み中…', error: '履歴を読み込めませんでした。', ready: 'まだ記録がありません。' } as const;
 
@@ -111,10 +112,10 @@ export function Timeline({ ctx, ui }: ViewProps): JSX.Element {
   }, [ui.timelineOpen]);
   return (
     <footer class="tl" aria-label="タイムライン" data-open={ui.timelineOpen} data-replay={model.replaying}>
-      <button type="button" class="btn" data-tone="ghost" title="議論の流れをさかのぼる" aria-expanded={ui.timelineOpen} onClick={ui.toggleTimeline}>
+      <Button variant="ghost" title="議論の流れをさかのぼる" aria-expanded={ui.timelineOpen} onClick={ui.toggleTimeline}>
         {TimelineIcon}
         タイムライン
-      </button>
+      </Button>
       {ui.timelineOpen && <Track ctx={ctx} />}
       {ui.timelineOpen && notes.length > 0 && (
         <ul class="tl-notes" aria-label="履歴についての注記">
@@ -126,9 +127,9 @@ export function Timeline({ ctx, ui }: ViewProps): JSX.Element {
         </ul>
       )}
       {model.replaying && (
-        <button type="button" class="btn livebtn" title="最新の状態に戻る" onClick={() => store.replayTo(null)}>
+        <Button class="livebtn" title="最新の状態に戻る" onClick={() => store.replayTo(null)}>
           ライブに戻る
-        </button>
+        </Button>
       )}
     </footer>
   );

@@ -26,6 +26,8 @@ import { NameForm } from './shell/NameForm.js';
 import { Toasts } from './shell/Toasts.js';
 import { TopBar } from './shell/TopBar.js';
 import { Timeline } from './timeline/Timeline.js';
+import { BOARD_NAME } from '../ui/brand.js';
+import { Button } from '../ui/Button.js';
 
 type MapComponent = (props: MapViewProps) => JSX.Element;
 
@@ -196,9 +198,9 @@ function Session(props: SessionProps & { name: string }): JSX.Element {
         <h1>{problem.title}</h1>
         <p>{problem.text}</p>
         {(state.phase === 'error' || state.access === 'denied') && (
-          <button type="button" class="btn" data-tone="primary" onClick={() => void store.refresh()}>
+          <Button variant="primary" onClick={() => void store.refresh()}>
             もう一度試す
-          </button>
+          </Button>
         )}
       </main>
     );
@@ -221,7 +223,7 @@ function Meeting(props: AppProps & { route: Route }): JSX.Element {
   if (name === '') {
     return (
       <main class="state">
-        <h1>ライブ議事ボードに参加</h1>
+        <h1>{BOARD_NAME}に参加</h1>
         <NameForm title="表示名の入力" initial="" submitLabel="参加する" onSubmit={join} />
       </main>
     );

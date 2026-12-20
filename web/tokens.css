@@ -1,0 +1,209 @@
+/* Design tokens: the single source of the product's look. Everything else (web/styles.css, web/src/ui, Storybook) reads these
+   custom properties and never repeats a literal value; web/src/ui/tokens.test.ts fails when styles.css does.
+   Light is the default; the dark values replace only what differs, under :root[data-theme="dark"].
+   Colour carries meaning only: green = pro, red = con / conflict, blue = decision, amber = open / needs checking,
+   teal = action, violet = issue. Contrast of every text/background pair listed in tokens.test.ts is checked (WCAG 2.2 AA). */
+
+:root {
+  /* ---- colour: surfaces (calm, paper-like) ---- */
+  --c-bg: #f4f2ed;
+  --c-canvas: #efede7;
+  --c-surface: #ffffff;
+  --c-surface-sunken: #f8f7f3;
+  --c-surface-raised: #ffffff;
+  --c-grid-dot: #d6d2c7;
+
+  /* ---- colour: text ---- */
+  --c-text: #1e1d1a;
+  --c-text-secondary: #55524a;
+  --c-muted: #6a665c;
+
+  /* ---- colour: lines ---- */
+  --c-border: #e3dfd5; /* decorative separators */
+  --c-border-strong: #cdc8bb; /* decorative emphasis */
+  --c-border-control: #8a867d; /* the boundary of an input: >= 3:1 against its surface (WCAG 1.4.11) */
+
+  /* ---- colour: semantic roles ---- */
+  --c-accent: #1c5bd0;
+  --c-danger: #b83148;
+  --c-success: #18764f;
+  --c-warning: #8a5800;
+  --c-focus: #1c5bd0;
+  --c-live: #be3232;
+  --c-on-accent: #ffffff;
+  --c-on-live: #ffffff;
+
+  /* ---- colour: card kinds (the board's vocabulary) ---- */
+  --kind-issue: #5746d4;
+  --kind-pro: var(--c-success);
+  --kind-con: var(--c-danger);
+  --kind-decision: var(--c-accent);
+  --kind-open: var(--c-warning);
+  --kind-action: #096d7a;
+  --kind-fact: #51607a;
+  --kind-parking: #6b5e46;
+  --kind-note: #7a6000;
+  --tint: 11%; /* how much of a kind colour tints its card */
+  --c-note-bg: #fff3ae;
+  --c-note-line: #ecd97a;
+
+  /* ---- colour: utility ---- */
+  --c-scrim: rgba(15, 14, 10, 0.45);
+  --c-highlight: #ffd84a;
+  --c-highlight-edge: #e0a800;
+  --c-glow: #ffc93c;
+  --c-hatch: color-mix(in srgb, var(--kind-open) 4%, transparent); /* the stripes of a card the AI is unsure about */
+  --c-shadow-plate: rgba(30, 25, 15, 0.16);
+  --c-black: #000;
+  --c-on-peer: #fff;
+  --avatar-bg-s: 55%;
+  --avatar-bg-l: 90%;
+  --avatar-fg-s: 60%;
+  --avatar-fg-l: 26%;
+  --peer-s: 65%;
+  --peer-l: 45%;
+
+  /* ---- shadow ---- */
+  --shadow-1: 0 1px 2px rgba(40, 34, 20, 0.06), 0 1px 1px rgba(40, 34, 20, 0.04);
+  --shadow-2: 0 4px 14px rgba(40, 34, 20, 0.1), 0 1px 3px rgba(40, 34, 20, 0.06);
+  --shadow-3: 0 14px 40px rgba(30, 25, 15, 0.18), 0 2px 8px rgba(30, 25, 15, 0.08);
+
+  /* ---- typography ---- */
+  --font-sans: "Inter", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px; /* body */
+  --fs-lg: 15px;
+  --fs-xl: 16px;
+  --fs-2xl: 18px;
+  --fs-3xl: 20px;
+  --fs-4xl: 22px;
+  --fs-5xl: 24px;
+  --fs-6xl: 28px;
+  --fs-display: clamp(26px, 3.2vw, 44px);
+  --fs-headline: clamp(18px, 1.7vw, 24px);
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --fw-heavy: 800;
+  --lh-tight: 1.3;
+  --lh-body: 1.55;
+  --lh-loose: 1.7;
+
+  /* ---- spacing (named by their px value) ---- */
+  --sp-2: 2px;
+  --sp-4: 4px;
+  --sp-6: 6px;
+  --sp-8: 8px;
+  --sp-12: 12px;
+  --sp-16: 16px;
+  --sp-20: 20px;
+  --sp-24: 24px;
+  --sp-32: 32px;
+  --sp-40: 40px;
+  --sp-48: 48px;
+  --sp-64: 64px;
+
+  /* ---- radius ---- */
+  --r-2: 2px;
+  --r-6: 6px;
+  --r-8: 8px;
+  --r-10: 10px;
+  --r-12: 12px;
+  --r-16: 16px;
+  --r-24: 24px;
+  --r-pill: 99px;
+
+  /* ---- target size (WCAG 2.2 AA 2.5.8 asks for 24px; controls are larger) ---- */
+  --target-min: 24px;
+  --control-h: 32px;
+  --control-h-lg: 36px;
+
+  /* ---- motion ---- */
+  --dur-fast: 0.15s;
+  --dur-base: 0.25s;
+  --dur-slow: 0.4s;
+  --dur-loop: 1.6s;
+  --dur-loop-slow: 2.4s;
+  --dur-instant: 0.001s; /* what prefers-reduced-motion shortens everything to */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-pop: cubic-bezier(0.2, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.2, 1.2, 0.3, 1);
+
+  /* ---- stacking ---- */
+  --z-base: 1;
+  --z-raised: 2;
+  --z-over: 3;
+  --z-frame: 5;
+  --z-plate: 6;
+  --z-chrome: 8;
+  --z-pop: 9;
+  --z-drag: 10;
+  --z-presence: 12;
+  --z-banner: 15;
+  --z-bar: 20;
+  --z-menu: 60;
+  --z-scrim: 80;
+  --z-toast: 90;
+  --z-skip: 100;
+
+  /* ---- breakpoints: media queries cannot read custom properties, so styles.css repeats these four widths;
+     tokens.test.ts fails when it uses any other. They exist as properties for scripts and Storybook. ---- */
+  --bp-phone: 720px;
+  --bp-compact: 900px;
+  --bp-tablet: 1040px;
+  --bp-wide: 1240px;
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --c-bg: #141518;
+  --c-canvas: #101114;
+  --c-surface: #1d1f23;
+  --c-surface-sunken: #191b1e;
+  --c-surface-raised: #26292e;
+  --c-grid-dot: #25282d;
+
+  --c-text: #ecebe7;
+  --c-text-secondary: #b4b1a8;
+  --c-muted: #a9a69c;
+
+  --c-border: #2c2f35;
+  --c-border-strong: #3d4149;
+  --c-border-control: #777a81;
+
+  --c-accent: #7fb0ff;
+  --c-danger: #ff8598;
+  --c-success: #5cc797;
+  --c-warning: #f0b54a;
+  --c-focus: #7fb0ff;
+  --c-live: #ff6b6b;
+  --c-on-accent: #0b1424;
+  --c-on-live: #1b0d0d;
+
+  --kind-issue: #a79bff;
+  --kind-action: #55c8d3;
+  --kind-fact: #a3b1c9;
+  --kind-parking: #c2b396;
+  --kind-note: #e8cf66;
+  --tint: 16%;
+  --c-note-bg: #3f391c;
+  --c-note-line: #6b6130;
+
+  --c-hatch: color-mix(in srgb, var(--c-black) 10%, transparent);
+
+  --avatar-bg-s: 35%;
+  --avatar-bg-l: 28%;
+  --avatar-fg-s: 70%;
+  --avatar-fg-l: 86%;
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 4px 14px rgba(0, 0, 0, 0.45);
+  --shadow-3: 0 16px 44px rgba(0, 0, 0, 0.6);
+
+  color-scheme: dark;
+}

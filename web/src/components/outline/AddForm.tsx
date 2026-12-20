@@ -5,6 +5,8 @@ import type { ItemKind } from '../../../../src/core/types.js';
 import { KIND_LABEL } from '../../labels.js';
 import type { Ctx } from '../ctx.js';
 import { PlusIcon } from '../icons.js';
+import { Button } from '../../ui/Button.js';
+import { Input, Select } from '../../ui/Field.js';
 
 /** What can be added under a card of each kind (one rule for the outline, the map and the focus). */
 export const CHILD_KINDS: Partial<Record<ItemKind, readonly ItemKind[]>> = {
@@ -36,10 +38,10 @@ export function AddForm({ ctx, parentId, kinds, label, onClose }: AddFormProps):
   if (model.replaying) return null;
   if (!open) {
     return (
-      <button type="button" class="btn addbar" data-tone="ghost" aria-label={label} onClick={() => setOpen(true)}>
+      <Button variant="ghost" class="addbar" aria-label={label} onClick={() => setOpen(true)}>
         {PlusIcon}
         追加
-      </button>
+      </Button>
     );
   }
   const close = (): void => {
@@ -56,20 +58,20 @@ export function AddForm({ ctx, parentId, kinds, label, onClose }: AddFormProps):
   };
   return (
     <form class="addform" aria-label={label} onSubmit={(event) => void submit(event)} onKeyDown={(event) => event.key === 'Escape' && close()}>
-      <select aria-label="種類" value={kind} onChange={(event) => setKind((event.target as HTMLSelectElement).value as ItemKind)}>
+      <Select aria-label="種類" value={kind} onChange={(event) => setKind((event.target as HTMLSelectElement).value as ItemKind)}>
         {kinds.map((option) => (
           <option key={option} value={option}>
             {KIND_LABEL[option]}
           </option>
         ))}
-      </select>
-      <input type="text" aria-label="内容" ref={input} maxLength={MAX_TEXT} value={text} onInput={(event) => setText((event.target as HTMLInputElement).value)} />
-      <button type="submit" class="btn" data-tone="primary" disabled={text.trim() === ''}>
+      </Select>
+      <Input type="text" aria-label="内容" ref={input} maxLength={MAX_TEXT} value={text} onInput={(event) => setText((event.target as HTMLInputElement).value)} />
+      <Button variant="primary" type="submit" disabled={text.trim() === ''}>
         追加
-      </button>
-      <button type="button" class="btn" onClick={close}>
+      </Button>
+      <Button onClick={close}>
         キャンセル
-      </button>
+      </Button>
     </form>
   );
 }

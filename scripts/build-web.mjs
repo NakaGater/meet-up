@@ -1,11 +1,12 @@
 // Builds the web frontend into dist/web:
 //   web/src/main.tsx -> dist/web/assets/app.js (esbuild bundle), index.html, account.html (+ assets/account.js), styles.css, connected.html, connect-failed.html,
+//   styles.css = web/tokens.css (the design tokens) + web/styles.css; the product name in the pages comes from web/src/ui/brand.json,
 //   config.json {apiBaseUrl, wsUrl} from optional env API_BASE_URL / WS_URL
 //   (empty values make the app fall back to same-origin endpoints).
-import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
+import { build, transform } from 'esbuild';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'dist/web');
@@ -31,11 +32,17 @@ for (const [entry, outfile] of [
   logLevel: 'info',
 });
 
-await cp(path.join(root, 'web/index.html'), path.join(out, 'index.html'));
-await cp(path.join(root, 'web/account.html'), path.join(out, 'account.html'));
-await cp(path.join(root, 'web/styles.css'), path.join(out, 'styles.css'));
-// The pages the install of the Notion connection ends on (static: no script, nothing of the install in them).
-for (const page of ['connected.html', 'connect-failed.html']) await cp(path.join(root, 'web', page), path.join(out, page));
+// The product's name is written in one place (web/src/ui/brand.json); the static pages carry {{name}} / {{boardName}} for it.
+const brand = JSON.parse(await readFile(path.join(root, 'web/src/ui/brand.json'), 'utf8'));
+const page = async (name) => {
+  const html = (await readFile(path.join(root, 'web', name), 'utf8')).replaceAll('{{name}}', brand.name).replaceAll('{{boardName}}', brand.boardName);
+  await writeFile(path.join(out, name), html);
+};
+// The pages the install of the Notion connection ends on (connected.html, connect-failed.html) are static: no script, nothing of the install in them.
+for (const name of ['index.html', 'account.html', 'connected.html', 'connect-failed.html']) await page(name);
+// One stylesheet for the pages: the tokens first, then the rules that use them.
+const css = `${await readFile(path.join(root, 'web/tokens.css'), 'utf8')}\n${await readFile(path.join(root, 'web/styles.css'), 'utf8')}`;
+await writeFile(path.join(out, 'styles.css'), (await transform(css, { loader: 'css', minify: true })).code);
 
 const config = { apiBaseUrl: process.env.API_BASE_URL ?? '', wsUrl: process.env.WS_URL ?? '' };
 await writeFile(path.join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);

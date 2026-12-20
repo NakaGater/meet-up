@@ -6,6 +6,9 @@ import type { ComponentChildren, JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { Action } from './account.js';
 import type { Result } from './client.js';
+import { Notice } from '../ui/Banner.js';
+import { Button } from '../ui/Button.js';
+import { ConfirmGroup } from '../ui/ConfirmGroup.js';
 
 /** Runs `task` once, when the component first shows. */
 export function useOnce(task: () => void): void {
@@ -31,9 +34,9 @@ export function useBusy(): [boolean, (task: () => Promise<void>) => Promise<void
 
 export function Problem({ text }: { text: string }): JSX.Element {
   return (
-    <p class="acct-problem" role="alert">
+    <Notice tone="danger" role="alert">
       {text}
-    </p>
+    </Notice>
   );
 }
 
@@ -44,32 +47,21 @@ export function Confirm({ label, question, confirmLabel, busy, onConfirm, onAsk,
   const [asking, setAsking] = useState(false);
   if (!asking) {
     return (
-      <button
-        type="button"
-        class="btn"
-        data-tone="danger"
+      <Button
+        variant="danger"
         onClick={() => {
           setAsking(true);
           onAsk?.();
         }}
       >
         {label}
-      </button>
+      </Button>
     );
   }
   return (
-    <div class="acct-confirm" role="group" aria-label={question}>
+    <ConfirmGroup label={question} framed confirmLabel={confirmLabel} busy={busy} disabled={disabled} onConfirm={onConfirm} onCancel={() => setAsking(false)}>
       <p>{question}</p>
       {children}
-      <div class="acct-row">
-        <button type="button" class="btn" data-tone="danger-solid" disabled={busy || disabled} onClick={onConfirm}>
-          {confirmLabel}
-        </button>
-        <button type="button" class="btn" disabled={busy} onClick={() => setAsking(false)}>
-          やめる
-        </button>
-      </div>
-    </div>
+    </ConfirmGroup>
   );
 }
-

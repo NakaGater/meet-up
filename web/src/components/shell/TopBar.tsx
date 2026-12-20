@@ -6,8 +6,10 @@ import { useStoreState } from '../../hooks.js';
 import type { PresenceStore } from '../../presence.js';
 import { Avatar } from '../cards/parts.js';
 import type { ViewProps } from '../ctx.js';
-import { BrandIcon, ClockIcon, FocusIcon, HelpIcon, InboxIcon, ListIcon, MapIcon, MoonIcon, ShareIcon, SparkIcon, SunIcon, SystemIcon, TextIcon } from '../icons.js';
+import { ClockIcon, FocusIcon, HelpIcon, InboxIcon, ListIcon, MapIcon, MoonIcon, ShareIcon, SparkIcon, SunIcon, SystemIcon, TextIcon } from '../icons.js';
 import { MoreMenu } from './MoreMenu.js';
+import { ToolbarButton } from '../../ui/IconButton.js';
+import { Wordmark } from '../../ui/Wordmark.js';
 
 // Stryker disable next-line ObjectLiteral: decorative, aria-hidden icons — every button also carries its name in words.
 const VIEW_ICON = { map: MapIcon, focus: FocusIcon, outline: ListIcon } as const;
@@ -45,7 +47,7 @@ export function TopBar({ ctx, ui }: ViewProps): JSX.Element {
   return (
     <header class="top">
       <div class="tl-left">
-        <span class="brand">{BrandIcon}</span>
+        <Wordmark markOnly />
         <h1>{meeting.title}</h1>
         <span class="livepill" data-status={meeting.status}>
           <i class="dot" />
@@ -69,36 +71,28 @@ export function TopBar({ ctx, ui }: ViewProps): JSX.Element {
       </nav>
       <div class="tl-right">
         <Avatars me={model.me} presence={store.presence} />
-        <button type="button" class="tbtn" title="共有リンク" aria-label="共有" onClick={() => ui.openDialog('share')}>
+        <ToolbarButton label="共有" title="共有リンク" onClick={() => ui.openDialog('share')}>
           {ShareIcon}
           <span>共有</span>
-        </button>
-        <button type="button" class="tbtn" title="ここまでの要点（G）" aria-label={PANEL_LABEL.catchup} aria-pressed={state.panel === 'catchup'} onClick={() => store.togglePanel('catchup')}>
+        </ToolbarButton>
+        <ToolbarButton label={PANEL_LABEL.catchup} title="ここまでの要点（G）" aria-pressed={state.panel === 'catchup'} onClick={() => store.togglePanel('catchup')}>
           {SparkIcon}
           <span>要点</span>
-        </button>
-        <button type="button" class="tbtn" title="要確認（I）" aria-label={`${PANEL_LABEL.inbox} ${model.nudges.length} 件`} aria-pressed={state.panel === 'inbox'} onClick={() => store.togglePanel('inbox')}>
+        </ToolbarButton>
+        <ToolbarButton label={`${PANEL_LABEL.inbox} ${model.nudges.length} 件`} title="要確認（I）" aria-pressed={state.panel === 'inbox'} onClick={() => store.togglePanel('inbox')}>
           {InboxIcon}
           <span>{PANEL_LABEL.inbox}</span>
           <em class="n">{model.nudges.length || ''}</em>
-        </button>
-        <button
-          type="button"
-          class="tbtn"
-          data-icon
-          title="文字起こし（T）"
-          aria-label={PANEL_LABEL.transcript}
-          aria-pressed={state.panel === 'transcript'}
-          onClick={() => store.togglePanel('transcript')}
-        >
+        </ToolbarButton>
+        <ToolbarButton iconOnly label={PANEL_LABEL.transcript} title="文字起こし（T）" aria-pressed={state.panel === 'transcript'} onClick={() => store.togglePanel('transcript')}>
           {TextIcon}
-        </button>
-        <button type="button" class="tbtn" data-icon data-hide-phone title="配色を切り替え（D）" aria-label={`配色：${THEME_LABEL[ui.theme]}`} onClick={ui.cycleTheme}>
+        </ToolbarButton>
+        <ToolbarButton iconOnly label={`配色：${THEME_LABEL[ui.theme]}`} data-hide-phone title="配色を切り替え（D）" onClick={ui.cycleTheme}>
           {THEME_ICON[ui.theme]}
-        </button>
-        <button type="button" class="tbtn" data-icon data-hide-phone title="キーボードショートカット（?）" aria-label="キーボードショートカット" onClick={() => ui.openDialog('help')}>
+        </ToolbarButton>
+        <ToolbarButton iconOnly label="キーボードショートカット" data-hide-phone title="キーボードショートカット（?）" onClick={() => ui.openDialog('help')}>
           {HelpIcon}
-        </button>
+        </ToolbarButton>
         <MoreMenu ctx={ctx} ui={ui} />
       </div>
     </header>

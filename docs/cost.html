@@ -13,7 +13,7 @@
 <header class="site-header">
 <div class="inner">
 <a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>meet-up</span></a>
-<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="ux.html">UX設計</a><a href="architecture.html">設計</a><a href="security.html">セキュリティ</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="cost.html" aria-current="page">コスト</a><a href="worklog.html">作業記録</a></nav>
+<nav class="site-nav" aria-label="ドキュメント全体"><a href="index.html">入口</a><a href="spec.html">仕様</a><a href="ux.html">UX設計</a><a href="architecture.html">設計</a><a href="security.html">セキュリティ</a><a href="api.html">API</a><a href="guide.html">手引き</a><a href="quality.html">品質</a><a href="design.html">デザイン</a><a href="cost.html" aria-current="page">コスト</a><a href="worklog.html">作業記録</a></nav>
 </div>
 </header>
 <div class="layout">
@@ -212,7 +212,7 @@ npx tsx ../scripts/cost.mjs --model path/to/other-model.json   # 別のモデル
 node scripts/docs-data.mjs</code></pre>
 <p>例：自分たちの利用規模（月 40 回・90 分・閲覧者 5 人）で試算したい場合は、<code>docs/cost-model.json</code> を別名でコピーし、その <code>scenarios</code> に <code>{"name": "ours", "meetingsPerMonth": 40, "durationMinutes": 90, "viewers": 5}</code> を追加して、<code>--model</code> でそのファイルを指定します。正本の <code>docs/cost-model.json</code> 自体を変える場合は、3 つのシナリオと主要な数値を固定しているテスト（<code>infra/test/cost.test.ts</code>）も合わせて更新してください。</p>
 </section>
-<nav class="pager" aria-label="前後のページ"><a class="prev" href="quality.html"><span>← 前のページ</span>品質と検証</a><a class="next" href="worklog.html"><span>次のページ →</span>作業記録</a></nav>
+<nav class="pager" aria-label="前後のページ"><a class="prev" href="design.html"><span>← 前のページ</span>デザインシステム</a><a class="next" href="worklog.html"><span>次のページ →</span>作業記録</a></nav>
 </main>
 </div>
 <footer class="site-footer">meet-up ドキュメント ・ このドキュメント一式が仕様の正本（SSOT）です ・ 数値データ生成: <span data-field="generatedAt" data-format="datetime">未計測</span> ・ コミット <span data-headline="commit">未計測</span></footer>

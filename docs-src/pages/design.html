@@ -1,0 +1,91 @@
+<div class="callout"><span class="label">このページの位置づけ</span><p>画面の見た目と部品（コンポーネント）の決まりです。値の出どころは <code>web/tokens.css</code> の 1 か所、部品は <code>web/src/ui/</code>、カタログは Storybook、アクセシビリティの要件は CI（<code>npm run a11y</code>）が部品ごとに確かめます。サービス名は決まっていないため、名前とロゴは <code>web/src/ui/brand.json</code> の 1 か所だけに置いています。</p></div>
+
+<section class="card">
+<h2 id="brand">ブランドの方向と名前の置き場</h2>
+<ul>
+<li>方向：静かで紙のような面、控えめな色、内容を先に。色は意味を運ぶときだけに使います（カードの種類、状態）。</li>
+<li>名前：<code>web/src/ui/brand.json</code>（<code>name</code>、<code>boardName</code>）。画面の文字は <code>brand.ts</code> から、HTML の <code>{&#123;name&#125;}</code> のような置き換え印はビルド時に同じ値で置き換わります。名前を変えるときの変更はこの 1 ファイルです。名前を含む文言を確かめるテストは、この値を読むので変更しなくても通ります。</li>
+</ul>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/ds-colour.png" alt="Storybook の色のページ（ライト）。面、文字、役割、カードの種類の色が名前と値つきで並んでいる" loading="lazy"></div><figcaption>図：Storybook の「基礎 / 色」。トークン名と値、コントラスト比を載せています。</figcaption></figure>
+</section>
+
+<section class="card">
+<h2 id="tokens">デザイントークン</h2>
+<p><code>web/tokens.css</code> が唯一の定義です（CSS カスタムプロパティ。ライトは <code>:root</code>、ダークは <code>:root[data-theme="dark"]</code>）。<code>web/styles.css</code> は色・文字・余白・角丸・影・動き・重なり順を<strong>トークンだけ</strong>で書き、直接の値（16 進の色、px の寸法など）は書きません。これは <code>web/src/ui/tokens.test.ts</code> が検査します。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>種類</th><th>名前の例</th><th>決まり</th></tr></thead>
+<tbody>
+<tr><th>色（役割）</th><td><code>--c-bg</code> <code>--c-surface</code> <code>--c-text</code> <code>--c-muted</code> <code>--c-accent</code> <code>--c-danger</code> <code>--c-success</code> <code>--c-warning</code> <code>--c-focus</code> <code>--c-border-control</code></td><td>役割で選ぶ。値で選ばない。入力欄の枠は <code>--c-border-control</code>（3:1 以上）、飾りの罫線は <code>--c-border</code></td></tr>
+<tr><th>色（カードの種類）</th><td><code>--kind-issue</code> <code>--kind-pro</code> <code>--kind-con</code> <code>--kind-decision</code> <code>--kind-open</code> <code>--kind-action</code> <code>--kind-fact</code> <code>--kind-parking</code> <code>--kind-note</code></td><td>ボードの語彙。種類の色はカードの薄い地色（<code>--tint</code>）の上でも 4.5:1 以上</td></tr>
+<tr><th>文字</th><td><code>--font-sans</code> <code>--fs-2xs</code>〜<code>--fs-6xl</code> <code>--fw-*</code> <code>--lh-*</code></td><td>本文の既定は 14px。小さい字は補助の情報だけ</td></tr>
+<tr><th>余白・角丸</th><td><code>--sp-2</code>〜<code>--sp-64</code> <code>--r-2</code>〜<code>--r-24</code> <code>--r-pill</code></td><td>段階の値だけを使う</td></tr>
+<tr><th>影・動き・重なり</th><td><code>--shadow-1</code>〜<code>3</code> <code>--dur-*</code> <code>--ease-*</code> <code>--z-*</code></td><td><code>prefers-reduced-motion</code> のときは動きを止める</td></tr>
+<tr><th>大きさ・分かれ目</th><td><code>--target-min</code> (24px) <code>--control-h</code> <code>--bp-phone</code> <code>--bp-compact</code> <code>--bp-tablet</code> <code>--bp-wide</code></td><td>操作できるものは 24 × 24 px 以上</td></tr>
+</tbody></table></div>
+<h3 id="contrast-fixes">アクセシビリティのために変えた色</h3>
+<p>見た目はほぼそのままに、WCAG 2.2 AA（文字 4.5:1、文字でない境界 3:1）を満たさなかった値だけを動かしました。比は WCAG の相対輝度の式で計算した値です（Storybook の「基礎 / 色」にも同じ計算が出ます）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>トークン（テーマ）</th><th>変更前</th><th>変更後</th><th>比（前 → 後）と相手</th></tr></thead>
+<tbody>
+<tr><th><code>--c-muted</code>（ライト）</th><td>#6f6b61</td><td>#6a665c</td><td>キャンバス上 4.54 → 4.89（紙の背景上 4.75 → 5.12）</td></tr>
+<tr><th><code>--c-muted</code>（ダーク）</th><td>#979389</td><td>#a9a69c</td><td>付箋の地 #4a4320 上 3.24 → 4.75（付箋の地も #3f391c に）</td></tr>
+<tr><th><code>--kind-pro</code> / <code>--c-success</code>（ライト）</th><td>#1a7f55</td><td>#18764f</td><td>賛成カードの薄い地色の上 4.31 → 4.82</td></tr>
+<tr><th><code>--kind-con</code> / <code>--c-danger</code>（ライト）</th><td>#c4354e</td><td>#b83148</td><td>懸念カードの薄い地色の上 4.51 → 4.96</td></tr>
+<tr><th><code>--c-live</code>（ライト）</th><td>#cf3636</td><td>#be3232</td><td>ライト表示の薄い地色の上 4.23 → 4.79</td></tr>
+<tr><th><code>--kind-action</code>（ライト）</th><td>#0a7683</td><td>#096d7a</td><td>薄い地色の上 4.59 → 5.14（確信度が低いカードの斜線の最悪値を含めても 4.5 以上）</td></tr>
+<tr><th>入力欄の枠（新設 <code>--c-border-control</code>）</th><td>罫線と同じ（ライト #cdc8bb は白に対し 1.67、ダーク #3d4149 は 1.61）</td><td>ライト #8a867d、ダーク #777a81</td><td>1.67 → 3.63、1.61 → 3.84。<strong>すべての入力欄の枠が少し濃くなりました</strong></td></tr>
+<tr><th>確信度が低いカードの斜線</th><td>琥珀色 5〜6%</td><td>ライト 4%、ダークは黒 10%（<code>--c-hatch</code>）</td><td>斜線の上でも文字が 4.5:1 以上</td></tr>
+<tr><th>操作の大きさ</th><td>トーストの ×・付箋の ×・スタンプ・チェックボックス：22px・15px</td><td>24px・18px</td><td>WCAG 2.5.8（24 × 24 px）</td></tr>
+</tbody></table></div>
+<p>ほかに、文字の大きさ・余白・角丸・時間・重なり順は、いちばん近い段階の値にそろえました（数 px 以内のずれ）。</p>
+</section>
+
+<section class="card">
+<h2 id="components">コンポーネント</h2>
+<p><code>web/src/ui/</code> の Preact 部品です。ボードの画面とアカウント画面はこれらで組んであり、状態は <code>data-*</code> と <code>aria-*</code> で表します。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>部品</th><th>使いどころ</th><th>決まり</th></tr></thead>
+<tbody>
+<tr><th><code>Button</code> / <code>ButtonLink</code></th><td>操作（ボタン）／ボタンに見えるリンク</td><td>種類は <code>primary</code> <code>secondary</code> <code>accent</code> <code>danger</code> <code>danger-solid</code> <code>ghost</code>。<code>loading</code> は <code>aria-busy</code> にして押せなくする。送信以外は <code>type="button"</code></td></tr>
+<tr><th><code>IconButton</code> / <code>ToolbarButton</code></th><td>アイコンだけのボタン／上部バーのボタン</td><td><code>label</code> が必須（アイコンだけでは名前がない）。24 × 24 px 以上</td></tr>
+<tr><th><code>TextField</code> <code>TextAreaField</code> <code>SelectField</code> <code>Checkbox</code> と素の <code>Input</code> <code>TextArea</code> <code>Select</code></th><td>入力</td><td>ラベルは必ず付ける（見せないときも）。ヒントとエラーは <code>aria-describedby</code>、エラーは <code>aria-invalid</code> と <code>role="alert"</code>。エラーは色だけでなく「×」と文で伝える</td></tr>
+<tr><th><code>Card</code></th><td>内容のまとまり（アカウント画面の節など）</td><td>要素は <code>as</code> で選ぶ</td></tr>
+<tr><th><code>Badge</code></th><td>小さな状態表示</td><td>色だけで伝えない。言葉（か、見えない言葉つきのアイコン）を必ず入れる</td></tr>
+<tr><th><code>Banner</code> / <code>Notice</code></th><td>画面全体のお知らせ／節の中のメッセージ</td><td>急ぎは <code>role="alert"</code>、そうでなければ <code>status</code></td></tr>
+<tr><th><code>Dialog</code></th><td>モーダルなダイアログ</td><td>開いたら中にフォーカス、Tab は中だけを巡る、Esc・×・背景で閉じ、閉じたら開いた場所にフォーカスを戻す</td></tr>
+<tr><th><code>ConfirmGroup</code></th><td>2 段階の確認（「削除する／やめる」）</td><td>質問を <code>role="group"</code> の名前にする</td></tr>
+<tr><th><code>MenuButton</code> <code>MenuItem</code> <code>MenuSeparator</code></th><td>メニュー</td><td>開くと最初の項目にフォーカス、上下キーで移動（端で折り返す）、Esc で閉じてボタンに戻る</td></tr>
+<tr><th><code>TabList</code> <code>TabPanel</code></th><td>タブ</td><td>選択中のタブだけが Tab の順に入る。左右キー・Home・End で移動</td></tr>
+<tr><th><code>Spinner</code> <code>Link</code> <code>Stack</code> <code>Wordmark</code></th><td>読み込み中／文字のリンク／並べる／名前とロゴ</td><td>単独のスピナーは <code>role="status"</code>、ボタンの中では飾り。外部リンクは <code>external</code>（<code>noopener noreferrer</code>）。余白は <code>Stack</code> のトークンで</td></tr>
+</tbody></table></div>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/ds-button.png" alt="Storybook のボタンの種類。主、通常、強調、危険、塗りの危険、控えめが並んでいる" loading="lazy"></div><figcaption>図：Storybook の Button（種類）。状態・大きさ・ダークも別の Story にあります。</figcaption></figure>
+<figure class="shot"><div class="frame"><img src="assets/screenshots/ds-board-card-dark.png" alt="ダークテーマの組み合わせの例。賛成、懸念、未解決のカード" loading="lazy"></div><figcaption>図：組み合わせの例「ボードのカード」（ダーク）。ライトと切り替えて確かめられます。</figcaption></figure>
+<div class="callout"><span class="label">Storybook</span><p><code>npm run storybook</code> で開発用、<code>npm run storybook:build</code> で静的な出力（<code>dist/storybook</code>、git には入りません）。全部品の全種類・全状態をライトとダークで見られ、「基礎」（色とコントラスト比、文字、余白・角・影・動き、ブランド）と組み合わせの例（ボードのカード、アカウント画面の節、確認ダイアログ）があります。Story は製品の束（<code>dist/web</code>）にも、ミューテーションテストの対象にも入りません。</p></div>
+</section>
+
+<section class="card">
+<h2 id="a11y">アクセシビリティの要件と、CI での確かめ方</h2>
+<p>基準は WCAG 2.2 の AA です。<code>npm run a11y</code>（Storybook をビルドして、実際の Chromium で検査）を CI の <code>a11y</code> ジョブが毎回実行します。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>確かめること</th><th>方法</th></tr></thead>
+<tbody>
+<tr><th>axe-core の規則（WCAG 2.0/2.1/2.2 の A・AA とベストプラクティス）</th><td><code>web/a11y/axe.test.mjs</code>。<strong>すべての Story を、ライトとダークの両方で</strong>検査。色のコントラストは実ブラウザで評価し、「判定不能」が残れば失敗（例外は確信度が低いカードの斜線だけで、最悪値を <code>tokens.test.ts</code> が計算で確かめる）。コントラストとターゲットサイズが実際に評価された件数の下限も検査し、検査が空振りしても失敗します</td></tr>
+<tr><th>キーボード操作・フォーカスの見え方・ターゲットサイズ 24px</th><td><code>web/a11y/behaviour.test.mjs</code>：全 Story で Tab が届くこと、フォーカスリングが見えること、24 × 24 px 以上であること</td></tr>
+<tr><th>部品ごとの振る舞い</th><td>同じファイル：ダイアログ（フォーカスの移動・閉じ込め・戻り・Esc）、メニュー（矢印・折り返し・Esc・外クリック）、タブ（ローヴィング tabindex・矢印・Home/End・<code>aria-controls</code>）、入力欄（名前・ヒント・エラーの関連付け、<code>aria-invalid</code>）、ボタン（<code>aria-busy</code>）、<code>prefers-reduced-motion</code></td></tr>
+<tr><th>部品に Story があること</th><td><code>web/src/ui/coverage.test.ts</code>（vitest）：<code>web/src/ui/</code> の部品ファイルに同名の Story がなければ失敗。Story が a11y の検査を外す設定を持っても失敗</td></tr>
+<tr><th>CSS にトークンだけを使うこと</th><td><code>web/src/ui/tokens.test.ts</code></td></tr>
+</tbody></table></div>
+<p>無効にしている axe の規則は 4 つだけで、いずれも「Story はページではなく断片だから」という理由です：<code>region</code>、<code>landmark-one-main</code>、<code>page-has-heading-one</code>、<code>bypass</code>。実際のページ（ボード、アカウント画面）は、それぞれ <code>main</code> と見出しを持ちます。</p>
+<div class="callout warn"><span class="label">自動では確かめられないこと</span><p>画面読み上げ（VoiceOver、NVDA、TalkBack）での聞こえ方と読み上げ順、名前が意味として適切か、400% 拡大とリフロー、強制カラー（Windows のハイコントラスト）、音声操作、地図（マップ）の操作のしやすさ、Safari と Firefox。これらは人が確かめる必要があり、まだ行っていません。</p></div>
+</section>
+
+<section class="card">
+<h2 id="add">部品を追加するとき</h2>
+<ol>
+<li><strong>先に Story と a11y のテスト</strong>：<code>web/src/ui/Name.stories.tsx</code> を作り、全種類・全状態を並べます（日本語の例文で。ライトとダークは自動で両方検査されます）。操作を持つ部品は <code>web/a11y/behaviour.test.mjs</code> に振る舞いの検査を足します。</li>
+<li>色・寸法はトークンから選ぶ（直接の値は <code>tokens.test.ts</code> が拒みます）。新しい値が要るときは <code>web/tokens.css</code> に、ライトとダークの両方で足します。</li>
+<li>部品を <code>web/src/ui/Name.tsx</code> に書く。アドレス（<code>href</code> など）は呼び出し側が <code>...rest</code> で渡します（<code>safety.test.ts</code> が、安全でないアドレスの直書きを拒みます）。</li>
+<li>jsdom の単体テストを書く。ミューテーションテストの対象です（<code>npx stryker run --mutate web/src/ui/Name.tsx</code>）。Story と Storybook の設定は対象外です。</li>
+<li><code>npm run a11y</code> と <code>npx vitest run</code> を通す。Story がない、または a11y の検査から外れた部品は CI で失敗します。</li>
+</ol>
+</section>

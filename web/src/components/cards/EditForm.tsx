@@ -7,6 +7,8 @@ import type { BoardItem, EditableField } from '../../../../src/core/types.js';
 import { FIELD_LABEL, KIND_LABEL, OPTION_MODE_LABEL, STATUS_LABELS } from '../../labels.js';
 import { changedFields, draftOf, EDIT_FIELDS, fieldValue, NOTE_PLACEHOLDER, toggleId, type Draft } from './edit.js';
 import type { ItemProps } from './parts.js';
+import { Button } from '../../ui/Button.js';
+import { Checkbox, Input, Select, TextArea } from '../../ui/Field.js';
 
 const LONG: Partial<Record<EditableField, number>> = { text: MAX_TEXT, detail: MAX_DETAIL, rationale: MAX_DETAIL, rejectedReason: MAX_TEXT };
 
@@ -56,26 +58,26 @@ export function EditForm({ item: live, ctx }: ItemProps): JSX.Element {
     const onInput = (event: Event): void => set(field, (event.currentTarget as HTMLInputElement).value);
     if (field === 'status') {
       return (
-        <select id={id} value={value} onChange={onInput}>
+        <Select id={id} value={value} onChange={onInput}>
           {Object.entries(STATUS_LABELS[item.kind]).map(([status, label]) => (
             <option value={status}>{label}</option>
           ))}
-        </select>
+        </Select>
       );
     }
     if (field === 'optionMode') {
       return (
-        <select id={id} value={value} onChange={onInput}>
+        <Select id={id} value={value} onChange={onInput}>
           <option value="">未設定</option>
           <option value="xor">{OPTION_MODE_LABEL.xor}</option>
           <option value="any">{OPTION_MODE_LABEL.any}</option>
-        </select>
+        </Select>
       );
     }
-    if (field === 'plannedMinutes') return <input id={id} type="number" min="0" max={MAX_PLANNED_MINUTES} step="1" value={value} onInput={onInput} />;
+    if (field === 'plannedMinutes') return <Input id={id} type="number" min="0" max={MAX_PLANNED_MINUTES} step="1" value={value} onInput={onInput} />;
     const long = LONG[field];
-    if (long) return <textarea id={id} ref={field === 'text' ? text : undefined} rows={2} maxLength={long} value={value} onInput={onInput} />;
-    return <input id={id} type="text" maxLength={MAX_SHORT} value={value} onInput={onInput} />;
+    if (long) return <TextArea id={id} ref={field === 'text' ? text : undefined} rows={2} maxLength={long} value={value} onInput={onInput} />;
+    return <Input id={id} type="text" maxLength={MAX_SHORT} value={value} onInput={onInput} />;
   };
 
   return (
@@ -85,24 +87,21 @@ export function EditForm({ item: live, ctx }: ItemProps): JSX.Element {
           <fieldset class="ef">
             <legend>{FIELD_LABEL.chosen}</legend>
             {options.map((option) => (
-              <label class="check">
-                <input
-                  type="checkbox"
-                  checked={(draft.chosen as string).split(',').includes(option.id)}
-                  onChange={(event) =>
-                    set(
-                      'chosen',
-                      toggleId(
-                        draft.chosen as string,
-                        option.id,
-                        event.currentTarget.checked,
-                        options.map((candidate) => candidate.id),
-                      ),
-                    )
-                  }
-                />
-                {option.text}
-              </label>
+              <Checkbox
+                label={option.text}
+                checked={(draft.chosen as string).split(',').includes(option.id)}
+                onChange={(event) =>
+                  set(
+                    'chosen',
+                    toggleId(
+                      draft.chosen as string,
+                      option.id,
+                      event.currentTarget.checked,
+                      options.map((candidate) => candidate.id),
+                    ),
+                  )
+                }
+              />
             ))}
           </fieldset>
         ) : (
@@ -114,12 +113,12 @@ export function EditForm({ item: live, ctx }: ItemProps): JSX.Element {
       )}
       {newer && <Conflict current={newer} draft={draft} onAdopt={() => adopt(newer)} />}
       <div class="efb">
-        <button type="submit" class="btn" data-tone="primary" disabled={busy}>
+        <Button variant="primary" type="submit" disabled={busy}>
           保存
-        </button>
-        <button type="button" class="btn" onClick={() => store.stopEdit()}>
+        </Button>
+        <Button onClick={() => store.stopEdit()}>
           キャンセル
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -138,9 +137,9 @@ function Conflict({ current, draft, onAdopt }: { current: BoardItem; draft: Draf
         </p>
       ))}
       {mine && (
-        <button type="button" class="btn" onClick={onAdopt}>
+        <Button onClick={onAdopt}>
           最新の内容を取り込む
-        </button>
+        </Button>
       )}
     </div>
   );

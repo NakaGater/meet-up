@@ -10,6 +10,8 @@ import { MAX_DETAIL } from '../../../../src/core/board.js';
 import type { Ctx } from '../ctx.js';
 import { TEXT } from '../../store.js';
 import { EditIcon, LockIcon } from '../icons.js';
+import { Button } from '../../ui/Button.js';
+import { TextArea } from '../../ui/Field.js';
 
 /** The form: opens on the current words, focused; saving locks the summary against the AI. */
 function Editor({ ctx, onDone }: { ctx: Ctx; onDone: () => void }): JSX.Element {
@@ -38,31 +40,27 @@ function Editor({ ctx, onDone }: { ctx: Ctx; onDone: () => void }): JSX.Element 
   };
   return (
     <form class="editform" aria-label="要約の編集" onSubmit={(event) => void save(event)} onKeyDown={(event) => event.key === 'Escape' && onDone()}>
-      <textarea aria-label="要約" ref={field} rows={5} maxLength={MAX_DETAIL} value={text} onInput={(event) => setText((event.target as HTMLTextAreaElement).value)} />
+      <TextArea aria-label="要約" ref={field} rows={5} maxLength={MAX_DETAIL} value={text} onInput={(event) => setText((event.target as HTMLTextAreaElement).value)} />
       {newer !== undefined && (
         <div class="ef" role="group" aria-label="他の参加者の変更">
           <p class="hint">他の参加者が先に保存した要約です。保存すると、あなたの入力で上書きされます。</p>
           <p class="hint">{newer}</p>
-          <button
-            type="button"
-            class="btn"
-            onClick={() => {
+          <Button onClick={() => {
               setText(newer);
               setNewer(undefined);
-            }}
-          >
+            }}>
             最新の内容を取り込む
-          </button>
+          </Button>
         </div>
       )}
       <p class="hint">保存すると、AI はこの要約を書き換えなくなります。</p>
       <div class="row">
-        <button type="submit" class="btn" data-tone="primary" disabled={saving || text.trim() === ''}>
+        <Button variant="primary" type="submit" disabled={saving || text.trim() === ''}>
           保存
-        </button>
-        <button type="button" class="btn" onClick={onDone}>
+        </Button>
+        <Button onClick={onDone}>
           キャンセル
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -92,14 +90,14 @@ export function Summary({ ctx }: { ctx: Ctx }): JSX.Element {
       )}
       {!model.replaying && (
         <div class="row">
-          <button type="button" class="btn" data-tone="ghost" ref={opener} onClick={() => setEditing(true)}>
+          <Button variant="ghost" ref={opener} onClick={() => setEditing(true)}>
             {EditIcon}
             要約を編集
-          </button>
+          </Button>
           {summaryLocked && (
-            <button type="button" class="btn" data-tone="ghost" title="要約の更新を AI に任せます" onClick={() => void store.execute({ op: 'unlock_summary' })}>
+            <Button variant="ghost" title="要約の更新を AI に任せます" onClick={() => void store.execute({ op: 'unlock_summary' })}>
               AI に任せる
-            </button>
+            </Button>
           )}
         </div>
       )}

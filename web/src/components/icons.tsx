@@ -9,11 +9,7 @@ export const CheckIcon: JSX.Element = (
     <path d="M3.5 8.5l3 3 6-7" />
   </svg>
 );
-export const XIcon: JSX.Element = (
-  <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M4 4l8 8M12 4l-8 8" />
-  </svg>
-);
+export { XIcon } from '../ui/icons.js';
 export const PlusIcon: JSX.Element = (
   <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
     <path d="M8 3v10M3 8h10" />
@@ -217,12 +213,5 @@ export const SystemIcon: JSX.Element = (
 export const TimelineIcon: JSX.Element = (
   <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
     <path d="M2 8h12M4.5 5.5v5M8 4v8M11.5 5.5v5" />
-  </svg>
-);
-/** The app mark in the top bar. */
-export const BrandIcon: JSX.Element = (
-  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true">
-    <rect x="2" y="3" width="20" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2" />
-    <path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
   </svg>
 );

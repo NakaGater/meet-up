@@ -2,6 +2,7 @@
  * The account screen's pure rules: which links may be shown, what a refusal says in words, what the screen
  * shows after an answer. No browser, no network.
  */
+import { PRODUCT_NAME } from '../ui/brand.js';
 import type { Result } from './client.js';
 
 /** Only addresses at the Notion web app are rendered as links; anything else the API says is shown as text. */
@@ -84,7 +85,7 @@ export function failureText(action: Action, status: number, code?: string): stri
   if (action === 'add') {
     if (status === 400) return 'Notion のページの URL かページ ID を入力してください。';
     if (status === 404) {
-      return 'このページは、いまの Notion 接続では読み取れませんでした。Notion でそのページを開き、「共有」から meet-up の接続を招待してから、もう一度お試しください。';
+      return `このページは、いまの Notion 接続では読み取れませんでした。Notion でそのページを開き、「共有」から ${PRODUCT_NAME} の接続を招待してから、もう一度お試しください。`;
     }
     if (status === 409) {
       return code === 'full'
@@ -95,7 +96,7 @@ export function failureText(action: Action, status: number, code?: string): stri
   if (action === 'remove' && status === 404) return 'このページはすでに登録されていません。';
   if (action === 'reader') {
     if (status === 409) {
-      return 'その人の Notion 接続では、このページを読み取れません。その人が Notion でこのページを開ける状態で、ページの「共有」から meet-up の接続を招待してから、もう一度お試しください。';
+      return `その人の Notion 接続では、このページを読み取れません。その人が Notion でこのページを開ける状態で、ページの「共有」から ${PRODUCT_NAME} の接続を招待してから、もう一度お試しください。`;
     }
     if (status === 404) return 'ページまたはメンバーが見つかりません。画面を読み込み直してください。';
   }

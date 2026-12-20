@@ -10,6 +10,7 @@
     "extension/src/**/*.ts",
     "!**/*.test.*",
     "!**/*.kit.*",
+    "!**/*.stories.*",
     "!**/*.d.ts",
     "!src/core/types.ts",
     "!src/core/ports.ts"

@@ -23,11 +23,15 @@
     "docs:data": "node scripts/docs-data.mjs --collect --bdd",
     "docs:check": "node docs-src/check.mjs",
     "docs:serve": "node scripts/docs-serve.mjs",
+    "storybook": "storybook dev -p 6006 --no-open",
+    "storybook:build": "storybook build -o dist/storybook --quiet",
+    "a11y": "npm run storybook:build && node --test --test-concurrency=1 web/a11y/*.test.mjs",
     "bdd": "node bdd/run.mjs",
     "bdd:check": "node bdd/run.mjs --check"
   },
   "devDependencies": {
     "@cucumber/cucumber": "^13.3.0",
+    "@storybook/preact-vite": "^11.0.7",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
     "@testing-library/preact": "^3.2.6",
@@ -37,9 +41,11 @@
     "@types/ws": "^8.18.2",
     "@vitest/coverage-v8": "^5.1.2",
     "aws-sdk-client-mock": "^4.1.0",
+    "axe-core": "^4.14.1",
     "dynalite": "^4.0.0",
     "esbuild": "^0.28.2",
     "jsdom": "^31.3.0",
+    "storybook": "^11.0.7",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

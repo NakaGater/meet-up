@@ -13,6 +13,11 @@ import type { BoardCount, Me, Role } from './account.js';
 import type { AccountClient, Invite, Member, Result } from './client.js';
 import { Confirm, Problem, useBusy, useOnce } from './parts.js';
 import type { Refused } from './parts.js';
+import { Button } from '../ui/Button.js';
+import { Card } from '../ui/Card.js';
+import { Input, Select } from '../ui/Field.js';
+import { Stack } from '../ui/Stack.js';
+import { Notice } from '../ui/Banner.js';
 
 const nameOf = (name: string): string => (name === '' ? '（名前なし）' : name);
 /** The role an owner can change a member's role to. */
@@ -41,21 +46,21 @@ export function JoinLanding({ client, invite, origin, go, onSkip }: JoinProps): 
       go(address);
     });
   return (
-    <section class="acct-card" aria-labelledby="acct-join">
+    <Card as="section" aria-labelledby="acct-join">
       <h2 id="acct-join">チームへの招待</h2>
       <p>招待リンクから開きました。Notion でサインインすると、招待したチームのアカウントにメンバーとして参加します。</p>
       <p>参加すると、チームのアカウントに自分の Notion ページを登録できます。あなたに見えるのは、あなたが読み取り担当のページの会議だけです。ほかのメンバーには、あなたの名前と、あなたが登録したページの場所が見えます。</p>
       <p class="muted">すでに自分のアカウントをお持ちの場合は、そのアカウントに登録ページ・会議・ほかのメンバーが無いときだけ参加でき、参加と同時にそのアカウントは削除されます。招待リンクは 1 人が 1 回だけ使えます。</p>
-      <div class="acct-row">
-        <button type="button" class="btn" data-tone="primary" disabled={busy} onClick={() => void join()}>
+      <Stack direction="row" wrap align="center" gap={8}>
+        <Button variant="primary" disabled={busy} onClick={() => void join()}>
           Notion でサインインして参加する
-        </button>
-        <button type="button" class="btn" disabled={busy} onClick={onSkip}>
+        </Button>
+        <Button disabled={busy} onClick={onSkip}>
           参加しない
-        </button>
-      </div>
+        </Button>
+      </Stack>
       {problem !== undefined && <Problem text={problem} />}
-    </section>
+    </Card>
   );
 }
 
@@ -86,7 +91,7 @@ export function DeletionScheduled({ client, me, deletion, onMe, onOut, refused }
       onMe(rest);
     });
   return (
-    <section class="acct-card" aria-labelledby="acct-deleting">
+    <Card as="section" aria-labelledby="acct-deleting">
       <h2 id="acct-deleting">アカウントの削除が予約されています</h2>
       <dl class="acct-facts">
         <dt>削除される日</dt>
@@ -98,29 +103,29 @@ export function DeletionScheduled({ client, me, deletion, onMe, onOut, refused }
       {me.role === 'owner' ? (
         <>
           <p>取り消すと、アカウントは元どおり使えます（Notion との接続は、取り消したあとに、オーナーもメンバーも、もう一度サインインすると戻ります）。</p>
-          <div class="acct-row">
-            <button type="button" class="btn" data-tone="primary" disabled={busy} onClick={() => void cancel()}>
+          <Stack direction="row" wrap align="center" gap={8}>
+            <Button variant="primary" disabled={busy} onClick={() => void cancel()}>
               削除を取り消す
-            </button>
-          </div>
+            </Button>
+          </Stack>
           <Confirm label="今すぐ削除する" question="いますぐ完全に削除しますか？" confirmLabel="完全に削除する" busy={busy} disabled={!isDeleteWord(word)} onConfirm={() => void act('deleteAccount', client.deleteNow, () => onOut('アカウントを削除しました。'))}>
             <p>このアカウントの登録ページ、メンバー、保存されている会議ボード（{boardsLabel(deletion)}）がすべて消えます。元に戻すことはできません。</p>
             <p>
               <label for="acct-now">確認のため「{DELETE_WORD}」と入力してください</label>
             </p>
-            <input id="acct-now" type="text" autocomplete="off" value={word} onInput={(event) => setWord(event.currentTarget.value)} />
+            <Input id="acct-now" type="text" autocomplete="off" value={word} onInput={(event) => setWord(event.currentTarget.value)} />
           </Confirm>
         </>
       ) : (
         <p>取り消しと、いますぐの削除ができるのは、アカウントのオーナーだけです。</p>
       )}
       <p>
-        <button type="button" class="btn" disabled={busy} onClick={() => void act('signOut', client.signOut, () => onOut('サインアウトしました。'))}>
+        <Button disabled={busy} onClick={() => void act('signOut', client.signOut, () => onOut('サインアウトしました。'))}>
           サインアウト
-        </button>
+        </Button>
       </p>
       {problem !== undefined && <Problem text={problem} />}
-    </section>
+    </Card>
   );
 }
 
@@ -180,7 +185,7 @@ export function MembersSection({ client, me, members, onMembers, copy, onOut, re
       else setProblem(refused('leave', result));
     });
   return (
-    <section class="acct-card" aria-labelledby="acct-members">
+    <Card as="section" aria-labelledby="acct-members">
       <h2 id="acct-members">メンバー</h2>
       <p>このアカウントを一緒に使う人です。オーナーは、メンバーの招待・役割の変更・削除と、ページの読み取り担当の変更、アカウントの削除ができます。メンバーは、自分のページの登録と解除ができます。最大 {MEMBER_LIMIT} 人までです。</p>
       {members === undefined ? (
@@ -201,15 +206,9 @@ export function MembersSection({ client, me, members, onMembers, copy, onOut, re
                   {member.joinedAt !== '' && ` ・ ${formatDateTime(member.joinedAt)} に参加`}
                 </span>
                 {owner && (
-                  <button
-                    type="button"
-                    class="btn"
-                    disabled={busy}
-                    aria-label={`${nameOf(member.name)} を${roleLabel(otherRole(member.role))}にする`}
-                    onClick={() => void run(async () => take('role', await client.setRole(member.id, otherRole(member.role)), onMembers))}
-                  >
+                  <Button disabled={busy} aria-label={`${nameOf(member.name)} を${roleLabel(otherRole(member.role))}にする`} onClick={() => void run(async () => take('role', await client.setRole(member.id, otherRole(member.role)), onMembers))}>
                     {roleLabel(otherRole(member.role))}にする
-                  </button>
+                  </Button>
                 )}
                 {owner && member.id !== me.id && (
                   <Confirm
@@ -232,21 +231,21 @@ export function MembersSection({ client, me, members, onMembers, copy, onOut, re
           <h3>招待リンク</h3>
           <p class="muted">リンクを受け取った人が Notion でサインインすると、メンバーとして参加します。1 本のリンクは 1 人が 1 回だけ使え、7 日で無効になります。メールは送られません。リンクは、信頼できる方法で本人に渡してください。</p>
           <p>
-            <button type="button" class="btn" disabled={busy} onClick={() => void invite()}>
+            <Button disabled={busy} onClick={() => void invite()}>
               招待リンクを作る
-            </button>
+            </Button>
           </p>
           {link !== undefined && (
-            <div class="acct-confirm" role="group" aria-label="作成した招待リンク">
+            <div class="ui-confirm" data-framed role="group" aria-label="作成した招待リンク">
               <p>
                 <label for="acct-link">このリンクは、いまだけ表示されます（保存されません）</label>
               </p>
-              <div class="acct-row">
-                <input id="acct-link" type="text" readOnly value={link} />
-                <button type="button" class="btn" onClick={() => void copyLink(link)}>
+              <Stack direction="row" wrap align="center" gap={8}>
+                <Input id="acct-link" type="text" readOnly value={link} />
+                <Button onClick={() => void copyLink(link)}>
                   コピー
-                </button>
-              </div>
+                </Button>
+              </Stack>
               {copied === true && <p role="status">コピーしました。</p>}
               {copied === false && <p role="status">コピーできませんでした。リンクを選択してコピーしてください。</p>}
             </div>
@@ -257,23 +256,16 @@ export function MembersSection({ client, me, members, onMembers, copy, onOut, re
                 <li key={entry.id}>
                   <div class="acct-item">
                     <span class="acct-main">{formatDateTime(entry.expiresAt)} まで有効</span>
-                    <button
-                      type="button"
-                      class="btn"
-                      data-tone="danger"
-                      disabled={busy}
-                      aria-label={`${formatDateTime(entry.expiresAt)} まで有効な招待リンクを取り消す`}
-                      onClick={() =>
+                    <Button variant="danger" disabled={busy} aria-label={`${formatDateTime(entry.expiresAt)} まで有効な招待リンクを取り消す`} onClick={() =>
                         void run(async () =>
                           take('revoke', await client.revokeInvite(entry.id), (left) => {
                             setInvites(left);
                             setLink(undefined);
                           }),
                         )
-                      }
-                    >
+                      }>
                       取り消す
-                    </button>
+                    </Button>
                   </div>
                 </li>
               ))}
@@ -290,13 +282,17 @@ export function MembersSection({ client, me, members, onMembers, copy, onOut, re
           </Confirm>
         </>
       )}
-      {notice !== undefined && <p role="status">{notice}</p>}
+      {notice !== undefined && (
+        <Notice tone="success" role="status">
+          {notice}
+        </Notice>
+      )}
       {members !== undefined && members.length > 1 && (
         <Confirm label="このアカウントから退出する" question="このアカウントから退出しますか？" confirmLabel="退出する" busy={busy} onConfirm={() => void leave()}>
           <p class="muted">退出すると、すぐにサインアウトされ、Notion との接続も削除されます。あなたが読み取り担当のページは、ほかのメンバーが引き継ぐまで読み取られません。退出後にサインインすると、あなた用の新しいアカウントができます。</p>
         </Confirm>
       )}
       {problem !== undefined && <Problem text={problem} />}
-    </section>
+    </Card>
   );
 }
