@@ -417,7 +417,7 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 </ol>
 <p>一部だけ実行するには <code>npm run bdd -- --tags @G2</code>、<code>npm run bdd -- --name "鍵"</code>（シナリオ名）、<code>npm run bdd -- features/slack/huddle.feature</code> を使います。結果は端末と <code>reports/bdd.html</code> で読めます。CI では e2e ジョブと並んで bdd ジョブが走ります。</p>
 <h3 id="steps">ステップの語彙</h3>
-<p>文は少数の<strong>パラメーター型</strong>（<code>features/support/parameters.ts</code>）で組み立てます。新しい文を足す前に、次の型で言い表せないか確かめてください（登録は 250 件で、<code>npm run bdd:check</code> が全件の使用を確かめます）。</p>
+<p>文は少数の<strong>パラメーター型</strong>（<code>features/support/parameters.ts</code>）で組み立てます。新しい文を足す前に、次の型で言い表せないか確かめてください（登録は 264 件で、<code>npm run bdd:check</code> が全件の使用を確かめます）。</p>
 <div class="table-wrap"><table>
 <thead><tr><th>型</th><th>書き方の例</th></tr></thead>
 <tbody>

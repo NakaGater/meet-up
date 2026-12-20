@@ -7,6 +7,8 @@ import type { MeetUpWorld } from './world.js';
 
 /** Who and where this scenario's sign-ins happen. */
 export interface Tenant {
+  /** The server the sign-ins go to when it is not the suite's own (a scenario that needs a setting of its own starts one). */
+  base?: string;
   workspace: string;
   users: { A: string; B: string };
   contexts: Partial<Record<'A' | 'B', BrowserContext>>;
@@ -39,7 +41,7 @@ export async function signIn(world: MeetUpWorld, who: 'A' | 'B'): Promise<void> 
   const state = tenant(world);
   const context = await world.env.context();
   state.contexts[who] = context;
-  state.pages[who] = await signInInBrowser(world.env, context, state.workspace, state.users[who]);
+  state.pages[who] = await signInInBrowser(world.env, context, state.workspace, state.users[who], state.base);
   world.pages.set(`利用者${who}`, state.pages[who] as Page);
 }
 
@@ -72,10 +74,10 @@ export const notify = async (workspace: string, pageId: string): Promise<string>
  * cookies live. (The simulator's authorize page is told who and where through its query; a real Notion
  * asks the user.) Resolves with the page the browser ended on.
  */
-export async function signInInBrowser(env: Env, context: BrowserContext, workspace: string, user: string): Promise<Page> {
+export async function signInInBrowser(env: Env, context: BrowserContext, workspace: string, user: string, base = BASE): Promise<Page> {
   // The first step with the context's own HTTP client (it shares the browser's cookies), so that the redirect
   // to Notion can be given the workspace before the browser follows it.
-  const started = await context.request.get(`${BASE}/oauth/notion/start`, { maxRedirects: 0 });
+  const started = await context.request.get(`${base}/oauth/notion/start`, { maxRedirects: 0 });
   equal(started.status(), 302, 'the sign-in starts with a redirect to Notion');
   const cookie = ((await context.cookies()) as Cookie[]).find((found) => found.name === COOKIE);
   check(cookie, 'the browser holds the state cookie');

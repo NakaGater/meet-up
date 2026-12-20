@@ -5,8 +5,11 @@ import { mkdirSync } from 'node:fs';
 import { check, equal, eventually, http, visible } from '../support/harness.js';
 import type { BoardLink } from '../support/harness.js';
 import { dev, SESSION } from '../support/tenant.js';
+import { RESULTS_HEADING } from '../../src/core/results.js';
+import { USAGE_LIMIT_NOTICE } from '../../src/core/plans.js';
+import type { PageBlock } from './notion-results.steps.js';
 import { SHOTS } from '../support/app.js';
-import { BASE, boardWhere, parseBoardUrl, snapshot } from '../support/app.js';
+import { BASE, boardWhere, parseBoardUrl, sim, snapshot } from '../support/app.js';
 import { cookiesOf, pageOf, tenant } from '../support/tenant.js';
 import type { MeetUpWorld } from '../support/world.js';
 
@@ -122,6 +125,47 @@ When('参加者の{person}が、{int}回目の会議のボードをアウトラ�
 
 When('会議ノートの録音がすべて止まる', async function (this: MeetUpWorld) {
   for (const blockId of this.recall<string[]>('blocks')) await dev('/dev/end', { workspace: tenant(this).workspace, blockId });
+});
+
+/* ---------- boards at once, and a meeting the plan stopped ---------- */
+
+When('そのページで会議ノートが{int}回続けて始まり、どの録音も止まらないまま、そのたびにNotionの通知が届く', async function (this: MeetUpWorld, count: number) {
+  const state = tenant(this);
+  const blocks = this.recall<string[]>('blocks');
+  for (let n = 1; n <= count; n += 1) {
+    if (n > 1) blocks.push(((await dev('/dev/meetings', { workspace: state.workspace, pageId: state.note!.pageId, title: `${n} 回目の会議` })) as { blockId: string }).blockId);
+    await dev('/dev/webhook', { pageId: state.note!.pageId, workspace: state.workspace });
+  }
+});
+
+Then('ボードのリンクは{int}件で、{int}回目の会議にはボードがない', async function (this: MeetUpWorld, count: number, n: number) {
+  const links = await linksIn(this);
+  equal(links.length, count, 'the page holds the links of the boards that were made');
+  check(!links.some((link) => link.blockId === this.recall<string[]>('blocks')[n - 1]), `meeting ${n} has no board`);
+});
+
+When('定期巡回が繰り返され、{int}回目の会議が終了済みになる', async function (this: MeetUpWorld, n: number) {
+  const meeting = parseBoardUrl(linkOf(this, n).url);
+  // (The sweep sends a tick to a meeting without AI once it has been silent for a moment.)
+  await eventually(`meeting ${n} ended`, async () => (await sim.sweep(), (await snapshot(meeting)).meeting.status), (status) => status === 'ended', 30_000);
+});
+
+const blocksOfPage = async (world: MeetUpWorld): Promise<PageBlock[]> => {
+  const state = tenant(world);
+  return ((await dev('/dev/workspace/state', { workspace: state.workspace })).pages as Record<string, PageBlock[]>)[state.note!.pageId] ?? [];
+};
+
+Then('Notionのページに結果の欄が{int}つ書かれ、{int}回目の会議の結果の欄はAIが止まったことを伝えている', async function (this: MeetUpWorld, sections: number, n: number) {
+  const blocks = await eventually('the results sections in the page', () => blocksOfPage(this), (found) => found.filter((entry) => entry.block.type === 'heading' && entry.block.text === RESULTS_HEADING).length === sections);
+  const notices = blocks.filter((entry) => entry.block.text.startsWith(USAGE_LIMIT_NOTICE));
+  equal(notices.length, 1, `only the section of meeting ${n}, whose AI the plan stopped, says so`);
+  check(blocks.every((entry) => entry.ours), 'every block of the sections is one the app created');
+});
+
+/* ---------- registering what is not a page ---------- */
+
+When('利用者Aがページの中のブロックのIDを登録欄に入れる', async function (this: MeetUpWorld) {
+  await box(this).fill(tenant(this).note!.blockId);
 });
 
 /* ---------- the team ---------- */
