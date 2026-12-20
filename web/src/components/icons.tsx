@@ -180,19 +180,9 @@ export const LiveIcon: JSX.Element = (
     <circle cx="8" cy="8" r="2.2" fill="currentColor" /><path d="M4.2 4.2a5.4 5.4 0 000 7.6M11.8 4.2a5.4 5.4 0 010 7.6" />
   </svg>
 );
-export const ChevronIcon: JSX.Element = (
-  <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M6 3.5L10.5 8 6 12.5" />
-  </svg>
-);
 export const UserIcon: JSX.Element = (
   <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
     <circle cx="8" cy="5.5" r="2.5" /><path d="M3 13.5c.5-2.5 2.5-4 5-4s4.5 1.500 5 4" />
-  </svg>
-);
-export const LoopIcon: JSX.Element = (
-  <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M3 8a5 5 0 019-3M13 8a5 5 0 01-9 3M12.5 2v3h-3M3.5 14v-3h3" />
   </svg>
 );
 export const ArrowIcon: JSX.Element = (
