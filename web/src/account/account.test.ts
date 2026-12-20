@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DELETE_WORD, INVITE_LIMIT, MEETING_LIMIT_NOTICE, MEMBER_LIMIT, PAGE_LIMIT, SESSION_OVER_NOTICE, TIME_LIMIT_NOTICE, durationLabel, authorizeHref, boardsLabel, dayLabel, failureText, inviteFrom, isDeleteWord, joinNotice, notionHref, roleLabel, scheduledNotice, planLabel, resetLabel, stateLabel, usageFacts, usageNotice, viewAfterMe } from './account.js';
+import { DELETE_WORD, INVITE_LIMIT, MEETING_LIMIT_NOTICE, MEMBER_LIMIT, PAGE_LIMIT, SESSION_OVER_NOTICE, TIME_LIMIT_NOTICE, durationLabel, authorizeHref, boardsLabel, dayLabel, failureText, inviteFrom, isDeleteWord, joinNotice, notionHref, roleLabel, scheduledNotice, planLabel, resetLabel, rotateNotice, stateLabel, usageFacts, usageNotice, viewAfterMe } from './account.js';
 import type { Action } from './account.js';
 
 describe('notionHref', () => {
@@ -43,7 +43,7 @@ describe('the word that deletes the account', () => {
 });
 
 describe('what a refusal says', () => {
-  const all: Action[] = ['load', 'add', 'remove', 'meetings', 'signOut', 'disconnect', 'deleteAccount', 'reader', 'members', 'role', 'removeMember', 'leave', 'invite', 'revoke', 'join', 'cancel'];
+  const all: Action[] = ['load', 'add', 'remove', 'meetings', 'signOut', 'disconnect', 'deleteAccount', 'reader', 'members', 'role', 'removeMember', 'leave', 'invite', 'revoke', 'join', 'cancel', 'rotate'];
   it('names the problem of each way of failing to add a page', () => {
     expect(failureText('add', 400)).toBe('Notion のページの URL かページ ID を入力してください。');
     expect(failureText('add', 404)).toContain('共有');
@@ -173,13 +173,14 @@ describe('usage of the month', () => {
 });
 
 describe('what a refusal of the team says', () => {
-  const all: Action[] = ['load', 'add', 'remove', 'meetings', 'signOut', 'disconnect', 'deleteAccount', 'reader', 'members', 'role', 'removeMember', 'leave', 'invite', 'revoke', 'join', 'cancel'];
+  const all: Action[] = ['load', 'add', 'remove', 'meetings', 'signOut', 'disconnect', 'deleteAccount', 'reader', 'members', 'role', 'removeMember', 'leave', 'invite', 'revoke', 'join', 'cancel', 'rotate'];
   const later = 'しばらくしてから、もう一度お試しください。';
   it('says what failed in the words of the action', () => {
     expect(failureText('reader', 500)).toBe(`読み取り担当を変更できませんでした。${later}`);
     expect(failureText('members', 500)).toBe(`メンバーの一覧を読み込めませんでした。${later}`);
     expect(failureText('role', 500)).toBe(`役割を変更できませんでした。${later}`);
     expect(failureText('removeMember', 500)).toBe(`メンバーを外せませんでした。${later}`);
+    expect(failureText('rotate', 500)).toBe(`会議ボードのリンクを更新できませんでした。${later}`);
     expect(failureText('leave', 500)).toBe(`アカウントから退出できませんでした。${later}`);
     expect(failureText('invite', 500)).toBe(`招待リンクを作れませんでした。${later}`);
     expect(failureText('revoke', 500)).toBe(`招待リンクを取り消せませんでした。${later}`);
@@ -288,5 +289,15 @@ describe('an invite link', () => {
     expect(authorizeHref('http://localhost:8787/x', undefined)).toBeUndefined();
     expect(authorizeHref('https://api.notion.com/x', undefined)).toBe('https://api.notion.com/x');
     expect(authorizeHref('ftp://localhost:8787/x', 'ftp://localhost:8787')).toBeUndefined();
+  });
+});
+
+describe('rotateNotice', () => {
+  it('says how many links were renewed, and how many boards were left as they are, with what to do about them', () => {
+    expect(rotateNotice({ rotated: 4, skipped: 0 })).toBe('4 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。');
+    expect(rotateNotice({ rotated: 0, skipped: 0 })).toBe('0 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。');
+    expect(rotateNotice({ rotated: 4, skipped: 1 })).toBe(
+      '4 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。1 件は変更できませんでした（リンクは元のままです）。ページに読み取り担当がいないか、Notion に書き込めなかったためです。読み取り担当を決めてから、もう一度実行してください。',
+    );
   });
 });

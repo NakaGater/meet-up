@@ -5,14 +5,16 @@
 import { hashKey } from '../../core/auth.js';
 import type { SourceRegistry } from '../../core/ports.js';
 import type { Meeting } from '../../core/types.js';
-import { LINK_CONFIRM_SECONDS, LINK_RETRY_SECONDS, ROTATE_MIN_INTERVAL_SECONDS } from '../config.js';
+import { InvalidPageError } from '../../core/listing.js';
+import type { Accounts } from '../accounts.js';
+import { LINK_CONFIRM_SECONDS, LINK_RETRY_SECONDS, ROTATE_LINKS_PAGE, ROTATE_MIN_INTERVAL_SECONDS } from '../config.js';
 import type { App } from '../app.js';
 import { AppError } from '../errors.js';
 import { errorName } from './kernel.js';
 import type { Kernel } from './kernel.js';
 
-export function createLinks(k: Kernel, sources: SourceRegistry) {
-  const { connections, scheduler, clock, ids, log, ref, boardUrl, secondsSince, drop, tryTransact, transact, UNCHANGED, quietly, authorizeOwner, isAdmin } = k;
+export function createLinks(k: Kernel, sources: SourceRegistry, accounts: Pick<Accounts, 'permitted'>) {
+  const { meetings, connections, scheduler, clock, ids, log, ref, boardUrl, secondsSince, drop, tryTransact, transact, UNCHANGED, quietly, authorizeOwner, isAdmin } = k;
 
   /** Fourth audit, S3: whether a write of the link at the source may still be under way (nobody else writes it then). */
   const linkBusy = (meeting: Meeting): boolean => secondsSince(meeting.rotatedAt) < ROTATE_MIN_INTERVAL_SECONDS;
@@ -58,15 +60,17 @@ export function createLinks(k: Kernel, sources: SourceRegistry) {
    * current key is stored: its link cannot be written again) and then, in `confirmLink`, makes that key
    * the meeting's; everyone connected has to come back with it. A write that fails changes nothing: the
    * current key stays valid and the next tick after ROTATE_MIN_INTERVAL_SECONDS tries again.
+   * `renew`: the same for a link that is not owed (all links of an account are renewed). Resolves with
+   * whether the meeting has a new key now.
    */
-  async function settleLink(meetingId: string): Promise<void> {
+  async function settleLink(meetingId: string, renew = false): Promise<boolean> {
     const stamp = clock.now();
     const { value: claimed, meeting: current } = await transact<true | undefined>(
       meetingId,
-      async (fresh) => (fresh.linkPendingSince !== '' && !linkBusy(fresh) ? { value: true, change: quietly({ rotatedAt: stamp }) } : UNCHANGED),
+      async (fresh) => ((renew || fresh.linkPendingSince !== '') && !linkBusy(fresh) ? { value: true, change: quietly({ rotatedAt: stamp }) } : UNCHANGED),
       'ai',
     );
-    if (!claimed) return;
+    if (!claimed) return false;
     const key = ids.randomId();
     let posted: string[];
     try {
@@ -74,15 +78,41 @@ export function createLinks(k: Kernel, sources: SourceRegistry) {
     } catch (error) {
       // Stryker disable next-line StringLiteral: log text
       log.warn('settling the board link failed', { ...ref(current), error: errorName(error) });
-      return;
+      return false;
     }
-    if (!(await confirmLink(meetingId, stamp, current.editKeyHash, posted, { editKeyHash: hashKey(key) }))) return;
+    if (!(await confirmLink(meetingId, stamp, current.editKeyHash, posted, { editKeyHash: hashKey(key) }))) return false;
     await drop(await connections.listConnections(meetingId));
     // Stryker disable next-line StringLiteral: log text
     log.info('board link settled with a new key', ref(current));
+    return true;
   }
 
-  const routes: Pick<App, 'rotateKeys'> = {
+  const routes: Pick<App, 'rotateKeys' | 'rotateBoardLinks'> = {
+    async rotateBoardLinks(caller, cursor) {
+      const { orgId } = await accounts.permitted(caller, 'links.rotateAll');
+      if (cursor !== undefined && typeof cursor !== 'string') throw new AppError('invalid');
+      let page;
+      try {
+        page = await meetings.listMeetings(orgId, ROTATE_LINKS_PAGE, cursor);
+      } catch (error) {
+        if (error instanceof InvalidPageError) throw new AppError('invalid');
+        throw error;
+      }
+      let rotated = 0;
+      for (const meeting of page.meetings) {
+        // (An ended meeting has no tick chain: one is started first, as in `rotateKeys`.)
+        if (meeting.status === 'ended') await scheduler.scheduleTick(meeting.id, ROTATE_MIN_INTERVAL_SECONDS, meeting.tickSeq);
+        // The link is written with the connection of whoever reads the page now; a board whose link
+        // cannot be written (no reader, Notion failed, another write under way) keeps its key.
+        if (await settleLink(meeting.id, true)) rotated += 1;
+      }
+      const skipped = page.meetings.length - rotated;
+      // Stryker disable next-line StringLiteral: log text
+      log.info('board links of the account renewed', { orgId, rotated, skipped });
+      return page.next === undefined ? { rotated, skipped } : { rotated, skipped, next: page.next };
+    },
+
+
     async rotateKeys(meetingId, credential) {
       if (!(await authorizeOwner(meetingId, credential))) throw new AppError('not_found');
       const admin = isAdmin(credential);

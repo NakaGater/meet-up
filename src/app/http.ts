@@ -210,6 +210,12 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
     '/api/watched-pages/:id/reader',
     async (app, id, _key, request) => ok(await app.setPageReader(callerOf(request), id, fieldIn(request.body, 'userId'))),
   ],
+  [
+    'POST',
+    // An owner renews the links of all boards of the account, a few per request.
+    '/api/account/rotate-links',
+    async (app, _id, _key, request) => ok(await app.rotateBoardLinks(callerOf(request), fieldIn(request.body, 'cursor'))),
+  ],
   ['GET', '/api/my/meetings', async (app, _id, _key, request) => ok(await app.listMyMeetings(callerOf(request), request.query.cursor))],
   [
     'DELETE',

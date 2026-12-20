@@ -255,6 +255,15 @@ export interface App extends AccountRoutes {
    */
   rotateKeys(meetingId: string, credential: string | undefined): Promise<{ url: string }>;
   /**
+   * An owner renews the links of ALL boards of the account (after somebody who knew them left, say):
+   * each board gets a new key, and the new link is written into its Notion page with the connection of
+   * whoever reads that page now; whoever is connected is dropped. A board whose link cannot be written
+   * (its page has no reader, Notion failed, another write of the link is under way) is SKIPPED: it keeps
+   * its key, and is counted. ROTATE_LINKS_PAGE boards per call, newest first; `next` (when there are
+   * more) is the `cursor` of the call that goes on. Owners only, and only from a page of this site.
+   */
+  rotateBoardLinks(caller: SessionCaller, cursor?: unknown): Promise<{ rotated: number; skipped: number; next?: string }>;
+  /**
    * Erasure (SEC-2), with the meeting key or the admin key: everything stored for the meeting is
    * deleted, its connections are closed and the Notion callout is removed (best effort). For a
    * Notion meeting a tombstone (`deleted-source:<sourceKey>`, no content) keeps detection from
@@ -393,7 +402,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
 
   const sources = createSourceRegistry();
   const usage = createUsage(k, metering);
-  const links = createLinks(k, sources);
+  const links = createLinks(k, sources, accounts);
   const results = createResults(k, sources);
   const transcripts = createTranscripts(k, sources);
   const creation = createCreation(k, usage, links);

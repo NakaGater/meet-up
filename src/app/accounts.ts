@@ -37,6 +37,7 @@
  */
 import type { PlanId, UsageView } from '../core/plans.js';
 import type { Role } from '../core/authz.js';
+import type { AccountAction } from '../core/authz.js';
 import type { VerifiedPerson, WatchedResourceKind } from '../core/ports.js';
 import type { Meeting } from '../core/types.js';
 import { createLifecycle } from './accounts/lifecycle.js';
@@ -301,6 +302,11 @@ export interface Accounts {
    */
   releaseUnlistedClaims(orgId: string): Promise<void>;
   /**
+   * The account and the person a request that changes something is from, when the person may do `action`
+   * in an account that is in use (as every use case here establishes it: `unauthorized`, `forbidden`, `conflict`).
+   */
+  permitted(caller: SessionCaller, action: AccountAction): Promise<{ orgId: string; userId: string }>;
+  /**
    * Releases the claim on the page a person named (an id, an address), whoever holds it, and takes the
    * page off the holder's list. `invalid` for what names no page, `not_found` when nobody holds it.
    */
@@ -333,6 +339,7 @@ export function createAccounts(
   const sessions = createSessions(deps, config, enabled, store);
   const members = createMembers(deps, config, store, sessions);
   return {
+    permitted: async (caller, action) => sessions.permit(await sessions.activeSession(caller, true), action),
     ...members.routes,
     ...createWatching(deps, kind, store, sessions),
     ...createLifecycle(deps, config, kind.keys, metering, store, sessions, members),

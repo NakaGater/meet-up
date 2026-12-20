@@ -8,7 +8,7 @@
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { formatDateTime } from '../time.js';
-import { DELETE_WORD, MEMBER_LIMIT, authorizeHref, boardsLabel, dayLabel, failureText, isDeleteWord, roleLabel } from './account.js';
+import { DELETE_WORD, MEMBER_LIMIT, REMOVED_NOTICE, authorizeHref, boardsLabel, dayLabel, failureText, isDeleteWord, roleLabel, rotateNotice } from './account.js';
 import type { BoardCount, Me, Role } from './account.js';
 import type { AccountClient, Invite, Member, Result } from './client.js';
 import { Confirm, Problem, useBusy, useOnce } from './parts.js';
@@ -145,8 +145,11 @@ export function MembersSection({ client, me, members, onMembers, copy, onOut, re
   const [link, setLink] = useState<string>();
   /** Whether copying it worked; undefined until it was tried. */
   const [copied, setCopied] = useState<boolean>();
-  /** Takes the answer of a request that returns a list; a refusal is worded. */
-  const take = <T,>(action: 'members' | 'role' | 'removeMember' | 'revoke', result: Result<T>, keep: (data: T) => void): void => {
+  /** What was done about the board links, or what is to be considered about them. */
+  const [notice, setNotice] = useState<string>();
+  /** Takes the answer of a request; a refusal is worded. `done`: what is said of it when it worked. */
+  const take = <T,>(action: 'members' | 'role' | 'removeMember' | 'revoke' | 'rotate', result: Result<T>, keep: (data: T) => void, done?: (data: T) => string): void => {
+    setNotice(result.ok ? done?.(result.data) : undefined);
     if (result.ok) {
       keep(result.data);
       setProblem(undefined);
@@ -214,7 +217,7 @@ export function MembersSection({ client, me, members, onMembers, copy, onOut, re
                     question={`${nameOf(member.name)} をアカウントから外しますか？`}
                     confirmLabel="アカウントから外す"
                     busy={busy}
-                    onConfirm={() => void run(async () => take('removeMember', await client.removeMember(member.id), onMembers))}
+                    onConfirm={() => void run(async () => take('removeMember', await client.removeMember(member.id), onMembers, () => REMOVED_NOTICE))}
                   >
                     <p class="muted">外すと、その人はすぐにサインアウトされ、Notion との接続も削除されます。その人が読み取り担当だったページは登録されたまま残りますが、ほかのメンバーが担当を引き継ぐまで読み取られません（14 日で登録が外れます）。</p>
                   </Confirm>
@@ -278,6 +281,16 @@ export function MembersSection({ client, me, members, onMembers, copy, onOut, re
           )}
         </>
       )}
+      {owner && (
+        <>
+          <h3>会議ボードのリンク</h3>
+          <p class="muted">会議ボードは、リンクを知っている人なら誰でも開けます。メンバーを外したあとなど、これまでのリンクを使えなくしたいときは、すべての会議ボードのリンクを新しくできます（自動では行われません）。</p>
+          <Confirm label="すべての会議ボードのリンクを新しくする" question="すべての会議ボードのリンクを新しくしますか？" confirmLabel="リンクを新しくする" busy={busy} onConfirm={() => void run(async () => take('rotate', await client.rotateLinks(), () => undefined, rotateNotice))}>
+            <p class="muted">Notion のページにあるリンクは、新しいものに書き換えられます。古いリンクでは開けなくなります（開いている人は、新しいリンクで開き直す必要があります）。読み取り担当がいないページの会議ボードは、変更されません。</p>
+          </Confirm>
+        </>
+      )}
+      {notice !== undefined && <p role="status">{notice}</p>}
       {members !== undefined && members.length > 1 && (
         <Confirm label="このアカウントから退出する" question="このアカウントから退出しますか？" confirmLabel="退出する" busy={busy} onConfirm={() => void leave()}>
           <p class="muted">退出すると、すぐにサインアウトされ、Notion との接続も削除されます。あなたが読み取り担当のページは、ほかのメンバーが引き継ぐまで読み取られません。退出後にサインインすると、あなた用の新しいアカウントができます。</p>

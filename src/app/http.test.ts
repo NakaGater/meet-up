@@ -1255,6 +1255,7 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       ['POST', '/api/members/leave'],
       ['POST', '/api/invites'],
       ['DELETE', '/api/invites/some-invite'],
+      ['POST', '/api/account/rotate-links'],
       ['POST', '/api/account/deletion/cancel'],
       ['POST', '/api/account/deletion/now'],
       ['DELETE', '/api/account'],
@@ -1326,6 +1327,17 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
         }
         expect((await route(w.app, { method: 'PUT', path: `/api/admin/accounts/${w.orgId}`, query: {}, headers: { authorization: `Bearer ${ADMIN}` }, body: '{"plan":"team"}' })).status).toBe(404);
       });
+    });
+
+    it('POST /api/account/rotate-links: the owner renews the links of all boards; the body may name where to go on, and need not be there', async () => {
+      const w = await signedIn();
+      for (const body of [undefined, '{}', '']) {
+        const response = await w.as('POST', '/api/account/rotate-links', body);
+        expect([response.status, JSON.parse(response.body)]).toEqual([200, { rotated: 0, skipped: 0 }]);
+      }
+      expect((await w.as('POST', '/api/account/rotate-links', '{"cursor":"no cursor"}')).status).toBe(400);
+      expect((await w.as('POST', '/api/account/rotate-links', '{"cursor":7}')).status).toBe(400);
+      expect(w.errors).toEqual([]);
     });
 
     describe('DELETE /api/admin/page-claims/{page id}', () => {

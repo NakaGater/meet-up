@@ -37,8 +37,8 @@ function registered(): MeetingSourceProvider[] {
   const k = createKernel(deps, config);
   const metering = createMetering(deps, config);
   const sources = createSourceRegistry();
-  const creation = createCreation(k, createUsage(k, metering), createLinks(k, sources));
   const accounts = createAccounts(deps, config, false, metering, notionPages(deps.orgConnections));
+  const creation = createCreation(k, createUsage(k, metering), createLinks(k, sources, accounts));
   registerSources(sources, { k, creation, accounts, metering, publicConnection: false });
   return sources.all();
 }

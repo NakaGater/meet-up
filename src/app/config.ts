@@ -439,6 +439,8 @@ export const SLACK_DELETED_SECONDS = 30 * 24 * 3600;
  * LINK_RETRY_SECONDS: for how long after the meeting ended the tick chain goes on for an owed link.
  */
 export const ROTATE_MIN_INTERVAL_SECONDS = 30;
+/** How many boards one request to renew all links of an account goes through (each is one write to Notion; the request has 15 seconds). */
+export const ROTATE_LINKS_PAGE = 3;
 export const LINK_CONFIRM_SECONDS = 15;
 export const LINK_RETRY_SECONDS = 3600;
 /**

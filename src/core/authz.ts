@@ -48,6 +48,7 @@ const RULES = {
   'account.delete': OWNERS,
   'account.cancelDeletion': OWNERS,
   'account.deleteNow': OWNERS,
+  'links.rotateAll': OWNERS,
 };
 export type AccountAction = keyof typeof RULES;
 

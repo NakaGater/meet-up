@@ -16,7 +16,7 @@ import { meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
 import { DELETION_SCHEDULED, LAST_OWNER, NO_DELETION, READER_CANNOT_READ } from './accounts.js';
 import type { SessionCaller } from './accounts.js';
 import { JOINED, createApp } from './app.js';
-import { BOARD_COUNT_MAX, BOARD_COUNT_PAGE, DELETION_GRACE_SECONDS, INVITE_SECONDS, MAX_INVITES, MAX_MEMBERS, OAUTH_STATE_SECONDS, STALE_CLAIM_SECONDS } from './config.js';
+import { BOARD_COUNT_MAX, BOARD_COUNT_PAGE, DELETION_GRACE_SECONDS, INVITE_SECONDS, MAX_INVITES, MAX_MEMBERS, OAUTH_STATE_SECONDS, ROTATE_LINKS_PAGE, STALE_CLAIM_SECONDS } from './config.js';
 import {
   ADMIN,
   BLOCK,
@@ -787,6 +787,113 @@ async function teamWithPages() {
   return t;
 }
 
+describe('an owner renews the links of all boards of the account (security review, M4)', () => {
+  /** The key in a board link. */
+  const keyOf = (url: string): string => url.slice(url.lastIndexOf('/') + 1);
+  const linkOf = (person: Person, block: string): string => person.notion.boardLinks.find((link) => link.blockId === block)?.url as string;
+  const idOf = (url: string): string => url.split('/').at(-2) as string;
+  const opens = async (t: World, url: string): Promise<boolean> => {
+    try {
+      await t.app.getSnapshot(idOf(url), keyOf(url));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('gives every board a new key and writes the new link into its Notion page with the connection of the page\'s reader; the old links open nothing, and whoever is connected is dropped', async () => {
+    expect(ROTATE_LINKS_PAGE).toBe(3);
+    const t = await teamWithPages();
+    const before = [linkOf(t.a, BLOCK), linkOf(t.b, pageId(902))];
+    await t.connections.addConnection({ connectionId: 'c1', meetingId: idOf(before[1] as string), peer: 'p1', name: 'Bob' });
+    t.clock.advance(60);
+    t.scheduler.drain();
+    t.fromNowOn();
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 2, skipped: 0 });
+    const after = [linkOf(t.a, BLOCK), linkOf(t.b, pageId(902))];
+    for (const n of [0, 1]) {
+      expect(after[n]).not.toBe(before[n]);
+      expect(idOf(after[n] as string)).toBe(idOf(before[n] as string));
+      expect([await opens(t, before[n] as string), await opens(t, after[n] as string)]).toEqual([false, true]);
+    }
+    // Each page was written with its own reader's connection, once, and with nobody else's.
+    expect([t.calls(t.a.notion), t.calls(t.b.notion), t.calls(t.c.notion)]).toEqual([{ updateBoardLink: 1 }, { updateBoardLink: 1 }, {}]);
+    expect(t.broadcaster.closed).toEqual(['c1']);
+    expect(t.log.entries.at(-1)).toEqual({ level: 'info', message: 'board links of the account renewed', data: { orgId: t.a.orgId, rotated: 2, skipped: 0 } });
+    // (A live board has its ticks: none is queued for it.)
+    expect(t.scheduler.ticks).toEqual([]);
+  });
+
+  it('skips, and counts, a board whose page has no reader: its link stays as it is and still opens, and nothing is written for it', async () => {
+    const t = await teamWithPages();
+    const before = [linkOf(t.a, BLOCK), linkOf(t.b, pageId(902))];
+    await t.app.removeMember(t.a.write, USER_B);
+    t.clock.advance(60);
+    t.fromNowOn();
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 1, skipped: 1 });
+    expect(t.calls(t.b.notion)).toEqual({});
+    expect(linkOf(t.b, pageId(902))).toBe(before[1]);
+    expect([await opens(t, before[0] as string), await opens(t, before[1] as string)]).toEqual([false, true]);
+    expect(t.log.entries.at(-1)?.data).toEqual({ orgId: t.a.orgId, rotated: 1, skipped: 1 });
+  });
+
+  it('skips a board whose link could not be written (Notion failed): the key it had stays valid', async () => {
+    const t = await teamWithPages();
+    const before = linkOf(t.a, BLOCK);
+    t.clock.advance(60);
+    t.a.notion.failures.updateBoardLink = new Error('notion is down');
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 1, skipped: 1 });
+    expect([linkOf(t.a, BLOCK), await opens(t, before)]).toEqual([before, true]);
+  });
+
+  it('skips a board whose link was written within the last 30 seconds (another write of it may be under way)', async () => {
+    const t = await teamWithPages();
+    t.clock.advance(60);
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 2, skipped: 0 });
+    t.clock.advance(29);
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 0, skipped: 2 });
+    t.clock.advance(1);
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 2, skipped: 0 });
+  });
+
+  it('goes through the boards 3 at a time, newest first: an answer that is not the last says where to go on, and going on finishes', async () => {
+    const t = await teamWithPages();
+    await t.app.setAccountPlan(ADMIN, t.a.orgId, { plan: 'team' });
+    for (const n of [3, 4]) {
+      t.clock.advance(60);
+      record(t.a.notion, pageId(n), pageId(900 + n));
+      await t.app.addWatchedPage(t.a.write, pageId(n));
+      await deliver(t, t.hook, pageId(n));
+    }
+    t.clock.advance(60);
+    const before = [linkOf(t.a, BLOCK), linkOf(t.b, pageId(902)), linkOf(t.a, pageId(903)), linkOf(t.a, pageId(904))];
+    const first = await t.app.rotateBoardLinks(t.a.write);
+    expect(first).toEqual({ rotated: 3, skipped: 0, next: expect.any(String) });
+    expect(await Promise.all(before.map((url) => opens(t, url)))).toEqual([true, false, false, false]);
+    expect(await t.app.rotateBoardLinks(t.a.write, first.next)).toEqual({ rotated: 1, skipped: 0 });
+    expect(await Promise.all(before.map((url) => opens(t, url)))).toEqual([false, false, false, false]);
+    await expectAppError(t.app.rotateBoardLinks(t.a.write, 'no cursor'), 'invalid');
+    await expectAppError(t.app.rotateBoardLinks(t.a.write, 7), 'invalid');
+  });
+
+  it('renews the link of a board that ended, too; a tick is queued for it first, in case this request does not finish', async () => {
+    const t = await teamWithPages();
+    const before = linkOf(t.a, BLOCK);
+    await endLive(t, t.a.orgId);
+    t.scheduler.drain();
+    t.clock.advance(60);
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 2, skipped: 0 });
+    expect([await opens(t, before), await opens(t, linkOf(t.a, BLOCK))]).toEqual([false, true]);
+    expect(t.scheduler.ticks.map((tick) => [tick.delaySeconds, tick.seq]).sort()).toEqual([[30, 0], [30, 0]]);
+    expect(t.scheduler.ticks.map((tick) => tick.meetingId).sort()).toEqual([idOf(before), idOf(linkOf(t.b, pageId(902)))].sort());
+  });
+
+  it('an account without boards: nothing to do', async () => {
+    const t = await teams();
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 0, skipped: 0 });
+  });
+});
+
 describe('a member is removed, or leaves', () => {
   it.each([
     ['removed by an owner', (t: Teams) => t.app.removeMember(t.a.write, USER_B)],
@@ -1476,6 +1583,7 @@ describe('who may do what', () => {
     { name: 'deletionPreview', write: false, call: (t, caller) => t.app.deletionPreview(caller), member: 'forbidden', owner: 'ok', foreignOwner: 'ok', foreignMember: 'forbidden' },
     { name: 'deleteAccount', write: true, call: (t, caller) => t.app.deleteAccount(caller), member: 'forbidden', owner: 'ok', foreignOwner: 'ok', foreignMember: 'forbidden' },
     { name: 'cancelDeletion', write: true, call: (t, caller) => t.app.cancelDeletion(caller), member: 'forbidden', owner: 'conflict', foreignOwner: 'conflict', foreignMember: 'forbidden', deletingOwner: 'ok', deletingMember: 'forbidden' },
+    { name: 'rotateBoardLinks', write: true, call: (t, caller) => t.app.rotateBoardLinks(caller), member: 'forbidden', owner: 'ok', foreignOwner: 'ok', foreignMember: 'forbidden' },
     { name: 'deleteAccountNow', write: true, call: (t, caller) => t.app.deleteAccountNow(caller), member: 'forbidden', owner: 'conflict', foreignOwner: 'conflict', foreignMember: 'forbidden', deletingOwner: 'ok', deletingMember: 'forbidden' },
   ];
 
@@ -1483,7 +1591,7 @@ describe('who may do what', () => {
     const cases = new Set(TABLE.map((row) => row.name.split(' ')[0]));
     expect([...cases].sort()).toEqual([
       'addWatchedPage', 'cancelDeletion', 'createInvite', 'deleteAccount', 'deleteAccountNow', 'deletionPreview', 'disconnectNotion', 'leave', 'listInvites', 'listMembers',
-      'listMyMeetings', 'listWatchedPages', 'me', 'removeMember', 'removeWatchedPage', 'revokeInvite', 'setMemberRole', 'setPageReader', 'signOut',
+      'listMyMeetings', 'listWatchedPages', 'me', 'removeMember', 'removeWatchedPage', 'revokeInvite', 'rotateBoardLinks', 'setMemberRole', 'setPageReader', 'signOut',
     ]);
   });
 
