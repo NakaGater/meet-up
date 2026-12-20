@@ -6,7 +6,7 @@
  *   POST /webhooks/*   the production HTTP router (`route`)
  *   GET  /oauth/*      the production HTTP router (`route`): the install of the public Notion connection
  *   WS   /ws           WebSocket protocol v2: every frame goes to `app.wsMessage`, a closed socket to `app.disconnect`
- *   *    /dev/*        dev-only controls driving the Notion and Slack simulators, the tick queue and the sweep (see `devRoutes`)
+ *   *    /dev/*        dev-only controls driving the Notion, Slack and Stripe simulators, the tick queue and the sweep (see `devRoutes`)
  *
  * Ticks run on real timers (`msPerSecond` scales the delays; a failed tick is redelivered like a
  * queue message would be), time and ids are the system's.
@@ -30,12 +30,14 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { NOTION_VERSION } from '../adapters/notion-http.js';
 import { HttpNotionOAuthClient } from '../adapters/notion-oauth.js';
 import { HttpSlackGateway } from '../adapters/slack-http.js';
+import { HttpStripeGateway } from '../adapters/stripe-http.js';
 import { randomIds, sleep, systemClock } from '../adapters/system.js';
 import { createApp } from '../app/app.js';
-import type { App } from '../app/app.js';
+import type { App, Deps } from '../app/app.js';
 import { defaultConfig, MAX_BODY_BYTES, NOTION_OAUTH_CALLBACK_PATH, WEBHOOK_KEYS } from '../app/config.js';
 import type { WebhookSubscription } from '../app/config.js';
 import type { AppConfig } from '../app/config.js';
+import { isPaidPlan, isSubscriptionStatus } from '../core/billing.js';
 import { route } from '../app/http.js';
 import { parseNotionPageId } from '../core/notion.js';
 import type { Logger, NotionGateway, NotionOAuthClient, Summarizer } from '../core/ports.js';
@@ -52,6 +54,7 @@ import {
 } from './memory.js';
 import { SlackSimulator } from './slack-sim.js';
 import type { NotesMode } from './slack-sim.js';
+import { StripeSimulator } from './stripe-sim.js';
 
 export interface LocalServerOptions {
   /** TCP port; 0 (default) picks a free one. */
@@ -80,6 +83,11 @@ export interface LocalServerOptions {
    * is served, none otherwise (the install routes then answer 404).
    */
   notionOAuth?: NotionOAuthClient;
+  /**
+   * Whether payments are taken from the start, through the simulated Stripe (`/dev/stripe/*`). Default: no
+   * (`POST /dev/billing` turns it on and off while the server runs). Never without `/dev/*`.
+   */
+  billing?: boolean;
   /** Default: silent. */
   log?: Logger;
   /** Whether `/dev/*` is served. Default: unless `NODE_ENV` is `production`. */
@@ -105,6 +113,8 @@ export interface LocalWorld {
   notion: FakeNotion;
   /** The Slack simulator: a workspace with huddles, driven through `/dev/slack/*`; the real Slack gateway talks to it. */
   slack: SlackSimulator;
+  /** The Stripe simulator: customers, payment pages and subscriptions, driven through `/dev/stripe/*`; the real Stripe gateway talks to it. */
+  stripe: StripeSimulator;
   /**
    * The simulated Notion workspaces of customers, by workspace id: one comes into being when somebody
    * authorises the public connection for it (`/dev/notion/oauth/authorize`), and every token issued for
@@ -223,6 +233,9 @@ export const LOCAL_WORKSPACE_ID = '00000000-0000-4000-8000-000000000000';
 export const OAUTH_SIM_AUTHORIZE_PATH = '/dev/notion/oauth/authorize';
 export const OAUTH_SIM_TOKEN_PATH = '/dev/notion/oauth/token';
 export const OAUTH_SIM_CLIENT_ID = 'local-notion-client';
+/** Where the simulated Stripe's payment pages (`/checkout/<id>`) and portal (`/portal/<id>`) are. */
+export const STRIPE_SIM_PATH = '/dev/stripe';
+const STRIPE_SIM_PAGE = /^\/dev\/stripe\/(checkout|portal)\/([^/]+)$/;
 
 const NOTES_MODES: readonly string[] = ['file', 'canvas', 'canvas_info', 'off'];
 
@@ -306,24 +319,6 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
   const { webRoot, msPerSecond = 1000, log = silentLogger, wsIdleMs = WS_IDLE_MS } = options;
   const devEnabled = options.dev ?? process.env.NODE_ENV !== 'production';
   const framable = pageHeaders(options.frameAncestors);
-  const world: LocalWorld = {
-    meetings: new MemoryMeetingRepository(),
-    connections: new MemoryConnectionRepository(),
-    notion: new FakeNotion(),
-    // Signing secret and bot token are random per run, like the admin key.
-    slack: new SlackSimulator(() => Date.now(), `slk_${randomIds.randomId()}`, `xoxb-${randomIds.randomId()}`),
-    notionWorkspaces: new Map(),
-    orgTokens: new MemoryOrgTokenStore(),
-    workspaces: new MemoryWorkspaces(() => Date.now(), sleep),
-    config: new MemoryConfigStore(),
-    log,
-  };
-  const simulator = world.notion;
-  const slackSim = world.slack;
-  const sockets = new Map<string, WebSocket>();
-  /** The secret the simulated Notion signs its webhooks with. */
-  const webhookSecret = `secret_${randomIds.randomId()}`;
-  let closed = false;
 
   const server = createServer((request, response) => {
     handle(request).then(
@@ -344,6 +339,28 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
   const url = `http://${address}:${port}`;
   /** The names a browser on this machine can reach the server by; any other `Host` is not us. */
   const hosts = new Set([`${address}:${port}`, `localhost:${port}`, `[::1]:${port}`]);
+
+  const world: LocalWorld = {
+    meetings: new MemoryMeetingRepository(),
+    connections: new MemoryConnectionRepository(),
+    notion: new FakeNotion(),
+    // Signing secret and bot token are random per run, like the admin key.
+    slack: new SlackSimulator(() => Date.now(), `slk_${randomIds.randomId()}`, `xoxb-${randomIds.randomId()}`),
+    // Its keys too; its payment pages and its portal are pages of this server.
+    stripe: new StripeSimulator(() => Date.now(), { secretKey: `sk_test_${randomIds.randomId()}`, webhookSecret: `whsec_${randomIds.randomId()}`, pagesUrl: `${url}${STRIPE_SIM_PATH}` }),
+    notionWorkspaces: new Map(),
+    orgTokens: new MemoryOrgTokenStore(),
+    workspaces: new MemoryWorkspaces(() => Date.now(), sleep),
+    config: new MemoryConfigStore(),
+    log,
+  };
+  const simulator = world.notion;
+  const slackSim = world.slack;
+  const stripeSim = world.stripe;
+  const sockets = new Map<string, WebSocket>();
+  /** The secret the simulated Notion signs its webhooks with. */
+  const webhookSecret = `secret_${randomIds.randomId()}`;
+  let closed = false;
 
   // A key per run: nothing a web page or another local user could know in advance.
   // Slack huddles are on, for the simulated workspace and app only.
@@ -388,50 +405,56 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     queued.add(message);
   }
 
-  let app: App;
-  try {
-    app = createApp(
-      {
-        meetings: world.meetings,
-        connections: world.connections,
-        config: world.config,
-        orgTokens: world.orgTokens,
-        // The simulators driven through `/dev/*` are the workspaces of the default org; no other org has a connection until one is stored.
-        orgConnections: memoryOrgConnections(
-          { orgTokens: world.orgTokens, workspaces: world.workspaces, clock: systemClock },
-          { notion: options.notion ?? simulator, slack: new HttpSlackGateway({ token: slackSim.botToken, fetch: slackSim.fetch, sleep }) },
-        ),
-        notionOAuth,
-        summarizer: options.summarizer ?? new DemoSummarizer(),
-        clock: systemClock,
-        ids: randomIds,
-        log,
-        sleep,
-        random: Math.random,
-        broadcaster: {
-          async send(connectionId, message) {
-            const socket = sockets.get(connectionId);
-            if (socket?.readyState !== WebSocket.OPEN) return false;
-            socket.send(JSON.stringify(message));
-            return true;
-          },
-          async close(connectionId) {
-            sockets.get(connectionId)?.close();
-          },
-        },
-        scheduler: {
-          async scheduleTick(meetingId, delaySeconds, seq) {
-            deliverTick(meetingId, seq, delaySeconds * msPerSecond);
-          },
-        },
+  const deps: Deps = {
+    meetings: world.meetings,
+    connections: world.connections,
+    config: world.config,
+    orgTokens: world.orgTokens,
+    // The simulators driven through `/dev/*` are the workspaces of the default org; no other org has a connection until one is stored.
+    orgConnections: memoryOrgConnections(
+      { orgTokens: world.orgTokens, workspaces: world.workspaces, clock: systemClock },
+      { notion: options.notion ?? simulator, slack: new HttpSlackGateway({ token: slackSim.botToken, fetch: slackSim.fetch, sleep }) },
+    ),
+    notionOAuth,
+    summarizer: options.summarizer ?? new DemoSummarizer(),
+    clock: systemClock,
+    ids: randomIds,
+    log,
+    sleep,
+    random: Math.random,
+    broadcaster: {
+      async send(connectionId, message) {
+        const socket = sockets.get(connectionId);
+        if (socket?.readyState !== WebSocket.OPEN) return false;
+        socket.send(JSON.stringify(message));
+        return true;
       },
-      config,
-    );
+      async close(connectionId) {
+        sockets.get(connectionId)?.close();
+      },
+    },
+    scheduler: {
+      async scheduleTick(meetingId, delaySeconds, seq) {
+        deliverTick(meetingId, seq, delaySeconds * msPerSecond);
+      },
+    },
+
+  };
+  /** The same system with and without payments (`/dev/billing` chooses): the simulated Stripe is asked through the real gateway. */
+  let apps: { off: App; on: App };
+  try {
+    apps = {
+      off: createApp(deps, config),
+      on: createApp({ ...deps, billing: new HttpStripeGateway({ secretKey: stripeSim.secretKey, webhookSecret: stripeSim.webhookSecret, prices: stripeSim.prices, fetch: stripeSim.fetch }) }, config),
+    };
   } catch (error) {
     // E.g. an admin key that is too short: nothing keeps listening.
     await new Promise((resolve) => server.close(resolve));
     throw error;
   }
+  let active = options.billing === true && devEnabled ? apps.on : apps.off;
+  /** The app as it is at the moment: every use case is the one of the system that is switched on. */
+  const app = new Proxy({} as App, { get: (_target, name) => active[name as keyof App] });
 
   /**
    * What the simulated Notion knows of each of its two webhook subscriptions (that of the default org's
@@ -458,6 +481,32 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     const body = JSON.stringify(slackSim.event(huddle));
     const delivered = await post('/webhooks/slack/events', slackSim.sign(body), body);
     return { ...huddle, status: delivered.status, response: JSON.parse(delivered.body) as unknown };
+  }
+
+  /** Plays Stripe: every event it has to send, signed, through the real webhook route. Resolves with the statuses it was answered. */
+  async function deliverStripeEvents(): Promise<number[]> {
+    const statuses: number[] = [];
+    for (const { body, signature } of stripeSim.take()) statuses.push((await post('/webhooks/stripe', { 'stripe-signature': signature }, body)).status);
+    return statuses;
+  }
+
+  const redirect = (location: string): Reply => ({ status: 302, headers: { location, 'cache-control': 'no-store' }, body: '' });
+
+  /**
+   * Plays Stripe's own pages, where the app sends the browser. The payment page (`/checkout/<id>`) is paid
+   * at once (Stripe's events are delivered before the browser is sent back to the success address); with
+   * `?cancel` the customer goes back without paying. The portal (`/portal/<id>`) just leads back: what a
+   * customer would do there is played with `POST /dev/stripe/subscription`.
+   */
+  async function stripePage(kind: string, id: string, query: URLSearchParams): Promise<Reply> {
+    const portal = kind === 'portal' ? stripeSim.portals.find((entry) => entry.id === id) : undefined;
+    if (portal !== undefined) return redirect(portal.returnUrl);
+    const session = kind === 'checkout' ? stripeSim.sessions.find((entry) => entry.id === id && !entry.paid) : undefined;
+    if (session === undefined) return json(404, { error: 'not_found' });
+    if (query.has('cancel')) return redirect(session.cancelUrl);
+    stripeSim.pay(session.id);
+    await deliverStripeEvents();
+    return redirect(session.successUrl);
   }
 
   /** The huddle a dev request names. */
@@ -644,6 +693,35 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
         return deliverSlackEvent(huddle);
       },
     ],
+    /** Turns payments on or off (the accounts, and what the simulated Stripe holds, stay). */
+    [
+      'POST /dev/billing',
+      (body) => {
+        if (typeof body.on !== 'boolean') throw new DevError('on must be true or false');
+        active = body.on ? apps.on : apps.off;
+        return { on: body.on };
+      },
+    ],
+    /**
+     * Something happens to a subscription at Stripe (`id`; the newest one when none is named): it gets the
+     * `status`, the price of `plan` and/or `cancelAtPeriodEnd` given, and Stripe delivers `event` about it
+     * (default `customer.subscription.updated`).
+     */
+    [
+      'POST /dev/stripe/subscription',
+      async (body) => {
+        const { status, plan, cancelAtPeriodEnd } = body;
+        if (status !== undefined && !isSubscriptionStatus(status)) throw new DevError('status must be a subscription status');
+        if (plan !== undefined && !isPaidPlan(plan)) throw new DevError('plan must be a paid plan');
+        if (cancelAtPeriodEnd !== undefined && typeof cancelAtPeriodEnd !== 'boolean') throw new DevError('cancelAtPeriodEnd must be true or false');
+        const event = field(body, 'event') ?? 'customer.subscription.updated';
+        const id = field(body, 'id') ?? stripeSim.subscriptions.at(-1)?.id ?? '';
+        stripeSim.change(id, { ...(status === undefined ? {} : { status }), ...(plan === undefined ? {} : { price: stripeSim.prices[plan] }), ...(cancelAtPeriodEnd === undefined ? {} : { cancelAtPeriodEnd }) }, event);
+        return { id, delivered: await deliverStripeEvents() };
+      },
+    ],
+    /** What the simulated Stripe holds right now. */
+    ['GET /dev/stripe/state', () => ({ customers: stripeSim.customers, subscriptions: stripeSim.subscriptions })],
     /** Drops every live WebSocket, as a network blip would. */
     [
       'POST /dev/disconnect',
@@ -706,7 +784,10 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     if (method === 'OPTIONS' || pathname.startsWith('/api/') || pathname.startsWith('/webhooks/') || pathname.startsWith('/oauth/')) {
       const headers = request.headers as Record<string, string | undefined>;
       const query = Object.fromEntries(new URLSearchParams(search));
-      return route(app, { method, path: pathname, query, headers, body }, onRouteError);
+      const reply = await route(app, { method, path: pathname, query, headers, body }, onRouteError);
+      // What the request made happen at the simulated Stripe (a subscription that was ended, say), Stripe reports at once.
+      await deliverStripeEvents();
+      return reply;
     }
     if (pathname.startsWith('/dev/')) {
       // Defence in depth (SEC-7): even if the server were reachable from elsewhere, `/dev/*` answers only this machine.
@@ -717,6 +798,8 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
       // The simulated Notion's OAuth endpoints: where the install routes send the browser, and ask for the token.
       if (method === 'GET' && pathname === OAUTH_SIM_AUTHORIZE_PATH) return simulated(() => simAuthorize(new URLSearchParams(search)));
       if (method === 'POST' && pathname === OAUTH_SIM_TOKEN_PATH) return simulated(() => simToken(request.headers.authorization, body));
+      const stripe = method === 'GET' ? STRIPE_SIM_PAGE.exec(pathname) : null;
+      if (stripe !== null) return stripePage(stripe[1] as string, stripe[2] as string, new URLSearchParams(search));
       return dev(method, pathname, body);
     }
     if (method !== 'GET') return json(405, { error: 'method_not_allowed' });

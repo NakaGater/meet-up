@@ -142,6 +142,14 @@ describe('Checkout', () => {
     expect(s.sim.sessions).toEqual([]);
   });
 
+  it('counts time in whole seconds, as Stripe does, whatever the clock says', async () => {
+    const s = setup();
+    s.advance(0.789);
+    await subscribed(s);
+    expect(s.sim.subscriptions[0]?.periodEnd).toBe(Date.parse('2026-02-15T03:00:00.000Z') / 1000);
+    expect((await s.gateway.subscription('sub_sim1'))?.currentPeriodEnd).toBe('2026-02-15T03:00:00.000Z');
+  });
+
   it('paying makes the subscription: active, of the price that was bought, paid until the same day of the next month; Stripe says so in three events', async () => {
     const s = setup();
     const { url, customerId } = await subscribed(s, 'org_a', 'team');

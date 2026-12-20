@@ -215,7 +215,7 @@ export class StripeSimulator {
     session.paid = true;
     const end = new Date(this.nowMs());
     end.setUTCMonth(end.getUTCMonth() + 1);
-    const subscription: SimSubscription = { id: `sub_sim${this.subscriptions.length + 1}`, customerId: session.customerId, account: session.account, price: session.price, status: 'active', cancelAtPeriodEnd: false, periodEnd: end.getTime() / 1000 };
+    const subscription: SimSubscription = { id: `sub_sim${this.subscriptions.length + 1}`, customerId: session.customerId, account: session.account, price: session.price, status: 'active', cancelAtPeriodEnd: false, periodEnd: Math.floor(end.getTime() / 1000) };
     this.subscriptions.push(subscription);
     this.deliver('checkout.session.completed', { id: session.id, object: 'checkout.session', mode: 'subscription', status: 'complete', customer: session.customerId, subscription: subscription.id, client_reference_id: session.account });
     this.emit('customer.subscription.created', subscription);

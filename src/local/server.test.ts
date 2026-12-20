@@ -1963,4 +1963,161 @@ describe('local server: the public Notion connection against the simulated Notio
       expect(await server.world.orgTokens.get((await orgOf(server, USER_A)) as string, USER_A, 'notion')).toBe('ntn_given');
     }
   });
+  describe('paid subscriptions against the simulated Stripe', () => {
+    const on = async (server: LocalServer): Promise<Answer> => call(server, 'POST', '/dev/billing', { on: true });
+    const me = async (server: LocalServer, cookie: string) => (await asPerson(server, cookie, 'GET', '/api/me')).json as { account: { plan: string }; billing?: Record<string, unknown> };
+    /** The owner asks for the payment page of `plan`; resolves with its path on this server. */
+    async function checkout(server: LocalServer, cookie: string, plan = 'team'): Promise<string> {
+      const answer = await asPerson(server, cookie, 'POST', '/api/account/checkout', { plan });
+      expect(answer.status).toBe(200);
+      expect(String(answer.json.url).startsWith(`${server.url}/dev/stripe/checkout/cs_sim`)).toBe(true);
+      return new URL(answer.json.url as string).pathname;
+    }
+    /** Billing is on, a person signed in and paid for `plan`. */
+    async function subscribed(plan = 'team'): Promise<{ server: Started; cookie: string }> {
+      const server = await start();
+      await on(server);
+      const cookie = await signIn(server, WS_A);
+      expect((await send(server, 'GET', await checkout(server, cookie, plan))).status).toBe(302);
+      return { server, cookie };
+    }
+    const change = (server: LocalServer, body: unknown): Promise<Answer> => call(server, 'POST', '/dev/stripe/subscription', body);
+
+    it('is off until it is turned on: no payment route, nothing of billing on the account screen or a board, no payment page', async () => {
+      const server = await start();
+      const cookie = await signIn(server, WS_A);
+      expect((await asPerson(server, cookie, 'POST', '/api/account/checkout', { plan: 'team' })).status).toBe(404);
+      expect('billing' in (await me(server, cookie))).toBe(false);
+      expect('paidPlans' in (await snapshot(server, await pushMeeting(server)))).toBe(false);
+      expect((await send(server, 'POST', '/webhooks/stripe', { body: '{}', headers: { 'stripe-signature': server.world.stripe.sign('{}') } })).status).toBe(404);
+      expect((await send(server, 'GET', '/dev/stripe/checkout/cs_sim1')).status).toBe(404);
+    });
+
+    it('POST /dev/billing turns it on and off again, for the same accounts and the same Stripe', async () => {
+      const server = await start();
+      const cookie = await signIn(server, WS_A);
+      expect(await on(server)).toMatchObject({ status: 200, json: { on: true } });
+      expect(await me(server, cookie)).toMatchObject({ account: { plan: 'free' }, billing: {} });
+      expect((await snapshot(server, await pushMeeting(server))).paidPlans).toBe(true);
+      await send(server, 'GET', await checkout(server, cookie));
+      expect(await call(server, 'POST', '/dev/billing', { on: false })).toMatchObject({ status: 200, json: { on: false } });
+      expect((await asPerson(server, cookie, 'POST', '/api/account/billing-portal')).status).toBe(404);
+      // What was paid for stays the account's plan.
+      expect((await me(server, cookie)).account.plan).toBe('team');
+      for (const body of [{}, { on: 'yes' }, { on: 1 }]) expect((await call(server, 'POST', '/dev/billing', body)).status).toBe(400);
+      await on(server);
+      expect((await me(server, cookie)).billing).toMatchObject({ status: 'active' });
+    });
+
+    it('starts with billing on when asked to', async () => {
+      const server = await start({ billing: true });
+      const cookie = await signIn(server, WS_A);
+      expect((await me(server, cookie)).billing).toEqual({});
+    });
+
+    it('the payment page pays at once: Stripe\'s signed events arrive through the real webhook route, and the browser is sent back to the plan section', async () => {
+      const server = await start();
+      await on(server);
+      const cookie = await signIn(server, WS_A);
+      const page = await checkout(server, cookie, 'business');
+      expect((await me(server, cookie)).account.plan).toBe('free');
+      const paid = await send(server, 'GET', page);
+      expect(paid.status).toBe(302);
+      expect(paid.headers.location).toBe(`${server.url}/account.html?checkout=success#plan`);
+      expect(paid.headers['cache-control']).toBe('no-store');
+      expect(await me(server, cookie)).toMatchObject({ account: { plan: 'business' }, billing: { status: 'active', cancelAtPeriodEnd: false } });
+      expect(await server.world.config.list('billing:event:')).toHaveLength(3);
+      // Everything Stripe had to say was said.
+      expect(server.world.stripe.take()).toEqual([]);
+      // A page that was paid is no page any more, and neither is one that never was.
+      expect((await send(server, 'GET', page)).status).toBe(404);
+      expect((await send(server, 'GET', '/dev/stripe/checkout/cs_sim9')).status).toBe(404);
+      expect((await send(server, 'POST', page)).status).toBe(404);
+    });
+
+    it('the payment page with ?cancel sends the browser back without paying', async () => {
+      const server = await start();
+      await on(server);
+      const cookie = await signIn(server, WS_A);
+      const page = await checkout(server, cookie);
+      const back = await send(server, 'GET', `${page}?cancel`);
+      expect([back.status, back.headers.location]).toEqual([302, `${server.url}/account.html?checkout=cancelled#plan`]);
+      expect(await me(server, cookie)).toMatchObject({ account: { plan: 'free' }, billing: {} });
+      expect(server.world.stripe.subscriptions).toEqual([]);
+      // It can still be paid.
+      expect((await send(server, 'GET', page)).headers.location).toBe(`${server.url}/account.html?checkout=success#plan`);
+    });
+
+    it('the portal sends the browser back to the plan section', async () => {
+      const { server, cookie } = await subscribed();
+      const portal = await asPerson(server, cookie, 'POST', '/api/account/billing-portal');
+      expect(portal.json).toEqual({ url: `${server.url}/dev/stripe/portal/bps_sim1` });
+      const back = await send(server, 'GET', '/dev/stripe/portal/bps_sim1');
+      expect([back.status, back.headers.location, back.headers['cache-control']]).toEqual([302, `${server.url}/account.html#plan`, 'no-store']);
+      expect((await send(server, 'GET', '/dev/stripe/portal/bps_sim2')).status).toBe(404);
+      expect((await send(server, 'GET', '/dev/stripe/nothing/bps_sim1')).status).toBe(404);
+    });
+
+    it('POST /dev/stripe/subscription plays what happens at Stripe: a failed payment, the end, a change of plan, an end at the end of the period', async () => {
+      const { server, cookie } = await subscribed('team');
+      expect(await change(server, { status: 'past_due', event: 'invoice.payment_failed' })).toMatchObject({ status: 200, json: { id: 'sub_sim1', delivered: [200] } });
+      expect(await me(server, cookie)).toMatchObject({ account: { plan: 'team' }, billing: { status: 'past_due' } });
+      await change(server, { status: 'active', plan: 'business' });
+      expect(await me(server, cookie)).toMatchObject({ account: { plan: 'business' }, billing: { status: 'active', cancelAtPeriodEnd: false } });
+      await change(server, { id: 'sub_sim1', cancelAtPeriodEnd: true });
+      expect((await me(server, cookie)).billing).toMatchObject({ status: 'active', cancelAtPeriodEnd: true });
+      await change(server, { status: 'canceled', event: 'customer.subscription.deleted' });
+      expect(await me(server, cookie)).toMatchObject({ account: { plan: 'free' }, billing: { status: 'canceled' } });
+    });
+
+    it('POST /dev/stripe/subscription refuses what is no state, plan or flag (400), and knows only subscriptions that exist (404)', async () => {
+      const server = await start();
+      await on(server);
+      expect((await change(server, { status: 'past_due' })).status).toBe(404);
+      const cookie = await signIn(server, WS_A);
+      await send(server, 'GET', await checkout(server, cookie));
+      for (const body of [{ status: 'nonsense' }, { plan: 'free' }, { plan: 'gold' }, { cancelAtPeriodEnd: 'yes' }, { status: 3 }, { event: 5 }]) {
+        expect([body, (await change(server, body)).status]).toEqual([body, 400]);
+      }
+      expect((await change(server, { id: 'sub_sim7', status: 'past_due' })).status).toBe(404);
+      expect((await me(server, cookie)).billing).toMatchObject({ status: 'active' });
+    });
+
+    it('GET /dev/stripe/state shows what Stripe holds', async () => {
+      const { server } = await subscribed('personal');
+      const orgId = await orgOf(server, USER_A);
+      expect((await call(server, 'GET', '/dev/stripe/state')).json).toEqual({
+        customers: [{ id: 'cus_sim1', account: orgId, deleted: false }],
+        subscriptions: [{ id: 'sub_sim1', customerId: 'cus_sim1', account: orgId, price: 'price_simPersonal', status: 'active', cancelAtPeriodEnd: false, periodEnd: expect.any(Number) }],
+      });
+    });
+
+    it('what the app does at Stripe comes back as events too: scheduling the deletion of the account ends the subscription, and Stripe says so', async () => {
+      const { server, cookie } = await subscribed();
+      expect((await asPerson(server, cookie, 'DELETE', '/api/account')).status).toBe(200);
+      expect(server.world.stripe.subscriptions[0]?.status).toBe('canceled');
+      expect(server.world.stripe.take()).toEqual([]);
+      expect(await server.world.config.list('billing:event:')).toHaveLength(4);
+    });
+
+    it('signs with secrets of this run: what anybody could know in advance is no signature', async () => {
+      const server = await start({ billing: true });
+      const other = await start();
+      const { secretKey, webhookSecret } = server.world.stripe;
+      expect(secretKey).toMatch(/^sk_test_[\w-]{32}$/);
+      expect(webhookSecret).toMatch(/^whsec_[\w-]{32}$/);
+      expect(other.world.stripe.webhookSecret).not.toBe(webhookSecret);
+      expect(other.world.stripe.secretKey).not.toBe(secretKey);
+      const body = '{}';
+      expect((await send(server, 'POST', '/webhooks/stripe', { body, headers: { 'stripe-signature': other.world.stripe.sign(body) } })).status).toBe(400);
+      expect((await send(server, 'POST', '/webhooks/stripe', { body, headers: { 'stripe-signature': server.world.stripe.sign(body) } })).status).toBe(200);
+    });
+
+    it('is not there without /dev: no simulated Stripe, no billing', async () => {
+      const server = await start({ dev: false, billing: true });
+      expect((await send(server, 'POST', '/webhooks/stripe', { body: '{}', headers: { 'stripe-signature': server.world.stripe.sign('{}') } })).status).toBe(404);
+      expect((await call(server, 'POST', '/dev/billing', { on: true })).status).toBe(404);
+      expect((await send(server, 'GET', '/dev/stripe/portal/bps_sim1')).status).toBe(404);
+    });
+  });
 });
