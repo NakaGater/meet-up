@@ -5,7 +5,7 @@ import type { Construct } from 'constructs';
 export interface WafRateLimits {
   /** Everything that is in no other class: the board API and the site itself. */
   readonly general: number;
-  /** `/webhooks/*`. */
+  /** `/webhooks/*`, and what else anybody can call without a key: `/oauth/*` and `/api/join`. */
   readonly webhook: number;
   /** WebSocket handshakes (`/ws`). Frames on an open socket never reach WAF. */
   readonly ws: number;
@@ -27,7 +27,14 @@ export interface MeetUpWafStackProps extends StackProps {
 export const WAF_RATE_LIMITED = { status: 429, bodyKey: 'rateLimited', body: '{"error":"rate_limited"}', retryAfterSeconds: 30 } as const;
 
 /** Path prefixes of the classes that have their own rate limit (the general class is "none of these"). */
-export const WAF_PATH_CLASSES = { admin: '/api/admin/', webhook: '/webhooks/', ws: '/ws' } as const;
+export const WAF_PATH_CLASSES = {
+  admin: ['/api/admin/'],
+  // Security review, M3: with the webhooks, what anybody can call without a key: the sign-in round trip
+  // (`/oauth/*`) and the first step of joining (`/api/join`). The route throttle of the sign-in routes is
+  // shared by all callers: this per-address limit, far below it, is what keeps one address from using it up.
+  webhook: ['/webhooks/', '/oauth/', '/api/join'],
+  ws: ['/ws'],
+} as const;
 
 /**
  * The AWS WAF web ACL of the CloudFront distribution (second audit, N5: on by default, opt out with
@@ -91,7 +98,9 @@ export class MeetUpWafStack extends Stack {
         ],
       },
     });
-    const classes = Object.entries(WAF_PATH_CLASSES) as Array<[keyof typeof WAF_PATH_CLASSES, string]>;
+    /** A path of the class: any of its prefixes. */
+    const inClass = (prefixes: readonly string[]): wafv2.CfnWebACL.StatementProperty =>
+      prefixes.length === 1 ? startsWith(prefixes[0] as string) : { orStatement: { statements: prefixes.map(startsWith) } };
     const rateRule = (name: string, priority: number, limit: number, scopeDownStatement: wafv2.CfnWebACL.StatementProperty): wafv2.CfnWebACL.RuleProperty => ({
       name,
       priority,
@@ -121,11 +130,11 @@ export class MeetUpWafStack extends Stack {
       visibilityConfig: visibility('MeetUpWebAcl'),
       customResponseBodies: { [WAF_RATE_LIMITED.bodyKey]: { contentType: 'APPLICATION_JSON', content: WAF_RATE_LIMITED.body } },
       rules: [
-        rateRule('RateLimitAdminPerIp', 0, props.rateLimits.admin, startsWith(WAF_PATH_CLASSES.admin)),
-        rateRule('RateLimitWebhookPerIp', 1, props.rateLimits.webhook, startsWith(WAF_PATH_CLASSES.webhook)),
-        rateRule('RateLimitWsPerIp', 2, props.rateLimits.ws, startsWith(WAF_PATH_CLASSES.ws)),
+        rateRule('RateLimitAdminPerIp', 0, props.rateLimits.admin, inClass(WAF_PATH_CLASSES.admin)),
+        rateRule('RateLimitWebhookPerIp', 1, props.rateLimits.webhook, inClass(WAF_PATH_CLASSES.webhook)),
+        rateRule('RateLimitWsPerIp', 2, props.rateLimits.ws, inClass(WAF_PATH_CLASSES.ws)),
         rateRule('RateLimitPerIp', 3, props.rateLimits.general, {
-          notStatement: { statement: { orStatement: { statements: classes.map(([, prefix]) => startsWith(prefix)) } } },
+          notStatement: { statement: inClass(Object.values(WAF_PATH_CLASSES).flat()) },
         }),
         managed('AWSManagedRulesKnownBadInputsRuleSet', 4, false),
         managed('AWSManagedRulesCommonRuleSet', 5, true),
