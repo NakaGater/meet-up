@@ -405,6 +405,10 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" \
 curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{"title":"臨時の会議"}'</code></pre>
 <p>404 はそのページにミーティングノートがない場合、409 はすでにボードがある、または録音中でも直近に終了してもいない場合です。</p>
 
+<h3 id="landing-page">紹介ページ（最初に見る 1 ページ）</h3>
+<p><code>web/welcome.html</code>（<code>https://&lt;SiteUrl&gt;/welcome.html</code>）は、初めて来た人が最初に見る静的な 1 ページです。Notion のインテグレーション審査に出す公開 URL にも使えます。見出しと説明、実際のボードの画面、使い方の 3 手順、読むもの・保存するもの、予定の料金、法務の草案とアカウント画面へのリンクだけで、スクリプトはありません。主ボタン「Notion でサインイン」は、アカウント画面と同じ <code>/oauth/notion/start</code> に進みます。ボードのリンク（<code>/#/m/…</code>）や Notion への埋め込みには触れず、会議のリンクが正しくない画面からこのページへ行けます（<code>/</code> をリンクなしで開いたときに見えるのは、その画面です）。プラン名と上限は <code>src/core/plans.ts</code> と同じ値、価格は草案（利用規約・特定商取引法の表記と同じ）で、課金は未実装なので購入のボタンはありません。画像は <code>docs/assets/screenshots</code> のボードの画面を縮めたもの（<code>web/welcome-board-light.png</code>、<code>-dark.png</code>）で、ダークのときはダークの画像に替わります。</p>
+<p><strong>公開前に運営者が確認すること</strong>：(1) サービス名（<code>web/src/ui/brand.json</code> のみ。ページはビルドで置き換わります）、(2) 4 つのプランの価格（税込か税別か）と、「予定価格・ベータ期間中は無料でお試しいただけます（変更の可能性があります）」の文言がベータの扱いと合っていること（ベータが終わったらこの文言と価格を見直す）、(3) 「読むもの・保存するもの」が <a href="security.html">セキュリティ</a>とプライバシーポリシーの記載と一致していること、(4) 検索に載せたいときは <code>noindex</code>（ほかのページと同じ）を外すこと。このページはデプロイでも「フレームに入れない」ページ（<code>UNFRAMED_PAGES</code>）に含まれ、<code>npm run a11y</code> が、ライト・ダークと幅 320 px で axe による検査、キーボードで主ボタンとリンクに届くこと、横スクロールが出ないことを確かめます（利用規約などの草案 3 ページも同じ検査です）。</p>
+
 <h3 id="legal-drafts">公開前の法務ページ（草案）</h3>
 <p>有料で公開する前に必要な 3 つのページの<strong>草案</strong>が <code>web/</code> にあります。どれも専門家（弁護士）の確認前で、<strong>まだ効力はありません</strong>。各ページの先頭に「草案 — 専門家の確認前です。まだ効力はありません」の帯があり、<code>noindex</code> で、アプリの画面からはリンクしていません（サイトのビルドには含まれ、直接の URL では開けます。内容が決まり、弁護士の確認が済んでから、帯を外してリンクしてください）。</p>
 <div class="table-wrap"><table>

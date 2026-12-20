@@ -12,7 +12,7 @@ import { hasModifier, isTyping } from '../keys.js';
 import { VIEW_LABEL } from '../labels.js';
 import { createPrefs, nextTheme, resolveTheme, type Prefs } from '../prefs.js';
 import { connectRealtime } from '../realtime.js';
-import { formatRoute, parseRoute, resolveView, type Route, type ViewName } from '../route.js';
+import { WELCOME_PAGE, formatRoute, parseRoute, resolveView, type Route, type ViewName } from '../route.js';
 import type { Access, Phase } from '../state.js';
 import { createStore, type Store } from '../store.js';
 import { useCtx, type Ctx, type DialogName, type MapViewProps, type Ui, type ViewProps } from './ctx.js';
@@ -240,6 +240,9 @@ export function App({ env, MapView }: AppProps): JSX.Element {
       <main class="state">
         <h1>会議のリンクが正しくありません</h1>
         <p>主催者から受け取ったリンクを、もう一度そのまま開いてください。</p>
+        <p>
+          <a {...WELCOME_PAGE}>サービスの紹介を見る</a>
+        </p>
       </main>
     );
   }

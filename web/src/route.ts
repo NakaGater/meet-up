@@ -27,3 +27,6 @@ export function formatRoute(route: { meetingId: string; key: string; view?: View
 export function resolveView(route: Route, saved: ViewName | undefined, phone: boolean): ViewName {
   return route.view ?? saved ?? (phone ? 'outline' : 'map');
 }
+
+/** Where the bare address of the site leads a person who has no meeting link: the introduction of the service (a fixed path of this site, never built from data). */
+export const WELCOME_PAGE = { href: './welcome.html' } as const;

@@ -8,17 +8,19 @@ import { fileURLToPath } from 'node:url';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const storybook = path.join(root, 'dist/storybook');
+/** The built static site (scripts/build-web.mjs): the landing page and the legal drafts are checked there. */
+export const site = path.join(root, 'dist/web');
 const GLOBAL_PLAYWRIGHT = '/opt/node-tools/node_modules/playwright';
 export const THEMES = ['light', 'dark'];
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 
-/** Serves dist/storybook on a free local port; resolves to `{ origin, close }`. */
-export function serve() {
+/** Serves a built directory (default dist/storybook) on a free local port; resolves to `{ origin, close }`. A path that is not a file answers the directory's index.html. */
+export function serve(dir = storybook) {
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
-    const file = path.join(storybook, path.normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, ''));
-    const target = existsSync(file) && statSync(file).isFile() ? file : path.join(storybook, 'index.html');
+    const file = path.join(dir, path.normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, ''));
+    const target = existsSync(file) && statSync(file).isFile() ? file : path.join(dir, 'index.html');
     response.writeHead(200, { 'content-type': TYPES[path.extname(target)] ?? 'application/octet-stream' });
     createReadStream(target).pipe(response);
   });
@@ -60,3 +62,6 @@ export async function openStory(browser, origin, id, theme = 'light', options = 
   await page.evaluate(() => document.fonts.ready);
   return { page, context, problems, close: () => context.close() };
 }
+
+/** What is checked: WCAG 2.0 / 2.1 / 2.2 level A and AA, plus axe's best practices. */
+export const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];

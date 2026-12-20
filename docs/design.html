@@ -87,6 +87,7 @@
 </tbody></table></div>
 <figure class="shot"><div class="frame"><img src="assets/screenshots/ds-button.png" alt="Storybook のボタンの種類。主、通常、強調、危険、塗りの危険、控えめが並んでいる" loading="lazy"></div><figcaption>図：Storybook の Button（種類）。状態・大きさ・ダークも別の Story にあります。</figcaption></figure>
 <figure class="shot"><div class="frame"><img src="assets/screenshots/ds-board-card-dark.png" alt="ダークテーマの組み合わせの例。賛成、懸念、未解決のカード" loading="lazy"></div><figcaption>図：組み合わせの例「ボードのカード」（ダーク）。ライトと切り替えて確かめられます。</figcaption></figure>
+<p>スクリプトのない静的ページ（紹介ページ、利用規約など）は、<code>data-theme</code> を付けられないので、ビルドのとき（<code>scripts/build-web.mjs</code>）に、ダークの値を <code>prefers-color-scheme: dark</code> のときだけ <code>:root:not([data-theme])</code> にも当てます（値の写しは作らず、<code>tokens.css</code> のダークの塊をそのまま使います）。</p>
 <div class="callout"><span class="label">Storybook</span><p><code>npm run storybook</code> で開発用、<code>npm run storybook:build</code> で静的な出力（<code>dist/storybook</code>、git には入りません）。全部品の全種類・全状態をライトとダークで見られ、「基礎」（色とコントラスト比、文字、余白・角・影・動き、ブランド）と組み合わせの例（ボードのカード、アカウント画面の節、確認ダイアログ）があります。Story は製品の束（<code>dist/web</code>）にも、ミューテーションテストの対象にも入りません。</p></div>
 </section>
 

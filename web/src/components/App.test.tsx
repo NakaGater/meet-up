@@ -27,6 +27,7 @@ describe('App: getting in', () => {
     const h = await app({ hash: '#/nowhere' });
     expect(screen.getByRole('heading', { level: 1, name: '会議のリンクが正しくありません' })).toBeTruthy();
     expect(screen.getByText('主催者から受け取ったリンクを、もう一度そのまま開いてください。')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'サービスの紹介を見る' }).getAttribute('href')).toBe('./welcome.html');
     expect(h.backend.requests).toEqual([]);
   });
   it('asks a newcomer for a display name before anything is loaded, then joins under it', async () => {

@@ -25,7 +25,7 @@
     "docs:serve": "node scripts/docs-serve.mjs",
     "storybook": "storybook dev -p 6006 --no-open",
     "storybook:build": "storybook build -o dist/storybook --quiet",
-    "a11y": "npm run storybook:build && node --test --test-concurrency=1 web/a11y/*.test.mjs",
+    "a11y": "npm run storybook:build && node scripts/build-web.mjs && node --test --test-concurrency=1 web/a11y/*.test.mjs",
     "bdd": "node bdd/run.mjs",
     "bdd:check": "node bdd/run.mjs --check"
   },

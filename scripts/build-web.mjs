@@ -1,9 +1,9 @@
 // Builds the web frontend into dist/web:
-//   web/src/main.tsx -> dist/web/assets/app.js (esbuild bundle), index.html, account.html (+ assets/account.js), styles.css, connected.html, connect-failed.html, terms.html, privacy.html, tokushoho.html (drafts),
+//   web/src/main.tsx -> dist/web/assets/app.js (esbuild bundle), index.html, account.html (+ assets/account.js), styles.css, connected.html, connect-failed.html, terms.html, privacy.html, tokushoho.html (drafts), welcome.html (the landing page) with its two pictures,
 //   styles.css = web/tokens.css (the design tokens) + web/styles.css; the product name in the pages comes from web/src/ui/brand.json,
 //   config.json {apiBaseUrl, wsUrl} from optional env API_BASE_URL / WS_URL
 //   (empty values make the app fall back to same-origin endpoints).
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, transform } from 'esbuild';
@@ -39,9 +39,14 @@ const page = async (name) => {
   await writeFile(path.join(out, name), html);
 };
 // The pages the install of the Notion connection ends on (connected.html, connect-failed.html) are static: no script, nothing of the install in them.
-for (const name of ['index.html', 'account.html', 'connected.html', 'connect-failed.html', 'terms.html', 'privacy.html', 'tokushoho.html']) await page(name);
+for (const name of ['index.html', 'account.html', 'connected.html', 'connect-failed.html', 'terms.html', 'privacy.html', 'tokushoho.html', 'welcome.html']) await page(name);
+// The landing page's pictures (a board in each theme, picked with prefers-color-scheme).
+for (const name of ['welcome-board-light.png', 'welcome-board-dark.png']) await copyFile(path.join(root, 'web', name), path.join(out, name));
 // One stylesheet for the pages: the tokens first, then the rules that use them.
-const css = `${await readFile(path.join(root, 'web/tokens.css'), 'utf8')}\n${await readFile(path.join(root, 'web/styles.css'), 'utf8')}`;
+// The static pages run no script, so they cannot set data-theme: the dark tokens also apply by the system preference to a page that has not been given a theme (the board and the account screen set it themselves).
+const tokens = await readFile(path.join(root, 'web/tokens.css'), 'utf8');
+const darkTokens = tokens.slice(tokens.lastIndexOf(':root[data-theme="dark"]')).replace(':root[data-theme="dark"]', ':root:not([data-theme])');
+const css = `${tokens}\n@media (prefers-color-scheme: dark) {\n${darkTokens}\n}\n${await readFile(path.join(root, 'web/styles.css'), 'utf8')}`;
 await writeFile(path.join(out, 'styles.css'), (await transform(css, { loader: 'css', minify: true })).code);
 
 const config = { apiBaseUrl: process.env.API_BASE_URL ?? '', wsUrl: process.env.WS_URL ?? '' };

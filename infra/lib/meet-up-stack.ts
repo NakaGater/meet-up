@@ -141,7 +141,7 @@ export const OAUTH_PATH = '/oauth/*';
  * Security review, L4: the pages of the site that are never shown in a frame, also with `notionEmbed`
  * (every page but the board document): the account screen, where a sign-in ends, and the legal pages.
  */
-export const UNFRAMED_PAGES = ['/account.html', '/connected.html', '/connect-failed.html', '/terms.html', '/privacy.html', '/tokushoho.html'];
+export const UNFRAMED_PAGES = ['/account.html', '/connected.html', '/connect-failed.html', '/terms.html', '/privacy.html', '/tokushoho.html', '/welcome.html'];
 export const SLACK_CONNECTION_FUNCTIONS: FunctionName[] = ['http', 'tick'];
 /** A token is stored (encrypted) only where a connection is made: the http function. */
 export const CONNECTION_ENCRYPT_FUNCTIONS: FunctionName[] = ['http'];

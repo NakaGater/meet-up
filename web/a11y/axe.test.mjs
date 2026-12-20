@@ -4,10 +4,8 @@
 // Run with `npm run a11y` (it builds the Storybook first).
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { axeSource, launch, openStory, serve, stories, THEMES } from './support.mjs';
+import { axeSource, launch, openStory, serve, stories, TAGS, THEMES } from './support.mjs';
 
-/** What is checked: WCAG 2.0 / 2.1 / 2.2 level A and AA, plus axe's best practices. */
-export const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
 /**
  * The page-level rules that are about a whole page, not a component: a story is a fragment in an isolated frame, so it has no
  * landmarks, no h1 and no skip link of its own (the product's pages have them, and the e2e checks them). Nothing else is switched off.
