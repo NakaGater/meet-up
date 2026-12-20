@@ -414,6 +414,19 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 <li><strong>確かめる</strong>：<code>npm run bdd:check</code>（曖昧・未使用のステップがないこと）、<code>npm test</code>、<code>npm run typecheck</code>。</li>
 </ol>
 <p>一部だけ実行するには <code>npm run bdd -- --tags @G2</code>、<code>npm run bdd -- --name "鍵"</code>（シナリオ名）、<code>npm run bdd -- features/slack/huddle.feature</code> を使います。結果は端末と <code>reports/bdd.html</code> で読めます。CI では e2e ジョブと並んで bdd ジョブが走ります。</p>
+<h3 id="steps">ステップの語彙</h3>
+<p>文は少数の<strong>パラメーター型</strong>（<code>features/support/parameters.ts</code>）で組み立てます。新しい文を足す前に、次の型で言い表せないか確かめてください（登録は 250 件で、<code>npm run bdd:check</code> が全件の使用を確かめます）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>型</th><th>書き方の例</th></tr></thead>
+<tbody>
+<tr><th><code>{person}</code></th><td>佐藤、利用者A、<code>『&lt;img …&gt;』</code>（空白や記号を含む名前）</td></tr>
+<tr><th><code>{text}</code></th><td><code>「リリース時期の問い」</code>（デモ会議のカードは別名で呼べる）</td></tr>
+<tr><th><code>{thing}</code>（画面の部品）</th><td><code>論点「…」の「決定の確認」の枠の「確定」ボタン</code>、<code>選択肢カード「A案」</code>、<code>ダイアログ「共有」</code>（「の」でつなぐと範囲が狭まる）</td></tr>
+<tr><th><code>{screen}</code></th><td><code>画面</code>、<code>画面の論点「…」</code></td></tr>
+<tr><th><code>{attribute}</code>・<code>{meetingAttribute}</code></th><td>サーバーに保存された状態の項目：<code>サーバーに保存された状態で、論点「…」の状態は「決定済み」である</code></td></tr>
+<tr><th><code>{lines}</code>・<code>{digestion}</code></th><td>デモ会議の台本：<code>デモ会議の1行目から14行目が話され、AIが整理していずれかの論点が仮決定になる</code></td></tr>
+</tbody></table></div>
+<p class="small">この表は手で書いています。定義そのものは <code>features/steps/</code> にあり、未定義の文は <code>npm run bdd</code> が雛形つきで示します。</p>
 </section>
 
 <section class="card">

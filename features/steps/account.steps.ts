@@ -6,7 +6,7 @@ import { check, equal, eventually, http, visible } from '../support/harness.js';
 import type { BoardLink } from '../support/harness.js';
 import { dev, SESSION } from '../support/tenant.js';
 import { SHOTS } from '../support/app.js';
-import { BASE, parseBoardUrl, snapshot } from '../support/app.js';
+import { BASE, boardWhere, parseBoardUrl, snapshot } from '../support/app.js';
 import { cookiesOf, pageOf, tenant } from '../support/tenant.js';
 import type { MeetUpWorld } from '../support/world.js';
 
@@ -85,13 +85,18 @@ When('利用者Aが、ページ{text}を登録する', async function (this: Mee
 
 const linksIn = async (world: MeetUpWorld): Promise<BoardLink[]> => (await dev('/dev/workspace/state', { workspace: tenant(world).workspace })).boardLinks as BoardLink[];
 
-When('そのページで会議ノートが6回続けて始まり、そのたびにNotionの通知が届いてボードのリンクが貼られる', async function (this: MeetUpWorld) {
+When('そのページで会議ノートが6回続けて始まり、そのたびにNotionの通知が届いてボードのリンクが貼られ、6回目より前の会議は録音が止まって終わる', async function (this: MeetUpWorld) {
   const state = tenant(this);
   const blocks = this.recall<string[]>('blocks');
   for (let n = 1; n <= 6; n += 1) {
     if (n > 1) blocks.push(((await dev('/dev/meetings', { workspace: state.workspace, pageId: state.note!.pageId, title: `${n} 回目の会議` })) as { blockId: string }).blockId);
     await dev('/dev/webhook', { pageId: state.note!.pageId, workspace: state.workspace });
-    await eventually(`the board link of meeting ${n}`, () => linksIn(this), (links) => links.length === n);
+    const links = await eventually(`the board link of meeting ${n}`, () => linksIn(this), (found) => found.length === n);
+    if (n === 6) continue;
+    // a free account may have two live boards at a time: each meeting ends before the next one starts
+    await dev('/dev/end', { workspace: state.workspace, blockId: blocks[n - 1] as string });
+    const link = links.find((entry) => entry.blockId === blocks[n - 1]) as BoardLink;
+    await boardWhere(parseBoardUrl(link.url), `meeting ${n} ended`, (found) => found.meeting.status === 'ended');
   }
   this.remember('links', await linksIn(this));
 });
@@ -102,7 +107,7 @@ const linkOf = (world: MeetUpWorld, n: number): BoardLink => {
   return found;
 };
 
-Then('{int}回目の会議のボードでは、AIが動いている', async function (this: MeetUpWorld, n: number) {
+Then('{int}回目の会議のボードでは、AIが動いていた', async function (this: MeetUpWorld, n: number) {
   equal((await snapshot(parseBoardUrl(linkOf(this, n).url))).meeting.aiPaused, '', `the AI works on meeting ${n}`);
 });
 

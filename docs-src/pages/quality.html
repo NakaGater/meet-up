@@ -7,7 +7,7 @@
 <div class="tile stat"><div class="name">自動テスト（単体・結合）</div><div class="value" data-headline="tests">未計測</div><div class="note">アプリ本体 <span data-field="tests.root.tests" data-format="int">未計測</span> 件 ＋ インフラ <span data-field="tests.infra.tests" data-format="int">未計測</span> 件</div></div>
 <div class="tile stat"><div class="name">行カバレッジ（全体）</div><div class="value" data-headline="coverage">未計測</div><div class="note">分岐 <span data-field="coverage.total.branches.pct" data-format="pct">未計測</span></div></div>
 <div class="tile stat"><div class="name">ミューテーションスコア</div><div class="value" data-headline="mutation">未計測</div><div class="note">生存 <span data-field="mutation.total.survived" data-format="int">未計測</span>・カバーなし <span data-field="mutation.total.noCoverage" data-format="int">未計測</span>／有効 <span data-field="mutation.total.valid" data-format="int">未計測</span> 個</div></div>
-<div class="tile stat"><div class="name">E2E（ブラウザ通しテスト）</div><div class="value" data-headline="e2e">未計測</div><div class="note">Playwright・オフライン環境</div></div>
+<div class="tile stat"><div class="name">受け入れシナリオ（ブラウザ通し）</div><div class="value" data-headline="e2e">未計測</div><div class="note">Playwright・オフライン環境</div></div>
 </div>
 <div class="callout"><span class="label">v2 について</span><p>この数値は、v2（議論の地図）に書き直したコードのテストの集計です。v1 の数値（テスト数、E2E の件数など）とは比べられません。集計は最後にまとめて更新します。<code>docs/assets/data.js</code> が古いままのあいだ、表示される数値が v2 を反映していない場合があります。</p></div>
 <div class="callout warn">
@@ -51,8 +51,7 @@
 <tr><th>3. アダプター／ハンドラー</th><td><code>src/adapters/*.test.ts</code>、<code>src/handlers/*.test.ts</code></td><td>ハンドラーは<strong>実物のアプリ＋インメモリの偽物</strong>で、モジュールのモックなしに動かす。DynamoDB は同じ「リポジトリの契約テスト」を<strong>インメモリ実装と本物のアダプター（DynamoDB 互換のエミュレーター上）</strong>で実行。Notion は模擬のサーバー、Claude はクライアントを注入。SDK のモックは、契約テストから見えないこと（1 つのトランザクションで書くこと等）だけに限定</td><td>AWS・Notion・Claude との境界の振る舞い、応答やエラーの解釈、ページング、リトライ。詳細は <a href="#test-quality">テストの質</a></td></tr>
 <tr><th>4. 画面</th><td><code>web/src/**/*.test.ts(x)</code></td><td>jsdom（Node.js 上の仮想ブラウザ）＋偽の fetch／WebSocket／タイマー。要素は役割とアクセシブルな名前で探す</td><td>表示、編集フォーム、競合表示、再接続、Markdown 出力</td></tr>
 <tr><th>5. インフラ</th><td><code>infra/test/*.test.ts</code></td><td>CDK が生成する CloudFormation テンプレートを検査（AWS アカウント不要）</td><td>リソース構成、IAM 最小権限、ルーティング、コスト計算</td></tr>
-<tr><th>6. E2E</th><td><code>e2e/</code></td><td>ローカルサーバー（本番と同じアプリ層・ルーター・画面）＋模擬 Notion ＋規則ベースの要約器を、本物のブラウザ（Chromium）で操作</td><td>33 のシナリオが利用者の操作として通しで成立すること（<a href="#e2e">E2E</a>）</td></tr>
-<tr><th>7. 受け入れシナリオ（Gherkin）</th><td><code>features/</code></td><td>E2E と同じローカルサーバー＋模擬 Notion を、同じ Chromium で操作</td><td>E2E の 33 シナリオを、日本語の Gherkin として同じ確認内容で実行する。新しい機能は、ここに先に書く（<a href="#bdd">Cucumber</a>）</td></tr>
+<tr><th>6. 受け入れシナリオ（Gherkin）</th><td><code>features/</code>、<code>bdd/</code></td><td>ローカルサーバー（本番と同じアプリ層・ルーター・画面）＋模擬 Notion／Slack ＋規則ベースの要約器を、本物のブラウザ（Chromium）で操作</td><td>34 のシナリオが利用者の操作として通しで成立すること。新しい機能は、ここに先に書く（<a href="#bdd">Cucumber</a>）</td></tr>
 </tbody></table></div>
 <p>加えて、任意機能の Chrome 拡張（<code>extension/src/*.test.ts</code>）も層 1・4 と同じ方針でテストしています。</p>
 </section>
@@ -178,11 +177,11 @@
 </section>
 
 <section class="card">
-<h2 id="e2e">E2E（ブラウザ通しテスト）</h2>
-<p>E2E（End-to-End）テストは、利用者と同じようにブラウザを操作してシステム全体を通しで確かめるテストです。<code>npm run e2e</code>（実体は <code>e2e/run.mjs</code>）が、ローカルサーバー（<code>src/local/server.ts</code>）を起動し、Playwright という自動操作ツールで Chromium ブラウザを動かします。</p>
-<p><strong>34 のシナリオ</strong>（G1a・G1b・G2・G3・G4・G4b・G5a・G5b・G6a・G6b・G7・V1〜V11・H1〜H4・N1・N2・O1・A1・A2・A3・S1・S2）があります。<strong>最初の 19 のシナリオ（G・V1〜V7・S1）は連続 3 回、すべて成功</strong>しました。後から加えた 9 つ（V8〜V11・H1〜H4・S2）に、同じ「連続 3 回」の確認をしたとは記録していません。成否は下の実行結果の表で確かめてください（リードによる実行。結果の件数そのものは下の表が <code>data.js</code> から描画します）。CI（<a href="#ci">下記</a>）でも毎回実行します。</p>
+<h2 id="e2e">E2E（ブラウザ通しテスト）：シナリオ一覧と実行結果</h2>
+<p>E2E（End-to-End）テストは、利用者と同じようにブラウザを操作してシステム全体を通しで確かめるテストです。<code>npm run bdd</code>（<code>npm run e2e</code> は同じものの別名）が、ローカルサーバー（<code>bdd/server.ts</code>）を起動し、Playwright という自動操作ツールで Chromium ブラウザを動かします。これらは<a href="#bdd">下記の Gherkin シナリオ</a>として書かれており、旧来の E2E の一式は取り除きました。</p>
+<p><strong>34 のシナリオ</strong>（G1a・G1b・G2・G3・G4・G4b・G5a・G5b・G6a・G6b・G7・V1〜V11・H1〜H4・N1・N2・O1・A1・A2・A3・S1・S2）があります。Gherkin への移行のあと、全体を 5 回（うち 3 回は <code>--order random</code>）、<code>V1</code> と <code>N2</code> は単独で 10 回ずつ実行し、すべて成功しました。成否は下の実行結果の表で確かめてください（結果の件数そのものは下の表が <code>data.js</code> から描画します）。CI（<a href="#ci">下記</a>）でも毎回実行します。</p>
 <p>ローカルサーバーは、本番と<strong>同じ</strong>アプリケーション層（<code>createApp</code>）、<strong>同じ</strong> HTTP ルーターと WebSocket 処理、<strong>同じ</strong>ビルド済みの画面を使います。本番と違うのは外側だけです。データはメモリ上、Notion は模擬（<code>/dev/*</code> の操作用エンドポイントで録音開始や発話を再現）、要約は LLM ではなく規則ベースの <code>DemoSummarizer</code> です。Webhook は模擬 Notion が本物と同じ形式で署名して、本番と同じ <code>/webhooks/notion</code> に送ります。</p>
-<p>シナリオは受け入れ目標ごとに独立しており（それぞれが自分用の模擬会議を録音します）、<code>node e2e/run.mjs G2 G4</code> のように一部だけ実行することもできます。下の表は <code>e2e/goals.ts</code>・<code>e2e/v2.ts</code>・<code>e2e/account.ts</code>・<code>e2e/shots.ts</code> に定義されているシナリオの説明、その下の表が実行結果です（結果はこのページのデータ <code>MEETUP_DATA</code> から表示しており、本文に件数を書き写してはいません）。</p>
+<p>シナリオは受け入れ目標ごとに独立しており（それぞれが自分用の模擬会議を録音します）、<code>npm run bdd -- --tags "@G2 or @G4"</code> のように一部だけ実行することもできます。下の表は <code>features/</code> の各シナリオ（タグが ID）の説明、その下の表が実行結果です（結果はこのページのデータ <code>MEETUP_DATA</code> から表示しており、本文に件数を書き写してはいません）。</p>
 <div class="table-wrap"><table>
 <thead><tr><th>ID</th><th>確かめること</th></tr></thead>
 <tbody>
@@ -221,9 +220,9 @@
 <tr><th>S1</th><td>ドキュメント用のスクリーンショットの撮影（表示、要点パネル、再生、終了の確認、終了後、ダーク、スマートフォン）。</td></tr>
 <tr><th>S2</th><td>ドキュメント用のスクリーンショットの撮影（マップの追加フォーム、「＋ 追加」のあるフォーカス、「決定を見直す」の出た決定済みの論点、Slack のハドルから埋まったボード）。</td></tr>
 </tbody></table></div>
-<p class="small">上の表は本ページ作成時点（各ページ下部のコミット）の <code>e2e/suite.ts</code> に基づきます。シナリオが追加・変更された場合、実行結果の表には自動的に現れますが、上の説明には現れません。</p>
+<p class="small">上の表は本ページ作成時点（各ページ下部のコミット）のシナリオに基づきます。シナリオが追加・変更された場合、実行結果の表には自動的に現れますが、上の説明には現れません。</p>
 <div id="q-e2e"><p class="unmeasured">未計測</p></div>
-<p class="small">シナリオ中にブラウザのコンソールエラーやページのエラーが 1 つでも出ると、そのシナリオは失敗になります。失敗時の画面は <code>reports/e2e/</code> に保存されます。</p>
+<p class="small">シナリオ中にブラウザのコンソールエラーやページのエラーが 1 つでも出ると、そのシナリオは失敗になります。失敗時の画面は <code>reports/bdd/</code> に保存されます。</p>
 <h3 id="e2e-flake">E2E が見つけた不具合：最初の読み込みが止まる</h3>
 <p>E2E の実行中に、ボードが最初の読み込みで「読み込み中…」のまま進まないことがある、という現象が見つかりました。原因はテスト環境ではなく<strong>画面の不具合</strong>でした。<code>v1 の画面（Board.tsx）</code> は、画面を最初に描いた 1 コマ後に状態の変化の通知を受け取り始めていましたが、そのあいだに届いた最初の応答（非常に速い API の応答や WebSocket の接続）を誰も受け取らず、画面が古い状態のまま止まっていました。通知を受け取り始める時点で最新の状態を読み直すように修正しました。</p>
 <p>修正前は、条件をそろえた再現実験で 150 回の読み込みのうち 98 回が止まり、修正後は 60 回のうち 0 回でした。再発を防ぐテストを追加しています：再発防止のテストは、v1 の画面（<code>Board.tsx</code>）に対するものでした。v2 の画面は作り直したため、同じ種類の不具合を E2E（G2、G3）が引き続き見張っています。</p>
@@ -233,28 +232,27 @@
 <p><code>.github/workflows/ci.yml</code> が、push・プルリクエスト・手動実行のたびに次を行います（docs だけの push は除く）。アクションはコミット SHA で固定しています（SEC-10）。</p>
 <ol>
 <li><strong>verify ジョブ</strong>：<code>npm ci</code> → <code>npm run typecheck</code>（型検査）→ <code>npm test</code>（単体・結合）→ <code>npm run build:web</code>（画面のビルド）→ <code>npm run docs:check</code>（ドキュメントの検査）→ <code>infra</code> で <code>npm ci</code>・<code>npm test</code>・<code>npx cdk synth -q -c allowMissingWeb=true</code>（インフラのテストと合成）。</li>
-<li><strong>e2e ジョブ</strong>：Playwright と Chromium を入れて <code>npm run e2e</code>。</li>
-<li><strong>bdd ジョブ</strong>：同じ準備のあと <code>npm run bdd:check</code>（ステップの未定義・曖昧・未使用の検査、1 秒未満）と <code>npm run bdd</code>（33 シナリオ、約 80 秒）。e2e ジョブと並行して走るため、全体の待ち時間はほぼ増えず、実行時間（課金）は e2e ジョブとほぼ同じだけ増えます。</li>
+<li><strong>bdd ジョブ</strong>：Playwright と Chromium を入れ、<code>npm run bdd:check</code>（ステップの未定義・曖昧・未使用の検査、1 秒未満）と <code>npm run bdd</code>（34 シナリオ、約 90 秒）。ブラウザを使う検証はこの 1 ジョブだけです。</li>
 </ol>
 <p>CI ができる前は、テストやミューテーションは手元で実行したときにしか走りませんでした（独立監査の指摘）。<strong>ミューテーションテストは CI に入れていません</strong>（時間がかかるため）。<code>docs:check</code> は表示用のデータの更新までは確かめません。</p>
 </section>
 
 <section class="card">
 <h2 id="bdd">受け入れシナリオ（Cucumber・Gherkin）</h2>
-<p>E2E の 33 のシナリオは、<code>features/</code> の下に<strong>Gherkin</strong>（見出しは <code>Given</code>／<code>When</code>／<code>Then</code> などの英語、本文は日本語）としても書かれており、<code>npm run bdd</code> で実行できます。Gherkin は、「前提・もし・ならば」の文でふるまいを書く形式で、文章がそのままテストになります。実行は Cucumber.js（<code>@cucumber/cucumber</code>）が行い、ステップ定義（<code>features/steps/</code>）は TypeScript です。操作する相手は E2E と同じで、<code>e2e/stack.mjs</code> が起動するローカルサーバー（本番と同じアプリ層・ルーター・画面）、模擬 Notion／Slack、規則ベースの要約器です。起動の処理は E2E と共有しており、複製していません。</p>
+<p>ブラウザを通した受け入れの確認は、すべて <code>features/</code> の下に<strong>Gherkin</strong>（見出しは <code>Given</code>／<code>When</code>／<code>Then</code> などの英語、本文は日本語）で書かれており、<code>npm run bdd</code> で実行します。Gherkin は、「前提・もし・ならば」の文でふるまいを書く形式で、文章がそのままテストになります。実行は Cucumber.js（<code>@cucumber/cucumber</code>）が行い、ステップ定義（<code>features/steps/</code>）は TypeScript です。操作する相手は、<code>bdd/run.mjs</code> が起動するローカルサーバー（<code>bdd/server.ts</code>：本番と同じアプリ層・ルーター・画面）、模擬 Notion／Slack、規則ベースの要約器です。</p>
 <h3 id="bdd-write">シナリオの書き方</h3>
 <ul>
 <li>文は<strong>利用者の言葉</strong>で書きます。セレクター、HTTP、内部の ID は書きません（それらは <code>features/steps/</code> の中に閉じます）。</li>
 <li>カードは <code>「リリース時期の問い」</code> のように別名で呼びます。別名は <code>features/support/parameters.ts</code> の表で、デモ会議の台本（<code>src/local/demo-script.ts</code>）の行に対応します。</li>
-<li>ステップは部品として再利用します（登録は約 400）。<code>npm run bdd:check</code> は、未定義・曖昧・どのシナリオからも使われないステップ定義を失敗にします。</li>
+<li>ステップは部品として再利用します（登録は 250。画面の部品を指す <code>thing</code>、サーバーに保存された状態を指す <code>attribute</code> などの<strong>パラメーター型</strong>で、同じ形の文を 1 つの定義にまとめています。語彙の一覧は<a href="guide.html#steps">開発の手引き</a>）。サーバーに保存された状態を確かめる文は「サーバーに保存された状態で、…」と書きます。<code>npm run bdd:check</code> は、未定義・曖昧・どのシナリオからも使われないステップ定義を失敗にします。</li>
 <li>シナリオごとに新しい World（ブラウザの文脈、会議、利用者ごとのページ）が作られ、シナリオは互いに独立です（<code>--order random</code> でも成功することを確かめました）。</li>
-<li>シナリオが成功しても、予期しないコンソールエラー、ページのエラー、ダイアログ、サーバーログのエラーが出ていれば失敗にします（E2E と同じ厳しさ）。拒否や競合が起きるのが正しいシナリオだけ、下のタグで許可します。</li>
+<li>シナリオが成功しても、予期しないコンソールエラー、ページのエラー、ダイアログ、サーバーログのエラーが出ていれば失敗にします。拒否や競合が起きるのが正しいシナリオだけ、下のタグで許可します。</li>
 </ul>
 <h3 id="bdd-tags">タグの規約</h3>
 <div class="table-wrap"><table>
 <thead><tr><th>タグ</th><th>意味</th></tr></thead>
 <tbody>
-<tr><th><code>@G2</code>、<code>@V5</code>、<code>@N1</code> など</th><td>E2E の旧シナリオ ID。<code>npm run bdd -- --tags @G2</code> で 1 つだけ実行できる。</td></tr>
+<tr><th><code>@G2</code>、<code>@V5</code>、<code>@N1</code> など</th><td>シナリオ ID（旧来の E2E の ID を引き継いでいる）。<code>npm run bdd -- --tags @G2</code> で 1 つだけ実行できる。</td></tr>
 <tr><th><code>@board</code>、<code>@notion</code>、<code>@slack</code>、<code>@security</code>、<code>@oauth</code>、<code>@account</code> など</th><td>領域。ファイルの置き場所（<code>features/&lt;領域&gt;/</code>）と対応する。</td></tr>
 <tr><th><code>@SPEC-EDT-01</code> など</th><td><a href="spec.html">仕様書</a>の要件 ID。シナリオがその要件を確かめる。</td></tr>
 <tr><th><code>@expects-refusals</code>、<code>@expects-conflict</code>、<code>@expects-throttling</code>、<code>@expects-frame-refusal</code> など</th><td>そのシナリオで出てよいブラウザのコンソールエラー（401/403/404、409、429/503、枠への表示の拒否）。付けていないエラーは失敗になる。</td></tr>
@@ -267,7 +265,7 @@
 <li><code>npm run bdd:check</code> で、ステップが曖昧・未使用になっていないことを確かめます。</li>
 </ol>
 <p>実行すると、端末には Gherkin がそのまま読める形で結果が出て、<code>reports/bdd.json</code>・<code>reports/bdd.ndjson</code>（Cucumber メッセージ）・<code>reports/bdd.html</code> が書かれます。失敗したときの画面は <code>reports/bdd/</code> に保存されます。</p>
-<p>旧 E2E（<code>e2e/*.ts</code>）はそのまま残してあり、どちらも同じ内容を確かめます。下の表は <code>features/**/*.feature</code> を静的に読んで作ったシナリオ一覧です（結果ではなく定義の一覧）。</p>
+<p>下の表は <code>features/**/*.feature</code> を静的に読んで作ったシナリオ一覧です（結果ではなく定義の一覧）。</p>
 <div id="q-bdd"><p class="unmeasured">未計測</p></div>
 </section>
 
@@ -278,20 +276,19 @@
 <thead><tr><th>目的</th><th>コマンド（リポジトリのルートで実行）</th><th>出力</th><th>所要時間の目安</th></tr></thead>
 <tbody>
 <tr><th>依存関係の導入</th><td><code>npm ci</code>、<code>cd infra &amp;&amp; npm ci</code></td><td>—</td><td>—</td></tr>
-<tr><th>型検査＋テスト＋カバレッジ＋画面ビルド＋ E2E を一括</th><td><code>npm run verify</code></td><td><code>reports/coverage/</code>、<code>dist/web/</code>、E2E 結果</td><td>1〜数分</td></tr>
+<tr><th>型検査＋テスト＋カバレッジ＋画面ビルド＋シナリオを一括</th><td><code>npm run verify</code></td><td><code>reports/coverage/</code>、<code>dist/web/</code>、E2E 結果</td><td>1〜数分</td></tr>
 <tr><th>テストだけ</th><td><code>npm test</code></td><td>端末に結果</td><td>約 10 秒</td></tr>
 <tr><th>カバレッジつきテスト</th><td><code>npm run test:coverage</code></td><td><code>reports/coverage/coverage-summary.json</code>、<code>reports/coverage/index.html</code></td><td>約 15 秒</td></tr>
 <tr><th>ミューテーションテスト（全体）</th><td><code>npm run mutation</code></td><td><code>reports/mutation/mutation.json</code>、<code>reports/mutation/index.html</code>（ミュータントごとの詳細を閲覧できる）</td><td>最初からだと 2 時間を超える（増分キャッシュがあれば数分〜数十分）</td></tr>
 <tr><th>ミューテーションテスト（1 ファイルだけ）</th><td><code>npx stryker run -m 'src/core/board.ts'</code></td><td>同上</td><td>数分</td></tr>
 <tr><th>インフラのテスト</th><td><code>cd infra &amp;&amp; npm test</code></td><td>端末に結果</td><td>約 10 秒</td></tr>
-<tr><th>E2E だけ</th><td><code>npm run e2e</code></td><td><code>reports/e2e.json</code>、端末に各シナリオの <code>PASS</code>／<code>FAIL</code>、スクリーンショット（<code>docs/assets/screenshots/</code>）、失敗時の画面（<code>reports/e2e/</code>）</td><td>1 分前後</td></tr>
-<tr><th>Gherkin シナリオだけ</th><td><code>npm run bdd</code>（絞り込みは <code>npm run bdd -- --tags @G2</code>、検査は <code>npm run bdd:check</code>）</td><td>端末に各シナリオ、<code>reports/bdd.json</code>、<code>reports/bdd.html</code>、失敗時の画面（<code>reports/bdd/</code>）</td><td>1 分と少し</td></tr>
-<tr><th>このページのデータを作り直す</th><td><code>npm run docs:data</code>（＝ <code>node scripts/docs-data.mjs --collect --e2e</code>）</td><td><code>docs/assets/data.js</code></td><td>約 1 分</td></tr>
+<tr><th>受け入れシナリオだけ（E2E）</th><td><code>npm run bdd</code>（<code>npm run e2e</code> も同じ。絞り込みは <code>npm run bdd -- --tags @G2</code>、検査は <code>npm run bdd:check</code>）</td><td>端末に各シナリオ、<code>reports/bdd.json</code>、<code>reports/bdd.html</code>、スクリーンショット（<code>docs/assets/screenshots/</code>）、失敗時の画面（<code>reports/bdd/</code>）</td><td>1 分半</td></tr>
+<tr><th>このページのデータを作り直す</th><td><code>npm run docs:data</code>（＝ <code>node scripts/docs-data.mjs --collect --bdd</code>）</td><td><code>docs/assets/data.js</code></td><td>約 1 分</td></tr>
 </tbody></table></div>
 <p><code>scripts/docs-data.mjs</code> の動作は次のとおりです。</p>
 <ul>
 <li><code>--collect</code> を付けると、まずアプリ本体とインフラのテストを JSON 形式のレポートつきで実行し直します（<code>reports/vitest.json</code>、<code>reports/vitest-infra.json</code>、カバレッジ）。付けなければ、既存のレポートを読むだけです。</li>
-<li><code>--e2e</code> を付けると E2E を実行し直します。付けなければ既存の <code>reports/e2e.json</code>（<code>npm run e2e</code> が書き出します）を読みます。</li>
+<li><code>--bdd</code> を付けるとシナリオを実行し直します。付けなければ既存の <code>reports/bdd.json</code>（<code>npm run bdd</code> が書き出します）を読みます。</li>
 <li>ミューテーションテストは時間がかかるため、このスクリプトからは実行しません。先に <code>npm run mutation</code> を実行しておくと、その結果が取り込まれます。</li>
 <li>全体実行のレポート <code>reports/mutation/mutation.json</code> がない場合に限り、開発中の増分キャッシュ（<code>reports/stryker-inc*.json</code>）を合算して表示し、その旨を注意書きします。</li>
 <li>何度実行しても同じ入力からは同じ結果になります（生成日時を除く）。存在しない入力は「未計測」になります。</li>
