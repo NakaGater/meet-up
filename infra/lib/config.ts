@@ -153,12 +153,12 @@ export interface StackConfig {
    */
   monthlyAiHoursCap?: number;
   /**
-   * The brake on new accounts: most accounts that may be made per day (Asia/Tokyo), passed to the Lambdas
+   * The brake on new accounts: most people who may make an account per day (Asia/Tokyo), passed to the Lambdas
    * as MAX_SIGNUPS_PER_DAY. Unset = no brake. REQUIRED, like `monthlyAiHoursCap`, with `notionOAuthClientId`:
    * a deployment anybody can sign up to has a bound on what strangers can cost (the stack refuses to synthesize otherwise).
    */
   maxSignupsPerDay?: number;
-  /** Most live boards of all accounts together, passed as MAX_LIVE_ACCOUNT_MEETINGS. Unset = the app's own default (100). */
+  /** Most live boards of the accounts on the free plan together (a paid plan neither counts nor is refused), passed as MAX_LIVE_ACCOUNT_MEETINGS. Unset = the app's own default (100). */
   maxLiveAccountMeetings?: number;
 }
 

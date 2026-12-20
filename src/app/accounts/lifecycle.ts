@@ -27,7 +27,6 @@ import {
   SIGNUPS_REPORTED_PREFIX,
   SIGNUPS_SECONDS,
   SIGNUP_ADMITTED,
-  SIGNUP_COUNTING,
   USER_PREFIX,
 } from '../config.js';
 import type { AppConfig } from '../config.js';
@@ -106,8 +105,9 @@ export function createLifecycle(
     const mark = `${SIGNUPS_COUNTED_PREFIX}${day}:${userId}`;
     // Somebody else has the mark: this person was counted today (and let in or not), or is being counted
     // right now by another sign-in of theirs, which is the one that goes on.
-    if (!(await system.setIfAbsent(mark, SIGNUP_COUNTING, SIGNUPS_SECONDS))) return (await system.get(mark)) === SIGNUP_ADMITTED;
-    if ((await system.increment(SIGNUPS_PREFIX + day, SIGNUPS_SECONDS)) <= maxSignupsPerDay) return system.replace(mark, SIGNUP_COUNTING, SIGNUP_ADMITTED);
+    const counting = clock.now();
+    if (!(await system.setIfAbsent(mark, counting, SIGNUPS_SECONDS))) return (await system.get(mark)) === SIGNUP_ADMITTED;
+    if ((await system.increment(SIGNUPS_PREFIX + day, SIGNUPS_SECONDS)) <= maxSignupsPerDay) return system.replace(mark, counting, SIGNUP_ADMITTED);
     await system.delete(mark);
     if (await system.setIfAbsent(SIGNUPS_REPORTED_PREFIX + day, clock.now(), SIGNUPS_SECONDS)) {
       // Stryker disable next-line StringLiteral: log text

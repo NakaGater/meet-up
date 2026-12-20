@@ -108,10 +108,10 @@ export interface AppConfig {
    */
   monthlyAiHoursCap: number;
   /**
-   * The brake on new accounts: most accounts that may be made per day (of USAGE_TIME_ZONE); 0 (the
-   * default) = no brake. Whoever would make one more is not signed in (the failure page says that new
-   * registrations are paused); people who have an account, and people who join one with an invitation,
-   * are never stopped. One error line is logged per day it is reached.
+   * The brake on new accounts: most people who may make an account per day (of USAGE_TIME_ZONE; a person
+   * counts once a day, however many accounts they make and delete); 0 (the default) = no brake. Whoever
+   * would be one more is not signed in (the failure page says that new registrations are paused); people
+   * who have an account, and people who join one with an invitation, are never stopped. One error line is logged per day it is reached.
    */
   maxSignupsPerDay: number;
   /**
@@ -273,17 +273,16 @@ export const OAUTH_USED_PREFIX = 'oauth:notion:used:';
  * other roles fit the same shape). MAX_USER_NAME: the longest name kept of a person.
  */
 export const USER_PREFIX = 'user:notion:';
-/** How many accounts were made on a day (a counter, system-wide; see `AppConfig.maxSignupsPerDay`): followed by the day. */
+/** How many people were counted on a day for making an account (a counter, system-wide; see `AppConfig.maxSignupsPerDay`): followed by the day. */
 export const SIGNUPS_PREFIX = 'signups:';
 /** Set once the day's limit was reported in the log: followed by the day. */
 export const SIGNUPS_REPORTED_PREFIX = 'signups:reported:';
 /**
  * Who was counted on a day (the day counts people, not accounts): followed by `<day>:<Notion user id>`.
- * SIGNUP_COUNTING while the person is being counted, SIGNUP_ADMITTED once they have a place of the day.
- * Nothing else is kept of the person, and nothing of whoever was refused.
+ * The time while the person is being counted, SIGNUP_ADMITTED once they have a place of the day. Nothing
+ * else is kept of the person, and nothing of whoever was refused.
  */
 export const SIGNUPS_COUNTED_PREFIX = 'signups:counted:';
-export const SIGNUP_COUNTING = 'counting';
 export const SIGNUP_ADMITTED = 'admitted';
 /** How long all of them are kept. */
 export const SIGNUPS_SECONDS = 2 * 24 * 3600;
