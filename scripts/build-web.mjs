@@ -1,5 +1,5 @@
 // Builds the web frontend into dist/web:
-//   web/src/main.tsx -> dist/web/assets/app.js (esbuild bundle), index.html, account.html (+ assets/account.js), styles.css, connected.html, connect-failed.html,
+//   web/src/main.tsx -> dist/web/assets/app.js (esbuild bundle), index.html, account.html (+ assets/account.js), styles.css, connected.html, connect-failed.html, terms.html, privacy.html, tokushoho.html (drafts),
 //   styles.css = web/tokens.css (the design tokens) + web/styles.css; the product name in the pages comes from web/src/ui/brand.json,
 //   config.json {apiBaseUrl, wsUrl} from optional env API_BASE_URL / WS_URL
 //   (empty values make the app fall back to same-origin endpoints).
@@ -39,7 +39,7 @@ const page = async (name) => {
   await writeFile(path.join(out, name), html);
 };
 // The pages the install of the Notion connection ends on (connected.html, connect-failed.html) are static: no script, nothing of the install in them.
-for (const name of ['index.html', 'account.html', 'connected.html', 'connect-failed.html']) await page(name);
+for (const name of ['index.html', 'account.html', 'connected.html', 'connect-failed.html', 'terms.html', 'privacy.html', 'tokushoho.html']) await page(name);
 // One stylesheet for the pages: the tokens first, then the rules that use them.
 const css = `${await readFile(path.join(root, 'web/tokens.css'), 'utf8')}\n${await readFile(path.join(root, 'web/styles.css'), 'utf8')}`;
 await writeFile(path.join(out, 'styles.css'), (await transform(css, { loader: 'css', minify: true })).code);

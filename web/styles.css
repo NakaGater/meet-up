@@ -656,3 +656,18 @@ body.account #app { height: auto; }
 /* connect-failed.html: the reason the server names in the fragment (#signups, #membership) is the only one shown. */
 .notice .reason { display: none; }
 .notice .reason:target { display: block; font-weight: var(--fw-semibold); }
+
+/* ---------- legal pages (terms.html, privacy.html, tokushoho.html): long documents that scroll, with a banner while they are drafts ---------- */
+body.legal { height: auto; min-height: 100%; overflow: auto; }
+.legal-doc { max-width: 680px; margin: 0 auto; padding: var(--sp-24) var(--sp-16) var(--sp-64); }
+.legal-doc h1 { font-size: var(--fs-4xl); margin: 0 0 var(--sp-12); }
+.legal-doc h2 { font-size: var(--fs-xl); margin: var(--sp-32) 0 var(--sp-8); }
+.legal-doc p, .legal-doc li, .legal-doc td, .legal-doc th { line-height: 1.7; color: var(--c-text-secondary); }
+.legal-doc p { margin: 0 0 var(--sp-12); }
+.legal-doc ul, .legal-doc ol { margin: 0 0 var(--sp-12); padding-left: var(--sp-24); }
+.legal-doc table { width: 100%; border-collapse: collapse; margin: 0 0 var(--sp-16); font-size: var(--fs-sm); }
+.legal-doc th, .legal-doc td { text-align: left; vertical-align: top; padding: var(--sp-8); border: 1px solid var(--c-border); }
+.legal-doc th { background: var(--c-surface-sunken); color: var(--c-text); font-weight: var(--fw-semibold); }
+.legal-doc a { color: var(--kind-decision); }
+.draft-banner { margin: 0 0 var(--sp-16); padding: var(--sp-12) var(--sp-16); border-radius: var(--r-6); border: 1px solid var(--c-warning); background: color-mix(in srgb, var(--c-warning) 10%, var(--c-surface)); color: var(--c-text); font-weight: var(--fw-bold); }
+.legal-doc .todo { background: color-mix(in srgb, var(--c-warning) 16%, var(--c-surface)); color: var(--c-text); padding: 0 var(--sp-2); border-radius: var(--r-6); }
