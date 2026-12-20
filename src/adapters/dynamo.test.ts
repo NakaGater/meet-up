@@ -229,11 +229,11 @@ describe('storage written before usage was metered', () => {
   it('reads such a meeting as one that is not counted, used nothing and is not stopped; stored values win', async () => {
     const s = await setup();
     const repo = s.meetings(0);
-    const { planOrdinal, usage, meteredAt, usageLimited, ...old } = meeting();
-    expect([planOrdinal, usage, meteredAt, usageLimited]).toEqual([0, {}, '', false]);
+    const { planOrdinal, usage, meteredAt, usageLimited, usageStop, usageWarning, ...old } = meeting();
+    expect([planOrdinal, usage, meteredAt, usageLimited, usageStop, usageWarning]).toEqual([0, {}, '', false, '', '']);
     await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m1', sk: 'META', writeCount: 0, data: old } }));
     expect(await repo.getMeeting('m1')).toEqual(meeting());
-    const current = { ...meeting(), planOrdinal: 6, usage: { '2026-12': 1260 }, meteredAt: '2026-12-15T10:00:00.000Z', usageLimited: true };
+    const current = { ...meeting(), planOrdinal: 6, usage: { '2026-12': 1260 }, meteredAt: '2026-12-15T10:00:00.000Z', usageLimited: true, usageStop: 'meetings' as const, usageWarning: 'last_one' as const };
     await s.doc.send(new PutCommand({ TableName: s.table, Item: { pk: 'M#m1', sk: 'META', writeCount: 0, data: current } }));
     expect(await repo.getMeeting('m1')).toEqual(current);
   });

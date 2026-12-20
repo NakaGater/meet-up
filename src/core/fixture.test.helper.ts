@@ -90,6 +90,8 @@ export const meeting: Meeting = {
   usage: {},
   meteredAt: '',
   usageLimited: false,
+  usageStop: '',
+  usageWarning: '',
 };
 
 export function deepFreeze<T>(value: T): T {

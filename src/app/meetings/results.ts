@@ -5,7 +5,7 @@
 import type { MeetingSourceProvider, SourceRegistry } from '../../core/ports.js';
 import { resultsBlocks } from '../../core/results.js';
 import type { Meeting } from '../../core/types.js';
-import { RESULTS_RETRY_SECONDS } from '../config.js';
+import { PLANS_GO_PATH, RESULTS_RETRY_SECONDS } from '../config.js';
 import { errorName } from './kernel.js';
 import type { Kernel } from './kernel.js';
 
@@ -44,7 +44,7 @@ export function createResults(k: Kernel, sources: SourceRegistry) {
     if (!meeting) return;
     const writer = owedWriter(meeting);
     if (!writer) return;
-    const blocks = resultsBlocks(meeting, await meetings.listItems(meetingId));
+    const blocks = resultsBlocks(meeting, await meetings.listItems(meetingId), `${k.config.publicBaseUrl}${PLANS_GO_PATH}?from=notion`);
     let resultBlockIds: string[];
     try {
       resultBlockIds = await writer.write(meeting, blocks);

@@ -5,13 +5,15 @@
  *
  * Layout (the words are those of the board and of its Markdown export, see view.ts):
  *   heading   📋 会議の結果（meet-up）            <- the marker people recognise the section by
- *   paragraph how the section is maintained (and, first, that the AI was stopped at the account's
- *             usage limit, when it was: in the same block, so the section never grows by it)
+ *   paragraph only when the AI was stopped at a usage limit: ONE line saying so, ending in the link to the
+ *             plans (no link when the operator's shared pool was the cause: nothing the customer can change)
+ *   paragraph how the section is maintained (then also where the board is: the section never grows by the
+ *             line above, see MAX_NOTE_BLOCKS)
  *   paragraph the final summary
  *   heading   決定事項   + one bullet per tentative / decided issue ("論点 → 選んだ選択肢（仮決定）（理由：…）")
  *   heading   未決事項   + one bullet per issue that is still open or deferred, and per open question
  *   heading   アクション + one to-do per action item ("内容（担当：x、期限：y）", ticked when done)
- *   paragraph where the board is
+ *   paragraph where the board is (unless it was said above)
  *
  * Decisions:
  *  - Only what the board shows counts: deleted cards and what hangs under them are left out.
@@ -19,18 +21,21 @@
  *    empty list says so. Every text is one line of at most NOTE_TEXT_MAX characters, cut with `…`. So a
  *    section never has more than MAX_NOTE_BLOCKS blocks, whatever the board holds.
  *  - Board text is untrusted: it only ever becomes the `text` of a block, never a block type or a URL.
+ *    The one URL of a section is the address of the plans, which the caller makes from the deployment's
+ *    own configuration.
  *  - The section holds NO link to the board. The server keeps only the hash of the meeting key, so it
  *    cannot write a working link at the end of a meeting; and the one link on the page (the callout next
  *    to the meeting block) is the one that is rewritten when the key is rotated and removed with the board.
  */
-import { USAGE_LIMIT_NOTICE } from './plans.js';
+import type { StopReason } from './plans.js';
 import type { BoardItem, Meeting } from './types.js';
 import { buildView, decisions, isHidden, optionState } from './view.js';
 
 /** A block of a note, as neutral as the board: the adapter of a workspace turns it into its own blocks. */
 export type NoteBlock =
   | { type: 'heading'; level: 2 | 3; text: string }
-  | { type: 'paragraph'; text: string }
+  /** `link`: words after the text that lead to `url` (never made from board text). */
+  | { type: 'paragraph'; text: string; link?: { text: string; url: string } }
   | { type: 'bullet'; text: string }
   | { type: 'todo'; text: string; checked: boolean };
 
@@ -47,6 +52,21 @@ export const RESULTS_NOTICE =
 export const RESULTS_NO_SUMMARY = '（サマリーはありません）';
 export const RESULTS_NONE = 'なし';
 export const RESULTS_BOARD = 'ボード全体は、このページの「ライブ議事ボード」のリンクから開けます（ボードが残っている間）。';
+
+/** What the line of a stopped meeting says, by the cause where it is not the account's month (the usual one). */
+export const RESULTS_STOPPED = '今月の利用上限に達したため、AI による整理は途中で止まりました。';
+const RESULTS_STOPPED_BY: Partial<Record<StopReason, string>> = {
+  meeting_time: 'この会議の AI 利用時間が無料プランの上限（60 分）に達したため、AI による整理は途中で止まりました。',
+  system: '無料プラン全体の利用が上限に達していたため、AI による整理は途中で止まりました。',
+};
+export const RESULTS_PLANS_LINK = 'プランを見る';
+
+/** The one line of a meeting whose AI was stopped at a limit. `plansUrl` '' = no link. */
+function stoppedLine(cause: StopReason, plansUrl: string): NoteBlock {
+  const text = RESULTS_STOPPED_BY[cause] ?? RESULTS_STOPPED;
+  // The shared pool is not the customer's to change: no way forward is offered for it.
+  return cause === 'system' || plansUrl === '' ? { type: 'paragraph', text } : { type: 'paragraph', text, link: { text: RESULTS_PLANS_LINK, url: plansUrl } };
+}
 
 const ISSUE_STATE: Partial<Record<BoardItem['status'], string>> = { diverging: '発散中', converging: '収束中', deferred: '持ち越し' };
 
@@ -75,8 +95,11 @@ function section<B extends NoteBlock>(title: string, entries: B[]): NoteBlock[] 
   ];
 }
 
-/** The results section of `meeting` with the cards `items` (all stored items, tombstones included). */
-export function resultsBlocks(meeting: Pick<Meeting, 'summary'> & Partial<Pick<Meeting, 'usageLimited'>>, items: BoardItem[]): NoteBlock[] {
+/**
+ * The results section of `meeting` with the cards `items` (all stored items, tombstones included).
+ * `plansUrl`: where the line of a stopped meeting leads ('' = nowhere).
+ */
+export function resultsBlocks(meeting: Pick<Meeting, 'summary'> & Partial<Pick<Meeting, 'usageLimited' | 'usageStop'>>, items: BoardItem[], plansUrl = ''): NoteBlock[] {
   const view = buildView(items);
   const cards = [...view.byId.values()].filter((item) => !isHidden(item, view.byId)).sort((a, b) => a.order - b.order);
   const optionsOf = (issue: BoardItem): BoardItem[] => cards.filter((item) => item.kind === 'option' && item.parentId === issue.id);
@@ -103,11 +126,11 @@ export function resultsBlocks(meeting: Pick<Meeting, 'summary'> & Partial<Pick<M
 
   return [
     { type: 'heading', level: 2, text: RESULTS_HEADING },
-    { type: 'paragraph', text: meeting.usageLimited ? `${USAGE_LIMIT_NOTICE}。${RESULTS_NOTICE}` : RESULTS_NOTICE },
+    ...(meeting.usageLimited ? [stoppedLine(meeting.usageStop ?? '', plansUrl), { type: 'paragraph' as const, text: `${RESULTS_NOTICE}${RESULTS_BOARD}` }] : [{ type: 'paragraph' as const, text: RESULTS_NOTICE }]),
     { type: 'paragraph', text: noteText(meeting.summary) || RESULTS_NO_SUMMARY },
     ...section('決定事項', decided),
     ...section('未決事項', open),
     ...section('アクション', actions),
-    { type: 'paragraph', text: RESULTS_BOARD },
+    ...(meeting.usageLimited ? [] : [{ type: 'paragraph' as const, text: RESULTS_BOARD }]),
   ];
 }

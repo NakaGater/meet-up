@@ -118,6 +118,8 @@ export function createKernel(deps: Deps, config: AppConfig) {
   };
   const isTruncated = (meeting: Meeting): boolean => meeting.eventCount >= config.maxEventsPerMeeting;
   const flagsOf = (meeting: Meeting): ViewFlags => ({ aiPaused: aiPausedOf(meeting), historyTruncated: isTruncated(meeting) });
+  /** What the board says of the AI and of the account's limits: a change of any of it is one the clients must learn about. */
+  const noticeOf = (meeting: Meeting): string => [aiPausedOf(meeting), meeting.usageStop, meeting.usageWarning].join();
   /** Whether a tick holds the board right now (an unset or unreadable lease never does). */
   const leaseActive = (meeting: Meeting): boolean => Date.parse(meeting.aiLockUntil) > nowMs();
   /** Seconds since ISO time `iso` (NaN, which is neither smaller nor larger than anything, for '' and whatever is not a time). */
@@ -163,7 +165,7 @@ export function createKernel(deps: Deps, config: AppConfig) {
     const merged: Meeting = { ...current, ...change.set, writeCount: current.writeCount + 1, updatedAt: now };
     const removed = change.removed ?? [];
     // Running out of LLM budget is something the clients must learn about.
-    const pausedChanged = aiPausedOf(merged) !== aiPausedOf(current);
+    const pausedChanged = noticeOf(merged) !== noticeOf(current);
     const visible = change.meetingChanged || pausedChanged || change.items.length > 0 || removed.length > 0;
     const build = (eventCount: number): { next: Meeting; patch: BoardPatch } => {
       const next: Meeting = { ...merged, eventCount, revision: current.revision + (visible ? 1 : 0) };

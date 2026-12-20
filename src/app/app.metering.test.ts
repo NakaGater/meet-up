@@ -6,11 +6,11 @@
  * usage period is `2026-01` until 2026-01-31T15:00:00Z.
  */
 import { describe, expect, it } from 'vitest';
-import { USAGE_LIMIT_NOTICE } from '../core/plans.js';
+import { RESULTS_STOPPED } from '../core/results.js';
 import type { ConfigStore } from '../core/ports.js';
 import type { Meeting } from '../core/types.js';
 import type { AppConfig } from './config.js';
-import { ADMIN, BLOCK, PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, connectionWebhook, deleteForGood, deliver, endLive, expectAppError, justBefore, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
+import { ADMIN, BLOCK, PAGE, SITE, TOKEN_A, TOKEN_B, USER_A, USER_B, connectionWebhook, deleteForGood, deliver, endLive, expectAppError, justBefore, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
 import type { Person, World } from './accounts.test.helper.js';
 
 const HOUR = 3600;
@@ -376,7 +376,7 @@ describe('the paid plans: hours of AI a month', () => {
     await plan(w, w.a, name);
     await used(w, w.a, hours * HOUR - 1);
     const board = await begin(w, w.a);
-    expect(await usageOf(w, w.a)).toEqual({ usedSeconds: hours * HOUR - 1, limitSeconds: hours * HOUR, periodEnd: '2026-01-31T15:00:00.000Z' });
+    expect(await usageOf(w, w.a)).toEqual({ usedSeconds: hours * HOUR - 1, limitSeconds: hours * HOUR, warning: 'hours', periodEnd: '2026-01-31T15:00:00.000Z' });
     // One second is left: one more call is made (the time it takes is counted in full).
     await say(w, w.a, 60);
     expect(calls(w)).toBe(1);
@@ -505,7 +505,7 @@ describe('a meeting whose AI the plan stopped keeps no chain of ticks going (sec
       await pump(w);
     }
     expect(await stored(w, w.board.id)).toMatchObject({ status: 'ended', usageLimited: true, llmCalls: 0, resultsPendingSince: '' });
-    expect(w.a.notion.pageBlocks(PAGE).some((entry) => (entry.block as { text: string }).text.includes(USAGE_LIMIT_NOTICE))).toBe(true);
+    expect(w.a.notion.pageBlocks(PAGE).some((entry) => (entry.block as { text: string }).text === RESULTS_STOPPED)).toBe(true);
     expect(w.scheduler.ticks).toEqual([]);
   });
 
@@ -596,9 +596,10 @@ describe('at the limit, the meeting itself goes on', () => {
     expect(calls(w)).toBe(0);
     expect(await stored(w, w.board.id)).toMatchObject({ status: 'ended', usageLimited: true, llmCalls: 0, resultsPendingSince: '' });
     expect((await w.app.getSnapshot(w.board.id, w.board.key)).meeting).toMatchObject({ status: 'ended', aiPaused: 'plan' });
-    const texts = w.a.notion.pageBlocks(PAGE).map((entry) => (entry.block as { text: string }).text);
-    expect(texts.filter((text) => text.includes(USAGE_LIMIT_NOTICE))).toHaveLength(1);
-    expect(texts[1]?.startsWith(`${USAGE_LIMIT_NOTICE}。`)).toBe(true);
+    // ONE line, right under the heading, whose last words lead to the plans (through the address that counts the visit).
+    const blocks = w.a.notion.pageBlocks(PAGE).map((entry) => entry.block);
+    expect(blocks[1]).toEqual({ type: 'paragraph', text: RESULTS_STOPPED, link: { text: 'プランを見る', url: `${SITE}/api/go/plans?from=notion` } });
+    expect(blocks.filter((block) => block.text.includes('止まりました') || 'link' in block)).toHaveLength(1);
   });
 
   it('makes the closing call of a meeting that is not at a limit, and none for one whose whole transcript was digested before it was stopped', async () => {
@@ -612,7 +613,7 @@ describe('at the limit, the meeting itself goes on', () => {
       [false, 1],
       [true, 0],
     ]);
-    expect(w.a.notion.pageBlocks(PAGE).some((entry) => (entry.block as { text: string }).text.includes(USAGE_LIMIT_NOTICE))).toBe(false);
+    expect(w.a.notion.pageBlocks(PAGE).some((entry) => (entry.block as { text: string }).text.includes('止まりました'))).toBe(false);
     // The same, but the account reaches its limit after everything said was digested.
     const second = await begin(w, w.a, blockId(2));
     await say(w, w.a, 60, blockId(2));
@@ -1089,5 +1090,133 @@ describe('deleting the account does not reset the month', () => {
     expect(await usageOf(w, again)).toEqual({ usedSeconds: 0, meetingsUsed: 0, meetingsLimit: 5, periodEnd: '2026-02-28T15:00:00.000Z' });
     expect(await accountSeconds(w, again, JAN)).toBe(0);
     expect(await w.config.get(`usage-carry:${USER_A}`)).toBeUndefined();
+  });
+});
+
+describe('shortly before a limit, the board and the account say so; at the limit, the board says which limit', () => {
+  const view = async (w: World, board: Board) => {
+    const { stopCause, usageWarning, aiPaused } = (await w.app.getSnapshot(board.id, board.key)).meeting;
+    return [aiPaused, stopCause, usageWarning];
+  };
+  const stoppedCounts = async (w: World) => (await w.app.funnel(ADMIN)).stopped;
+
+  it('free: nothing on the first three boards, "one left" on the fourth, "the last one" on the fifth, and the stop (not a warning) on the sixth', async () => {
+    const w = await one();
+    const boards = await beginEach(w, w.a, 1, 3);
+    await endLive(w, w.a.orgId);
+    expect(await Promise.all(boards.map((board) => view(w, board)))).toEqual([['', '', ''], ['', '', ''], ['', '', '']]);
+    expect((await usageOf(w, w.a)).warning).toBeUndefined();
+    const fourth = await begin(w, w.a, blockId(4));
+    expect(await view(w, fourth)).toEqual(['', '', 'one_left']);
+    expect((await usageOf(w, w.a)).warning).toBe('one_left');
+    // The board of an earlier meeting is not changed by it.
+    expect(await view(w, boards[2] as Board)).toEqual(['', '', '']);
+    const fifth = await begin(w, w.a, blockId(5));
+    expect(await view(w, fifth)).toEqual(['', '', 'last_one']);
+    expect((await usageOf(w, w.a)).warning).toBe('last_one');
+    await endLive(w, w.a.orgId);
+    const sixth = await begin(w, w.a, blockId(6));
+    expect(await view(w, sixth)).toEqual(['plan', 'meetings', '']);
+    expect((await usageOf(w, w.a)).warning).toBeUndefined();
+    expect(await stored(w, sixth.id)).toMatchObject({ usageLimited: true, usageStop: 'meetings', usageWarning: '' });
+    expect(await stoppedCounts(w)).toEqual({ meetings: 1, meeting_time: 0, month: 0, system: 0 });
+  });
+
+  it('free: the meeting that used its 60 minutes says that it is this meeting\'s limit, also when it is the last one of the month', async () => {
+    const w = await one();
+    await beginEach(w, w.a, 1, 4);
+    await endLive(w, w.a.orgId);
+    const board = await begin(w, w.a, blockId(5));
+    for (let n = 0; n < 11; n += 1) await say(w, w.a, 300, blockId(5));
+    expect(await view(w, board)).toEqual(['', '', 'last_one']);
+    await say(w, w.a, 300, blockId(5));
+    expect(await view(w, board)).toEqual(['plan', 'meeting_time', '']);
+    expect(await stoppedCounts(w)).toEqual({ meetings: 0, meeting_time: 1, month: 0, system: 0 });
+  });
+
+  it('by the hour: the board is told when the account has used 80% of the month, in the patch that stores it, and once', async () => {
+    const w = await one();
+    await plan(w, w.a, 'personal');
+    await used(w, w.a, 8 * HOUR - 61);
+    const board = await begin(w, w.a);
+    expect(await view(w, board)).toEqual(['', '', '']);
+    await w.app.wsMessage('c1', JSON.stringify({ type: 'auth', meetingId: board.id, key: board.key, name: 'Ann' }));
+    w.broadcaster.sent.length = 0;
+    // One minute more: 7 h 59 min 59 s, not yet. The call after it: 80%.
+    await say(w, w.a, 60);
+    expect(await view(w, board)).toEqual(['', '', '']);
+    await say(w, w.a, 60);
+    expect(await view(w, board)).toEqual(['', '', 'hours']);
+    await say(w, w.a, 60);
+    const told = w.broadcaster.sent.filter((entry) => entry.message.type === 'patch').map((entry) => (entry.message as { meeting?: { usageWarning: string } }).meeting?.usageWarning);
+    expect(told.filter((value) => value === 'hours')).toHaveLength(told.filter((value) => value !== undefined).length);
+    expect(told.indexOf('hours')).toBeGreaterThan(-1);
+    expect((await usageOf(w, w.a)).warning).toBe('hours');
+    // A warning stops nothing, is no stop, and is not counted as one.
+    expect(calls(w)).toBe(3);
+    expect(await stored(w, board.id)).toMatchObject({ usageLimited: false, usageStop: '', usageWarning: 'hours' });
+    expect(await stoppedCounts(w)).toEqual({ meetings: 0, meeting_time: 0, month: 0, system: 0 });
+    // More hours from the operator: far from the limit again, and the board is told so.
+    await plan(w, w.a, 'personal', 10);
+    await say(w, w.a, 60);
+    expect(await view(w, board)).toEqual(['', '', '']);
+  });
+
+  it('by the hour: at the limit the board says it is the account\'s month, and the stop is counted once however long it lasts', async () => {
+    const w = await one();
+    await plan(w, w.a, 'personal');
+    await used(w, w.a, 10 * HOUR - 1);
+    const board = await begin(w, w.a);
+    expect(await view(w, board)).toEqual(['', '', 'hours']);
+    await say(w, w.a, 60);
+    expect(await view(w, board)).toEqual(['plan', 'month', '']);
+    await say(w, w.a, 60);
+    await say(w, w.a, 60);
+    expect(await stoppedCounts(w)).toEqual({ meetings: 0, meeting_time: 0, month: 1, system: 0 });
+    // Lifted and reached again: a second stop.
+    await plan(w, w.a, 'team');
+    await say(w, w.a, 60);
+    expect(await view(w, board)).toEqual(['', '', '']);
+    await plan(w, w.a, 'personal');
+    await say(w, w.a, 60);
+    expect(await stoppedCounts(w)).toEqual({ meetings: 0, meeting_time: 0, month: 2, system: 0 });
+  });
+
+  it('the operator\'s pool: the board says that the free plan as a whole is used up, and the results in the page blame nobody and link nowhere', async () => {
+    const w = setup({ monthlyAiHoursCap: 2 });
+    const a = await signIn(w, USER_A, TOKEN_A);
+    await w.config.advance(`usage:${JAN}:m:others`, 0, 2 * HOUR, `usage:${JAN}:seconds`, TTL);
+    const board = await begin(w, a);
+    expect(await view(w, board)).toEqual(['plan', 'system', '']);
+    expect(await stoppedCounts(w)).toEqual({ meetings: 0, meeting_time: 0, month: 0, system: 1 });
+    await w.app.endMeeting(board.id, board.key);
+    await pump(w);
+    await pump(w);
+    const blocks = a.notion.pageBlocks(PAGE).map((entry) => entry.block);
+    expect(blocks[1]).toEqual({ type: 'paragraph', text: '無料プラン全体の利用が上限に達していたため、AI による整理は途中で止まりました。' });
+    expect(blocks.some((block) => 'link' in block)).toBe(false);
+  });
+
+  it('a meeting that was stopped before the cause was recorded gets its cause with the next look, without being counted or logged as a new stop', async () => {
+    const w = await one();
+    await plan(w, w.a, 'personal');
+    await used(w, w.a, 10 * HOUR);
+    const board = await begin(w, w.a);
+    const meeting = await stored(w, board.id);
+    await w.meetings.commit({ ...meeting, usageStop: '', writeCount: meeting.writeCount + 1 }, meeting.writeCount, []);
+    w.fromNowOn();
+    const before = await stoppedCounts(w);
+    await say(w, w.a, 60);
+    expect(await stored(w, board.id)).toMatchObject({ usageLimited: true, usageStop: 'month' });
+    expect(await stoppedCounts(w)).toEqual(before);
+    expect(w.log.entries.filter((entry) => entry.level === 'info')).toEqual([]);
+  });
+
+  it('the default org is told nothing of the kind', async () => {
+    const w = await one();
+    record(w.notion, PAGE, BLOCK);
+    const [created] = await w.app.detectPage(PAGE);
+    const meeting = await stored(w, (created as { meetingId: string }).meetingId);
+    expect([meeting.usageLimited, meeting.usageStop, meeting.usageWarning]).toEqual([false, '', '']);
   });
 });

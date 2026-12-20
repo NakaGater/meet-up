@@ -9,7 +9,7 @@ import { DynamoConfigStore, DynamoConnectionRepository, DynamoMeetingRepository 
 import { startEngine, type TestEngine } from '../adapters/dynalite.test.helper.js';
 import { FakeKms } from '../adapters/kms.test.helper.js';
 import { KmsOrgTokenStore } from '../adapters/org-tokens.js';
-import { BLOCK, PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, deleteForGood, joinAs, record, register, setup, signIn } from './accounts.test.helper.js';
+import { ADMIN, BLOCK, PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, deleteForGood, joinAs, record, register, setup, signIn } from './accounts.test.helper.js';
 import type { World } from './accounts.test.helper.js';
 
 const KEY_ARN = 'arn:aws:kms:ap-northeast-1:111122223333:key/test';
@@ -72,7 +72,16 @@ describe('the account path on the DynamoDB adapter', () => {
     // A member joins, and is removed again: sessions and tokens of that person are gone.
     const b = await joinAs(w, a, USER_B, TOKEN_B);
     expect(b.orgId).toBe(a.orgId);
+    // Both ask to be told when paid plans begin: each address is a row of the token store, shown masked to its owner and whole to the operator.
+    await w.app.setPlanInterest(a.write, { email: 'alice@example.com', plan: 'team' });
+    await w.app.setPlanInterest(b.write, { email: 'bob@example.org' });
+    expect((await w.app.me(a.read)).planInterest).toMatchObject({ email: 'a***@example.com', plan: 'team' });
+    expect((await w.app.listPlanInterest(ADMIN)).interests.map((entry) => entry.email).sort()).toEqual(['alice@example.com', 'bob@example.org']);
+    expect((await w.app.funnel(ADMIN)).interest).toEqual({ registered: 2, withdrawn: 0 });
     expect((await w.app.removeMember(a.write, b.userId)).members.map((member) => member.id)).toEqual([a.userId]);
+    // ... and the address of the removed member went with them.
+    expect(await w.orgTokens.get(a.orgId, b.userId, 'plan-interest')).toBeUndefined();
+    expect((await w.app.listPlanInterest(ADMIN)).interests.map((entry) => entry.email)).toEqual(['alice@example.com']);
     await expect(w.app.me(b.read)).rejects.toMatchObject({ code: 'unauthorized' });
     expect(await w.orgTokens.get(a.orgId, b.userId, 'notion')).toBeUndefined();
 
@@ -84,6 +93,8 @@ describe('the account path on the DynamoDB adapter', () => {
     expect((await w.meetings.listMeetings(a.orgId, 10)).meetings).toEqual([]);
     expect(await w.meetings.listPendingDeletions()).toEqual([]);
     expect(await w.orgTokens.get(a.orgId, a.userId, 'notion')).toBeUndefined();
+    expect(await w.orgTokens.get(a.orgId, a.userId, 'plan-interest')).toBeUndefined();
+    expect(await w.app.listPlanInterest(ADMIN)).toEqual({ interests: [] });
     expect(await w.config.get(`claim:notion:${PAGE}`)).toBeUndefined();
     expect(await w.config.forOrg(a.orgId).keys('')).toEqual([]);
     expect((await w.config.keys('')).filter((key) => key.includes(a.orgId) || key.includes(meetingId))).toEqual([]);

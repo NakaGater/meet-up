@@ -7,7 +7,7 @@ import type { ConfigStore, WatchKeys } from '../../core/ports.js';
 import { CONNECTION_PROVIDERS, TOKEN_KINDS } from '../../core/ports.js';
 import type { Deps } from '../app.js';
 import type { Deletion, Member, PageClaim, Role } from '../accounts.js';
-import { MEMBER_PREFIX, ORG_DELETION_PREFIX } from '../config.js';
+import { INTEREST_PREFIX, MEMBER_PREFIX, ORG_DELETION_PREFIX } from '../config.js';
 import { AppError } from '../errors.js';
 
 export interface MemberRow {
@@ -108,9 +108,14 @@ export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'or
     if (await holds(orgId, pageId)) await space.setIfAbsent(keys.claimed + pageId, now());
   }
 
-  /** Removes every token of a user of an org, and what is remembered of the user's connections. */
+  /**
+   * Removes every token of a user of an org, and what is remembered of the user's connections. With them
+   * goes the address the user left to hear of the paid plans (a row of the same store), and the mark that
+   * says they have one.
+   */
   async function removeTokens(orgId: string, userId: string): Promise<void> {
     for (const kind of TOKEN_KINDS) await orgTokens.delete(orgId, userId, kind);
+    await system.delete(`${INTEREST_PREFIX}${orgId}:${userId}`);
     for (const provider of CONNECTION_PROVIDERS) orgConnections.forget(orgId, userId, provider);
   }
 

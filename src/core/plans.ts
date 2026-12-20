@@ -52,6 +52,13 @@ export const PLANS: Record<PlanId, PlanLimits> = {
   business: { monthlySeconds: 150 * HOUR },
 };
 
+/**
+ * What each plan is planned to cost per month, in yen. A DRAFT: nothing is charged yet (no payment exists),
+ * and wherever a price is shown it is shown with PLAN_PRICE_NOTE.
+ */
+export const PLAN_PRICES_YEN: Record<PlanId, number> = { free: 0, personal: 980, team: 4980, business: 14800 };
+export const PLAN_PRICE_NOTE = '予定価格・ベータ期間中は無料でお試しいただけます（変更の可能性があります）';
+
 export function isPlanId(value: unknown): value is PlanId {
   return PLAN_IDS.some((id) => id === value);
 }
@@ -124,12 +131,32 @@ export function stopReason(limits: PlanLimits, extraSeconds: number, systemCapSe
   return limits.pooled === true && systemCapSeconds > 0 && now.systemSeconds >= systemCapSeconds ? 'system' : '';
 }
 
+/**
+ * What is said shortly BEFORE a limit of the month ('' = nothing: the account is far from it, or beyond it,
+ * where the stop is what is said):
+ *  - `one_left`: the plan counts meetings, and one is left after this one (`ordinal` is the one before the last);
+ *  - `last_one`: this meeting is the last one of the month the AI works on;
+ *  - `hours`: the plan counts time, and WARN_RATIO of the month's (with the extra allowance) is used.
+ */
+export type UsageWarning = '' | 'one_left' | 'last_one' | 'hours';
+export const WARN_RATIO = 0.8;
+
+export function usageWarning(limits: PlanLimits, extraSeconds: number, now: Pick<UsageNow, 'ordinal' | 'usedSeconds'>): UsageWarning {
+  if (now.ordinal === limits.monthlyMeetings) return 'last_one';
+  // (A plan without the limit: `undefined - 1` is no number, and equals none.)
+  if (now.ordinal === (limits.monthlyMeetings as number) - 1) return 'one_left';
+  const limit = (limits.monthlySeconds ?? Infinity) + extraSeconds;
+  return now.usedSeconds >= limit * WARN_RATIO && now.usedSeconds < limit ? 'hours' : '';
+}
+
 /** What an account is told of its usage: only the limits its plan has. */
 export interface UsageView {
   usedSeconds: number;
   limitSeconds?: number;
   meetingsUsed?: number;
   meetingsLimit?: number;
+  /** Only when there is something to say: `ordinal` is the number of the account's meetings of the month. */
+  warning?: Exclude<UsageWarning, ''>;
   /** When the period ends and the counts start again (ISO). */
   periodEnd: string;
 }
@@ -142,6 +169,8 @@ export function usageView(limits: PlanLimits, extraSeconds: number, period: stri
     // Meetings beyond the limit were counted too (each got a board, without the AI): they did not use a meeting.
     view.meetingsUsed = Math.min(meetingsCounted, limits.monthlyMeetings);
   }
+  const warning = usageWarning(limits, extraSeconds, { ordinal: meetingsCounted, usedSeconds });
+  if (warning !== '') view.warning = warning;
   return view;
 }
 

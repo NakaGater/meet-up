@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { USAGE_LIMIT_NOTICE } from './plans.js';
 import { card } from './fixture.test.helper.js';
 import {
   MAX_NOTE_BLOCKS,
@@ -75,14 +74,43 @@ describe('resultsBlocks', () => {
     ]);
   });
 
-  it('says first, in the block of the notice, that the AI was stopped at the usage limit when it was: once, and without one block more', () => {
+  describe('a meeting whose AI was stopped at a usage limit', () => {
+    const PLANS_URL = 'https://meet.example/api/go/plans?from=notion';
     const plain = resultsBlocks({ summary: 'まとめ', usageLimited: false }, []);
-    const limited = resultsBlocks({ summary: 'まとめ', usageLimited: true }, []);
-    expect(plain).toEqual(resultsBlocks({ summary: 'まとめ' }, []));
-    expect(limited).toHaveLength(plain.length);
-    expect(limited[1]).toEqual(paragraph(`${USAGE_LIMIT_NOTICE}。${RESULTS_NOTICE}`));
-    expect(limited.filter((block, index) => index !== 1)).toEqual(plain.filter((block, index) => index !== 1));
-    expect(plain.some((block) => block.text.includes(USAGE_LIMIT_NOTICE))).toBe(false);
+    const limited = (usageStop: 'meetings' | 'meeting_time' | 'month' | 'system' | '', url = PLANS_URL): NoteBlock[] => resultsBlocks({ summary: 'まとめ', usageLimited: true, usageStop }, [], url);
+
+    it('says so in ONE line right under the heading, whose last words are the link to the plans', () => {
+      for (const cause of ['meetings', 'month', ''] as const) {
+        expect(limited(cause)[1]).toEqual({ type: 'paragraph', text: '今月の利用上限に達したため、AI による整理は途中で止まりました。', link: { text: 'プランを見る', url: PLANS_URL } });
+      }
+      expect(limited('meeting_time')[1]).toEqual({ type: 'paragraph', text: 'この会議の AI 利用時間が無料プランの上限（60 分）に達したため、AI による整理は途中で止まりました。', link: { text: 'プランを見る', url: PLANS_URL } });
+    });
+
+    it('blames nobody and links nowhere when the free plan as a whole was used up', () => {
+      expect(limited('system')[1]).toEqual(paragraph('無料プラン全体の利用が上限に達していたため、AI による整理は途中で止まりました。'));
+    });
+
+    it('has no link where no address of the plans is given', () => {
+      expect(limited('month', '')[1]).toEqual(paragraph('今月の利用上限に達したため、AI による整理は途中で止まりました。'));
+      expect(resultsBlocks({ summary: 'まとめ', usageLimited: true }, [])[1]).toEqual(paragraph('今月の利用上限に達したため、AI による整理は途中で止まりました。'));
+    });
+
+    it('is not one block longer for it: the two notes about the section share a paragraph, and the rest is the same', () => {
+      const blocks = limited('month');
+      expect(blocks).toHaveLength(plain.length);
+      expect(blocks[0]).toEqual(plain[0]);
+      expect(blocks[2]).toEqual(paragraph(`${RESULTS_NOTICE}${RESULTS_BOARD}`));
+      expect(blocks.slice(3)).toEqual(plain.slice(2, -1));
+      expect(blocks.filter((block) => 'link' in block)).toHaveLength(1);
+    });
+
+    it('a meeting that was not stopped says nothing of it, whatever cause or address is named', () => {
+      expect(plain).toEqual(resultsBlocks({ summary: 'まとめ' }, []));
+      expect(resultsBlocks({ summary: 'まとめ', usageLimited: false, usageStop: 'month' }, [], PLANS_URL)).toEqual(plain);
+      expect(plain[1]).toEqual(paragraph(RESULTS_NOTICE));
+      expect(plain.at(-1)).toEqual(paragraph(RESULTS_BOARD));
+      expect(JSON.stringify(plain)).not.toContain('止まりました');
+    });
   });
 
   it('says in Japanese what the section is, and that the board is reached through the link on the page', () => {

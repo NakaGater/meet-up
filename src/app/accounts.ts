@@ -47,6 +47,7 @@ import { createAccountStore } from './accounts/store.js';
 import { createWatching } from './accounts/watching.js';
 import type { Deps } from './app.js';
 import type { AppConfig } from './config.js';
+import type { PlanInterest } from './interest.js';
 import type { Metering } from './metering.js';
 
 export { notionPageUrl } from './sources/notion-pages.js';
@@ -121,6 +122,8 @@ export interface Me {
   account: { id: string; plan: PlanId; role: Role; usage: UsageView; deletion?: Deletion & BoardCount };
   user: { id: string; name: string };
   notion: { connected: boolean };
+  /** Present when the person asked to be told when paid plans begin: their address, masked (interest.ts). */
+  planInterest?: PlanInterest;
 }
 
 export interface Member {

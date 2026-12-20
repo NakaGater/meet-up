@@ -21,6 +21,8 @@ function meetingView(meeting: Meeting, flags: ViewFlags): BoardSnapshot['meeting
     summaryLocked: meeting.summaryLocked,
     nextUp: meeting.nextUp,
     aiPaused: flags.aiPaused ?? '',
+    stopCause: meeting.usageStop,
+    usageWarning: meeting.usageWarning,
     revision: meeting.revision,
     createdAt: meeting.createdAt,
     endedAt: meeting.endedAt,

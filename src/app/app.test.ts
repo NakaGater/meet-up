@@ -588,6 +588,8 @@ describe('meeting detection', () => {
       usage: {},
       meteredAt: '',
       usageLimited: false,
+      usageStop: '',
+      usageWarning: '',
     });
   });
 
@@ -2660,6 +2662,8 @@ describe('getSnapshot', () => {
       summaryLocked: false,
       nextUp: '',
       aiPaused: '',
+      stopCause: '',
+      usageWarning: '',
       historyTruncated: false,
       historyClearedAt: '',
       revision: 2,

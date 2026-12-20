@@ -6,10 +6,11 @@ import { meteredSpan, usagePeriod } from '../../core/plans.js';
 import { DEFAULT_ORG_ID } from '../../core/org.js';
 import type { Meeting } from '../../core/types.js';
 import { METER_MAX_GAP_SECONDS } from '../config.js';
+import type { Funnel } from '../funnel.js';
 import type { Metering } from '../metering.js';
 import type { Kernel } from './kernel.js';
 
-export function createUsage(k: Kernel, metering: Metering) {
+export function createUsage(k: Kernel, metering: Metering, funnel: Pick<Funnel, 'count'>) {
   const { config, log, ref, transact, quietly } = k;
   /**
    * The accounts are metered; the default org, the deployment itself, is not: it has no plan, nothing is
@@ -21,17 +22,22 @@ export function createUsage(k: Kernel, metering: Metering) {
 
   /**
    * Metering: whether the AI may be called for a metered meeting NOW, by its account's plan and usage and
-   * the operator's cap (`Metering.stopReasonOf`: read afresh each time, so a changed plan, a new month and
+   * the operator's cap (`Metering.standingOf`: read afresh each time, so a changed plan, a new month and
    * what the account's other meetings used all take effect with the next call). What it finds is stored on
-   * the meeting (`usageLimited`) whenever it changed, which tells the board (see `prepare`). Returns the
-   * meeting afterwards.
+   * the meeting (`usageLimited`, with the cause in `usageStop`, and what is said shortly before a limit in
+   * `usageWarning`) whenever it changed, which tells the board (see `prepare`). Returns the meeting afterwards.
+   * A meeting that a limit stops is counted in the funnel of the month, once per stop (the stop is stored
+   * under the meeting's lock; the count follows it).
    */
   async function settleLimit(meeting: Meeting): Promise<Meeting> {
-    const usageLimited = (await metering.stopReasonOf(meeting)) !== '';
-    if (usageLimited === meeting.usageLimited) return meeting;
-    const { meeting: after } = await transact(meeting.id, async () => ({ value: undefined, change: quietly({ usageLimited }) }), 'ai');
+    const { stop: usageStop, warning: usageWarning } = await metering.standingOf(meeting);
+    const usageLimited = usageStop !== '';
+    if (usageLimited === meeting.usageLimited && usageStop === meeting.usageStop && usageWarning === meeting.usageWarning) return meeting;
+    const { meeting: after } = await transact(meeting.id, async () => ({ value: undefined, change: quietly({ usageLimited, usageStop, usageWarning }) }), 'ai');
+    if (usageLimited === meeting.usageLimited) return after;
     // Stryker disable next-line StringLiteral: log text
     log.info(usageLimited ? 'usage limit reached: the AI is stopped for the meeting' : 'usage limit no longer reached: the AI goes on', ref(meeting));
+    if (usageStop !== '') await funnel.count(`stopped.${usageStop}`);
     return after;
   }
 

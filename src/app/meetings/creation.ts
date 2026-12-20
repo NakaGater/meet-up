@@ -84,6 +84,8 @@ export function createCreation(k: Kernel, usage: Usage, links: Pick<Links, 'conf
       usage: {},
       meteredAt: '',
       usageLimited: false,
+      usageStop: '',
+      usageWarning: '',
     };
     if (!(await meetings.createMeeting(meeting, target?.sourceKey))) return undefined;
     const created: CreatedMeeting = { meetingId, url: boardUrl(meetingId, key) };

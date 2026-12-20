@@ -14,6 +14,7 @@ import {
   NOTION_OAUTH_CALLBACK_PATH,
   NOTION_OAUTH_START_PATH,
   OAUTH_STATE_SECONDS,
+  PLANS_GO_PATH,
   RETRY_AFTER_SECONDS,
   SESSION_SECONDS,
   TRANSCRIPT_MAX_PAGE_SIZE,
@@ -225,6 +226,26 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
       return NO_CONTENT;
     },
   ],
+  [
+    'PUT',
+    // "Tell me when paid plans begin": the person's own e-mail address, and optionally the plan they ask about.
+    '/api/account/plan-interest',
+    async (app, _id, _key, request) => ok(await app.setPlanInterest(callerOf(request), { email: fieldIn(request.body, 'email'), plan: fieldIn(request.body, 'plan') })),
+  ],
+  [
+    'DELETE',
+    '/api/account/plan-interest',
+    async (app, _id, _key, request) => {
+      await app.removePlanInterest(callerOf(request));
+      return NO_CONTENT;
+    },
+  ],
+  [
+    'GET',
+    // 「プランを見る」, from a board, a Notion page or the account screen: counted, then on to a fixed page of this site.
+    PLANS_GO_PATH,
+    async (app, _id, _key, request) => ({ status: 302, headers: { location: await app.openPlans(request.query.from), 'referrer-policy': 'no-referrer' } }),
+  ],
   // Members and invitations (owners invite; a person joins by signing in with the link's token bound to the sign-in).
   ['GET', '/api/members', async (app, _id, _key, request) => ok(await app.listMembers(callerOf(request)))],
   [
@@ -348,6 +369,9 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
     },
   ],
   ['GET', '/api/admin/push-tokens', async (app, _id, key) => ok(await app.listPushTokens(key))],
+  // The way from a limit to the plans, as the operator reads it: who asked to be told, and the month's counts.
+  ['GET', '/api/admin/plan-interest', async (app, _id, key, request) => ok(await app.listPlanInterest(key, request.query.cursor))],
+  ['GET', '/api/admin/funnel', async (app, _id, key, request) => ok(await app.funnel(key, request.query.month))],
   [
     'PUT',
     // Usage metering: the one way an account's plan changes.

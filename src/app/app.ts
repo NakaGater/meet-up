@@ -27,6 +27,9 @@ import type { BoardEvent, BoardSnapshot, DetectedMeetingBlock, HumanOp, Transcri
 import { createAccounts } from './accounts.js';
 import type { Accounts, SessionCaller } from './accounts.js';
 import { createAdmin } from './admin.js';
+import { createFunnel } from './funnel.js';
+import { createInterest } from './interest.js';
+import type { Interest } from './interest.js';
 import type { AppConfig } from './config.js';
 import { notionIdentity } from './identity/notion.js';
 import { createBoards } from './meetings/board.js';
@@ -130,7 +133,14 @@ export type AccountRoutes = Pick<
   | 'deleteAccountNow'
 >;
 
-export interface App extends AccountRoutes {
+/**
+ * The way from a usage limit to the plans (interest.ts, funnel.ts): asking to be told when paid plans
+ * begin and taking that back (a signed-in person), the operator's list of who asked and the month's
+ * funnel (admin key), and where 「プランを見る」 leads (anybody; counted).
+ */
+export type InterestRoutes = Interest;
+
+export interface App extends AccountRoutes, InterestRoutes {
   /**
    * Notion webhook (SEC-5; second audit N4, N10a). `pathToken` is the last segment of the URL the
    * request came to: unless it is the secret token of the current webhook URL (see `armWebhook`;
@@ -403,7 +413,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
   const accounts = createAccounts(deps, config, publicConnection, metering, notionPages(deps.orgConnections));
 
   const sources = createSourceRegistry();
-  const usage = createUsage(k, metering);
+  const funnel = createFunnel(deps);
+  const usage = createUsage(k, metering, funnel);
   const links = createLinks(k, sources, accounts);
   const results = createResults(k, sources);
   const transcripts = createTranscripts(k, sources);
@@ -424,6 +435,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     ...pushTokens.routes,
     ...createAdmin(k, metering, accounts),
     ...createSignIn(k, oauth && notionIdentity(oauth, config), accounts),
+    ...createInterest(deps, config, accounts, funnel, k.requireAdmin),
 
     me: accounts.me,
     signOut: accounts.signOut,

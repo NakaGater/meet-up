@@ -13,6 +13,7 @@ import { ConnectionUnreadableError, InvalidProviderError, KmsOrgTokenStore, noOr
 
 /** The user of an org whose connection is meant, where a test is not about users. */
 const U = 'user-1';
+const V = 'user-2';
 
 const KEY = 'arn:aws:kms:ap-northeast-1:111122223333:key/connections';
 const OTHER_KEY = 'arn:aws:kms:ap-northeast-1:111122223333:key/another';
@@ -80,6 +81,27 @@ describe('KmsOrgTokenStore', () => {
     expect((await failure(s.store.get('acme', U, 'notion'))).message).toContain('InvalidCiphertextException');
     await s.store.delete('acme', U, 'notion-refresh');
     expect(await s.raw('TOK#acme', `notion-refresh#${U}`)).toBeUndefined();
+  });
+
+  it('keeps the address a person left for the plan announcement like a token: ciphertext only, bound to the org, the user and its own kind, gone with the org', async () => {
+    const s = await setup();
+    const row = JSON.stringify({ email: 'alice@example.com', plan: 'team', at: '2026-03-01T10:00:00.000Z' });
+    await s.store.put('acme', U, 'plan-interest', row);
+    expect(await s.store.get('acme', U, 'plan-interest')).toBe(row);
+    expect(s.kms.calls.filter((call) => call.operation === 'Encrypt').map((call) => call.context)).toEqual([{ orgId: 'acme', userId: U, provider: 'plan-interest' }]);
+    const stored = (await s.raw('TOK#acme', `plan-interest#${U}`)) as Record<string, unknown>;
+    expect(Object.keys(stored).sort()).toEqual(['ct', 'pk', 'sk', 'updatedAt']);
+    expect(Buffer.from(stored.ct as Uint8Array).includes(Buffer.from('alice'))).toBe(false);
+    expect(Buffer.from(stored.ct as Uint8Array).includes(Buffer.from('example.com'))).toBe(false);
+    // Copied into the row of another user, of another org or of another kind, it is nobody's address.
+    await s.write({ ...stored, sk: `plan-interest#${V}` });
+    await s.write({ ...stored, pk: 'TOK#beta' });
+    await s.write({ ...stored, sk: `notion#${U}` });
+    for (const read of [s.store.get('acme', V, 'plan-interest'), s.store.get('beta', U, 'plan-interest'), s.store.get('acme', U, 'notion')]) {
+      expect((await failure(read)).message).toContain('InvalidCiphertextException');
+    }
+    await s.store.deleteAll('acme');
+    expect(await s.store.get('acme', U, 'plan-interest')).toBeUndefined();
   });
 
   it('stores one row per org, user and provider that holds the ciphertext and the time, and nothing of the token', async () => {

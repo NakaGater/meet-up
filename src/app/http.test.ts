@@ -528,6 +528,8 @@ describe('GET /api/meetings/{id}', () => {
         summaryLocked: false,
         nextUp: '',
         aiPaused: '',
+        stopCause: '',
+        usageWarning: '',
         historyTruncated: false,
         historyClearedAt: '',
         revision: 0,
@@ -1250,6 +1252,8 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       ['DELETE', `/api/watched-pages/${PAGE_ID}`],
       ['PUT', `/api/watched-pages/${PAGE_ID}/reader`, { userId: USER }],
       ['DELETE', '/api/connections/notion'],
+      ['PUT', '/api/account/plan-interest', { email: 'carol@example.com' }],
+      ['DELETE', '/api/account/plan-interest'],
       ['PUT', `/api/members/${USER}/role`, { role: 'owner' }],
       ['DELETE', '/api/members/somebody'],
       ['POST', '/api/members/leave'],
@@ -1326,6 +1330,84 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
           expect((await route(w.app, { method, path: `/api/admin/accounts/${w.orgId}/plan`, query: {}, headers: { authorization: `Bearer ${ADMIN}` }, body: '{"plan":"team"}' })).status, method).toBe(404);
         }
         expect((await route(w.app, { method: 'PUT', path: `/api/admin/accounts/${w.orgId}`, query: {}, headers: { authorization: `Bearer ${ADMIN}` }, body: '{"plan":"team"}' })).status).toBe(404);
+      });
+    });
+
+    describe('the way from a limit to the plans', () => {
+      const admin = (w: Awaited<ReturnType<typeof signedIn>>, path: string, query: Record<string, string | undefined> = {}, headers: Record<string, string | undefined> = { authorization: `Bearer ${ADMIN}` }): Promise<HttpResponse> =>
+        route(w.app, { method: 'GET', path, query, headers, body: '' }, (error) => w.errors.push(error));
+
+      it('PUT /api/account/plan-interest stores the address (200, masked in the answer and in /api/me); DELETE removes it (204)', async () => {
+        const w = await signedIn();
+        const put = await w.as('PUT', '/api/account/plan-interest', { email: 'carol@example.com', plan: 'team' });
+        const interest = { email: 'c***@example.com', plan: 'team', registeredAt: '2026-01-01T00:00:00.000Z' };
+        expect([put.status, JSON.parse(put.body)]).toEqual([200, { interest }]);
+        expect(JSON.parse((await w.as('GET', '/api/me')).body).planInterest).toEqual(interest);
+        expect(put.body + (await w.as('GET', '/api/me')).body).not.toContain('carol');
+        const removed = await w.as('DELETE', '/api/account/plan-interest');
+        expect([removed.status, removed.body]).toEqual([204, '']);
+        expect('planInterest' in JSON.parse((await w.as('GET', '/api/me')).body)).toBe(false);
+        expect(w.errors).toEqual([]);
+      });
+
+      it('PUT: 400 for a body that names no address, an address that is none, or a plan that is no paid plan', async () => {
+        const w = await signedIn();
+        for (const body of ['', '{}', 'no json', '[]', { email: 'carol' }, { email: 7 }, { email: 'carol@example.com', plan: 'free' }, { email: 'carol@example.com', plan: 7 }, { mail: 'carol@example.com' }]) {
+          expect((await w.as('PUT', '/api/account/plan-interest', body)).status, JSON.stringify(body)).toBe(400);
+        }
+        expect((await w.as('PUT', '/api/account/plan-interest', { email: 'carol@example.com', plan: '' })).status).toBe(200);
+        for (const method of ['GET', 'POST']) expect((await w.as(method, '/api/account/plan-interest', { email: 'carol@example.com' })).status, method).toBe(404);
+      });
+
+      it('GET /api/admin/plan-interest: the list with the whole address, for the admin key alone; a page follows with ?cursor', async () => {
+        const w = await signedIn();
+        await w.as('PUT', '/api/account/plan-interest', { email: 'carol@example.com' });
+        const list = await admin(w, '/api/admin/plan-interest');
+        expect([list.status, JSON.parse(list.body)]).toEqual([200, { interests: [{ accountId: w.orgId, plan: '', registeredAt: '2026-01-01T00:00:00.000Z', email: 'carol@example.com' }] }]);
+        expect(list.headers['cache-control']).toBe('no-store');
+        expect(JSON.parse((await admin(w, '/api/admin/plan-interest', { cursor: `${w.orgId}:${USER}` })).body)).toEqual({ interests: [] });
+        expect((await admin(w, '/api/admin/plan-interest', { cursor: 'no cursor' })).status).toBe(400);
+        const session = { cookie: `${SESSION}=${w.session}`, origin: SITE, 'x-requested-with': 'meetup' };
+        for (const headers of [{}, { authorization: 'Bearer wrong' }, session, { ...session, authorization: `Bearer ${w.session}` }]) {
+          for (const path of ['/api/admin/plan-interest', '/api/admin/funnel']) expect((await admin(w, path, {}, headers)).status).toBe(401);
+        }
+        expect(w.errors).toEqual([]);
+      });
+
+      it('GET /api/go/plans?from=…: sends anybody on to a fixed page of the site, and GET /api/admin/funnel counts it', async () => {
+        const w = await signedIn();
+        const go = (from?: string, more: Record<string, string> = {}): Promise<HttpResponse> => w.get('/api/go/plans', { from, ...more });
+        const board = await go('board');
+        expect([board.status, board.body, 'cookies' in board]).toEqual([302, '', false]);
+        expect(board.headers).toEqual({
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          location: 'https://board.example/welcome.html#pricing',
+          'referrer-policy': 'no-referrer',
+        });
+        expect((await go('notion')).headers.location).toBe('https://board.example/welcome.html#pricing');
+        expect((await go('account')).headers.location).toBe('https://board.example/account.html#plan');
+        // Nothing of the request decides where it leads: an unknown origin is refused, and no other parameter is read.
+        expect((await go('board', { to: 'https://evil.example', next: '//evil.example', url: 'https://evil.example' })).headers.location).toBe('https://board.example/welcome.html#pricing');
+        for (const from of [undefined, '', 'https://evil.example', '//evil.example', 'boards']) {
+          const refused = await go(from);
+          expect([refused.status, 'location' in refused.headers], String(from)).toEqual([400, false]);
+        }
+        for (const method of ['POST', 'PUT', 'DELETE']) expect((await w.get('/api/go/plans', { from: 'board' }, {}, method)).status, method).toBe(404);
+        await w.as('PUT', '/api/account/plan-interest', { email: 'carol@example.com' });
+        const funnel = await admin(w, '/api/admin/funnel');
+        const counts = { stopped: { meetings: 0, meeting_time: 0, month: 0, system: 0 }, plansOpened: { board: 2, notion: 1, account: 1 }, interest: { registered: 1, withdrawn: 0 } };
+        expect([funnel.status, JSON.parse(funnel.body)]).toEqual([200, { month: '2026-01', ...counts }]);
+        expect(JSON.parse((await admin(w, '/api/admin/funnel', { month: '2026-01' })).body)).toEqual({ month: '2026-01', ...counts });
+        expect(JSON.parse((await admin(w, '/api/admin/funnel', { month: '2025-12' })).body).plansOpened).toEqual({ board: 0, notion: 0, account: 0 });
+        expect((await admin(w, '/api/admin/funnel', { month: 'december' })).status).toBe(400);
+        expect(w.errors).toEqual([]);
+      });
+
+      it('GET /api/go/plans works where nobody can sign in, too', async () => {
+        const w = oauthSetup(false);
+        expect((await w.get('/api/go/plans', { from: 'board' })).headers.location).toBe('https://board.example/welcome.html#pricing');
       });
     });
 

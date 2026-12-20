@@ -32,6 +32,7 @@ import {
 } from '../config.js';
 import type { AppConfig } from '../config.js';
 import { AppError } from '../errors.js';
+import { planInterestOf } from '../interest.js';
 import type { Metering } from '../metering.js';
 import type { Members } from './members.js';
 import type { Sessions } from './sessions.js';
@@ -308,10 +309,12 @@ export function createLifecycle(
       const connected = (await orgTokens.get(orgId, userId, 'notion')) !== undefined;
       const { plan, usage } = await metering.usageOf(orgId);
       const account = { id: orgId, plan, role, usage };
+      const planInterest = await planInterestOf(orgTokens, orgId, userId);
       return {
         account: deletion === undefined ? account : { ...account, deletion: { ...deletion, ...(await countBoards(orgId)) } },
         user: { id: userId, name },
         notion: { connected },
+        ...(planInterest === undefined ? {} : { planInterest }),
       };
     },
 

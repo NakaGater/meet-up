@@ -10,6 +10,8 @@ const view = {
   summaryLocked: true,
   nextUp: '次は価格',
   aiPaused: '',
+  stopCause: '',
+  usageWarning: '',
   revision: 12,
   createdAt: '2026-12-15T00:00:00.000Z',
   endedAt: '2026-12-15T01:00:00.000Z',
@@ -22,6 +24,11 @@ describe('toSnapshot', () => {
     const items = [card({ id: 'i10' }), card({ id: 'i2', deleted: true }), card({ id: 'i3' })];
     expect(toSnapshot(meeting, items)).toStrictEqual({ meeting: view, items: [items[1], items[2], items[0]] });
     expect(toSnapshot(meeting, [])).toStrictEqual({ meeting: view, items: [] });
+  });
+
+  it('says which limit stopped the AI and what the account is warned of, as the meeting holds them', () => {
+    expect(toSnapshot({ ...meeting, usageStop: 'system', usageWarning: 'last_one' }, [], { aiPaused: 'plan' }).meeting).toStrictEqual({ ...view, aiPaused: 'plan', stopCause: 'system', usageWarning: 'last_one' });
+    expect(toPatch({ ...meeting, usageStop: 'meeting_time', usageWarning: 'hours' }, [], true).meeting).toStrictEqual({ ...view, stopCause: 'meeting_time', usageWarning: 'hours' });
   });
 
   it('reports a paused AI when told so', () => {

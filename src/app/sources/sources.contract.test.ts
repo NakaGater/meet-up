@@ -10,6 +10,7 @@ import { createMemoryWorld } from '../../local/memory.js';
 import { createAccounts } from '../accounts.js';
 import { defaultConfig } from '../config.js';
 import { createCreation } from '../meetings/creation.js';
+import { createFunnel } from '../funnel.js';
 import { createKernel } from '../meetings/kernel.js';
 import { createLinks } from '../meetings/links.js';
 import { createUsage } from '../meetings/usage.js';
@@ -38,7 +39,7 @@ function registered(): MeetingSourceProvider[] {
   const metering = createMetering(deps, config);
   const sources = createSourceRegistry();
   const accounts = createAccounts(deps, config, false, metering, notionPages(deps.orgConnections));
-  const creation = createCreation(k, createUsage(k, metering), createLinks(k, sources, accounts));
+  const creation = createCreation(k, createUsage(k, metering, createFunnel(deps)), createLinks(k, sources, accounts));
   registerSources(sources, { k, creation, accounts, metering, publicConnection: false });
   return sources.all();
 }

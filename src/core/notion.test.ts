@@ -506,6 +506,16 @@ describe('noteBlocks', () => {
     ]);
   });
 
+  it('ends a paragraph in its link, when it has one: the words after the text lead to the address', () => {
+    expect(noteBlocks([{ type: 'paragraph', text: '止まりました。', link: { text: 'プランを見る', url: 'https://meet.example/api/go/plans?from=notion' } }])).toStrictEqual([
+      {
+        object: 'block',
+        type: 'paragraph',
+        paragraph: { rich_text: [{ type: 'text', text: { content: '止まりました。' } }, { type: 'text', text: { content: 'プランを見る', link: { url: 'https://meet.example/api/go/plans?from=notion' } } }] },
+      },
+    ]);
+  });
+
   it('is empty for no blocks', () => {
     expect(noteBlocks([])).toEqual([]);
   });

@@ -313,6 +313,27 @@ export const MAX_USER_NAME = 100;
  * USAGE_CARRY_SECONDS starts with it (deleting an account does not reset the month); nothing else is kept.
  * USAGE_CAP_LOGGED_PREFIX: system-wide, `<prefix><period>`: the system-wide cap of that month was logged.
  */
+/**
+ * The way from a limit to the plans (app/interest.ts, app/funnel.ts).
+ * INTEREST_KIND: the kind of the token-store row that holds `{ email, plan, at }` of a person who asked to
+ * be told when paid plans begin. INTEREST_PREFIX: system-wide, `<prefix><org id>:<user id>` = when: who
+ * has such a row (ids only, for the operator's list; never the address). INTEREST_PAGE: rows per page of
+ * that list.
+ * FUNNEL_PREFIX: system-wide counters `<prefix><period>:<event>` (FUNNEL_EVENTS in funnel.ts), kept like
+ * the usage counters. No person and no account is in any of them.
+ * PLANS_GO_PATH: the one address 「プランを見る」 leads to, with `?from=<one of PLANS_FROM>`; it counts the
+ * origin and sends the browser on to a FIXED page of this site (PRICING_PATH, or ACCOUNT_PLAN_PATH from the
+ * account screen): nothing of the request becomes part of where it leads.
+ */
+export const INTEREST_KIND = 'plan-interest';
+export const INTEREST_PREFIX = 'plan-interest:';
+export const INTEREST_PAGE = 100;
+export const FUNNEL_PREFIX = 'funnel:';
+export const PLANS_GO_PATH = '/api/go/plans';
+export const PLANS_FROM = ['board', 'notion', 'account'] as const;
+export type PlansFrom = (typeof PLANS_FROM)[number];
+export const PRICING_PATH = '/welcome.html#pricing';
+export const ACCOUNT_PLAN_PATH = '/account.html#plan';
 export const PLAN_KEY = 'plan';
 export const USAGE_PREFIX = 'usage:';
 export const USAGE_TTL_SECONDS = 400 * 24 * 3600;

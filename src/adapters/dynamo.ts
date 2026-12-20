@@ -198,7 +198,7 @@ function orgIndexKey(meeting: Pick<Meeting, 'id' | 'orgId' | 'createdAt'>): Key 
 
 const LATER_FIELD_DEFAULTS: Pick<
   Meeting,
-  'orgId' | 'connectionUserId' | 'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt' | 'linkPendingSince' | 'rotatedAt' | 'transcriptFileId' | 'threadSearchedTs' | 'resultBlockIds' | 'resultsPendingSince' | 'planOrdinal' | 'usage' | 'meteredAt' | 'usageLimited'
+  'orgId' | 'connectionUserId' | 'aiLockUntil' | 'opWindowStart' | 'opWindowCount' | 'eventCount' | 'historyClearedAt' | 'linkPendingSince' | 'rotatedAt' | 'transcriptFileId' | 'threadSearchedTs' | 'resultBlockIds' | 'resultsPendingSince' | 'planOrdinal' | 'usage' | 'meteredAt' | 'usageLimited' | 'usageStop' | 'usageWarning'
 > = {
   // A meeting stored before there were orgs belongs to the default org.
   orgId: DEFAULT_ORG_ID,
@@ -222,6 +222,9 @@ const LATER_FIELD_DEFAULTS: Pick<
   usage: {},
   meteredAt: '',
   usageLimited: false,
+  // ... and one stored before the cause of a stop and the warning were recorded holds neither.
+  usageStop: '',
+  usageWarning: '',
 };
 
 export class DynamoMeetingRepository implements MeetingRepository {

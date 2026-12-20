@@ -323,8 +323,11 @@ export type ConnectionProvider = (typeof CONNECTION_PROVIDERS)[number];
  * What a row of the token store may hold: the access token of a connection, or the refresh token Notion
  * hands out next to an access token (`notion-refresh`). A refresh token is a token of its own, in a row
  * of its own, bound to its own kind: it is never read as an access token, and no gateway is made from it.
+ * `plan-interest` is the one row that is no token: the e-mail address a person left to be told when paid
+ * plans begin (app/interest.ts). It is personal data, and is kept exactly like a token for that reason:
+ * ciphertext only, bound to its org and user, gone with the person and with the account.
  */
-export const TOKEN_KINDS = [...CONNECTION_PROVIDERS, 'notion-refresh'] as const;
+export const TOKEN_KINDS = [...CONNECTION_PROVIDERS, 'notion-refresh', 'plan-interest'] as const;
 export type TokenKind = (typeof TOKEN_KINDS)[number];
 
 /**

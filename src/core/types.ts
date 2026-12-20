@@ -1,3 +1,4 @@
+import type { StopReason, UsageWarning } from './plans.js';
 /**
  * Domain model (documented in docs/spec.html).
  * Pure data types only. No I/O, no AWS, no Notion SDK types here.
@@ -247,11 +248,15 @@ export interface Meeting {
    * `meteredAt`: ISO time up to which the meeting's time is counted ('' = nothing was counted yet).
    * `usageLimited`: the AI is stopped for this meeting because a limit of its account's plan (or the
    * operator's cap) is reached; people go on editing, the transcript goes on being stored.
+   * `usageStop`: which limit that is ('' while none is; also for a meeting that was stopped before the
+   * cause was recorded). `usageWarning`: what is said shortly before a limit ('' = nothing).
    */
   planOrdinal: number;
   usage: Record<string, number>;
   meteredAt: string;
   usageLimited: boolean;
+  usageStop: StopReason;
+  usageWarning: UsageWarning;
 }
 
 export type MeetingSource =
@@ -432,6 +437,14 @@ export interface BoardSnapshot {
      * 'plan' when it stopped because the account reached the usage limit of its plan for the month.
      */
     aiPaused: '' | 'budget' | 'plan';
+    /**
+     * With `aiPaused: 'plan'`, which limit stopped the AI: the account's meetings of the month, the time of
+     * this one meeting, the account's time of the month, or the operator's pool of the free plan (`system`).
+     * Absent or '' = not said (the notice then reads as for the account's month).
+     */
+    stopCause?: StopReason;
+    /** What the account is told shortly before a limit of the month (absent or '' = nothing). */
+    usageWarning?: UsageWarning;
     revision: number;
     createdAt: string;
     endedAt: string;

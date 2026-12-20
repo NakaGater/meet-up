@@ -21,13 +21,13 @@
  * The default org is not metered: nothing here is ever called for it (see `App`).
  *
  * Where payment will hook in: `planOf` is the one place that says what an account is allowed (a payment
- * provider's webhook would write the same record `setPlan` writes), and `stopReasonOf` is the one place
+ * provider's webhook would write the same record `setPlan` writes), and `standingOf` is the one place
  * that says "stop": overage billing would let a paid plan pass its `month` limit there and bill the
  * seconds beyond it, which the account's counter already holds.
  */
 import type { ConfigStore } from '../core/ports.js';
-import { PLANS, DEFAULT_PLAN, stopReason, totalSeconds, usagePeriod, usageView } from '../core/plans.js';
-import type { PlanId, StopReason, UsageView } from '../core/plans.js';
+import { PLANS, DEFAULT_PLAN, stopReason, totalSeconds, usagePeriod, usageView, usageWarning } from '../core/plans.js';
+import type { PlanId, StopReason, UsageView, UsageWarning } from '../core/plans.js';
 import type { Meeting } from '../core/types.js';
 import type { Deps } from './app.js';
 import { ORG_PURGE_PREFIX, PLAN_KEY, USAGE_CAP_LOGGED_PREFIX, USAGE_CARRY_PREFIX, USAGE_CARRY_SECONDS, USAGE_PREFIX, USAGE_SYNC_ATTEMPTS, USAGE_TTL_SECONDS } from './config.js';
@@ -52,8 +52,12 @@ export interface Metering {
   countMeeting(orgId: string, createdAt: string): Promise<number>;
   /** Adds what the meeting record says the meeting used to the totals, as far as it is not in them yet. */
   sync(meeting: Pick<Meeting, 'id' | 'orgId' | 'usage'>): Promise<void>;
-  /** Why the AI must not be called for the meeting now ('' = it may). */
-  stopReasonOf(meeting: Pick<Meeting, 'orgId' | 'planOrdinal' | 'usage'>): Promise<StopReason>;
+  /**
+   * Where the meeting stands with the limits of its account now. `stop`: why the AI must not be called for
+   * it ('' = it may). `warning`: what is said shortly before a limit ('' = nothing; nothing either where
+   * the AI is stopped: the stop is what is said then).
+   */
+  standingOf(meeting: Pick<Meeting, 'orgId' | 'planOrdinal' | 'usage'>): Promise<{ stop: StopReason; warning: UsageWarning }>;
   /** The account is being deleted: what it used this month is remembered for each of its users (`carryIn`). */
   carryOut(orgId: string, userIds: string[]): Promise<void>;
   /** A person signed in to account `orgId`: what an account they deleted this month had used counts here. */
@@ -137,22 +141,23 @@ export function createMetering(deps: Pick<Deps, 'config' | 'clock' | 'log'>, con
       }
     },
 
-    async stopReasonOf({ orgId, planOrdinal, usage }) {
+    async standingOf({ orgId, planOrdinal, usage }) {
       const now = clock.now();
       const period = usagePeriod(now);
       const { plan, extraSeconds } = await planOf(orgId);
-      const reason = stopReason(PLANS[plan], extraSeconds, capSeconds, {
+      const used = {
         ordinal: planOrdinal,
         meetingSeconds: totalSeconds(usage),
         usedSeconds: await spaceOf(orgId).counter(secondsKey(period)),
         systemSeconds: await system.counter(secondsKey(period)),
-      });
+      };
+      const reason = stopReason(PLANS[plan], extraSeconds, capSeconds, used);
       // Once per month, whoever notices first: an operator must hear of it. (No account, no meeting: nothing of a customer.)
       if (reason === 'system' && (await system.setIfAbsent(USAGE_CAP_LOGGED_PREFIX + period, now, USAGE_TTL_SECONDS))) {
         // Stryker disable next-line StringLiteral: log text
         log.error('the monthly pool of AI time of the free plan is used up: the AI is stopped for every account on the free plan', { period, capHours: config.monthlyAiHoursCap });
       }
-      return reason;
+      return { stop: reason, warning: reason === '' ? usageWarning(PLANS[plan], extraSeconds, used) : '' };
     },
 
     async carryOut(orgId, userIds) {

@@ -4,6 +4,8 @@ import {
   InvalidAdvanceError,
   PLANS,
   PLAN_IDS,
+  PLAN_PRICES_YEN,
+  PLAN_PRICE_NOTE,
   USAGE_LIMIT_NOTICE,
   USAGE_TIME_ZONE,
   USAGE_UTC_OFFSET_MINUTES,
@@ -16,6 +18,7 @@ import {
   usageDay,
   usagePeriod,
   usageView,
+  usageWarning,
 } from './plans.js';
 import type { UsageNow } from './plans.js';
 
@@ -203,6 +206,42 @@ describe('usageView: what an account is told', () => {
     expect(usageView(PLANS.personal, 0, '2026-02', 3600, 12)).toEqual({ usedSeconds: 3600, limitSeconds: 10 * HOUR, periodEnd: '2026-02-28T15:00:00.000Z' });
     expect(usageView(PLANS.team, 5 * HOUR, '2026-02', 0, 0)).toEqual({ usedSeconds: 0, limitSeconds: 45 * HOUR, periodEnd: '2026-02-28T15:00:00.000Z' });
     expect(usageView(PLANS.business, 0, '2026-12', 150 * HOUR + 59, 0)).toEqual({ usedSeconds: 150 * HOUR + 59, limitSeconds: 150 * HOUR, periodEnd: '2026-12-31T15:00:00.000Z' });
+  });
+});
+
+describe('usageWarning: what is said shortly before a limit', () => {
+  const at = (ordinal: number, usedSeconds = 0): Pick<UsageNow, 'ordinal' | 'usedSeconds'> => ({ ordinal, usedSeconds });
+
+  it('free: nothing far from the limit, "one left" with the meeting before the last, "the last one" with the last, nothing beyond', () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 9].map((ordinal) => usageWarning(PLANS.free, 0, at(ordinal, 99 * HOUR)))).toEqual(['', '', '', '', 'one_left', 'last_one', '', '']);
+  });
+
+  it('by the hour: from 80% of the month (with the extra allowance) up to the limit, where the stop takes over', () => {
+    const of = (used: number, extra = 0): string => usageWarning(PLANS.personal, extra, at(4, used));
+    expect([0, 8 * HOUR - 1, 8 * HOUR, 9 * HOUR, 10 * HOUR - 1, 10 * HOUR, 11 * HOUR].map((used) => of(used))).toEqual(['', '', 'hours', 'hours', 'hours', '', '']);
+    // The allowance is part of the month's hours: 80% of 20 hours is 16.
+    expect([of(8 * HOUR, 10 * HOUR), of(16 * HOUR - 1, 10 * HOUR), of(16 * HOUR, 10 * HOUR), of(20 * HOUR - 1, 10 * HOUR), of(20 * HOUR, 10 * HOUR)]).toEqual(['', '', 'hours', 'hours', '']);
+  });
+
+  it('a plan without either limit is never warned', () => {
+    expect(usageWarning({}, 0, at(4, 10 ** 9))).toBe('');
+    expect(usageWarning({ liveMeetings: 2 }, 5, at(5, 0))).toBe('');
+  });
+
+  it('is part of what an account is told, only when there is one', () => {
+    expect(usageView(PLANS.free, 0, '2026-01', 0, 4).warning).toBe('one_left');
+    expect(usageView(PLANS.free, 0, '2026-01', 0, 5).warning).toBe('last_one');
+    expect('warning' in usageView(PLANS.free, 0, '2026-01', 0, 3)).toBe(false);
+    expect('warning' in usageView(PLANS.free, 0, '2026-01', 0, 7)).toBe(false);
+    expect(usageView(PLANS.personal, 0, '2026-01', 8 * HOUR, 0).warning).toBe('hours');
+    expect(usageView(PLANS.personal, 2 * HOUR, '2026-01', 8 * HOUR, 0)).toEqual({ usedSeconds: 8 * HOUR, limitSeconds: 12 * HOUR, periodEnd: '2026-01-31T15:00:00.000Z' });
+  });
+});
+
+describe('the planned prices', () => {
+  it('are these, in yen per month, and are said to be planned', () => {
+    expect(PLAN_PRICES_YEN).toEqual({ free: 0, personal: 980, team: 4980, business: 14800 });
+    expect(PLAN_PRICE_NOTE).toBe('予定価格・ベータ期間中は無料でお試しいただけます（変更の可能性があります）');
   });
 });
 

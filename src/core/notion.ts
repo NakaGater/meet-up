@@ -224,12 +224,14 @@ const NOTE_BLOCK_TYPE = { paragraph: 'paragraph', bullet: 'bulleted_list_item', 
 
 /**
  * The Notion blocks of a note (see results.ts). A block's text becomes the content of ONE plain rich
- * text and nothing else: no link, no mention, no annotation, whatever it reads like.
+ * text and nothing else: no link, no mention, no annotation, whatever it reads like. The one link a note
+ * can hold is the `link` of a paragraph, a rich text of its own after the text.
  */
 export function noteBlocks(blocks: readonly NoteBlock[]): unknown[] {
   return blocks.map((block) => {
     const type = block.type === 'heading' ? (`heading_${block.level}` as const) : NOTE_BLOCK_TYPE[block.type];
-    const rich_text = [{ type: 'text', text: { content: block.text } }];
+    const link = block.type === 'paragraph' ? block.link : undefined;
+    const rich_text = [{ type: 'text', text: { content: block.text } }, ...(link === undefined ? [] : [{ type: 'text', text: { content: link.text, link: { url: link.url } } }])];
     return { object: 'block', type, [type]: block.type === 'todo' ? { rich_text, checked: block.checked } : { rich_text } };
   });
 }
