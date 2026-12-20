@@ -66,6 +66,11 @@ export function usagePeriod(iso: string): string {
   return new Date(Date.parse(iso) + OFFSET_MS).toISOString().slice(0, 7);
 }
 
+/** The day (`YYYY-MM-DD`, of USAGE_TIME_ZONE) that ISO time `iso` lies in. */
+export function usageDay(iso: string): string {
+  return new Date(Date.parse(iso) + OFFSET_MS).toISOString().slice(0, 10);
+}
+
 /** The instant (ISO, UTC) at which period `period` ends and the next one begins. */
 export function periodEnd(period: string): string {
   const [year, month] = period.split('-').map(Number) as [number, number];

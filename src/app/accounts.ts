@@ -134,14 +134,25 @@ export interface Invite {
 /**
  * Why a sign-in that began with an invitation made nobody a member: `invite` (the link is not valid: used,
  * revoked, expired, never issued, or of an account that is being deleted: which one is never said),
- * `account` (the person has an account that is not empty) or `full` (the account has MAX_MEMBERS members).
+ * `account` (the person has an account that is not empty), `plan` (the person's own, empty account has a paid
+ * plan or added hours, which joining would erase) or `full` (the account has MAX_MEMBERS members).
  */
-export type JoinRefusal = 'invite' | 'account' | 'full';
+export type JoinRefusal = 'invite' | 'account' | 'plan' | 'full';
+
+/**
+ * Why a sign-in ended on the failure page: `signups` (the person would make a new account, and the day's
+ * limit of new accounts is reached: `AppConfig.maxSignupsPerDay`) or `membership` (the person was taken
+ * out of the account in the moment of signing in).
+ */
+export type SignInFailure = 'signups' | 'membership';
 
 export interface Accounts {
   /**
    * A person signed in (the OAuth callback established who, see `App.completeNotionInstall`): finds the
-   * person's account, or makes one with the person as its owner; stores the connection as THAT user's,
+   * person's account, or makes one with the person as its owner (only whoever MAKES an account is made
+   * its owner: a membership that is not there is never written by a sign-in, which then `failed`, like
+   * the first sign-in of a person beyond the day's limit of new accounts); stores the connection as THAT
+   * user's (not while the deletion of the account is scheduled: then the session is all there is),
    * replacing the one the user had (a refresh token is kept as a token of its own kind, and not beyond
    * the grant it came with); ends the session the browser presented, if any, and begins a new one.
    * `session` is the new session id, for the browser's cookie and for nothing else.
@@ -151,10 +162,10 @@ export interface Accounts {
    * (`refused`: nobody is signed in, nothing is stored). The invitation is spent by exactly one person
    * (atomically). Somebody who is a member of that account already is simply signed in (the invitation
    * stays). Somebody who has another account joins only if that account is empty (no other member, no
-   * watched page, no meeting): it is erased, and what it used this month counts in the account joined.
+   * watched page, no meeting, on the plain free plan): it is erased, and what it used this month counts in the account joined.
    * Nothing of one account is ever moved into another.
    */
-  signIn(person: VerifiedPerson, presentedSession: string | undefined, invite?: string): Promise<{ orgId: string; userId: string; session: string } | { refused: JoinRefusal }>;
+  signIn(person: VerifiedPerson, presentedSession: string | undefined, invite?: string): Promise<{ orgId: string; userId: string; session: string } | { refused: JoinRefusal } | { failed: SignInFailure }>;
   /**
    * The first step of joining (no session: whoever holds the link; the app asks only while the public
    * connection is configured). The request must come from a page of
@@ -303,7 +314,7 @@ export interface Accounts {
  */
 export function createAccounts(
   deps: Pick<Deps, 'config' | 'orgTokens' | 'orgConnections' | 'meetings' | 'clock' | 'ids' | 'log'>,
-  config: Pick<AppConfig, 'publicBaseUrl'>,
+  config: Pick<AppConfig, 'publicBaseUrl' | 'maxSignupsPerDay'>,
   enabled: boolean,
   metering: Metering,
   kind: WatchedResourceKind,
@@ -314,6 +325,6 @@ export function createAccounts(
   return {
     ...members.routes,
     ...createWatching(deps, kind, store, sessions),
-    ...createLifecycle(deps, kind.keys, metering, store, sessions, members),
+    ...createLifecycle(deps, config, kind.keys, metering, store, sessions, members),
   };
 }

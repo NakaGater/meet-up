@@ -5,7 +5,8 @@
 import { hashKey } from '../../core/auth.js';
 import { stripInvisible } from '../../core/text.js';
 import type { Deps } from '../app.js';
-import type { Accounts, BoardCount, Deletion, JoinRefusal } from '../accounts.js';
+import { DEFAULT_PLAN, usageDay } from '../../core/plans.js';
+import type { Accounts, BoardCount, Deletion, JoinRefusal, SignInFailure } from '../accounts.js';
 import {
   BOARD_COUNT_MAX,
   BOARD_COUNT_PAGE,
@@ -21,17 +22,22 @@ import {
   SESSION_PREFIX,
   SESSION_SECONDS,
   SESSION_SEEN_PREFIX,
+  SIGNUPS_PREFIX,
+  SIGNUPS_REPORTED_PREFIX,
+  SIGNUPS_SECONDS,
   USER_PREFIX,
 } from '../config.js';
+import type { AppConfig } from '../config.js';
 import { AppError } from '../errors.js';
 import type { Metering } from '../metering.js';
 import type { Members } from './members.js';
 import type { Sessions } from './sessions.js';
-import type { AccountStore, MemberRow } from './store.js';
+import type { AccountStore } from './store.js';
 import type { WatchKeys } from '../../core/ports.js';
 
 export function createLifecycle(
   deps: Pick<Deps, 'orgTokens' | 'orgConnections' | 'meetings' | 'clock' | 'ids' | 'log'>,
+  config: Pick<AppConfig, 'maxSignupsPerDay'>,
   keys: WatchKeys,
   metering: Metering,
   store: AccountStore,
@@ -39,7 +45,7 @@ export function createLifecycle(
   members: Pick<Members, 'usableInvite' | 'dropInvites'>,
 ) {
   const { orgTokens, orgConnections, meetings, clock, ids, log } = deps;
-  const { system, spaceOf, deletionOf, memberIds, entriesOf, unwatch, removeTokens } = store;
+  const { system, spaceOf, deletionOf, memberIds, changeMember, entriesOf, unwatch, removeTokens } = store;
   const { endSession, endSessions, sessionOf, activeSession, permit, deletingSession } = sessions;
   const { usableInvite, dropInvites } = members;
 
@@ -74,27 +80,46 @@ export function createLifecycle(
     await endSessions(orgId);
     await dropInvites(orgId);
     await metering.forget(orgId);
+    // (What leads to the account first: it never leads to an account without the person's membership.)
     for (const member of members) {
-      await space.delete(MEMBER_PREFIX + member);
       await system.deleteIfEquals(USER_PREFIX + member, orgId);
+      await space.delete(MEMBER_PREFIX + member);
     }
     await system.delete(ORG_DELETION_PREFIX + orgId);
     // Stryker disable next-line StringLiteral: log text
     log.info('account deleted', { orgId });
   }
 
+  /** Whether one more account may be made today (`AppConfig.maxSignupsPerDay`): counted here, atomically. */
+  async function mayMakeAccount(): Promise<boolean> {
+    const { maxSignupsPerDay } = config;
+    if (maxSignupsPerDay === 0) return true;
+    const day = usageDay(clock.now());
+    if ((await system.increment(SIGNUPS_PREFIX + day, SIGNUPS_SECONDS)) <= maxSignupsPerDay) return true;
+    if (await system.setIfAbsent(SIGNUPS_REPORTED_PREFIX + day, clock.now(), SIGNUPS_SECONDS)) {
+      // Stryker disable next-line StringLiteral: log text
+      log.error('the limit of new accounts per day is reached: nobody new can sign up until tomorrow (Tokyo)', { day, maxSignupsPerDay });
+    }
+    return false;
+  }
+
   /** The account a person signs in to without an invitation: theirs, or a new one. */
-  async function accountOf(userId: string): Promise<{ orgId: string; created: boolean }> {
-    // A new one at the first sign-in (taken atomically: two first sign-ins of one person at once end up in the same account).
-    const fresh = NEW_ORG_PREFIX + ids.randomId();
-    if (await system.setIfAbsent(USER_PREFIX + userId, fresh)) return { orgId: fresh, created: true };
-    const orgId = (await system.get(USER_PREFIX + userId)) as string;
-    const members = await memberIds(orgId);
-    // What leads to an account of OTHER people of which the person is no member (a removal that did not
+  async function accountOf(userId: string, name: string): Promise<{ orgId: string; created: boolean } | { failed: SignInFailure }> {
+    const lead = await system.get(USER_PREFIX + userId);
+    // What leads to an account of which the person is no member (a removal or an erasure that did not
     // finish) leads nowhere: nobody becomes a member, let alone an owner, by signing in.
-    if (members.length === 0 || members.includes(userId)) return { orgId, created: false };
-    await system.set(USER_PREFIX + userId, fresh);
-    return { orgId: fresh, created: true };
+    if (lead !== undefined && (await memberIds(lead)).includes(userId)) return { orgId: lead, created: false };
+    if (!(await mayMakeAccount())) return { failed: 'signups' };
+    // A new one, with the person as its owner: only here is anybody made an owner by signing in. The
+    // owner's row first, so that what leads to an account always finds its member.
+    const fresh = NEW_ORG_PREFIX + ids.randomId();
+    const space = spaceOf(fresh);
+    await space.set(MEMBER_PREFIX + userId, JSON.stringify({ role: 'owner', name, joinedAt: clock.now() }));
+    const taken = lead === undefined ? await system.setIfAbsent(USER_PREFIX + userId, fresh) : await system.replace(USER_PREFIX + userId, lead, fresh);
+    if (taken) return { orgId: fresh, created: true };
+    // Two first sign-ins of one person at once: the other one made the account, and this one finds it.
+    await space.delete(MEMBER_PREFIX + userId);
+    return accountOf(userId, name);
   }
 
   /** Whether account `orgId` holds nothing but its one member `userId`. */
@@ -116,6 +141,11 @@ export function createLifecycle(
     if (current === orgId && members.includes(userId)) return { orgId };
     const former = current === orgId ? undefined : current;
     if (former !== undefined && !(await isEmpty(former, userId))) return { refused: 'account' };
+    // What was paid for is not erased by the way: an account with a plan or added hours is not given up by joining.
+    if (former !== undefined) {
+      const { plan, extraSeconds } = await metering.planOf(former);
+      if (plan !== DEFAULT_PLAN || extraSeconds > 0) return { refused: 'plan' };
+    }
     if (members.length >= MAX_MEMBERS) return { refused: 'full' };
     // Single use: whoever removes the invitation has it, atomically; anybody else finds none.
     if (!(await system.deleteIfEquals(INVITE_PREFIX + hash, invite.stored))) return { refused: 'invite' };
@@ -165,24 +195,21 @@ export function createLifecycle(
       const userId = person.subject;
       // The name is the one the identity provider shows now.
       const name = stripInvisible(person.name).trim().slice(0, MAX_USER_NAME);
-      let account: { orgId: string; created?: boolean };
-      if (invite === undefined) account = await accountOf(userId);
-      else {
-        const joined = await join(userId, name, invite);
-        if ('refused' in joined) return joined;
-        account = joined;
-      }
-      const { orgId, created = false } = account;
+      const account = invite === undefined ? await accountOf(userId, name) : await join(userId, name, invite);
+      if (!('orgId' in account)) return account;
+      const { orgId } = account;
       const space = spaceOf(orgId);
-      const known = await space.get(MEMBER_PREFIX + userId);
-      // Whoever makes the account owns it (nobody else gets here without a membership: `accountOf`, `join`).
-      const row: Pick<MemberRow, 'role' | 'joinedAt'> = known === undefined ? { role: 'owner' } : (JSON.parse(known) as MemberRow);
-      const { role, joinedAt = clock.now() } = row;
-      await space.set(MEMBER_PREFIX + userId, JSON.stringify({ role, name, joinedAt }));
-      await orgTokens.put(orgId, userId, 'notion', person.accessToken);
-      if (person.refreshToken === undefined) await orgTokens.delete(orgId, userId, 'notion-refresh');
-      else await orgTokens.put(orgId, userId, 'notion-refresh', person.refreshToken);
-      orgConnections.forget(orgId, userId, 'notion');
+      // The membership is there (made with the account, by joining, or long ago), and a sign-in never
+      // writes one that is not: whoever was taken out of the account meanwhile is signed in nowhere.
+      // (A member from before the day of joining was recorded gets today.)
+      if (!(await changeMember(orgId, userId, ({ role, joinedAt = clock.now() }) => ({ role, name, joinedAt })))) return { failed: 'membership' };
+      // While the deletion of the account is scheduled nothing of it is read, and no token is taken in.
+      if ((await deletionOf(orgId)) === undefined) {
+        await orgTokens.put(orgId, userId, 'notion', person.accessToken);
+        if (person.refreshToken === undefined) await orgTokens.delete(orgId, userId, 'notion-refresh');
+        else await orgTokens.put(orgId, userId, 'notion-refresh', person.refreshToken);
+        orgConnections.forget(orgId, userId, 'notion');
+      }
       // Deleting an account does not reset the month: what the person's deleted account used counts here.
       await metering.carryIn(orgId, userId);
       // Rotation: a session id from before the sign-in is worth nothing after it, and the new one is made
@@ -194,7 +221,7 @@ export function createLifecycle(
       await system.set(SESSION_SEEN_PREFIX + hash, clock.now(), SESSION_IDLE_SECONDS);
       await system.set(SESSION_PREFIX + hash, JSON.stringify({ orgId, userId }), SESSION_SECONDS);
       // Stryker disable next-line StringLiteral: log text
-      log.info('signed in', { orgId, created });
+      log.info('signed in', { orgId, created: 'created' in account && account.created });
       return { orgId, userId, session };
     },
 

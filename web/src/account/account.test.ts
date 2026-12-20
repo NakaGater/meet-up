@@ -271,6 +271,7 @@ describe('an invite link', () => {
     expect(joinNotice('?join=account')).toContain('すでにお持ちのアカウントに、登録したページ・会議・ほかのメンバーのいずれかがある');
     expect(joinNotice('?join=account')).toContain('データがアカウントをまたいで移されることはありません');
     expect(joinNotice('?join=account')).toContain('アカウントを削除してから');
+    expect(joinNotice('?join=plan')).toBe('すでにお持ちのアカウントに有料プランまたは追加の利用時間があるため、参加できませんでした。参加するとそのアカウントは消去されます。先に運用者に連絡して、プランを解約してください。');
     expect(joinNotice('?join=full')).toBe('参加先のアカウントは、メンバー数の上限（50 人）に達しています。');
     expect(joinNotice('?x=1&join=full')).toBe(joinNotice('?join=full'));
     for (const search of ['', '?', '?join=', '?join=null', '?join=other', '?join=<script>', '?joined', '?connected=1', '?join=toString', '?Join=joined']) expect(joinNotice(search)).toBeUndefined();

@@ -17,7 +17,7 @@ export const LAST_OWNER = 'the account needs an owner';
 
 export function createMembers(deps: Pick<Deps, 'clock' | 'ids' | 'log'>, config: Pick<AppConfig, 'publicBaseUrl'>, store: AccountStore, sessions: Sessions) {
   const { clock, ids, log } = deps;
-  const { system, spaceOf, deletionOf, membersOf, memberOf, putMember, entriesOf, putEntry, removeTokens } = store;
+  const { system, spaceOf, deletionOf, membersOf, memberOf, setRole, entriesOf, putEntry, removeTokens } = store;
   const { endSessions, requireSameSite, activeSession, permit } = sessions;
 
   /** The account's invitations that are outstanding (one that ran out is not, whether or not its row is gone yet), oldest first. */
@@ -72,9 +72,9 @@ export function createMembers(deps: Pick<Deps, 'clock' | 'ids' | 'log'>, config:
    * one stays).
    */
   async function demote(orgId: string, member: Member): Promise<void> {
-    await putMember(orgId, { ...member, role: 'member' });
+    await setRole(orgId, member.id, 'member');
     if ((await membersOf(orgId)).some(({ role }) => role === 'owner')) return;
-    await putMember(orgId, member);
+    await setRole(orgId, member.id, member.role);
     throw new AppError('conflict', LAST_OWNER);
   }
 
@@ -105,7 +105,7 @@ export function createMembers(deps: Pick<Deps, 'clock' | 'ids' | 'log'>, config:
       const { orgId } = permit(await activeSession(caller, true), 'members.setRole');
       if (role !== 'owner' && role !== 'member') throw new AppError('invalid');
       const member = await memberOf(orgId, target);
-      if (role === 'owner') await putMember(orgId, { ...member, role });
+      if (role === 'owner') await setRole(orgId, member.id, role);
       else await demote(orgId, member);
       return { members: await membersOf(orgId) };
     },

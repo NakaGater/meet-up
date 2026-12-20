@@ -13,6 +13,7 @@ import {
   periodEnd,
   stopReason,
   totalSeconds,
+  usageDay,
   usagePeriod,
   usageView,
 } from './plans.js';
@@ -65,6 +66,14 @@ describe('the usage period: a calendar month in Tokyo', () => {
     ['2026-06-15T00:00:00.000Z', '2026-06'],
   ])('%s lies in %s', (iso, period) => {
     expect(usagePeriod(iso)).toBe(period);
+  });
+
+  it.each([
+    ['2026-01-01T14:59:59.999Z', '2026-01-01'],
+    ['2026-01-01T15:00:00.000Z', '2026-01-02'],
+    ['2026-12-31T15:00:00.000Z', '2027-01-01'],
+  ])('%s lies in the day %s', (iso, day) => {
+    expect(usageDay(iso)).toBe(day);
   });
 
   it.each([

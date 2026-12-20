@@ -80,6 +80,8 @@ export function createSignIn(
       const person = await identity.verify(code, redirectUri);
       if ('refused' in person) return refused(person.refused, person.data);
       const signedIn = await accounts.signIn(person, callback.cookieSession, invite);
+      // (The failure page shows what it knows a text for; the fragment says nothing but the reason.)
+      if ('failed' in signedIn) return { redirectUrl: `${refused(signedIn.failed).redirectUrl}#${signedIn.failed}` };
       const joinResult = (result: string): string => config.publicBaseUrl + ACCOUNT_PATH + JOIN_RESULT_QUERY + result;
       if ('refused' in signedIn) {
         // Stryker disable next-line StringLiteral: log text

@@ -51,7 +51,19 @@ export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'or
     });
   }
   const memberIds = async (orgId: string): Promise<string[]> => (await membersOf(orgId)).map(({ id }) => id);
-  const putMember = (orgId: string, { id, role, name, joinedAt }: Member): Promise<void> => spaceOf(orgId).set(MEMBER_PREFIX + id, JSON.stringify({ role, name, joinedAt }));
+  /**
+   * Changes the row of member `userId` as `change` says, only if it is there and still what was read: a
+   * membership is never written for somebody who is no member (any more). Resolves with whether it was written.
+   */
+  async function changeMember(orgId: string, userId: string, change: (row: MemberRow) => MemberRow): Promise<boolean> {
+    const space = spaceOf(orgId);
+    const stored = await space.get(MEMBER_PREFIX + userId);
+    return stored !== undefined && space.replace(MEMBER_PREFIX + userId, stored, JSON.stringify(change(JSON.parse(stored) as MemberRow)));
+  }
+  /** Gives member `userId` the role: `not_found` for somebody who is no member (any more). */
+  async function setRole(orgId: string, userId: string, role: Role): Promise<void> {
+    if (!(await changeMember(orgId, userId, (row) => ({ ...row, role })))) throw new AppError('not_found');
+  }
 
   async function entriesOf(orgId: string): Promise<WatchEntry[]> {
     const entries = await spaceOf(orgId).list(keys.watch);
@@ -85,7 +97,7 @@ export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'or
     return member;
   }
 
-  return { system, spaceOf, deletionOf, storedClaim, membersOf, memberIds, memberOf, putMember, entriesOf, putEntry, unwatch, removeTokens };
+  return { system, spaceOf, deletionOf, storedClaim, membersOf, memberIds, memberOf, changeMember, setRole, entriesOf, putEntry, unwatch, removeTokens };
 }
 
 export type AccountStore = ReturnType<typeof createAccountStore>;

@@ -97,7 +97,7 @@ export function DeletionScheduled({ client, me, deletion, onMe, onOut, refused }
       <p>いまは、会議の検出と AI による整理が止まっています。会議ボードは、削除される日までリンクから開けます。</p>
       {me.role === 'owner' ? (
         <>
-          <p>取り消すと、アカウントは元どおり使えます（メンバーは、もう一度サインインすると Notion に接続し直されます）。</p>
+          <p>取り消すと、アカウントは元どおり使えます（Notion との接続は、取り消したあとに、オーナーもメンバーも、もう一度サインインすると戻ります）。</p>
           <div class="acct-row">
             <button type="button" class="btn" data-tone="primary" disabled={busy} onClick={() => void cancel()}>
               削除を取り消す
