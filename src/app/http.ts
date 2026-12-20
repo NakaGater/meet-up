@@ -353,6 +353,15 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
   ],
   [
     'DELETE',
+    // An operator frees a watched page from the account that holds it.
+    '/api/admin/page-claims/:id',
+    async (app, id, key) => {
+      await app.releasePageClaim(key, id);
+      return NO_CONTENT;
+    },
+  ],
+  [
+    'DELETE',
     '/api/admin/push-tokens/:id',
     async (app, id, key) => {
       await app.deletePushToken(key, id);

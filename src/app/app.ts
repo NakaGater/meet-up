@@ -304,6 +304,14 @@ export interface App extends AccountRoutes {
   /** Idempotent. */
   deletePushToken(adminKey: string | undefined, id: string): Promise<void>;
   /**
+   * An operator releases the claim on a watched page by force (a page that an account holds and nobody
+   * there will let go of: the person who registered it left, the account is abandoned): the claim is
+   * removed and the page taken off the holder's list, so another account can register it. Meetings
+   * already made stay as they are. The log names the account, never the page or a person.
+   * `unauthorized` without the admin key; `invalid` for what names no page; `not_found` when nobody holds it.
+   */
+  releasePageClaim(adminKey: string | undefined, page: unknown): Promise<void>;
+  /**
    * Usage metering: an operator sets the plan of account `orgId` (one of PLAN_IDS) and, optionally, the
    * hours of AI time the account may use per month on top of the plan's (`extraHours`, a whole number
    * 0..MAX_EXTRA_HOURS; absent = 0, i.e. an allowance set before is removed). This is the only way a plan

@@ -45,7 +45,7 @@ export function createLifecycle(
   members: Pick<Members, 'usableInvite' | 'dropInvites'>,
 ) {
   const { orgTokens, orgConnections, meetings, clock, ids, log } = deps;
-  const { system, spaceOf, deletionOf, memberIds, changeMember, entriesOf, unwatch, removeTokens } = store;
+  const { system, spaceOf, deletionOf, memberIds, changeMember, entriesOf, claimedBy, unwatch, removeTokens } = store;
   const { endSession, endSessions, sessionOf, activeSession, permit, deletingSession } = sessions;
   const { usableInvite, dropInvites } = members;
 
@@ -70,7 +70,8 @@ export function createLifecycle(
     // 0. What the account used this month stays with its people (a new account does not start the month afresh).
     await metering.carryOut(orgId, members);
     // 1. The pages: they are free from here on.
-    for (const { pageId } of await entriesOf(orgId)) await unwatch(orgId, pageId);
+    // (Every one it holds: those it lists, and those it noted and never came to list.)
+    for (const { pageId } of [...(await entriesOf(orgId)), ...(await claimedBy(orgId))]) await unwatch(orgId, pageId);
     await system.delete(keys.watchers + orgId);
     await space.delete(keys.cursor);
     // 2. The connections of its members. 3. Its meetings: the sweep deletes them, a few per run.

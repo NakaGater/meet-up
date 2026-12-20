@@ -3,7 +3,7 @@ import { isDefinitelyUnreadable, parseNotionPageId } from '../../core/notion.js'
 import { DEFAULT_ORG_ID, OrgNotConnectedError } from '../../core/org.js';
 import type { NotionGateway, OrgConnections, WatchedResourceKind } from '../../core/ports.js';
 import type { DetectedMeetingBlock, MeetingSource } from '../../core/types.js';
-import { CLAIM_PREFIX, SWEEP_ORG_CURSOR_KEY, WATCHERS_PREFIX, WATCH_CURSOR_KEY, WATCH_PREFIX, WATCH_UNREADABLE_PREFIX } from '../config.js';
+import { CLAIMED_PREFIX, CLAIM_PREFIX, SWEEP_ORG_CURSOR_KEY, WATCHERS_PREFIX, WATCH_CURSOR_KEY, WATCH_PREFIX, WATCH_UNREADABLE_PREFIX } from '../config.js';
 import { NO_USER } from '../meetings/kernel.js';
 
 export type NotionSource = Extract<MeetingSource, { type: 'notion' }>;
@@ -30,6 +30,7 @@ export function notionPages(orgConnections: OrgConnections): WatchedResourceKind
     keys: {
       watch: WATCH_PREFIX,
       claim: CLAIM_PREFIX,
+      claimed: CLAIMED_PREFIX,
       watchers: WATCHERS_PREFIX,
       cursor: WATCH_CURSOR_KEY,
       sweepCursor: SWEEP_ORG_CURSOR_KEY,

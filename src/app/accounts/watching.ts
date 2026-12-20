@@ -7,7 +7,7 @@ import { InvalidPageError } from '../../core/listing.js';
 import type { WatchedResourceKind } from '../../core/ports.js';
 import type { Deps } from '../app.js';
 import type { Accounts, MyMeeting, WatchedPage } from '../accounts.js';
-import { MAX_WATCHED_PAGES, MY_MEETINGS_PAGE, STALE_CLAIM_SECONDS } from '../config.js';
+import { CLAIM_SETTLE_SECONDS, MAX_WATCHED_PAGES, MY_MEETINGS_PAGE, STALE_CLAIM_SECONDS } from '../config.js';
 import { AppError } from '../errors.js';
 import type { Sessions } from './sessions.js';
 import { NOBODY } from './store.js';
@@ -21,7 +21,7 @@ export const READER_CANNOT_READ = 'this member cannot read the page';
 export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'clock' | 'log'>, kind: WatchedResourceKind, store: AccountStore, sessions: Sessions) {
   const { orgTokens, meetings, clock, log } = deps;
   const { keys } = kind;
-  const { system, spaceOf, deletionOf, storedClaim, membersOf, memberOf, entriesOf, putEntry, unwatch } = store;
+  const { system, spaceOf, deletionOf, storedClaim, membersOf, memberOf, entriesOf, putEntry, claimedBy, unwatch } = store;
   const { activeSession, permit } = sessions;
 
   /** The pages as every member of the account sees them: where, who reads, and whether somebody does. Nothing of what is in them. */
@@ -85,6 +85,29 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
       log.info('stale claim released: the page was unreadable for its account for too long', { orgId });
     },
 
+    async releaseUnlistedClaims(orgId) {
+      const listed = new Set((await entriesOf(orgId)).map((entry) => entry.pageId));
+      const now = Date.parse(clock.now());
+      for (const { pageId, since } of await claimedBy(orgId)) {
+        // (A registration that is under way has its claim and not yet its place on the list.)
+        if (listed.has(pageId) || now - Date.parse(since) < CLAIM_SETTLE_SECONDS * 1000) continue;
+        await unwatch(orgId, pageId);
+        // Stryker disable next-line StringLiteral: log text
+        log.info('claim without a place on the list released', { orgId });
+      }
+    },
+
+    async releaseClaim(page) {
+      const pageId = typeof page === 'string' ? kind.parse(page) : undefined;
+      if (pageId === undefined) throw new AppError('invalid');
+      const claim = await storedClaim(pageId);
+      if (claim === undefined) throw new AppError('not_found');
+      await unwatch(claim.orgId, pageId);
+      // (The account and nothing else: not the page, not the person.)
+      // Stryker disable next-line StringLiteral: log text
+      log.info('page claim released by the operator', { orgId: claim.orgId });
+    },
+
     async watchedPageIds(orgId) {
       return (await entriesOf(orgId)).map((entry) => entry.pageId);
     },
@@ -110,19 +133,23 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
       const space = spaceOf(orgId);
       // The page was just read: whatever was noted of it before (it may have been registered before) is over.
       await space.delete(keys.unreadable + pageId);
-      await putEntry(orgId, { pageId, userId, createdAt: clock.now() });
+      // The account says that it holds the page before it does: a claim is found from its account
+      // whatever becomes of this request.
+      await space.set(keys.claimed + pageId, clock.now());
       // The claim: the first account takes it, atomically; everybody else is refused, and told nothing more.
       if (!(await system.setIfAbsent(keys.claim + pageId, JSON.stringify({ orgId, userId }))) && !(await mine())) {
-        await space.delete(keys.watch + pageId);
+        await unwatch(orgId, pageId);
         throw new AppError('conflict', PAGE_TAKEN);
       }
+      // From now on the sweep gives the account its turns. The page's place on the list last: a page is
+      // listed only while the account holds it.
+      await system.set(keys.watchers + orgId, clock.now());
+      await putEntry(orgId, { pageId, userId, createdAt: clock.now() });
       // Two pages registered at the same moment may both have passed the check above: the cap holds all the same.
       if ((await entriesOf(orgId)).length > MAX_WATCHED_PAGES) {
         await unwatch(orgId, pageId);
         throw new AppError('full');
       }
-      // From now on the sweep gives the account its turns.
-      await system.set(keys.watchers + orgId, clock.now());
       return viewOf(orgId);
     },
 

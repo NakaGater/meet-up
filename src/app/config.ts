@@ -336,6 +336,10 @@ export const CSRF_VALUE = 'meetup';
  * CLAIM_PREFIX: system-wide, `<prefix><page id>` = `{ orgId, userId }`: the ONE account that watches the
  * page, and the user whose connection it is read with. Taken atomically; whatever is done for a page is
  * done for the holder of its claim.
+ * CLAIMED_PREFIX: in the account's key space, `<prefix><page id>` = when the account set out to take the
+ * page's claim: every claim an account holds is found there, also one whose WATCH_PREFIX entry was never
+ * written (a request that died in between). The sweep releases such a claim (CLAIM_SETTLE_SECONDS after
+ * the note), and erasing an account releases every claim noted.
  * WATCHERS_PREFIX: system-wide, one entry `<prefix><org id>` per account that has (or had) watched pages:
  * what the sweep goes through. WATCH_CURSOR_KEY (org) / SWEEP_ORG_CURSOR_KEY (system): where the sweep
  * goes on next time, among the account's pages and among the accounts.
@@ -353,6 +357,9 @@ export const CSRF_VALUE = 'meetup';
  */
 export const WATCH_PREFIX = 'watch:notion:';
 export const CLAIM_PREFIX = 'claim:notion:';
+export const CLAIMED_PREFIX = 'claimed:notion:';
+/** How long a claim may be without its place on the list before the sweep takes it for left behind (a registration takes far less). */
+export const CLAIM_SETTLE_SECONDS = 300;
 export const WATCHERS_PREFIX = 'watchers:notion:';
 export const WATCH_CURSOR_KEY = 'notion.watchCursor';
 export const SWEEP_ORG_CURSOR_KEY = 'sweep.notion.orgCursor';

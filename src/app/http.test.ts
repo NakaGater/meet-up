@@ -1328,6 +1328,28 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       });
     });
 
+    describe('DELETE /api/admin/page-claims/{page id}', () => {
+      const PAGE_ID = '11111111-2222-4333-8444-555555555555';
+      const release = (w: Awaited<ReturnType<typeof signedIn>>, id: string, headers: Record<string, string | undefined> = { authorization: `Bearer ${ADMIN}` }): Promise<HttpResponse> =>
+        route(w.app, { method: 'DELETE', path: `/api/admin/page-claims/${id}`, query: {}, headers, body: '' }, (error) => w.errors.push(error));
+
+      it('releases the claim on the page with the admin key (204); 401 without it, 404 when nobody holds the page, 400 for what is no page id', async () => {
+        const w = await signedIn();
+        await w.config.set(`claim:notion:${PAGE_ID}`, JSON.stringify({ orgId: w.orgId, userId: USER }));
+        expect((await release(w, PAGE_ID, {})).status).toBe(401);
+        expect((await release(w, PAGE_ID, { cookie: `${SESSION}=${w.session}`, origin: SITE, 'x-requested-with': 'meetup' })).status).toBe(401);
+        expect(await w.config.get(`claim:notion:${PAGE_ID}`)).toBeDefined();
+        const response = await release(w, PAGE_ID);
+        expect([response.status, response.body]).toEqual([204, '']);
+        expect(await w.config.get(`claim:notion:${PAGE_ID}`)).toBeUndefined();
+        expect((await release(w, PAGE_ID)).status).toBe(404);
+        expect((await release(w, 'nothing')).status).toBe(400);
+        for (const method of ['GET', 'POST', 'PUT']) {
+          expect((await route(w.app, { method, path: `/api/admin/page-claims/${PAGE_ID}`, query: {}, headers: { authorization: `Bearer ${ADMIN}` }, body: '' })).status, method).toBe(404);
+        }
+      });
+    });
+
     it('the session is the cookie and nothing else: not a bearer key, not a query parameter, not a body, not another cookie', async () => {
       const w = await signedIn();
       for (const path of READS) {

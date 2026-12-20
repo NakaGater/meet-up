@@ -15,7 +15,7 @@ import { errorName, NO_USER } from './kernel.js';
 import type { Kernel } from './kernel.js';
 import type { Metering } from '../metering.js';
 
-type Watching = Pick<Accounts, 'watchedPageIds' | 'unreadablePages' | 'claimOf' | 'pageUnreadable' | 'pageRead' | 'purgeOrgs' | 'purged'>;
+type Watching = Pick<Accounts, 'watchedPageIds' | 'releaseUnlistedClaims' | 'unreadablePages' | 'claimOf' | 'pageUnreadable' | 'pageRead' | 'purgeOrgs' | 'purged'>;
 
 export function createSweep(k: Kernel, sources: SourceRegistry, accounts: Watching, creation: Pick<Creation, 'ensureAll'>, metering: Pick<Metering, 'forgetMeeting'>) {
   const { deps, config, meetings, connections, scheduler, clock, log, ref, orgConfig, drop } = k;
@@ -39,6 +39,7 @@ export function createSweep(k: Kernel, sources: SourceRegistry, accounts: Watchi
    * STALE_CLAIM_SECONDS without one successful read is released (`Accounts.pageUnreadable`).
    */
   async function sweepOrg<D extends Detection>(provider: MeetingSourceProvider<MeetingSource, D>, resources: WatchedResourceKind<MeetingSource, D>, orgId: string, budget: number, created: CreatedMeeting[]): Promise<number> {
+    await accounts.releaseUnlistedClaims(orgId);
     const pages = await accounts.watchedPageIds(orgId);
     const count = Math.min(budget, pages.length);
     if (count === 0) return 0;

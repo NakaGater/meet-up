@@ -423,6 +423,12 @@ export interface WatchKeys {
   watch: string;
   /** System-wide: `<claim><resource id>` = `{ orgId, userId }`, the ONE account that watches the resource. */
   claim: string;
+  /**
+   * In the account's key space: `<claimed><resource id>` = when the account set out to take the claim.
+   * Written before the claim and removed after it, so that every claim an account holds is found in
+   * the account itself, also one whose place on the list was never written.
+   */
+  claimed: string;
   /** System-wide: `<watchers><org id>`, the accounts the sweep goes through. */
   watchers: string;
   /** In the account's key space: where the account's turn in the sweep goes on. */

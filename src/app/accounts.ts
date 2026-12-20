@@ -295,6 +295,16 @@ export interface Accounts {
    * if the org still holds it) and the page taken off the org's list.
    */
   pageUnreadable(orgId: string, pageId: string, since: string | undefined): Promise<void>;
+  /**
+   * Releases the claims org `orgId` holds on pages it does not list (a registration that died half-way),
+   * once CLAIM_SETTLE_SECONDS passed since it set out to take them.
+   */
+  releaseUnlistedClaims(orgId: string): Promise<void>;
+  /**
+   * Releases the claim on the page a person named (an id, an address), whoever holds it, and takes the
+   * page off the holder's list. `invalid` for what names no page, `not_found` when nobody holds it.
+   */
+  releaseClaim(page: unknown): Promise<void>;
   /** The ids of the pages listed as watched by org `orgId`, sorted. */
   watchedPageIds(orgId: string): Promise<string[]>;
   /**

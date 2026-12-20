@@ -11,7 +11,7 @@ import { isConnectionToken } from './tokens.js';
 import type { Kernel } from './meetings/kernel.js';
 import type { Metering } from './metering.js';
 
-export function createAdmin(k: Kernel, metering: Metering, accounts: Pick<Accounts, 'exists'>): Pick<App, 'setAccountPlan' | 'storeConnection' | 'removeConnection'> {
+export function createAdmin(k: Kernel, metering: Metering, accounts: Pick<Accounts, 'exists' | 'releaseClaim'>): Pick<App, 'setAccountPlan' | 'releasePageClaim' | 'storeConnection' | 'removeConnection'> {
   const { log, requireAdmin } = k;
   const { orgTokens, orgConnections } = k.deps;
 
@@ -37,6 +37,11 @@ export function createAdmin(k: Kernel, metering: Metering, accounts: Pick<Accoun
       // Stryker disable next-line StringLiteral: log text
       log.info('account plan set', { orgId, plan, extraHours: hours });
       return { account: { id: orgId, plan, extraHours: hours } };
+    },
+
+    async releasePageClaim(adminKey, page) {
+      requireAdmin(adminKey);
+      await accounts.releaseClaim(page);
     },
 
     async storeConnection(orgId, userId, provider, token) {

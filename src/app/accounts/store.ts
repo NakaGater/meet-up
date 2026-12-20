@@ -72,6 +72,11 @@ export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'or
   const putEntry = (orgId: string, { pageId, userId, createdAt }: WatchEntry): Promise<void> =>
     spaceOf(orgId).set(keys.watch + pageId, JSON.stringify({ userId, createdAt }));
 
+  /** The resources account `orgId` noted that it holds (or set out to hold) the claim of, with when. */
+  async function claimedBy(orgId: string): Promise<Array<{ pageId: string; since: string }>> {
+    return (await spaceOf(orgId).list(keys.claimed)).map(({ key, value }) => ({ pageId: key.slice(keys.claimed.length), since: value }));
+  }
+
   /** Frees resource `pageId` if org `orgId` holds its claim, and takes it off the org's list. */
   async function unwatch(orgId: string, pageId: string): Promise<void> {
     // The claim first: a page is never held by an account that does not list it.
@@ -82,6 +87,8 @@ export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'or
     const space = spaceOf(orgId);
     await space.delete(keys.watch + pageId);
     await space.delete(keys.unreadable + pageId);
+    // (Last: until the claim is gone the account says that it holds it.)
+    await space.delete(keys.claimed + pageId);
   }
 
   /** Removes every token of a user of an org, and what is remembered of the user's connections. */
@@ -97,7 +104,7 @@ export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'or
     return member;
   }
 
-  return { system, spaceOf, deletionOf, storedClaim, membersOf, memberIds, memberOf, changeMember, setRole, entriesOf, putEntry, unwatch, removeTokens };
+  return { system, spaceOf, deletionOf, storedClaim, membersOf, memberIds, memberOf, changeMember, setRole, entriesOf, putEntry, claimedBy, unwatch, removeTokens };
 }
 
 export type AccountStore = ReturnType<typeof createAccountStore>;
