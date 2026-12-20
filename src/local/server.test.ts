@@ -376,6 +376,20 @@ describe('local server: the board in a frame of Notion (embedded board)', () => 
     }
   });
 
+  it('lets no other page than the board be framed: the account screen and the pages a sign-in ends on keep the headers of every answer (security review, L4)', async () => {
+    for (const name of ['account.html', 'connected.html', 'connect-failed.html']) await writeFile(path.join(webRoot, name), '<!doctype html><title>page</title>');
+    const server = await start({ frameAncestors: [NOTION] });
+    for (const pathname of ['/account.html', '/connected.html', '/connect-failed.html']) {
+      const { status, headers } = await send(server, 'GET', pathname);
+      expect(status).toBe(200);
+      expect(headers).toMatchObject(SECURITY_HEADERS);
+    }
+    // The board by its own name is the board.
+    const board = await send(server, 'GET', '/index.html');
+    expect(board.headers['content-security-policy']).toBe(CSP);
+    expect(board.headers).not.toHaveProperty('x-frame-options');
+  });
+
   it('never lets anything be framed by default', async () => {
     const server = await start();
     expect((await send(server, 'GET', '/')).headers).toMatchObject(SECURITY_HEADERS);
