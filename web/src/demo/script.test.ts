@@ -19,7 +19,7 @@ describe('the story the landing page plays, on the real rules of the board', () 
     session.player.finish();
     const { meeting, items } = await board();
     const cards = byId(items);
-    expect(meeting).toMatchObject({ status: 'live', title: '定期購入 リリース判定' });
+    expect(meeting).toMatchObject({ status: 'live', title: 'リリース判定' });
     expect(items.filter((item) => item.kind === 'topic').map((item) => [item.text, item.status])).toEqual([['リリース時期', 'done'], ['告知', 'active']]);
     expect(cards.i2).toMatchObject({ kind: 'issue', parentId: 'i1', status: 'decided', optionMode: 'xor', chosen: ['i4'], rationale: '品質を優先する', confirmedBy: '佐藤' });
     expect(cards.i3).toMatchObject({ kind: 'option', parentId: 'i2' });

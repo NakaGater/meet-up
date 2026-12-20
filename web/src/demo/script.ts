@@ -26,7 +26,7 @@ export interface DemoStep {
 }
 
 // Stryker disable all: demo content (data); what it turns into on the board is pinned by script.test.ts
-export const DEMO_TITLE = '定期購入 リリース判定';
+export const DEMO_TITLE = 'リリース判定';
 /** The name the visitor edits under. */
 export const DEMO_VISITOR = 'あなた';
 

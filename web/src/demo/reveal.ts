@@ -1,6 +1,7 @@
 /**
  * Brings a card of the demo's board into view while the story plays: the nearest scrolling box around it is
- * scrolled so that the card sits in its middle. Only that box moves, never the page the demo is shown in
+ * scrolled just far enough that the card is in it with a margin (a card already in view stays where it is, so the
+ * board does not jump; one too high for the box starts at its top margin). Only that box moves, never the page the demo is shown in
  * (which `scrollIntoView` would also scroll). A card that is not on the screen as an element of its own (the
  * issue the focus view is showing) means the start of the view.
  */
@@ -18,6 +19,9 @@ function scrollerOf(start: HTMLElement | null, stop: HTMLElement, view: Window):
   return undefined;
 }
 
+/** The room kept around the card, as a share of the box's height. */
+const MARGIN = 0.2;
+
 export function reveal(board: HTMLElement, id: string, smooth: boolean, view: Window = window): void {
   const behavior = smooth ? 'smooth' : 'auto';
   const card = [...board.querySelectorAll<HTMLElement>('[data-id]')].find((element) => element.getAttribute('data-id') === id);
@@ -30,6 +34,12 @@ export function reveal(board: HTMLElement, id: string, smooth: boolean, view: Wi
   if (!scroller) return;
   const box = card.getBoundingClientRect();
   const frame = scroller.getBoundingClientRect();
-  const top = scroller.scrollTop + (box.top - frame.top) - (scroller.clientHeight - box.height) / 2;
-  scroller.scrollTo({ top: Math.max(0, top), behavior });
+  const margin = scroller.clientHeight * MARGIN;
+  const from = box.top - frame.top;
+  const to = from + box.height;
+  const fromTop = scroller.scrollTop + from - margin;
+  let top: number | undefined;
+  if (from < margin) top = fromTop;
+  else if (to > scroller.clientHeight - margin) top = Math.min(fromTop, scroller.scrollTop + to - (scroller.clientHeight - margin));
+  if (top !== undefined) scroller.scrollTo({ top: Math.max(0, top), behavior });
 }

@@ -62,7 +62,7 @@ describe('a run of the demo', () => {
     const page = host();
     const session = createSession(page, STORY);
     expect(session.env.now()).toBe(5000);
-    expect(await snapshot(session)).toMatchObject({ meeting: { id: 'demo', title: '定期購入 リリース判定', createdAt: new Date(5000).toISOString() }, items: [] });
+    expect(await snapshot(session)).toMatchObject({ meeting: { id: 'demo', title: 'リリース判定', createdAt: new Date(5000).toISOString() }, items: [] });
     session.player.play();
     page.real.ms = 5100;
     page.timers.advance(100);

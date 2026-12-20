@@ -108,12 +108,12 @@ describe('the demo before it is in view', () => {
   it('shows the note, an empty real board and the controls, and plays nothing', async () => {
     const rig = await mount();
     expect(captionOf()).toBe('Notion の会議ノートが、会議のあいだにボードになる様子を再生します。');
-    expect(within(note()).getByText('定期購入 リリース判定')).toBeTruthy();
+    expect(within(note()).getByText('リリース判定')).toBeTruthy();
     expect(within(note()).getByText('Notion の AI ミーティングノート')).toBeTruthy();
     expect(within(note()).getByText('文字起こし').getAttribute('data-live')).toBe('false');
     expect(lines()).toEqual([]);
     // the product's own board, on the demo meeting
-    expect(within(board()).getByRole('heading', { level: 1, name: '定期購入 リリース判定' })).toBeTruthy();
+    expect(within(board()).getByRole('heading', { level: 1, name: 'リリース判定' })).toBeTruthy();
     expect(within(board()).getByText('LIVE')).toBeTruthy();
     expect(board().hasAttribute('inert')).toBe(false);
     expect(within(bar()).getAllByRole('button').map((element) => element.textContent)).toEqual(['再生', '最後まで進める']);

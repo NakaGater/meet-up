@@ -704,6 +704,7 @@ html:has(> body.lp) { scroll-padding-top: 72px; }
 .lp h1 { font-size: var(--fs-hero); font-weight: var(--fw-heavy); line-height: 1.2; letter-spacing: -.01em; margin: var(--sp-20) 0 var(--sp-24); }
 /* The headline breaks after its first clause on a wide screen (no <br>: the heading stays one unbroken name); a narrow one wraps by phrase. */
 .lp-keep { white-space: nowrap; }
+.lp-nb { white-space: nowrap; }
 /* The marker under the words that matter: a thick underline, not a gradient (a gradient behind text cannot be measured for contrast). */
 .lp-mark { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--kind-decision) 30%, transparent); text-decoration-thickness: .34em; text-underline-offset: -.1em; text-decoration-skip-ink: none; }
 .lp .lp-lead { font-size: var(--fs-headline); line-height: var(--lh-loose); max-width: 34em; }
@@ -808,6 +809,7 @@ html:has(> body.lp) { scroll-padding-top: 72px; }
 }
 @media (max-width: 720px) {
   .lp-keep { white-space: normal; }
+  .lp .lp-lead { font-size: var(--fs-xl); }
   .lp-head-in, .lp-hero, .lp-demo, .lp-section, .lp-foot { padding-left: var(--sp-16); padding-right: var(--sp-16); }
   .lp-hero { padding-top: var(--sp-32); padding-bottom: var(--sp-40); }
   .lp-section { padding-top: var(--sp-48); padding-bottom: var(--sp-48); }

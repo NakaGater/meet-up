@@ -37,7 +37,7 @@ afterEach(() => {
 const VIEW = '<main id="view"><div id="pane"><div id="col"><div id="a" data-id="i1"></div><div id="b" data-id="i2"></div></div></div></main>';
 
 describe('bringing a card of the demo into view', () => {
-  it('scrolls the nearest scrolling box so that the card sits in its middle', () => {
+  it('scrolls the nearest scrolling box just far enough to bring a card below the view into it, with a margin under it', () => {
     const board = build(VIEW, {
       board: { top: 0, height: 500, scrollHeight: 2000, overflowY: 'auto' },
       pane: { top: 100, height: 400, scrollHeight: 1200, scrollTop: 50, overflowY: 'auto' },
@@ -45,8 +45,36 @@ describe('bringing a card of the demo into view', () => {
       b: { top: 700, height: 100 },
     });
     reveal(board, 'i2', true);
-    // 50 scrolled already + 600 below the box's top - 150 to centre a 100 px card in 400 px
-    expect([...scrolled]).toEqual([['pane', [{ top: 500, behavior: 'smooth' }]]]);
+    // 50 scrolled already + 600 below the box's top + 100 high = 750; the view ends at 400, less a margin of 80 (a fifth)
+    expect([...scrolled]).toEqual([['pane', [{ top: 430, behavior: 'smooth' }]]]);
+  });
+  it('brings a card above the view back with a margin over it', () => {
+    const board = build(VIEW, { pane: { top: 100, height: 400, scrollHeight: 1200, scrollTop: 300, overflowY: 'auto' }, a: { top: 60, height: 100 } });
+    reveal(board, 'i1', true);
+    // 300 + (60 - 100) - 80
+    expect([...scrolled]).toEqual([['pane', [{ top: 180, behavior: 'smooth' }]]]);
+  });
+  it('leaves the box where it is when the card is in view with its margins, and also when it touches them exactly', () => {
+    const inside = build(VIEW, { pane: { top: 100, height: 400, scrollHeight: 1200, scrollTop: 40, overflowY: 'auto' }, a: { top: 180, height: 100 }, b: { top: 420, height: 0 } });
+    reveal(inside, 'i1', true);
+    reveal(inside, 'i2', true);
+    // a: 80 from the top (= the margin); b: ends 320 from the top (= 400 - the margin)
+    expect([...scrolled]).toEqual([]);
+  });
+  it('scrolls for a card that only just reaches into the bottom margin', () => {
+    const board = build(VIEW, { pane: { top: 0, height: 400, scrollHeight: 1200, overflowY: 'auto' }, b: { top: 200, height: 130 } });
+    reveal(board, 'i2', true);
+    expect([...scrolled]).toEqual([['pane', [{ top: 10, behavior: 'smooth' }]]]);
+  });
+  it('aligns a card that is too high for the view (with its margins) to the top margin', () => {
+    const board = build(VIEW, { pane: { top: 0, height: 400, scrollHeight: 1200, overflowY: 'auto' }, b: { top: 600, height: 240 } });
+    reveal(board, 'i2', true);
+    expect([...scrolled]).toEqual([['pane', [{ top: 520, behavior: 'smooth' }]]]);
+    scrolled.clear();
+    const fits = build(VIEW, { pane: { top: 0, height: 400, scrollHeight: 1200, overflowY: 'auto' }, b: { top: 600, height: 239 } });
+    reveal(fits, 'i2', true);
+    // fits: its bottom edge goes to the bottom margin: 839 - 320
+    expect([...scrolled]).toEqual([['pane', [{ top: 519, behavior: 'smooth' }]]]);
   });
   it('never scrolls above the start, and jumps without animation when motion is not wanted', () => {
     const board = build(VIEW, { pane: { top: 100, height: 400, scrollHeight: 1200, overflowY: 'scroll' }, a: { top: 120, height: 80 } });
