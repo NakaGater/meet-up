@@ -22,8 +22,8 @@ function PlansLink({ href }: { href: string }): JSX.Element {
  * The AI stopped at a limit of the account's plan: first what stopped and what goes on as before, then one
  * calm line about the paid plans and the way to them.
  */
-function StopNotice({ cause, plansUrl }: { cause: BoardSnapshot['meeting']['stopCause']; plansUrl: string }): JSX.Element {
-  const { what, still, offer } = stopNotice(cause);
+function StopNotice({ cause, paidPlans, plansUrl }: { cause: BoardSnapshot['meeting']['stopCause']; paidPlans: boolean; plansUrl: string }): JSX.Element {
+  const { what, still, offer } = stopNotice(cause, paidPlans);
   return (
     <div class="banner-body">
       <p>
@@ -42,7 +42,8 @@ const ENDED = { live: '', ended: 'この会議は終了しました。AI によ�
 /** Standing notices under the top bar: a limit that is near, replaying the past, AI paused, meeting over. Empty ones take no space. */
 export function Banners({ ctx, plansUrl = plansHref('', 'board') }: { ctx: Ctx; /** Where 「プランを見る」 leads. */ plansUrl?: string }): JSX.Element {
   const { model, store } = ctx;
-  const live = (store.getState().board as BoardSnapshot).meeting;
+  const board = store.getState().board as BoardSnapshot;
+  const live = board.meeting;
   const access = store.getState().access;
   /** The warning the person closed ('' = none to close: no warning is no banner): it stays closed until there is another one to give. */
   const [closed, setClosed] = useState('');
@@ -81,7 +82,7 @@ export function Banners({ ctx, plansUrl = plansHref('', 'board') }: { ctx: Ctx; 
       )}
       <Banner tone="warning">
         {live.aiPaused === 'budget' && BUDGET}
-        {live.aiPaused === 'plan' && <StopNotice cause={live.stopCause} plansUrl={plansUrl} />}
+        {live.aiPaused === 'plan' && <StopNotice cause={live.stopCause} paidPlans={board.paidPlans === true} plansUrl={plansUrl} />}
       </Banner>
       <Banner tone="info">{ENDED[live.status]}</Banner>
     </>

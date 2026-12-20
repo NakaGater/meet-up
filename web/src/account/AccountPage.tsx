@@ -39,6 +39,8 @@ interface Props {
   copy?(text: string): Promise<void>;
   /** The address asked for the plan section (`#plan`): it is brought into view once it is there. */
   revealPlan?: boolean;
+  /** What to tell the person who comes back from the payment page (see `checkoutNotice`). */
+  checkout?: string | undefined;
 }
 
 /** A link to Notion when the address is one of Notion's, otherwise the text alone. */
@@ -56,7 +58,7 @@ function NotionLink({ href, children }: { href: string; children: ComponentChild
 const nowhere = (): void => undefined;
 const noClipboard = (): Promise<void> => Promise.reject(new Error());
 
-export function AccountPage({ client, invite, notice, origin, go = nowhere, copy = noClipboard, revealPlan = false }: Props): JSX.Element {
+export function AccountPage({ client, invite, notice, origin, go = nowhere, copy = noClipboard, revealPlan = false, checkout }: Props): JSX.Element {
   const [view, setView] = useState<View>({ kind: 'loading' });
   /** The invitation the person is asked about, until they answered. */
   const [asked, setAsked] = useState(invite);
@@ -90,7 +92,7 @@ export function AccountPage({ client, invite, notice, origin, go = nowhere, copy
         </>
       )}
       {view.kind === 'out' && <SignedOut notice={view.notice} />}
-      {view.kind === 'in' && <SignedIn client={client} me={view.me} copy={copy} revealPlan={revealPlan} onMe={(me) => setView({ kind: 'in', me })} onOut={(why) => setView({ kind: 'out', notice: why })} />}
+      {view.kind === 'in' && <SignedIn client={client} me={view.me} copy={copy} origin={origin} go={go} revealPlan={revealPlan} checkout={checkout} onMe={(me) => setView({ kind: 'in', me })} onOut={(why) => setView({ kind: 'out', notice: why })} />}
     </main>
   );
 }
@@ -119,9 +121,12 @@ interface SignedInProps {
   /** The screen goes back to the signed-out view, with a word on why. */
   onOut(notice?: string): void;
   revealPlan: boolean;
+  origin: string | undefined;
+  go(url: string): void;
+  checkout: string | undefined;
 }
 
-function SignedIn({ client, me, copy, onMe, onOut, revealPlan }: SignedInProps): JSX.Element {
+function SignedIn({ client, me, copy, onMe, onOut, revealPlan, origin, go, checkout }: SignedInProps): JSX.Element {
   /** The members of the account: the members card shows them, and a page is handed over to one of them. */
   const [members, setMembers] = useState<Member[]>();
   /** What a failed request does: the session being over ends the screen; any other failure is worded where it happened. */
@@ -145,7 +150,7 @@ function SignedIn({ client, me, copy, onMe, onOut, revealPlan }: SignedInProps):
           <dd>{planLabel(me.plan)}</dd>
         </dl>
       </Card>
-      <PlanSection client={client} me={me} onMe={onMe} refused={refused} reveal={revealPlan} />
+      <PlanSection client={client} me={me} onMe={onMe} refused={refused} reveal={revealPlan} origin={origin} go={go} checkout={checkout} />
       <ConnectionSection client={client} me={me} onMe={onMe} refused={refused} />
       <MembersSection client={client} me={me} members={members} onMembers={setMembers} copy={copy} onOut={onOut} refused={refused} />
       <PagesSection client={client} me={me} members={members ?? []} refused={refused} />

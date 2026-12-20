@@ -55,6 +55,14 @@ describe('snapshot', () => {
   });
 });
 
+describe('what the snapshot says of the deployment', () => {
+  it('stays through the patches that follow: a patch says nothing of it', () => {
+    const start = run([{ type: 'snapshot', snapshot: { ...makeSnapshot(), paidPlans: true } }]);
+    const next = reduce(start, { type: 'patch', patch: makePatch((start.board as { meeting: { revision: number } }).meeting.revision + 1, [], { title: '新しい題' }) });
+    expect(next.board).toMatchObject({ paidPlans: true, meeting: { title: '新しい題' } });
+  });
+});
+
 describe('patchEffect', () => {
   const local = makeSnapshot([], { revision: 5 });
   it.each([

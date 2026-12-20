@@ -39,6 +39,19 @@ describe('stopNotice: what a board says at a limit', () => {
   });
 });
 
+describe('stopNotice: where paid plans can be bought', () => {
+  it('says the same, without calling the paid plans "in preparation"', () => {
+    for (const cause of ['month', 'meetings', 'meeting_time', 'system', '', undefined] as const) {
+      const before = stopNotice(cause);
+      const now = stopNotice(cause, true);
+      expect(before.offer).toContain('有料プラン（準備中）');
+      expect(now).toEqual({ ...before, offer: before.offer.replace('（準備中）', '') });
+      // (Said outright that it is off, it reads as it always did.)
+      expect(stopNotice(cause, false)).toEqual(before);
+    }
+  });
+});
+
 describe('plansHref', () => {
   it('is the counting address of this site (or of the API, where that is elsewhere), with where the person comes from', () => {
     expect(PLANS_LINK).toBe('プランを見る');

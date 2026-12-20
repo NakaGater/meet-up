@@ -2,6 +2,8 @@
  * The account screen's pure rules: which links may be shown, what a refusal says in words, what the screen
  * shows after an answer. No browser, no network.
  */
+import { entitles, isOver } from '../../../src/core/billing.js';
+import type { BillingView } from '../../../src/core/billing.js';
 import { PLANS, PLAN_IDS, PLAN_PRICES_YEN } from '../../../src/core/plans.js';
 import type { UsageWarning } from '../../../src/core/plans.js';
 import { PRODUCT_NAME } from '../ui/brand.js';
@@ -50,7 +52,9 @@ export type Action =
   | 'cancel'
   | 'rotate'
   | 'interest'
-  | 'withdraw';
+  | 'withdraw'
+  | 'checkout'
+  | 'portal';
 
 /** The number of members an account may have, and of invite links that may be outstanding (the server's limits; this is for the words). */
 export const MEMBER_LIMIT = 50;
@@ -78,6 +82,8 @@ const BY_ACTION: Record<Action, string> = {
   rotate: '会議ボードのリンクを更新できませんでした。',
   interest: 'お知らせの登録ができませんでした。',
   withdraw: 'お知らせの登録を取り消せませんでした。',
+  checkout: 'お申し込みの手続きを始められませんでした。',
+  portal: 'お支払いの管理画面を開けませんでした。',
 };
 
 /** What the e-mail field says when the server did not take the address. */
@@ -115,6 +121,8 @@ export function failureText(action: Action, status: number, code?: string): stri
   if (action === 'revoke' && status === 404) return 'この招待リンクはすでに無効です。';
   if (action === 'join' && (status === 404 || status === 400)) return INVITE_UNUSABLE;
   if (action === 'interest' && status === 400) return EMAIL_INVALID;
+  if (action === 'checkout' && status === 409) return `すでに契約中のプランがあります。画面を読み込み直してから、「${MANAGE_BILLING}」でプランを変更してください。`;
+  if ((action === 'checkout' || action === 'portal') && status === 503) return `${BY_ACTION[action]}決済サービスに接続できませんでした。${TRY_LATER}`;
   if (status === 403) return `${BY_ACTION[action]}この操作ができるのは、アカウントのオーナーだけです。`;
   if (status === 503) return `${BY_ACTION[action]}Notion かサーバーが混み合っています。${TRY_LATER}`;
   if (status === 429) return `${BY_ACTION[action]}操作が続いたため受け付けられませんでした。${TRY_LATER}`;
@@ -163,7 +171,12 @@ export interface Me {
   deletion?: BoardCount & { purgeAt: string };
   /** Present when the person asked to be told when paid plans begin. */
   planInterest?: PlanInterest;
+  /** Present where payments are taken: the state of the account's subscription (empty while it never had one). */
+  billing?: Billing;
 }
+
+/** The state of the account's subscription, as the server shows it. */
+export type Billing = BillingView;
 
 /** `オーナー` / `メンバー`. */
 export function roleLabel(role: Role): string {
@@ -353,3 +366,48 @@ export function rotateNotice({ rotated, pending }: { rotated: number; pending: n
 
 /** What an owner is told after a member was removed: the links are not renewed by themselves. */
 export const REMOVED_NOTICE = '外した人は、これまでに見た会議ボードのリンクを知っています。その人に見せたくない場合は、下の「すべての会議ボードのリンクを新しくする」を実行してください。';
+
+/** The button that leads to the payment service's own screen (plan change, card, invoices, cancellation). */
+export const MANAGE_BILLING = 'お支払いと契約の管理';
+
+/** Whether the person can buy a plan here: an owner, where payments are taken, of an account without a subscription that is not over. */
+export function canSubscribe(me: Me): boolean {
+  const { billing } = me;
+  return me.role === 'owner' && billing !== undefined && (billing.status === undefined || isOver(billing.status));
+}
+
+/** Whether the person can go to the payment service's screen: an owner of an account that has, or had, a subscription. */
+export function canManageBilling(me: Me): boolean {
+  return me.role === 'owner' && me.billing?.status !== undefined;
+}
+
+/** The day the subscription is renewed, or ends instead, while it gives its plan. */
+export function billingFacts(billing: Billing | undefined): Array<{ term: string; text: string }> {
+  const day = dayLabel(billing?.currentPeriodEnd ?? '');
+  if (billing?.status === undefined || !entitles(billing.status) || day === '') return [];
+  return [{ term: billing.cancelAtPeriodEnd === true ? '契約の終了日' : '次回の更新日', text: `${day}（日本時間）` }];
+}
+
+/** What an owner is told of a subscription that needs a look (undefined: nothing). Quiet: a state and what to do, never an alarm. */
+export function billingNotice(billing: Billing | undefined): { tone: 'info' | 'warning'; text: string } | undefined {
+  const status = billing?.status;
+  if (status === undefined || isOver(status)) return undefined;
+  if (status === 'past_due') {
+    return { tone: 'warning', text: `お支払いを確認できませんでした。「${MANAGE_BILLING}」から、お支払い方法をご確認ください。再度のお支払いを試みている間は、いまのプランをそのままお使いいただけます。` };
+  }
+  if (!entitles(status)) return { tone: 'warning', text: `お支払いが完了していないため、有料プランは有効になっていません。「${MANAGE_BILLING}」からご確認ください。` };
+  if (billing?.cancelAtPeriodEnd !== true) return undefined;
+  return { tone: 'info', text: `いまのプランは ${dayLabel(billing.currentPeriodEnd as string)}（日本時間）に終了し、そのあとは無料プランに戻ります。続ける場合は、「${MANAGE_BILLING}」から解約を取り消せます。` };
+}
+
+export const CHECKOUT_DONE = 'お申し込みを受け付けました。お支払いの確認が済むと、プランが切り替わります（数秒かかることがあります。切り替わらないときは、画面を読み込み直してください）。';
+export const CHECKOUT_CANCELLED = 'お申し込みは完了していません。料金は発生していません。';
+const CHECKOUT_NOTICES = new Map([
+  ['success', CHECKOUT_DONE],
+  ['cancelled', CHECKOUT_CANCELLED],
+]);
+
+/** The notice for the outcome in the address the payment page sends the browser back to (`?checkout=<outcome>`); undefined for any other address. */
+export function checkoutNotice(search: string): string | undefined {
+  return CHECKOUT_NOTICES.get(String(new URLSearchParams(search).get('checkout')));
+}

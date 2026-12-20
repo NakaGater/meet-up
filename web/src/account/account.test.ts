@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DELETE_WORD, INVITE_LIMIT, MEETING_LIMIT_NOTICE, MEMBER_LIMIT, PAGE_LIMIT, SESSION_OVER_NOTICE, TIME_LIMIT_NOTICE, durationLabel, authorizeHref, boardsLabel, dayLabel, failureText, inviteFrom, isDeleteWord, joinNotice, notionHref, roleLabel, scheduledNotice, planLabel, resetLabel, rotateNotice, stateLabel, usageFacts, usageNotice, viewAfterMe, EMAIL_INVALID, INTEREST_CONSENT, PAID_PLANS, planRows, usageMeters, usageWarningNotice, yen } from './account.js';
+import { DELETE_WORD, INVITE_LIMIT, MEETING_LIMIT_NOTICE, MEMBER_LIMIT, PAGE_LIMIT, SESSION_OVER_NOTICE, TIME_LIMIT_NOTICE, durationLabel, authorizeHref, boardsLabel, dayLabel, failureText, inviteFrom, isDeleteWord, joinNotice, notionHref, roleLabel, scheduledNotice, planLabel, resetLabel, rotateNotice, stateLabel, usageFacts, usageNotice, viewAfterMe, EMAIL_INVALID, INTEREST_CONSENT, PAID_PLANS, planRows, usageMeters, usageWarningNotice, yen, billingFacts, billingNotice, canManageBilling, canSubscribe, checkoutNotice, CHECKOUT_DONE, CHECKOUT_CANCELLED } from './account.js';
+import type { Billing, Me } from './account.js';
 import type { Action } from './account.js';
 
 describe('notionHref', () => {
@@ -354,5 +355,90 @@ describe('rotateNotice', () => {
     expect(rotateNotice({ rotated: 4, pending: 1 })).toBe(
       '5 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。このうち 1 件は、新しいリンクをまだ Notion のページに書けていません（ページに読み取り担当がいないか、Notion に書き込めなかったためです）。読み取り担当を決めると、新しいリンクが書き込まれます。終了した会議で 1 時間たっても書き込まれないときは、もう一度実行してください。',
     );
+  });
+});
+
+describe('paying for a plan', () => {
+  const END = '2026-02-14T15:00:00.000Z';
+  const active: Billing = { status: 'active', currentPeriodEnd: END, cancelAtPeriodEnd: false };
+  const me = (billing: Billing | undefined, role: Me['role'] = 'owner'): Me => ({ id: 'u', name: 'n', plan: 'free', role, notionConnected: true, ...(billing === undefined ? {} : { billing }) });
+
+  it('a plan can be bought by an owner, where payments are taken, while the account has no subscription that is not over', () => {
+    expect(canSubscribe(me({}))).toBe(true);
+    expect(canSubscribe(me({ ...active, status: 'canceled' }))).toBe(true);
+    expect(canSubscribe(me({ ...active, status: 'incomplete_expired' }))).toBe(true);
+    for (const status of ['active', 'past_due', 'incomplete', 'trialing', 'unpaid', 'paused'] as const) expect(canSubscribe(me({ ...active, status }))).toBe(false);
+    expect(canSubscribe(me({}, 'member'))).toBe(false);
+    expect(canSubscribe(me(undefined))).toBe(false);
+  });
+
+  it('the payment is managed by an owner of an account that has, or had, a subscription', () => {
+    expect(canManageBilling(me(active))).toBe(true);
+    expect(canManageBilling(me({ ...active, status: 'canceled' }))).toBe(true);
+    expect(canManageBilling(me({}))).toBe(false);
+    expect(canManageBilling(me(active, 'member'))).toBe(false);
+    expect(canManageBilling(me(undefined))).toBe(false);
+  });
+
+  it('says when the subscription is renewed, or when it ends instead (a day in Japan), while it gives its plan', () => {
+    expect(billingFacts(active)).toEqual([{ term: '次回の更新日', text: '2026年2月15日（日本時間）' }]);
+    expect(billingFacts({ ...active, status: 'past_due' })).toEqual([{ term: '次回の更新日', text: '2026年2月15日（日本時間）' }]);
+    expect(billingFacts({ ...active, cancelAtPeriodEnd: true })).toEqual([{ term: '契約の終了日', text: '2026年2月15日（日本時間）' }]);
+    for (const status of ['canceled', 'incomplete', 'incomplete_expired', 'unpaid', 'paused', 'trialing'] as const) expect(billingFacts({ ...active, status })).toEqual([]);
+    expect(billingFacts({})).toEqual([]);
+    expect(billingFacts(undefined)).toEqual([]);
+    // A day that cannot be read is not shown.
+    expect(billingFacts({ ...active, currentPeriodEnd: 'soon' })).toEqual([]);
+  });
+
+  it('a payment that failed is said quietly: what to do, and that the plan stays meanwhile', () => {
+    expect(billingNotice({ ...active, status: 'past_due' })).toEqual({
+      tone: 'warning',
+      text: 'お支払いを確認できませんでした。「お支払いと契約の管理」から、お支払い方法をご確認ください。再度のお支払いを試みている間は、いまのプランをそのままお使いいただけます。',
+    });
+    // (That it would also end with the period is the lesser news.)
+    expect(billingNotice({ ...active, status: 'past_due', cancelAtPeriodEnd: true })?.text).toContain('お支払いを確認できませんでした。');
+  });
+
+  it('a subscription that ends with the period says the day, and the way to keep it', () => {
+    expect(billingNotice({ ...active, cancelAtPeriodEnd: true })).toEqual({
+      tone: 'info',
+      text: 'いまのプランは 2026年2月15日（日本時間）に終了し、そのあとは無料プランに戻ります。続ける場合は、「お支払いと契約の管理」から解約を取り消せます。',
+    });
+  });
+
+  it('a subscription whose payment never went through says that the plan is not in effect', () => {
+    for (const status of ['incomplete', 'unpaid', 'paused', 'trialing'] as const) {
+      expect(billingNotice({ ...active, status, cancelAtPeriodEnd: true })).toEqual({ tone: 'warning', text: 'お支払いが完了していないため、有料プランは有効になっていません。「お支払いと契約の管理」からご確認ください。' });
+    }
+  });
+
+  it('says nothing while all is well, after the end, and without a subscription', () => {
+    expect(billingNotice(active)).toBeUndefined();
+    expect(billingNotice({ ...active, status: 'canceled', cancelAtPeriodEnd: true })).toBeUndefined();
+    expect(billingNotice({ ...active, status: 'incomplete_expired' })).toBeUndefined();
+    expect(billingNotice({})).toBeUndefined();
+    expect(billingNotice(undefined)).toBeUndefined();
+  });
+
+  it('coming back from the payment page says what happened there, by the outcome in the address and nothing else in it', () => {
+    expect(checkoutNotice('?checkout=success')).toBe(CHECKOUT_DONE);
+    expect(checkoutNotice('?a=1&checkout=cancelled')).toBe(CHECKOUT_CANCELLED);
+    expect(CHECKOUT_DONE).toBe('お申し込みを受け付けました。お支払いの確認が済むと、プランが切り替わります（数秒かかることがあります。切り替わらないときは、画面を読み込み直してください）。');
+    expect(CHECKOUT_CANCELLED).toBe('お申し込みは完了していません。料金は発生していません。');
+    for (const search of ['', '?checkout=', '?checkout=paid', '?checkout=<script>', '?join=joined', '?checkout']) expect(checkoutNotice(search)).toBeUndefined();
+  });
+
+  it('a refusal of the payment page or the portal is said in words of its own', () => {
+    expect(failureText('checkout', 409, 'conflict')).toBe('すでに契約中のプランがあります。画面を読み込み直してから、「お支払いと契約の管理」でプランを変更してください。');
+    expect(failureText('checkout', 503)).toBe('お申し込みの手続きを始められませんでした。決済サービスに接続できませんでした。しばらくしてから、もう一度お試しください。');
+    expect(failureText('portal', 503)).toBe('お支払いの管理画面を開けませんでした。決済サービスに接続できませんでした。しばらくしてから、もう一度お試しください。');
+    expect(failureText('portal', 409)).toBe('お支払いの管理画面を開けませんでした。しばらくしてから、もう一度お試しください。');
+    expect(failureText('checkout', 403)).toBe('お申し込みの手続きを始められませんでした。この操作ができるのは、アカウントのオーナーだけです。');
+    expect(failureText('checkout', 429)).toContain('操作が続いたため');
+    expect(failureText('checkout', 0)).toContain('通信状況');
+    // (Nobody else's failure speaks of the payment service.)
+    expect(failureText('add', 503)).not.toContain('決済');
+    expect(failureText('interest', 409)).not.toContain('契約中');
   });
 });

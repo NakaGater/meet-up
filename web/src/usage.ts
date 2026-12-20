@@ -32,13 +32,15 @@ export interface StopNotice {
 
 const STILL = '手作業での編集は続けられます。止まったのは AI による整理だけで、会議の結果はこれまでどおり Notion のページに書き込まれます。';
 
-export function stopNotice(cause: StopReason | undefined): StopNotice {
+/** `paidPlans`: paid plans can be bought in this deployment (until then they are "in preparation"). */
+export function stopNotice(cause: StopReason | undefined, paidPlans = false): StopNotice {
+  const paid = paidPlans ? '有料プラン' : '有料プラン（準備中）';
   if (cause === 'meeting_time') {
-    return { what: 'この会議の AI 利用時間が、無料プランの 1 件あたりの上限（60 分）に達したため、AI による整理を停止しました。', still: STILL, offer: '有料プラン（準備中）には、1 件あたりの上限がありません。' };
+    return { what: 'この会議の AI 利用時間が、無料プランの 1 件あたりの上限（60 分）に達したため、AI による整理を停止しました。', still: STILL, offer: `${paid}には、1 件あたりの上限がありません。` };
   }
   if (cause === 'system') {
     // Not the customer's doing, and not theirs to change: said as a state of the service.
-    return { what: '現在、無料プラン全体の利用が上限に達しています。そのため、この会議では AI による整理を停止しています。', still: STILL, offer: '有料プラン（準備中）は、この上限の対象になりません。' };
+    return { what: '現在、無料プラン全体の利用が上限に達しています。そのため、この会議では AI による整理を停止しています。', still: STILL, offer: `${paid}は、この上限の対象になりません。` };
   }
-  return { what: `${USAGE_LIMIT_NOTICE}。`, still: STILL, offer: '有料プラン（準備中）では、AI による整理を続けて使えます。' };
+  return { what: `${USAGE_LIMIT_NOTICE}。`, still: STILL, offer: `${paid}では、AI による整理を続けて使えます。` };
 }

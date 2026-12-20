@@ -125,6 +125,36 @@ describe('the account client: answers', () => {
     expect(await interest({ email: 'a***@example.com', plan: 7, registeredAt: AT })).toStrictEqual({ email: 'a***@example.com', registeredAt: AT });
     for (const unreadable of [undefined, null, 'x', [], { email: 7, registeredAt: AT }, { email: 'a***@example.com' }, { registeredAt: AT }, { email: 'a***@example.com', registeredAt: 5 }]) expect(await interest(unreadable)).toBe('none');
   });
+  it('reads the state of the billing while the server says one: present means that payments are taken', async () => {
+    const billing = async (value: unknown) => {
+      const result = await createAccountClient(server([200, value === 'absent' ? ME : { ...ME, billing: value }]).fetch).me();
+      return result.ok ? ('billing' in result.data ? result.data.billing : 'off') : 'refused';
+    };
+    const END = '2026-02-14T15:00:00.000Z';
+    expect(await billing('absent')).toBe('off');
+    expect(await billing({})).toStrictEqual({});
+    expect(await billing({ status: 'past_due', currentPeriodEnd: END, cancelAtPeriodEnd: true, customer: 'cus_1' })).toStrictEqual({ status: 'past_due', currentPeriodEnd: END, cancelAtPeriodEnd: true });
+    // A state that cannot be read is no subscription: the screen shows the rest.
+    for (const unreadable of [{ status: 'gold', currentPeriodEnd: END, cancelAtPeriodEnd: false }, { status: 'active', currentPeriodEnd: 7, cancelAtPeriodEnd: false }, { status: 'active', currentPeriodEnd: END, cancelAtPeriodEnd: 'no' }, { status: 'active' }]) {
+      expect(await billing(unreadable)).toStrictEqual({});
+    }
+    // What is no object says nothing of billing.
+    for (const nothing of [null, 'on', 7, undefined]) expect(await billing(nothing)).toBe('off');
+  });
+  it('asks for the payment page of a plan and for the portal: the answer is where to go', async () => {
+    const s = server([200, { url: 'https://checkout.stripe.com/c/pay/cs_1' }], [200, { url: 'https://billing.stripe.com/p/session/1' }], [200, { url: 7 }], [200, {}], [409, { error: 'conflict' }], [503, { error: 'busy' }]);
+    const client = createAccountClient(s.fetch);
+    expect(await client.checkout('team')).toEqual({ ok: true, data: 'https://checkout.stripe.com/c/pay/cs_1' });
+    expect(await client.billingPortal()).toEqual({ ok: true, data: 'https://billing.stripe.com/p/session/1' });
+    expect(await client.checkout('team')).toEqual({ ok: false, status: 0 });
+    expect(await client.billingPortal()).toEqual({ ok: false, status: 0 });
+    expect(await client.checkout('team')).toEqual({ ok: false, status: 409, code: 'conflict' });
+    expect(await client.billingPortal()).toEqual({ ok: false, status: 503, code: 'busy' });
+    expect(s.calls.slice(0, 2).map((call) => [call.method, call.url, call.headers['X-Requested-With'], call.credentials, call.body])).toEqual([
+      ['POST', '/api/account/checkout', 'meetup', 'same-origin', '{"plan":"team"}'],
+      ['POST', '/api/account/billing-portal', 'meetup', 'same-origin', undefined],
+    ]);
+  });
   it('asks to be told when paid plans begin, names a plan only when one was chosen, and withdraws', async () => {
     const AT = '2026-12-01T00:00:00.000Z';
     const s = server([200, { interest: { email: 'a***@example.com', plan: 'team', registeredAt: AT } }], [200, { interest: { email: 'a***@example.com', registeredAt: AT } }], [204, null], [400, { error: 'invalid' }], [200, { interest: { email: 7 } }], [200, {}]);

@@ -4,8 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AccountPage } from './AccountPage.js';
 import type { AccountClient, Invite, Member, MyMeeting, Result, WatchedPage } from './client.js';
-import { MEETING_LIMIT_NOTICE, TIME_LIMIT_NOTICE, scheduledNotice } from './account.js';
-import type { BoardCount, Me, PlanInterest } from './account.js';
+import { CHECKOUT_CANCELLED, CHECKOUT_DONE, MEETING_LIMIT_NOTICE, TIME_LIMIT_NOTICE, scheduledNotice } from './account.js';
+import type { Billing, BoardCount, Me, PlanInterest } from './account.js';
 
 afterEach(cleanup);
 
@@ -58,6 +58,8 @@ function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; meeting
     now: { ok: true, data: null } as Result<null>,
     interest: { ok: true, data: { email: 'h***@example.com', registeredAt: '2026-12-10T00:00:00.000Z' } } as Result<PlanInterest>,
     withdraw: { ok: true, data: null } as Result<null>,
+    checkout: { ok: true, data: 'https://checkout.stripe.com/c/pay/cs_1' } as Result<string>,
+    portal: { ok: true, data: 'https://billing.stripe.com/p/session/1' } as Result<string>,
   };
   let meetingCall = 0;
   /** While held, the answers of the calls named (all when none is named) wait for `release()`. */
@@ -96,6 +98,8 @@ function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; meeting
     deleteNow: () => answer('now', () => (calls.push('now'), state.now)),
     setPlanInterest: (email, plan) => answer('interest', () => (calls.push(`interest ${email} ${plan}`.trim()), state.interest)),
     removePlanInterest: () => answer('withdraw', () => (calls.push('withdraw'), state.withdraw)),
+    checkout: (plan) => answer('checkout', () => (calls.push(`checkout ${plan}`), state.checkout)),
+    billingPortal: () => answer('portal', () => (calls.push('portal'), state.portal)),
   };
   return {
     client,
@@ -128,7 +132,7 @@ async function open(f = fake(), ...held: string[] | ['all']) {
   return { ...f, user };
 }
 /** Opens the screen as the page does: with what the address said, a way to go elsewhere and a clipboard. */
-async function openWith(props: { invite?: string; notice?: string; origin?: string; copy?(text: string): Promise<void> }, f = fake()) {
+async function openWith(props: { invite?: string; notice?: string; checkout?: string; origin?: string; copy?(text: string): Promise<void> }, f = fake()) {
   const user = userEvent.setup();
   const went: string[] = [];
   render(<AccountPage client={f.client} origin="https://board.example" go={(url) => void went.push(url)} {...props} />);
@@ -264,6 +268,194 @@ describe('signed in: the plan and the usage of the month', () => {
     await settle();
     expect(shown).toEqual(['plan']);
     expect(section(PLAN).id).toBe('plan');
+  });
+});
+
+describe('signed in: paying for a plan (where payments are taken)', () => {
+  const PLAN = 'プランと利用状況';
+  const END = '2026-02-14T15:00:00.000Z';
+  const ACTIVE: Billing = { status: 'active', currentPeriodEnd: END, cancelAtPeriodEnd: false };
+  const inPlan = () => within(section(PLAN));
+  const withBilling = (billing: Billing, more: Partial<Me> = {}) => fake({ me: { ok: true, data: { ...ME, billing, ...more } } });
+  const rows = (): Array<Array<string | null>> => inPlan().getAllByRole('row').slice(1).map((row) => [...row.children].map((cell) => cell.textContent));
+  const facts = (): string[] => [...section(PLAN).querySelectorAll('dt, dd')].map((node) => node.textContent ?? '');
+  const statuses = (): string[] => inPlan().queryAllByRole('status').map((node) => node.textContent ?? '');
+  const MANAGE = 'お支払いと契約の管理';
+
+  it('the plans carry their monthly price with tax, and a button each to choose one: none for the free plan', async () => {
+    await openWith({}, withBilling({}));
+    const table = inPlan().getByRole('table', { name: 'プランの一覧' });
+    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['プラン', '月額（税込）', 'AI による整理', 'お申し込み']);
+    expect(rows()).toEqual([
+      ['無料プラン現在のプラン', '¥0 / 月', 'AI が整理する会議は月 5 件まで（1 件あたり 60 分まで）', ''],
+      ['パーソナルプラン', '¥980 / 月', 'AI の利用時間 月 10 時間', 'このプランにする'],
+      ['チームプラン', '¥4,980 / 月', 'AI の利用時間 月 40 時間', 'このプランにする'],
+      ['ビジネスプラン', '¥14,800 / 月', 'AI の利用時間 月 150 時間', 'このプランにする'],
+    ]);
+    // Each button says which plan it is, also to somebody who does not see the row.
+    expect(inPlan().getAllByRole('button', { name: /このプランにする/ }).map((entry) => entry.getAttribute('aria-label'))).toEqual(['パーソナルプラン：このプランにする', 'チームプラン：このプランにする', 'ビジネスプラン：このプランにする']);
+    // Nothing is "planned" any more, and nothing asks for an address.
+    expect(table.hasAttribute('aria-describedby')).toBe(false);
+    expect(section(PLAN).textContent).not.toContain('予定価格');
+    expect(section(PLAN).textContent).not.toContain('まだできません');
+    expect(inPlan().queryByLabelText('メールアドレス')).toBeNull();
+    expect(inPlan().queryByRole('heading', { name: '有料プランが始まったら知らせる' })).toBeNull();
+    expect(inPlan().getByText(/お支払いはクレジットカードで、Stripe の決済ページで行います。毎月自動で更新され、いつでも解約できます。/)).toBeTruthy();
+    expect(inPlan().getByRole('link', { name: '料金のページを見る' }).getAttribute('href')).toBe('/api/go/plans?from=account');
+    expect(inPlan().queryByRole('button', { name: MANAGE })).toBeNull();
+    expect(statuses()).toEqual([]);
+  });
+
+  it('choosing a plan asks the server for its payment page and sends the browser there', async () => {
+    const h = await openWith({}, withBilling({}));
+    await h.user.click(button('チームプラン：このプランにする'));
+    await settle();
+    expect(h.calls).toContain('checkout team');
+    expect(h.went).toEqual(['https://checkout.stripe.com/c/pay/cs_1']);
+    expect(inPlan().queryByRole('alert')).toBeNull();
+  });
+
+  it('while the request is on its way nothing can be chosen twice', async () => {
+    const h = await openWith({}, withBilling({}));
+    h.hold('checkout');
+    await h.user.click(button('ビジネスプラン：このプランにする'));
+    expect(inPlan().getAllByRole('button', { name: /このプランにする/ }).map((entry) => (entry as HTMLButtonElement).disabled)).toEqual([true, true, true]);
+    await h.release();
+    expect(h.calls.filter((call) => call.startsWith('checkout'))).toEqual(['checkout business']);
+    expect(h.went).toHaveLength(1);
+  });
+
+  it('goes nowhere but to an https address, or one of this site: anything else the server answers is a failure', async () => {
+    for (const url of ['javascript:alert(1)', 'http://evil.example/pay', 'not an address']) {
+      const h = await openWith({}, withBilling(ACTIVE));
+      h.state.portal = { ok: true, data: url };
+      await h.user.click(button(MANAGE));
+      await settle();
+      expect(h.went).toEqual([]);
+      expect(inPlan().getByRole('alert').textContent).toBe('お支払いの管理画面を開けませんでした。通信状況を確認して、もう一度お試しください。');
+      cleanup();
+    }
+    const h = await openWith({}, withBilling({}));
+    h.state.checkout = { ok: true, data: 'javascript:alert(1)' };
+    await h.user.click(button('チームプラン：このプランにする'));
+    await settle();
+    expect(h.went).toEqual([]);
+    expect(inPlan().getByRole('alert').textContent).toBe('お申し込みの手続きを始められませんでした。通信状況を確認して、もう一度お試しください。');
+    cleanup();
+    // (The local development server's own pages.)
+    const local = await openWith({ origin: 'http://127.0.0.1:8787' }, withBilling({}));
+    local.state.checkout = { ok: true, data: 'http://127.0.0.1:8787/dev/stripe/checkout/cs_sim1' };
+    await local.user.click(button('チームプラン：このプランにする'));
+    await settle();
+    expect(local.went).toEqual(['http://127.0.0.1:8787/dev/stripe/checkout/cs_sim1']);
+  });
+
+  it('says in words why a payment page could not be opened, and the next try clears it', async () => {
+    const h = await openWith({}, withBilling({}));
+    h.state.checkout = { ok: false, status: 503, code: 'busy' };
+    await h.user.click(button('チームプラン：このプランにする'));
+    await settle();
+    expect(inPlan().getByRole('alert').textContent).toBe('お申し込みの手続きを始められませんでした。決済サービスに接続できませんでした。しばらくしてから、もう一度お試しください。');
+    expect(h.went).toEqual([]);
+    h.state.checkout = { ok: true, data: 'https://checkout.stripe.com/c/pay/cs_2' };
+    await h.user.click(button('チームプラン：このプランにする'));
+    await settle();
+    expect(inPlan().queryByRole('alert')).toBeNull();
+    expect(h.went).toEqual(['https://checkout.stripe.com/c/pay/cs_2']);
+  });
+
+  it('a session that ended meanwhile ends the screen', async () => {
+    const h = await openWith({}, withBilling({}));
+    h.state.checkout = { ok: false, status: 401 };
+    await h.user.click(button('チームプラン：このプランにする'));
+    await settle();
+    expect(screen.getByRole('heading', { name: 'サインインしていません' })).toBeTruthy();
+  });
+
+  it('with a subscription: the day it is renewed, one button to manage it at the payment service, and no plan to choose here', async () => {
+    const h = await openWith({}, withBilling(ACTIVE, { plan: 'team' }));
+    expect(facts()).toEqual(['現在のプラン', 'チームプラン', '次回の更新日', '2026年2月15日（日本時間）']);
+    expect(inPlan().queryByRole('button', { name: /このプランにする/ })).toBeNull();
+    expect(within(inPlan().getByRole('table')).getAllByRole('columnheader')).toHaveLength(3);
+    expect(inPlan().getByText('プランの変更・カードの変更・領収書の確認・解約は、決済サービス（Stripe）の画面で行えます。')).toBeTruthy();
+    expect(statuses()).toEqual([]);
+    await h.user.click(button(MANAGE));
+    await settle();
+    expect(h.calls).toContain('portal');
+    expect(h.went).toEqual(['https://billing.stripe.com/p/session/1']);
+  });
+
+  it('a failed payment is a quiet notice with what to do; the plan is still the paid one', async () => {
+    await openWith({}, withBilling({ ...ACTIVE, status: 'past_due' }, { plan: 'team' }));
+    expect(statuses()).toEqual(['お支払いを確認できませんでした。「お支払いと契約の管理」から、お支払い方法をご確認ください。再度のお支払いを試みている間は、いまのプランをそのままお使いいただけます。']);
+    expect(inPlan().getByRole('status').dataset.tone).toBe('warning');
+    expect(inPlan().queryByRole('alert')).toBeNull();
+    expect(facts().slice(0, 2)).toEqual(['現在のプラン', 'チームプラン']);
+    expect(button(MANAGE)).toBeTruthy();
+  });
+
+  it('a subscription that ends with the period says the day it ends', async () => {
+    await openWith({}, withBilling({ ...ACTIVE, cancelAtPeriodEnd: true }, { plan: 'team' }));
+    expect(facts()).toEqual(['現在のプラン', 'チームプラン', '契約の終了日', '2026年2月15日（日本時間）']);
+    expect(statuses()).toEqual(['いまのプランは 2026年2月15日（日本時間）に終了し、そのあとは無料プランに戻ります。続ける場合は、「お支払いと契約の管理」から解約を取り消せます。']);
+    expect(inPlan().getByRole('status').dataset.tone).toBe('info');
+  });
+
+  it('after the end: the plans can be chosen again, and the invoices are still a button away', async () => {
+    await openWith({}, withBilling({ ...ACTIVE, status: 'canceled' }));
+    expect(inPlan().getAllByRole('button', { name: /このプランにする/ })).toHaveLength(3);
+    expect(button(MANAGE)).toBeTruthy();
+    expect(facts()).toEqual(['現在のプラン', '無料プラン']);
+    expect(statuses()).toEqual([]);
+  });
+
+  it('the plan the account is on by the operator\'s word has no button either', async () => {
+    await openWith({}, withBilling({}, { plan: 'team' }));
+    expect(inPlan().getAllByRole('button', { name: /このプランにする/ }).map((entry) => entry.getAttribute('aria-label'))).toEqual(['パーソナルプラン：このプランにする', 'ビジネスプラン：このプランにする']);
+  });
+
+  it('a member is told who can do it, and is offered nothing to press', async () => {
+    await openWith({}, withBilling({ ...ACTIVE, status: 'past_due' }, { role: 'member', plan: 'team' }));
+    expect(inPlan().queryByRole('button', { name: /このプランにする/ })).toBeNull();
+    expect(inPlan().queryByRole('button', { name: MANAGE })).toBeNull();
+    expect(inPlan().getByText('プランの申し込み・変更・解約は、アカウントのオーナーが行えます。')).toBeTruthy();
+    // The owner's business stays the owner's: no notice about the payment.
+    expect(statuses()).toEqual([]);
+    expect(within(inPlan().getByRole('table')).getAllByRole('columnheader')).toHaveLength(3);
+    cleanup();
+    // (An owner is not told so.)
+    await openWith({}, withBilling({}));
+    expect(inPlan().queryByText(/アカウントのオーナーが行えます/)).toBeNull();
+  });
+
+  it('coming back from the payment page says what happened there, once, in the section', async () => {
+    await openWith({ checkout: CHECKOUT_DONE }, withBilling({}));
+    expect(statuses()).toEqual([CHECKOUT_DONE]);
+    cleanup();
+    await openWith({ checkout: CHECKOUT_CANCELLED }, withBilling({}));
+    expect(statuses()).toEqual([CHECKOUT_CANCELLED]);
+  });
+
+  it('somebody who left an address before payments began still sees it, and can take it back', async () => {
+    const h = await openWith({}, withBilling({}, { planInterest: { email: 'h***@example.com', registeredAt: '2026-12-10T00:00:00.000Z' } }));
+    expect(inPlan().getByText(/h\*\*\*@example.com/)).toBeTruthy();
+    await h.user.click(button('取り消す'));
+    await settle();
+    expect(h.calls).toContain('withdraw');
+    // Taken back, there is no form to leave one again.
+    expect(inPlan().queryByLabelText('メールアドレス')).toBeNull();
+    expect(inPlan().queryByRole('button', { name: '取り消す' })).toBeNull();
+    expect(statuses()).toEqual(['お知らせの登録を取り消しました。保存していたメールアドレスは削除しました。']);
+  });
+
+  it('where no payment is taken nothing of this is there', async () => {
+    await openWith({ checkout: CHECKOUT_DONE });
+    expect(inPlan().queryByRole('button', { name: /このプランにする/ })).toBeNull();
+    expect(inPlan().queryByRole('button', { name: MANAGE })).toBeNull();
+    expect(inPlan().queryByText(/アカウントのオーナーが行えます/)).toBeNull();
+    expect(section(PLAN).textContent).toContain('予定価格');
+    expect(inPlan().getByLabelText('メールアドレス')).toBeTruthy();
+    expect(statuses()).toEqual([]);
   });
 });
 

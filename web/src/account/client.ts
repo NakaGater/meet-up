@@ -3,7 +3,8 @@
  * cookie the browser holds); one that changes something carries the header only a page of this site sends.
  * Answers are checked for their shape: whatever does not fit is "no usable answer" (status 0).
  */
-import type { BoardCount, Me, PlanInterest, Role, Usage } from './account.js';
+import { isSubscriptionStatus } from '../../../src/core/billing.js';
+import type { Billing, BoardCount, Me, PlanInterest, Role, Usage } from './account.js';
 
 export interface WatchedPage {
   pageId: string;
@@ -77,6 +78,10 @@ export interface AccountClient {
   /** Asks to be told when paid plans begin (`plan` '' = none named): the answer is what is stored, with the address masked. */
   setPlanInterest(email: string, plan: string): Promise<Result<PlanInterest>>;
   removePlanInterest(): Promise<Result<null>>;
+  /** Begins the purchase of a paid plan; the answer is the payment page to go to. */
+  checkout(plan: string): Promise<Result<string>>;
+  /** The answer is the payment service's screen for the account's subscription. */
+  billingPortal(): Promise<Result<string>>;
 }
 
 /** The header (name and value) of a request that changes something: the server's CSRF defence reads it. */
@@ -87,6 +92,8 @@ type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null;
 const isString = (value: unknown): value is string => typeof value === 'string';
 const NO_ANSWER: Result<never> = { ok: false, status: 0 };
+/** Where an answer says to go. */
+const urlOf = (body: Json): string | undefined => (isString(body.url) ? body.url : undefined);
 
 const isCount = (value: unknown): value is number => Number.isFinite(value) && (value as number) >= 0;
 
@@ -96,6 +103,12 @@ const WARNINGS = ['one_left', 'last_one', 'hours'] as const;
 function parseInterest(value: unknown): PlanInterest | undefined {
   if (!isObject(value) || !isString(value.email) || !isString(value.registeredAt)) return undefined;
   return { email: value.email, registeredAt: value.registeredAt, ...(isString(value.plan) ? { plan: value.plan } : {}) };
+}
+
+/** The state of the account's subscription; one that is not what the endpoint promises reads as none. */
+function parseBilling(value: Record<string, unknown>): Billing {
+  const { status, currentPeriodEnd, cancelAtPeriodEnd } = value;
+  return isSubscriptionStatus(status) && isString(currentPeriodEnd) && typeof cancelAtPeriodEnd === 'boolean' ? { status, currentPeriodEnd, cancelAtPeriodEnd } : {};
 }
 
 /** The usage of the month, when it is what the endpoint promises; an optional limit that is not a count is left out. */
@@ -135,6 +148,8 @@ function parseMe(body: unknown): Me | undefined {
   // (An address that cannot be read is not shown; the rest of the screen is.)
   const planInterest = parseInterest(body.planInterest);
   if (planInterest !== undefined) me.planInterest = planInterest;
+  // (Said at all, payments are taken.)
+  if (isObject(body.billing)) me.billing = parseBilling(body.billing);
   return me;
 }
 
@@ -242,7 +257,7 @@ export function createAccountClient(fetchFn: FetchLike): AccountClient {
         201,
       ),
     revokeInvite: (id) => invites('DELETE', `/api/invites/${encodeURIComponent(id)}`),
-    beginJoin: (invite) => read('POST', '/api/join', (body) => (isString(body.url) ? body.url : undefined), { invite }),
+    beginJoin: (invite) => read('POST', '/api/join', urlOf, { invite }),
     deletionPreview: () => read('GET', '/api/account/deletion', parseCount),
     async rotateLinks() {
       const done = { rotated: 0, pending: 0 };
@@ -260,5 +275,7 @@ export function createAccountClient(fetchFn: FetchLike): AccountClient {
     deleteNow: () => nothing('POST', '/api/account/deletion/now'),
     setPlanInterest: (email, plan) => read('PUT', '/api/account/plan-interest', (body) => parseInterest(body.interest), plan === '' ? { email } : { email, plan }),
     removePlanInterest: () => nothing('DELETE', '/api/account/plan-interest'),
+    checkout: (plan) => read('POST', '/api/account/checkout', urlOf, { plan }),
+    billingPortal: () => read('POST', '/api/account/billing-portal', urlOf),
   };
 }

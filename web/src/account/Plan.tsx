@@ -1,16 +1,17 @@
 /**
  * The plan section of the account screen: the plan the account is on, what it used this month (in words
- * and as a bar), what is said shortly before or at a limit, the plans there are with their planned prices,
- * and the one thing somebody can do about it while nothing can be bought: leave an address to be told when
- * paid plans begin. Calm on purpose: a state and an offer, never an alarm.
+ * and as a bar), what is said shortly before or at a limit, and the plans there are with their prices.
+ * Where payments are taken (`me.billing`), an owner chooses a plan here and is sent to the payment
+ * service's own pages for everything else; where they are not, the one thing somebody can do is leave an
+ * address to be told when paid plans begin. Calm on purpose: a state and an offer, never an alarm.
  */
 import { Fragment } from 'preact';
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { PLAN_PRICE_NOTE } from '../../../src/core/plans.js';
-import { EMAIL_INVALID, INTEREST_CONSENT, PAID_PLANS, planLabel, planRows, usageFacts, usageMeters, usageNotice, usageWarningNotice } from './account.js';
+import { EMAIL_INVALID, INTEREST_CONSENT, MANAGE_BILLING, PAID_PLANS, authorizeHref, billingFacts, billingNotice, canManageBilling, canSubscribe, failureText, planLabel, planRows, usageFacts, usageMeters, usageNotice, usageWarningNotice } from './account.js';
 import type { Me } from './account.js';
-import type { AccountClient } from './client.js';
+import type { AccountClient, Result } from './client.js';
 import { Problem, useBusy, useOnce } from './parts.js';
 import type { Refused } from './parts.js';
 import { Notice } from '../ui/Banner.js';
@@ -31,10 +32,31 @@ interface Props {
   refused: Refused;
   /** The page was opened for this section (`#plan`): it is brought into view. */
   reveal: boolean;
+  /** The address of this site, and the way to send the browser elsewhere (the payment service's pages). */
+  origin: string | undefined;
+  go(url: string): void;
+  /** What to say to somebody who comes back from the payment page. */
+  checkout: string | undefined;
 }
 
-export function PlanSection({ client, me, onMe, refused, reveal }: Props): JSX.Element {
+export function PlanSection({ client, me, onMe, refused, reveal, origin, go, checkout }: Props): JSX.Element {
   const { usage } = me;
+  /** Payments are taken here. */
+  const selling = me.billing !== undefined;
+  const choosing = canSubscribe(me);
+  const owner = me.role === 'owner';
+  const notice = owner ? billingNotice(me.billing) : undefined;
+  const [busy, run] = useBusy();
+  const [problem, setProblem] = useState<string>();
+  /** Asks the server for a page of the payment service and sends the browser there: only to an address a browser may be sent to. */
+  const leaveFor = (action: 'checkout' | 'portal', ask: () => Promise<Result<string>>): Promise<void> =>
+    run(async () => {
+      const result = await ask();
+      if (!result.ok) return setProblem(refused(action, result));
+      const address = authorizeHref(result.data, origin);
+      setProblem(address === undefined ? failureText(action, 0) : undefined);
+      if (address !== undefined) go(address);
+    });
   /** The lines of the usage, each with its bar when it has a limit. */
   const facts = usage === undefined ? [] : usageFacts(usage).map((fact) => ({ ...fact, meter: usageMeters(usage).find((entry) => entry.term === fact.term) }));
   const limit = me.usage === undefined ? '' : usageNotice(me.usage);
@@ -59,7 +81,23 @@ export function PlanSection({ client, me, onMe, refused, reveal }: Props): JSX.E
             </Fragment>
           );
         })}
+        {billingFacts(me.billing).map(({ term, text }) => (
+          <Fragment key={term}>
+            <dt>{term}</dt>
+            <dd>{text}</dd>
+          </Fragment>
+        ))}
       </dl>
+      {selling && checkout !== undefined && (
+        <Notice tone="info" role="status">
+          {checkout}
+        </Notice>
+      )}
+      {notice !== undefined && (
+        <Notice tone={notice.tone} role="status">
+          {notice.text}
+        </Notice>
+      )}
       {limit !== '' && (
         <Notice tone="warning" role="status">
           {limit}
@@ -72,12 +110,13 @@ export function PlanSection({ client, me, onMe, refused, reveal }: Props): JSX.E
       )}
       <h3 id="acct-plans">プランの一覧</h3>
       <div class="acct-scroll">
-        <table class="acct-plans" aria-labelledby="acct-plans" aria-describedby="acct-price-note">
+        <table class="acct-plans" aria-labelledby="acct-plans" aria-describedby={selling ? undefined : 'acct-price-note'}>
           <thead>
             <tr>
               <th scope="col">プラン</th>
-              <th scope="col">予定価格</th>
+              <th scope="col">{selling ? '月額（税込）' : '予定価格'}</th>
               <th scope="col">AI による整理</th>
+              {choosing && <th scope="col">お申し込み</th>}
             </tr>
           </thead>
           <tbody>
@@ -89,24 +128,52 @@ export function PlanSection({ client, me, onMe, refused, reveal }: Props): JSX.E
                 </th>
                 <td>{row.price}</td>
                 <td>{row.allows}</td>
+                {choosing && (
+                  <td>
+                    {row.id !== 'free' && !row.current && (
+                      <Button disabled={busy} aria-label={`${row.name}：このプランにする`} onClick={() => void leaveFor('checkout', () => client.checkout(row.id))}>
+                        このプランにする
+                      </Button>
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p class="muted" id="acct-price-note">
-        {PLAN_PRICE_NOTE}
-      </p>
+      {!selling && (
+        <p class="muted" id="acct-price-note">
+          {PLAN_PRICE_NOTE}
+        </p>
+      )}
       <p class="muted">
-        AI の利用時間は、AI が会議の整理に実際に使った時間で数えます（誰も発言していない時間は数えません）。有料プランのお申し込みは、まだできません。 <Link href={plansHref('', 'account')}>料金のページを見る</Link>
+        AI の利用時間は、AI が会議の整理に実際に使った時間で数えます（誰も発言していない時間は数えません）。
+        {selling ? 'お支払いはクレジットカードで、Stripe の決済ページで行います。毎月自動で更新され、いつでも解約できます。' : '有料プランのお申し込みは、まだできません。'} <Link href={plansHref('', 'account')}>料金のページを見る</Link>
       </p>
-      <Interest client={client} me={me} onMe={onMe} refused={refused} />
+      {canManageBilling(me) && (
+        <>
+          <p class="muted">プランの変更・カードの変更・領収書の確認・解約は、決済サービス（Stripe）の画面で行えます。</p>
+          <p>
+            <Button disabled={busy} onClick={() => void leaveFor('portal', () => client.billingPortal())}>
+              {MANAGE_BILLING}
+            </Button>
+          </p>
+        </>
+      )}
+      {selling && !owner && <p class="muted">プランの申し込み・変更・解約は、アカウントのオーナーが行えます。</p>}
+      {problem !== undefined && <Problem text={problem} />}
+      <Interest client={client} me={me} onMe={onMe} refused={refused} open={!selling} />
     </Card>
   );
 }
 
-/** "Tell me when paid plans begin": the form, or what was registered and the way to take it back. */
-function Interest({ client, me, onMe, refused }: Omit<Props, 'reveal'>): JSX.Element {
+/**
+ * "Tell me when paid plans begin": the form, or what was registered and the way to take it back. Where
+ * plans can be bought (`open` false) no address is asked for any more; one that was left before is still
+ * shown, so that it can be taken back.
+ */
+function Interest({ client, me, onMe, refused, open }: Pick<Props, 'client' | 'me' | 'onMe' | 'refused'> & { open: boolean }): JSX.Element | null {
   const [email, setEmail] = useState('');
   const [plan, setPlan] = useState('');
   const [busy, run] = useBusy();
@@ -137,6 +204,7 @@ function Interest({ client, me, onMe, refused }: Omit<Props, 'reveal'>): JSX.Ele
       onMe(rest);
     });
   const registered = me.planInterest;
+  if (registered === undefined && !open) return done === undefined ? null : <p role="status">{done}</p>;
   return (
     <div class="acct-interest">
       <h3>有料プランが始まったら知らせる</h3>
