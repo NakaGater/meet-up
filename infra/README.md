@@ -13,8 +13,8 @@ The main stack, `MeetUpStack`, fully serverless and pay-per-use, plus (by defaul
 | WebSocket API | `$connect`, `$disconnect`, `$default` -> `ws`; stage `prod`; throttled; access logs (30 days) |
 | EventBridge rule | `rate(1 minute)` -> `sweep`: detects meetings a webhook missed and repairs dead tick chains (`-c sweepEnabled=false`, `-c sweepRateMinutes=5`) |
 | S3 + CloudFront | private bucket (OAC); **one origin for everything**: `/api/*`, `/webhooks/*` -> HTTP API, `/ws` -> WebSocket API, the rest -> S3; security headers on every behaviour; `PriceClass_200` |
-| CloudWatch alarms | DLQ not empty, errors of each Lambda, refused admin requests, 4xx burst; e-mail through SNS with `-c alarmEmail=you@example.com` |
-| AWS Budgets | monthly cost budget, only with `-c budgetEmail=you@example.com` (`-c budgetUsd=25`) |
+| CloudWatch alarms | 15 alarms into one SNS topic (always created): DLQ not empty, errors of each Lambda, refused admin requests, 4xx burst; operator events from the app log (sign-up limit reached, free AI pool used up, free live-board cap reached, account erase failing / still failing); http throttles, API 5xx, DynamoDB throttles. Mail to you with `-c alarmEmail=you@example.com`; descriptions are Japanese (what happened, what to do) |
+| AWS Budgets | monthly cost budget, only with `-c budgetEmail=you@example.com` and/or `-c alarmEmail=…` (`-c budgetUsd=25`); it also notifies the alarm topic |
 | AWS WAF (**on by default**) | second stack `MeetUpWafStack` in us-east-1: per-IP rate limits per class of path + two AWS managed rule groups; **12 USD/month** + 0.60 USD per million requests; `-c wafEnabled=false` to opt out |
 
 Outputs: `SiteUrl`, `WsUrl`, `DistributionDomainName`, `TableName` (and `AlarmTopicArn` with `alarmEmail`).
@@ -139,7 +139,7 @@ variable); expect 403s during the few minutes in between.
 | `notionResults` | `true` | `NOTION_RESULTS_ENABLED`: when a Notion meeting ends (and when its board is changed afterwards) its results (final summary, decisions, open issues, actions as to-dos) are written to the end of the meeting's Notion page, replacing the section written before. `false` writes nothing but the board link |
 | `notionEmbed` | `false` (**off**) | The board inside the Notion page (ADR-18). One switch for two things that only work together: `NOTION_EMBED_ENABLED=true` (the app follows the board link with an `embed` block) and the response headers of the **static site only**: `frame-ancestors https://www.notion.so` instead of `'none'`, and no `X-Frame-Options`. API / webhook / WebSocket answers stay unframable. **Never verified on real Notion** (which origin frames an embed, the desktop app's origin, whether the URL fragment survives): keep it off until checked in a test workspace |
 | `budgetUsd` / `budgetEmail` | `25` / unset | AWS Budgets alert at 80% actual and 100% forecast (recommended) |
-| `alarmEmail` | unset | SNS e-mail for the CloudWatch alarms (confirm the subscription mail) |
+| `alarmEmail` | unset | SNS e-mail for the CloudWatch alarms and the budget (confirm the subscription mail; a malformed address is refused). Unset: the topic and the alarms exist, nobody is subscribed |
 | `httpRateLimit` / `httpBurstLimit` | `200` / `400` | throttling of the board API (`/api/*`), shared by all callers: a backstop sized by `httpConcurrency`; the per-IP WAF limit is what binds one client |
 | `webhookRateLimit` / `webhookBurstLimit` | `5` / `20` | throttling of `POST /webhooks/notion/{token}` |
 | `oauthRateLimit` / `oauthBurstLimit` | `20` / `40` | throttling of each of `GET /oauth/notion/start` and `GET /oauth/notion/callback` (shared by everybody who signs in; 100 times what WAF lets one IP send to `/oauth/*`, which is in the sign-in class together with `/api/join`) |
@@ -397,6 +397,19 @@ Synth needs no credentials. Bundling uses the locally installed `esbuild` (no Do
    one. To erase one meeting completely: `DELETE $SITE_URL/api/meetings/<id>` (meeting key or admin key).
    Restoring the table to a point in time (PITR) creates a NEW table: point `TABLE_NAME` at it or copy rows back.
 
+   **Alarms for the operator** (the topic `AlarmTopic`, output `AlarmTopicArn`; no OK mails, an alarm closes by itself):
+   the application's own log lines are counted by metric filters (namespace `MeetUp`, on the http, tick and sweep
+   log groups; the filter is `{ $.message = "<start of the line>*" }`, the lines are JSON). `SignupLimitReachedAlarm`
+   (`maxSignupsPerDay` reached; one line a day), `FreeAiPoolExhaustedAlarm` (`monthlyAiHoursCap`; one line a month),
+   `LiveBoardCapReachedAlarm` (`maxLiveAccountMeetings`; stays on until 3 quiet hours), `AccountEraseFailedAlarm`
+   (one failure in an hour; the sweep retries every minute) and `AccountEraseStillFailingAlarm` (3 hours running).
+   Platform: `HttpThrottledAlarm` (5 in 5 min, 2 of 3 periods), `ApiServerErrorsAlarm` (10 5xx), `DynamoThrottledAlarm`
+   (5 throttle events). `infra/test` reads the log texts in `src/` and fails when one of them changes
+   (`OPERATOR_LOG_LINES`): change the constant in `lib/meet-up-stack.ts` together with the text. Not alarmed:
+   WAF blocks on the sign-in class (the web ACL is a separate us-east-1 stack and the alarm would need its own
+   topic; a spike is also a stream of 4xx, see `ApiClientErrorsAlarm`), tick queue age (the DLQ alarm and the sweep's restart of silent chains cover it).
+   The topic is not KMS-encrypted (CloudWatch cannot publish to a topic under the AWS-managed key; a customer-managed key is 1 USD/month): TLS only, and its policy lets the CloudWatch alarms and this account's budget publish; messages hold alarm names and texts, no customer data.
+
 9. **Destroy**
 
    ```sh
@@ -431,13 +444,13 @@ Headline numbers of the v2 model (Tokyo, list prices, 60-minute meetings; `npm r
 
 | Scenario | per meeting (marginal) | month, list | month, after always-free allowances |
 |---|---|---|---|
-| idle (0 meetings) | - | $14.51 | $13.06 |
-| small (20 meetings, 6 participants) | $0.097 | $16.47 | $14.86 |
-| medium (100 meetings, 8 participants) | $0.112 | $25.76 | $23.43 |
-| large (500 meetings, 10 participants) | $0.130 | $79.88 | $73.73 |
+| idle (0 meetings) | - | $16.61 | $13.66 |
+| small (20 meetings, 6 participants) | $0.097 | $18.57 | $15.46 |
+| medium (100 meetings, 8 participants) | $0.112 | $27.86 | $24.03 |
+| large (500 meetings, 10 participants) | $0.130 | $81.98 | $74.33 |
 
 Of every month, **$12.00 is AWS WAF** (web ACL $5 + 7 rules; on by default since the second security audit).
-With `-c wafEnabled=false` the months are $2.51 / $4.46 / $13.75 / $67.82 at list price. API Gateway access
+With `-c wafEnabled=false` the months are $4.61 / $6.56 / $15.85 / $69.92 at list price. API Gateway access
 logs (also on by default) are the difference to the earlier numbers: under half a cent per meeting.
 
 What changed against v1 (medium went from $0.050 to $0.126 per meeting): the LLM prompt of the discussion map
@@ -445,5 +458,5 @@ is about twice as large ($0.041 -> $0.082 per meeting; estimate from `docs/ux.ht
 (1 message/s per participant during 10% of the meeting, relayed to the others) adds about $0.03 per meeting
 with 8 participants and grows with the square of the audience (`-c presenceEnabled=false` removes it); replay
 events double the write units of a commit and triple the stored size; WebSocket frames now leave through
-CloudFront; point-in-time recovery adds $0.228 per GB-month of table; 7 alarms + 1 custom metric add $1.00 per
-month at list price (free within the first 10 + 10 of an account). Not in the model: a custom domain.
+CloudFront; point-in-time recovery adds $0.228 per GB-month of table; 16 alarm metrics (15 alarms) + 5 custom metrics add $3.10 per
+month at list price (they were 7 + 1 = $1.00; with an account's always-free 10 alarms + 10 metrics: $0.60, was $0). Not in the model: a custom domain.

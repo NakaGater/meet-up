@@ -409,9 +409,9 @@
       "kmsRequestsPerMonth": 1000,
       "kmsKeys": 1,
       "s3StorageGb": 0.005,
-      "$comment": "Always-on usage: the Lambda SQS event source long-polls the (mostly empty) tick queue - modelled as 5 pollers x 3 receives/min = 648,000 requests/month; SSM SecureString decrypts on cold starts (~1,000/month); 1 customer-managed KMS key (the key of the orgs' connections: a fixed 1 USD/month, whether or not any org has a connection); 5 MB of SPA assets in S3; 7 CloudWatch alarms and 1 custom metric (SEC-6; inside the always-free 10 + 10 when this is the only workload of the account). Not modelled because they are below a hundredth of a cent: the CloudFront Function on /ws (0.10 USD per million, one run per WebSocket connect) and SNS e-mails of alarms. AWS WAF is modelled under assumptions.waf. NOT included because it is opt-in: a custom domain (Route 53 hosted zone 0.50 USD/month; the ACM certificate is free).",
-      "alarms": 7,
-      "customMetrics": 1
+      "$comment": "Always-on usage: the Lambda SQS event source long-polls the (mostly empty) tick queue - modelled as 5 pollers x 3 receives/min = 648,000 requests/month; SSM SecureString decrypts on cold starts (~1,000/month); 1 customer-managed KMS key (the key of the orgs' connections: a fixed 1 USD/month, whether or not any org has a connection); 5 MB of SPA assets in S3; 16 CloudWatch alarm metrics (15 alarms; the DynamoDB-throttle alarm sums two metrics and counts as two: 4 error alarms + DLQ + admin refused + 4xx + 5 operator alarms + http throttles + 5xx + DynamoDB throttles; SEC-6 and the operator alarms) and 5 custom metrics (admin refused + the 4 operator events: sign-up limit, free AI pool, free live-board cap, account erase failed). The always-free 10 + 10 of an account cover the 5 metrics and 10 of the 16 alarm metrics when this is the only workload of the account. Not modelled because they are below a hundredth of a cent: the CloudFront Function on /ws (0.10 USD per million, one run per WebSocket connect) and SNS e-mails of alarms. AWS WAF is modelled under assumptions.waf. NOT included because it is opt-in: a custom domain (Route 53 hosted zone 0.50 USD/month; the ACM certificate is free).",
+      "alarms": 16,
+      "customMetrics": 5
     },
     "storage": {
       "ddbKbPerMeetingHour": 600,

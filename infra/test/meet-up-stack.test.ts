@@ -6,7 +6,7 @@ import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { configFromContext, type StackConfig } from '../lib/config.js';
-import { ACCESS_LOG_FORMAT, CONTENT_SECURITY_POLICY, MeetUpStack, NOTION_FRAME_ANCESTORS, OAUTH_ENCRYPT_ONLY_PROVIDERS, OAUTH_PATH, OAUTH_ROUTES, PERMISSIONS_POLICY, SELF_FRAMED_PAGES, UNFRAMED_PAGES, framableContentSecurityPolicy } from '../lib/meet-up-stack.js';
+import { ACCESS_LOG_FORMAT, CONTENT_SECURITY_POLICY, MeetUpStack, NOTION_FRAME_ANCESTORS, OPERATOR_LOG_FUNCTIONS, OPERATOR_LOG_LINES, OAUTH_ENCRYPT_ONLY_PROVIDERS, OAUTH_PATH, OAUTH_ROUTES, PERMISSIONS_POLICY, SELF_FRAMED_PAGES, UNFRAMED_PAGES, framableContentSecurityPolicy } from '../lib/meet-up-stack.js';
 import { MeetUpWafStack, WAF_PATH_CLASSES } from '../lib/waf-stack.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -810,7 +810,9 @@ describe('MeetUpStack (default configuration)', () => {
     });
 
     it('counts refused admin requests from the http log and raises an alarm on a spike', () => {
-      const filters = Object.values(template.findResources('AWS::Logs::MetricFilter') as Record<string, Resource>);
+      const filters = Object.values(template.findResources('AWS::Logs::MetricFilter') as Record<string, Resource>).filter(
+        (f) => f.Properties.MetricTransformations[0].MetricName === 'AdminRequestsRefused',
+      );
       expect(filters).toHaveLength(1);
       expect(filters[0]!.Properties).toMatchObject({
         LogGroupName: { Ref: fns.http.fn.Properties.LoggingConfig.LogGroup.Ref },
@@ -841,17 +843,105 @@ describe('MeetUpStack (default configuration)', () => {
       });
     });
 
-    it('creates seven alarms and, without an e-mail address, no topic and no alarm action', () => {
-      expect(Object.keys(alarms())).toHaveLength(7);
-      template.resourceCountIs('AWS::SNS::Topic', 0);
-      for (const { Properties } of Object.values(alarms())) expect(Properties).not.toHaveProperty('AlarmActions');
+    it('creates fifteen alarms; the topic exists without an e-mail address, every alarm notifies it, and nobody is subscribed', () => {
+      expect(Object.keys(alarms())).toHaveLength(15);
+      template.resourceCountIs('AWS::SNS::Topic', 1);
+      template.resourceCountIs('AWS::SNS::Subscription', 0);
+      const topicId = Object.keys(template.findResources('AWS::SNS::Topic'))[0]!;
+      for (const { Properties } of Object.values(alarms())) expect(Properties.AlarmActions).toEqual([{ Ref: topicId }]);
+      expect(Object.values(alarms()).every(({ Properties }) => !('OKActions' in Properties))).toBe(true);
+    });
+
+    describe('events that need the operator (metric filters on the application log)', () => {
+      const filters = () => Object.values(template.findResources('AWS::Logs::MetricFilter') as Record<string, Resource>);
+      const filtersOf = (metricName: string) => filters().filter((f) => f.Properties.MetricTransformations[0].MetricName === metricName);
+      const repoRoot = path.resolve(infraDir, '..');
+
+      it.each([
+        ['SignupLimitReached', 'SignupLimitReachedAlarm', ['{ $.message = "the limit of new accounts per day is reached*" }'], 1, 1, 1],
+        ['FreeAiPoolExhausted', 'FreeAiPoolExhaustedAlarm', ['{ $.message = "the monthly pool of AI time of the free plan is used up*" }'], 1, 1, 1],
+        ['LiveBoardCapReached', 'LiveBoardCapReachedAlarm', ['{ $.message = "too many live boards of the accounts on the free plan*" }'], 3, 1, 1],
+      ])('%s: filter on the http, tick and sweep logs, hourly sum, alarm %s', (metric, alarmId, patterns, evaluationPeriods, datapoints, threshold) => {
+        expect(filtersOf(metric)).toHaveLength(3);
+        for (const f of filtersOf(metric)) {
+          expect(patterns).toContain(f.Properties.FilterPattern);
+          expect(f.Properties.MetricTransformations).toEqual([{ MetricNamespace: 'MeetUp', MetricName: metric, MetricValue: '1' }]);
+        }
+        expect(new Set(filtersOf(metric).map((f) => JSON.stringify(f.Properties.LogGroupName))).size).toBe(3);
+        const props = alarm(alarmId).Properties;
+        expect(props).toMatchObject({
+          Namespace: 'MeetUp',
+          MetricName: metric,
+          Statistic: 'Sum',
+          Period: 3600,
+          EvaluationPeriods: evaluationPeriods,
+          Threshold: threshold,
+          ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+          TreatMissingData: 'notBreaching',
+        });
+        if (datapoints !== evaluationPeriods) expect(props.DatapointsToAlarm).toBe(datapoints);
+        expect(props.AlarmDescription).toMatch(/[ぁ-ん]/);
+        expect(props.AlarmDescription).toContain('cdk deploy -c');
+      });
+
+      it('AccountEraseFailed: erase failures of the sweep, once an hour (1 of 1) and still failing three hours running (3 of 3)', () => {
+        const patterns = [
+          '{ ($.message = "erasing an account failed*") || ($.message = "removing the tokens of an erased account failed*") || ($.message = "removing what is left of a deleted account failed*") }',
+        ];
+        expect(filtersOf('AccountEraseFailed')).toHaveLength(3);
+        for (const f of filtersOf('AccountEraseFailed')) expect(patterns).toContain(f.Properties.FilterPattern);
+        const first = alarm('AccountEraseFailedAlarm').Properties;
+        expect(first).toMatchObject({ MetricName: 'AccountEraseFailed', Period: 3600, EvaluationPeriods: 1, Threshold: 1, TreatMissingData: 'notBreaching' });
+        const persistent = alarm('AccountEraseStillFailingAlarm').Properties;
+        expect(persistent).toMatchObject({ MetricName: 'AccountEraseFailed', Period: 3600, EvaluationPeriods: 3, DatapointsToAlarm: 3, Threshold: 1, TreatMissingData: 'notBreaching' });
+      });
+
+      it('creates exactly the four operator metrics and one more (admin refused), so the custom-metric cost in docs/cost-model.json is true', () => {
+        const names = new Set(filters().map((f) => f.Properties.MetricTransformations[0].MetricName));
+        expect([...names].sort()).toEqual(['AccountEraseFailed', 'AdminRequestsRefused', 'FreeAiPoolExhausted', 'LiveBoardCapReached', 'SignupLimitReached']);
+        expect(OPERATOR_LOG_FUNCTIONS).toEqual(['http', 'tick', 'sweep']);
+      });
+
+      // A renamed or reworded log line must not silently kill an alarm: the text the filter looks for has to be in src/.
+      it.each(Object.entries(OPERATOR_LOG_LINES))('%s: every filtered text is still written by %s', (_name, { source, prefixes }) => {
+        const text = fs.readFileSync(path.join(repoRoot, source), 'utf8');
+        for (const prefix of prefixes) expect(text, `${source} no longer contains the log text "${prefix}"`).toMatch(new RegExp(`['"\`]${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+      });
+    });
+
+    it('raises alarms on sustained platform trouble: http throttles, API 5xx and DynamoDB throttles (2 of 3 five-minute periods)', () => {
+      expect(alarm('HttpThrottledAlarm').Properties).toMatchObject({
+        Namespace: 'AWS/Lambda',
+        MetricName: 'Throttles',
+        Dimensions: [{ Name: 'FunctionName', Value: { Ref: fns.http.id } }],
+        Statistic: 'Sum',
+        Period: 300,
+        Threshold: 5,
+        EvaluationPeriods: 3,
+        DatapointsToAlarm: 2,
+        TreatMissingData: 'notBreaching',
+      });
+      expect(alarm('ApiServerErrorsAlarm').Properties).toMatchObject({
+        Namespace: 'AWS/ApiGateway',
+        MetricName: '5xx',
+        Statistic: 'Sum',
+        Period: 300,
+        Threshold: 10,
+        EvaluationPeriods: 3,
+        DatapointsToAlarm: 2,
+        TreatMissingData: 'notBreaching',
+      });
+      const dynamo = alarm('DynamoThrottledAlarm').Properties;
+      expect(dynamo).toMatchObject({ Threshold: 5, EvaluationPeriods: 3, DatapointsToAlarm: 2, TreatMissingData: 'notBreaching' });
+      expect(JSON.stringify(dynamo.Metrics)).toContain('ReadThrottleEvents');
+      expect(JSON.stringify(dynamo.Metrics)).toContain('WriteThrottleEvents');
     });
   });
 
   describe('outputs', () => {
     it('exposes SiteUrl, WsUrl (same origin), DistributionDomainName and TableName, and no webhook URL (its path is a secret: N4)', () => {
       const outputs = template.findOutputs('*') as Record<string, { Value: unknown }>;
-      expect(Object.keys(outputs).sort()).toEqual(['DistributionDomainName', 'SiteUrl', 'TableName', 'WsUrl']);
+      expect(Object.keys(outputs).sort()).toEqual(['AlarmTopicArn', 'DistributionDomainName', 'SiteUrl', 'TableName', 'WsUrl']);
       expect(JSON.stringify(outputs)).not.toContain('webhooks');
       expect(render(outputs.SiteUrl!.Value)).toBe('https://${Distribution.DomainName}');
       expect(render(outputs.WsUrl!.Value)).toBe('wss://${Distribution.DomainName}/ws');
@@ -865,7 +955,7 @@ describe('MeetUpStack (default configuration)', () => {
     });
   });
 
-  it('creates no budget unless a notification e-mail is configured', () => {
+  it('creates no budget unless a notification e-mail (budgetEmail or alarmEmail) is configured', () => {
     template.resourceCountIs('AWS::Budgets::Budget', 0);
   });
 });
@@ -1026,17 +1116,41 @@ describe('MeetUpStack configuration flags', () => {
     );
   });
 
-  it('alarmEmail adds an SNS topic (TLS only) with that subscriber, and every alarm notifies it', () => {
+  it('alarmEmail subscribes that address to the (TLS-only) alarm topic; the topic and the output exist without it', () => {
     const template = synth({ alarmEmail: 'ops@example.com' });
     template.resourceCountIs('AWS::SNS::Topic', 1);
+    template.resourceCountIs('AWS::SNS::Subscription', 1);
     template.hasResourceProperties('AWS::SNS::Subscription', { Protocol: 'email', Endpoint: 'ops@example.com' });
     const topicId = Object.keys(template.findResources('AWS::SNS::Topic'))[0]!;
     const alarms = Object.values(template.findResources('AWS::CloudWatch::Alarm') as Record<string, Resource>);
-    expect(alarms).toHaveLength(7);
+    expect(alarms).toHaveLength(15);
     for (const { Properties } of alarms) expect(Properties.AlarmActions).toEqual([{ Ref: topicId }]);
     const policy = Object.values(template.findResources('AWS::SNS::TopicPolicy') as Record<string, Resource>)[0]!;
     expect(JSON.stringify(policy.Properties.PolicyDocument)).toContain('"aws:SecureTransport":"false"');
     expect(Object.keys(template.findOutputs('*'))).toContain('AlarmTopicArn');
+    // The address is in the template only as the subscription endpoint (and not in the alarms).
+    expect(JSON.stringify(template.toJSON()).split('ops@example.com')).toHaveLength(2);
+  });
+
+  it('the budget notifies the alarm topic as well, but does not mail one address twice', () => {
+    const both = synth({ alarmEmail: 'ops@example.com', budgetEmail: 'billing@example.com' });
+    both.hasResourceProperties('AWS::Budgets::Budget', {
+      NotificationsWithSubscribers: [
+        { Notification: Match.objectLike({ NotificationType: 'ACTUAL' }), Subscribers: [{ SubscriptionType: 'EMAIL', Address: 'billing@example.com' }, { SubscriptionType: 'SNS', Address: Match.anyValue() }] },
+        { Notification: Match.objectLike({ NotificationType: 'FORECASTED' }), Subscribers: [{ SubscriptionType: 'EMAIL', Address: 'billing@example.com' }, { SubscriptionType: 'SNS', Address: Match.anyValue() }] },
+      ],
+    });
+    const policy = Object.values(both.findResources('AWS::SNS::TopicPolicy') as Record<string, Resource>)[0]!;
+    expect(JSON.stringify(policy.Properties.PolicyDocument)).toContain('budgets.amazonaws.com');
+    const same = synth({ alarmEmail: 'ops@example.com', budgetEmail: 'ops@example.com' });
+    same.hasResourceProperties('AWS::Budgets::Budget', {
+      NotificationsWithSubscribers: [
+        { Notification: Match.objectLike({ NotificationType: 'ACTUAL' }), Subscribers: [{ SubscriptionType: 'SNS', Address: Match.anyValue() }] },
+        { Notification: Match.objectLike({ NotificationType: 'FORECASTED' }), Subscribers: [{ SubscriptionType: 'SNS', Address: Match.anyValue() }] },
+      ],
+    });
+    // Only alarmEmail: the budget exists and notifies the topic alone.
+    synth({ alarmEmail: 'ops@example.com' }).resourceCountIs('AWS::Budgets::Budget', 1);
   });
 
   it('domainName + certificateArn put the site on a custom domain with TLS 1.2 as the minimum (SEC-6)', () => {
@@ -1984,6 +2098,8 @@ describe('configFromContext', () => {
     ['adminRateLimit', '0'],
     ['webhookBurstLimit', '0.5'],
     ['alarmEmail', 'not-an-address'],
+    ['alarmEmail', 'ops@example.com, other@example.com'],
+    ['alarmEmail', 'ops@'],
     ['budgetEmail', 'a@b'],
     ['domainName', 'https://board.example.com'],
     ['domainName', 'Board.Example.com'],

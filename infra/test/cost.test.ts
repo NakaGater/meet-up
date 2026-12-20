@@ -696,8 +696,8 @@ describe('formatting', () => {
     for (const text of ['idle', 'small', 'medium', 'large', 'Top cost drivers', 'Cost-reduction levers', 'not verified', 'prices.llmInputPerMTok']) {
       expect(report).toContain(text);
     }
-    expect(report).toMatch(/^medium\s+100\s+60\s+8\s+\$0\.1116\s+\$25\.76\s+\$23\.43\s+\$0\.2576$/m);
-    expect(report).toMatch(/^idle\s+0\s+-\s+-\s+-\s+\$14\.51\s+\$13\.06\s+-$/m);
+    expect(report).toMatch(/^medium\s+100\s+60\s+8\s+\$0\.1116\s+\$27\.86\s+\$24\.03\s+\$0\.2786$/m);
+    expect(report).toMatch(/^idle\s+0\s+-\s+-\s+-\s+\$16\.61\s+\$13\.66\s+-$/m);
   });
 });
 
@@ -756,15 +756,16 @@ describe('docs/cost-model.json (the published model)', () => {
     const idle = computeIdle(model);
     // Second audit: WAF (on by default) adds a fixed 12 USD/month (7 rules since the sign-in class), access logs a little per request.
     // Organisations, stage 2: the customer-managed KMS key of the orgs' connections adds a fixed 1 USD/month.
-    expect(idle.monthlyWithoutFreeTier).toBeCloseTo(14.5085, 4);
-    expect(idle.monthlyWithFreeTier).toBeCloseTo(13.0617, 4);
+    // Operator alarms: 16 alarm metrics + 5 custom metrics instead of 7 + 1: +2.10 USD at list price, +0.60 with the free 10 alarms / 10 metrics.
+    expect(idle.monthlyWithoutFreeTier).toBeCloseTo(16.6085, 4);
+    expect(idle.monthlyWithFreeTier).toBeCloseTo(13.6617, 4);
 
     const expected = {
       // Third audit, R1: every presence frame is now a write (the frame counter) instead of a read.
       // Stage 2: + 1 USD/month for the key, + 24 KMS requests (0.000072 USD) per meeting-hour.
-      small: { perMeeting: 0.097, list: 16.4666, free: 14.8621 },
-      medium: { perMeeting: 0.1116, list: 25.7564, free: 23.4272 },
-      large: { perMeeting: 0.1299, list: 79.8802, free: 73.7340 },
+      small: { perMeeting: 0.097, list: 18.5666, free: 15.4621 },
+      medium: { perMeeting: 0.1116, list: 27.8564, free: 24.0272 },
+      large: { perMeeting: 0.1299, list: 81.9802, free: 74.3340 },
     };
     for (const [name, e] of Object.entries(expected)) {
       const r = scenario(name);
@@ -781,9 +782,9 @@ describe('docs/cost-model.json (the published model)', () => {
     expect(cost(idle.linesWithoutFreeTier, 'SQS')).toBeCloseTo(0.2592, 9);
     expect(cost(idle.linesWithFreeTier, 'Lambda')).toBe(0);
     expect(cost(idle.linesWithFreeTier, 'SQS')).toBe(0);
-    // 7 alarms x $0.10 + 1 custom metric x $0.30 + the sweep's log lines
-    expect(cost(idle.linesWithoutFreeTier, 'CloudWatch (logs, alarms)')).toBeCloseTo(1.0 + 0.0319908, 6);
-    expect(cost(idle.linesWithFreeTier, 'CloudWatch (logs, alarms)')).toBe(0);
+    // 16 alarm metrics x $0.10 + 5 custom metrics x $0.30 + the sweep's log lines; the free tier covers 10 alarms and 10 metrics.
+    expect(cost(idle.linesWithoutFreeTier, 'CloudWatch (logs, alarms)')).toBeCloseTo(1.6 + 1.5 + 0.0319908, 6);
+    expect(cost(idle.linesWithFreeTier, 'CloudWatch (logs, alarms)')).toBeCloseTo(0.6, 9);
     // 1 web ACL x $5 + 7 rules x $1: no allowance applies.
     expect(cost(idle.linesWithoutFreeTier, 'WAF')).toBe(12);
     expect(cost(idle.linesWithFreeTier, 'WAF')).toBe(12);
@@ -795,10 +796,10 @@ describe('docs/cost-model.json (the published model)', () => {
 
   it('without WAF and access logs only the usage-driven costs are left', () => {
     const before = withAssumptions(model, { waf: { enabled: false }, accessLog: { enabled: false } });
-    expect(computeIdle(before).monthlyWithoutFreeTier).toBeCloseTo(2.5085, 4);
+    expect(computeIdle(before).monthlyWithoutFreeTier).toBeCloseTo(4.6085, 4);
     const medium = computeScenario(before, model.scenarios.find((s) => s.name === 'medium')!);
     expect(medium.perMeeting).toBeCloseTo(0.1112, 4);
-    expect(medium.monthlyWithoutFreeTier).toBeCloseTo(13.712, 4);
+    expect(medium.monthlyWithoutFreeTier).toBeCloseTo(15.812, 4);
   });
 
   it("the key of the orgs' connections costs 1 USD a month (verified price); its requests cost less than a hundredth of a cent per meeting", () => {
@@ -834,11 +835,13 @@ describe('docs/cost-model.json (the published model)', () => {
   });
 
   it('the LLM is the top usage-driven cost in every scenario; the fixed WAF fee is larger until there are a few hundred meetings', () => {
-    expect(scenario('small').topDrivers.map((d) => d.service).slice(0, 2)).toEqual(['WAF', 'LLM (Claude Haiku 5.5)']);
+    // (In the small scenario the always-on alarms and metrics, 3.10 USD, are a bigger fixed cost than its few meetings' LLM.)
+    expect(scenario('small').topDrivers.map((d) => d.service).slice(0, 2)).toEqual(['WAF', 'CloudWatch (logs, alarms)']);
     expect(scenario('medium').topDrivers.map((d) => d.service).slice(0, 2)).toEqual(['WAF', 'LLM (Claude Haiku 5.5)']);
     expect(scenario('large').topDrivers[0]!.service).toBe('LLM (Claude Haiku 5.5)');
     const noWaf = withAssumptions(model, { waf: { enabled: false } });
-    for (const s of model.scenarios) expect(computeScenario(noWaf, s).topDrivers[0]!.service).toBe('LLM (Claude Haiku 5.5)');
+    for (const s of model.scenarios.filter((m) => m.name !== 'small')) expect(computeScenario(noWaf, s).topDrivers[0]!.service).toBe('LLM (Claude Haiku 5.5)');
+    expect(computeScenario(noWaf, model.scenarios.find((m) => m.name === 'small')!).topDrivers[0]!.service).toBe('CloudWatch (logs, alarms)');
   });
 
   it('marks the LLM prices and from-memory allowances as unverified, everything else as verified', () => {

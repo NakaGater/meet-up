@@ -44,6 +44,25 @@ export const ORIGIN_HEADER = 'x-origin-verify';
 export const ADMIN_REFUSED_MESSAGE = 'admin request refused';
 
 /**
+ * Operator alarms from the application's own log lines (`log.error` / `log.warn`, written as JSON with a `message`
+ * field). Each entry is the START of the line (the filters match `<prefix>*`, so the structured fields and a later
+ * rewording of the tail do not matter). `source` names where the text lives in src/: the infra test reads that file
+ * and fails when the text is no longer there, so a renamed log line cannot silently kill an alarm.
+ */
+export const OPERATOR_LOG_LINES = {
+  signupBrake: { source: 'src/app/accounts/lifecycle.ts', prefixes: ['the limit of new accounts per day is reached'] },
+  aiPool: { source: 'src/app/metering.ts', prefixes: ['the monthly pool of AI time of the free plan is used up'] },
+  liveBoardCap: { source: 'src/app/sources/notion.ts', prefixes: ['too many live boards of the accounts on the free plan'] },
+  eraseFailed: {
+    source: 'src/app/accounts/lifecycle.ts',
+    prefixes: ['erasing an account failed', 'removing the tokens of an erased account failed'],
+  },
+  eraseLeftoverFailed: { source: 'src/app/meetings/sweep.ts', prefixes: ['removing what is left of a deleted account failed'] },
+} as const;
+/** The functions whose logs are searched for those lines (the websocket function writes none of them). */
+export const OPERATOR_LOG_FUNCTIONS = ['http', 'tick', 'sweep'] as const;
+
+/**
  * API Gateway access-log lines (second audit, N10e): time, source IP, route key, status, latency in ms.
  * Deliberately WITHOUT `$context.path` and any query string: the webhook path contains a secret. (A
  * WebSocket API has no `responseLatency`; the time its integration took is what there is.)
@@ -759,33 +778,46 @@ export class MeetUpStack extends Stack {
     });
 
     // ---------------------------------------------------------------- alarms (SEC-6)
-    // Always created (they are the operator's dashboard); they notify by e-mail when `alarmEmail` is set.
-    const alarmTopic = config.alarmEmail ? new sns.Topic(this, 'AlarmTopic', { enforceSSL: true }) : undefined;
-    if (alarmTopic && config.alarmEmail) alarmTopic.addSubscription(new subscriptions.EmailSubscription(config.alarmEmail));
+    // The topic always exists and every alarm notifies it; there is an e-mail subscription only when `alarmEmail`
+    // is set (no address in the repository). Encryption: SNS-managed keys cannot be used here (CloudWatch and
+    // Budgets could not publish to a topic encrypted with the AWS-managed key, and a customer-managed key costs
+    // 1 USD/month), so the topic is protected by its policy: TLS only, and only CloudWatch alarms of this account
+    // (grant of SnsAction) and this account's budget publish to it. The messages hold alarm names and texts, no customer data.
+    const alarmTopic = new sns.Topic(this, 'AlarmTopic', { enforceSSL: true });
+    if (config.alarmEmail) alarmTopic.addSubscription(new subscriptions.EmailSubscription(config.alarmEmail));
     const fiveMinutes = Duration.minutes(5);
-    const alarm = (id: string, description: string, metric: cloudwatch.IMetric, threshold: number): void => {
+    const oneHour = Duration.hours(1);
+    interface AlarmOptions {
+      threshold?: number;
+      evaluationPeriods?: number;
+      datapointsToAlarm?: number;
+    }
+    // Missing data is "not breaching" for all of them: a quiet system sends no data (counts only exist when something
+    // happened), and the alarm must go back to OK and not sit in INSUFFICIENT_DATA. No OK notifications: the mail that
+    // matters is the one saying something needs a person; the alarm closes by itself.
+    const alarm = (id: string, description: string, metric: cloudwatch.IMetric, options: AlarmOptions = {}): cloudwatch.Alarm => {
       const created = new cloudwatch.Alarm(this, id, {
         alarmDescription: description,
         metric,
-        threshold,
+        threshold: options.threshold ?? 1,
         comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-        evaluationPeriods: 1,
+        evaluationPeriods: options.evaluationPeriods ?? 1,
+        datapointsToAlarm: options.datapointsToAlarm,
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       });
-      if (alarmTopic) created.addAlarmAction(new cloudwatchActions.SnsAction(alarmTopic));
+      created.addAlarmAction(new cloudwatchActions.SnsAction(alarmTopic));
+      return created;
     };
     alarm(
       'TickDlqNotEmptyAlarm',
       'A tick failed three times and was moved to the dead-letter queue.',
       tickDlq.metricApproximateNumberOfMessagesVisible({ period: fiveMinutes, statistic: 'Maximum' }),
-      1,
     );
     for (const [name, fn] of Object.entries(functions)) {
       alarm(
         `${name.charAt(0).toUpperCase()}${name.slice(1)}ErrorsAlarm`,
         `The ${name} function failed (unhandled error, timeout or out of memory).`,
         fn.metricErrors({ period: fiveMinutes, statistic: 'Sum' }),
-        1,
       );
     }
     const adminRefused = new logs.MetricFilter(this, 'AdminRefusedFilter', {
@@ -800,18 +832,116 @@ export class MeetUpStack extends Stack {
       'AdminRefusedAlarm',
       'Five or more admin requests were answered 401/403 within five minutes (wrong or guessed admin key).',
       adminRefused.metric({ period: fiveMinutes, statistic: 'Sum' }),
-      5,
+      { threshold: 5 },
     );
     alarm(
       'ApiClientErrorsAlarm',
       'Many 4xx answers from the HTTP API within five minutes (refused, throttled or malformed requests).',
       httpApi.metricClientError({ period: fiveMinutes, statistic: 'Sum' }),
-      200,
+      { threshold: 200 },
+    );
+
+    // Events that need the operator's decision, counted from the application's log lines. One metric per event
+    // (4 custom metrics in all), fed by a filter on each of the functions that may write the line. No default value:
+    // the metric only has data when the line was written, so a quiet hour is "missing" (not breaching), not a 0 that
+    // would bill and store a datapoint every minute.
+    const operatorMetric = (metricName: string, lines: { prefixes: readonly string[] }[]): cloudwatch.Metric => {
+      const patterns = lines.flatMap((line) => line.prefixes).map((prefix) => logs.FilterPattern.stringValue('$.message', '=', `${prefix}*`));
+      for (const name of OPERATOR_LOG_FUNCTIONS) {
+        new logs.MetricFilter(this, `${metricName}${name.charAt(0).toUpperCase()}${name.slice(1)}Filter`, {
+          logGroup: logGroups[name],
+          filterPattern: patterns.length === 1 ? patterns[0]! : logs.FilterPattern.any(...patterns),
+          metricNamespace: 'MeetUp',
+          metricName,
+          metricValue: '1',
+        });
+      }
+      return new cloudwatch.Metric({ namespace: 'MeetUp', metricName, statistic: 'Sum', period: oneHour });
+    };
+    alarm(
+      'SignupLimitReachedAlarm',
+      '【要対応】今日の新規アカウントの上限（maxSignupsPerDay）に達しました。上限に達した日は、新しい人はサインアップできません（既存の人は影響なし、日付が変わる 0 時 JST に戻ります）。' +
+        '急に人が増えた正常な場合は、cdk deploy -c maxSignupsPerDay=<今より大きい数> で上げてください。不審な大量登録なら上げずに様子を見て、WAF のブロック状況を確認してください。',
+      operatorMetric('SignupLimitReached', [OPERATOR_LOG_LINES.signupBrake]),
+    );
+    alarm(
+      'FreeAiPoolExhaustedAlarm',
+      '【要対応】無料プランの今月分 AI 時間（monthlyAiHoursCap）を使い切りました。月が替わるまで、無料プランのアカウントでは AI の要約が止まります（有料プランは影響なし）。' +
+        '使い切りが想定内なら何もしなくて構いません。続けたい場合は cdk deploy -c monthlyAiHoursCap=<今より大きい時間> で上げてください（費用の上限も増えます）。',
+      operatorMetric('FreeAiPoolExhausted', [OPERATOR_LOG_LINES.aiPool]),
+    );
+    alarm(
+      'LiveBoardCapReachedAlarm',
+      '【要対応】無料プランのアカウントが同時に持てるライブボードの総数（maxLiveAccountMeetings）に達しています。新しい会議にはボードが作られず待たされます（終わった会議の分が空けば自動で作られます）。' +
+        '待ちが続くなら cdk deploy -c maxLiveAccountMeetings=<今より大きい数> で上げてください。上げる前に、1 つの会議が数を占めていないか確認してください。' +
+        '3 時間ログが出なければ自動で OK に戻ります。',
+      operatorMetric('LiveBoardCapReached', [OPERATOR_LOG_LINES.liveBoardCap]),
+      { evaluationPeriods: 3, datapointsToAlarm: 1 },
+    );
+    const eraseFailed = operatorMetric('AccountEraseFailed', [OPERATOR_LOG_LINES.eraseFailed, OPERATOR_LOG_LINES.eraseLeftoverFailed]);
+    alarm(
+      'AccountEraseFailedAlarm',
+      '【要確認】アカウントの削除（消去）が失敗しました。巡回（sweep）が毎分やり直すので、一時的な失敗なら自然に直ります。次のメール「AccountEraseStillFailingAlarm」が来ない限り、急ぐ必要はありません。' +
+        'sweep 関数のログで "erasing an account failed" 等を探し、DynamoDB / KMS / SSM の権限や障害を確認してください。',
+      eraseFailed,
+    );
+    alarm(
+      'AccountEraseStillFailingAlarm',
+      '【要対応】アカウントの削除が 3 時間続けて失敗しています。お客さまの削除依頼が果たせていない状態です。' +
+        'sweep 関数のログ（"erasing an account failed" / "removing what is left of a deleted account failed"、orgId 付き）で原因を調べ、' +
+        '直したら次の巡回で自動的に消去されます。管理 API（GET /api/admin/…）でそのアカウントの状態も確認できます。',
+      eraseFailed,
+      { evaluationPeriods: 3, datapointsToAlarm: 3 },
+    );
+
+    // Platform health. Thresholds are counts over 5 minutes and need 2 of 3 periods to breach, so a single burst does not mail.
+    const sustained = { evaluationPeriods: 3, datapointsToAlarm: 2 };
+    alarm(
+      'HttpThrottledAlarm',
+      '【要確認】http 関数の同時実行が上限（httpConcurrency）に達し、リクエストが拒否されています（5 分間に 5 件以上、15 分のうち 2 回）。' +
+        '利用が増えているなら cdk deploy -c httpConcurrency=<今より大きい数> を検討してください（AWS アカウントの同時実行クォータの範囲内で）。攻撃なら WAF のブロックも確認してください。',
+      functions.http.metricThrottles({ period: fiveMinutes, statistic: 'Sum' }),
+      { threshold: 5, ...sustained },
+    );
+    alarm(
+      'ApiServerErrorsAlarm',
+      '【要確認】HTTP API が 5 分間に 10 件以上の 5xx を返しています（15 分のうち 2 回）。サーバー側の障害です。' +
+        'http 関数のログ（level が error の行）と、http の ErrorsAlarm・DynamoDB のスロットリングの通知を合わせて確認してください。',
+      httpApi.metricServerError({ period: fiveMinutes, statistic: 'Sum' }),
+      { threshold: 10, ...sustained },
+    );
+    alarm(
+      'DynamoThrottledAlarm',
+      '【要確認】DynamoDB が読み書きを絞っています（スロットリング、5 分間に 5 件以上、15 分のうち 2 回）。オンデマンドの急な増加か、特定のキーへの集中が考えられます。' +
+        '続くようなら会議の同時数と http / tick 関数のエラーを確認してください。',
+      new cloudwatch.MathExpression({
+        expression: 'reads + writes',
+        usingMetrics: {
+          reads: table.metric('ReadThrottleEvents', { period: fiveMinutes, statistic: 'Sum' }),
+          writes: table.metric('WriteThrottleEvents', { period: fiveMinutes, statistic: 'Sum' }),
+        },
+        period: fiveMinutes,
+      }),
+      { threshold: 5, ...sustained },
     );
 
     // ---------------------------------------------------------------- cost guard
-    if (config.budgetEmail) {
-      const subscribers = [{ subscriptionType: 'EMAIL', address: config.budgetEmail }];
+    // The budget alerts go to the alarm topic too (the one place the operator reads), unless that would mail the same
+    // address twice. With only `alarmEmail` set the budget is created and notifies the topic alone.
+    if (config.budgetEmail || config.alarmEmail) {
+      alarmTopic.addToResourcePolicy(
+        new iam.PolicyStatement({
+          sid: 'AllowBudgetsToPublish',
+          principals: [new iam.ServicePrincipal('budgets.amazonaws.com')],
+          actions: ['sns:Publish'],
+          resources: [alarmTopic.topicArn],
+          conditions: { StringEquals: { 'aws:SourceAccount': this.account } },
+        }),
+      );
+      const subscribers = [
+        ...(config.budgetEmail && config.budgetEmail !== config.alarmEmail ? [{ subscriptionType: 'EMAIL', address: config.budgetEmail }] : []),
+        ...(config.alarmEmail ? [{ subscriptionType: 'SNS', address: alarmTopic.topicArn }] : []),
+      ];
       new budgets.CfnBudget(this, 'MonthlyBudget', {
         budget: {
           budgetType: 'COST',
@@ -851,6 +981,6 @@ export class MeetUpStack extends Stack {
       description: 'CloudFront domain (target of the DNS record when a custom domain is used)',
     });
     new CfnOutput(this, 'TableName', { value: table.tableName });
-    if (alarmTopic) new CfnOutput(this, 'AlarmTopicArn', { value: alarmTopic.topicArn });
+    new CfnOutput(this, 'AlarmTopicArn', { value: alarmTopic.topicArn });
   }
 }
