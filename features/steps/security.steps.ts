@@ -13,16 +13,8 @@ Then('{person}の画面に{person}の参加者アイコンが表示される', a
   await visible(this.page(viewer).getByTitle(other, { exact: true }), `${other} shows up in ${viewer}'s browser`);
 });
 
-Then('{person}の画面に{person}の参加者アイコンが再び表示される', async function (this: MeetUpWorld, viewer: string, other: string) {
-  await visible(this.page(viewer).getByTitle(other, { exact: true }), `${other} shows up again in ${viewer}'s browser`);
-});
-
 Then('{person}の画面と{person}の画面には同じ議題が並んでいる', async function (this: MeetUpWorld, first: string, second: string) {
   equal(await topicsOf(this, second), await topicsOf(this, first), 'both browsers list the same topics');
-});
-
-Then('{person}の画面にボードのヘッダーが表示される', async function (this: MeetUpWorld, name: string) {
-  await visible(this.page(name).getByRole('banner').getByRole('heading', { level: 1 }), 'the reloaded board');
 });
 
 /* ---------- what the browsers requested ---------- */
@@ -54,30 +46,25 @@ Then('ボードはリアルタイム通信と会議のAPIを使っていて、�
 
 const meetingUrl = (world: MeetUpWorld): string => `${BASE}/api/meetings/${world.current.meetingId}`;
 
-When('鍵を付けずに会議のデータを要求する', async function (this: MeetUpWorld) {
-  this.remember('missing', await http('GET', meetingUrl(this)));
-});
+/** The ways a meeting's data is asked for without the right key. */
+const BAD_KEYS: Record<string, [string, (world: MeetUpWorld) => Promise<Json>]> = {
+  鍵を付けずに: ['missing', (world) => http('GET', meetingUrl(world))],
+  誤った鍵で: ['wrong', (world) => http('GET', meetingUrl(world), undefined, authHeader('definitely-not-the-key'))],
+  鍵をクエリ文字列に入れて: ['inQuery', (world) => http('GET', `${meetingUrl(world)}?key=${world.current.key}`)],
+};
 
-When('誤った鍵で会議のデータを要求する', async function (this: MeetUpWorld) {
-  this.remember('wrong', await http('GET', meetingUrl(this), undefined, authHeader('definitely-not-the-key')));
-});
-
-When('鍵をクエリ文字列に入れて会議のデータを要求する', async function (this: MeetUpWorld) {
-  this.remember('inQuery', await http('GET', `${meetingUrl(this)}?key=${this.current.key}`));
+When(/^会議のデータを(鍵を付けずに|誤った鍵で|鍵をクエリ文字列に入れて)要求する$/, async function (this: MeetUpWorld, how: string) {
+  const [key, request] = BAD_KEYS[how] as (typeof BAD_KEYS)[string];
+  this.remember(key, await request(this));
 });
 
 When('存在しない会議を正しい鍵で要求する', async function (this: MeetUpWorld) {
   this.remember('unknown', await http('GET', `${BASE}/api/meetings/no-such-meeting`, undefined, authHeader(this.current.key)));
 });
 
-Then('鍵のない要求は拒否される', function (this: MeetUpWorld) {
-  const { status } = this.recall<Json>('missing');
-  check(refusal(status), `no key refused (got ${status})`);
-});
-
-Then('誤った鍵の要求は拒否される', function (this: MeetUpWorld) {
-  const { status } = this.recall<Json>('wrong');
-  check(refusal(status), `wrong key refused (got ${status})`);
+Then(/^(鍵を付けずに|誤った鍵で|鍵をクエリ文字列に入れて)要求した応答は拒否される$/, function (this: MeetUpWorld, how: string) {
+  const { status } = this.recall<Json>((BAD_KEYS[how] as (typeof BAD_KEYS)[string])[0]);
+  check(refusal(status), `${how} is refused (got ${status})`);
 });
 
 Then('鍵なしと誤った鍵には同じ応答が返る', function (this: MeetUpWorld) {
@@ -86,11 +73,6 @@ Then('鍵なしと誤った鍵には同じ応答が返る', function (this: Meet
 
 Then('拒否の応答は会議について何も明かさない', function (this: MeetUpWorld) {
   check(!JSON.stringify(this.recall<Json>('wrong').body).includes(DEMO_TITLE), 'a refusal reveals nothing about the meeting');
-});
-
-Then('クエリ文字列に入れた鍵は受け付けられない', function (this: MeetUpWorld) {
-  const { status } = this.recall<Json>('inQuery');
-  check(refusal(status), `the key in the query string is not accepted (got ${status})`);
 });
 
 Then('存在しない会議は誤った鍵と見分けがつかない', function (this: MeetUpWorld) {

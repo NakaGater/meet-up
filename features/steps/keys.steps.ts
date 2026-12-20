@@ -46,27 +46,6 @@ Then('新しい鍵で読んだ会議のタイトルは{text}である', async fu
 
 /* ---------- deleting ---------- */
 
-const dangerZone = (world: MeetUpWorld, name: string) => world.page(name).getByRole('dialog', { name: '共有' }).getByRole('region', { name: '危険な操作' });
-const deleteButton = (world: MeetUpWorld, name: string) => dangerZone(world, name).getByRole('button', { name: '完全に削除する' });
-
-Then('{person}の共有ダイアログの危険な操作に{text}ボタンがあり、タイトルを入力するまで押せない', async function (this: MeetUpWorld, name: string, _button: string) {
-  await visible(deleteButton(this, name), 'the delete button');
-  equal(await deleteButton(this, name).isDisabled(), true, 'deleting is disabled until the title is typed');
-});
-
-When('{person}が共有ダイアログの確認欄に{text}を入力する', async function (this: MeetUpWorld, name: string, text: string) {
-  await dangerZone(this, name).getByLabel(/確認のため/).fill(text);
-});
-
-Then('{person}の共有ダイアログの{text}ボタンはまだ押せない', async function (this: MeetUpWorld, name: string, _button: string) {
-  equal(await deleteButton(this, name).isDisabled(), true, 'a different title does not enable it');
-});
-
-When('{person}が共有ダイアログの確認欄に{text}を入力して{text}を押す', async function (this: MeetUpWorld, name: string, title: string, _button: string) {
-  await dangerZone(this, name).getByLabel(/確認のため/).fill(title);
-  await deleteButton(this, name).click();
-});
-
 Then('Notionのページから囲みが消える', async function (this: MeetUpWorld) {
   await eventually('the Notion callout is removed', () => sim.boardLinks(this.current.pageId), (found) => found.length === 0);
 });

@@ -1,16 +1,15 @@
 /** Steps about the life of a meeting: ending it, the periodic repair, dropped connections, throttled writes, the Markdown export. */
 import { Then, When } from '@cucumber/cucumber';
 import { readFileSync } from 'node:fs';
-import { absent, check, equal, eventually, visible } from '../support/harness.js';
-import { boardWhere, byText, card, cardText, clipboardText, LINE, live, op, sim, snapshot, topicBlock } from '../support/app.js';
+import { absent, check, equal, eventually } from '../support/harness.js';
+import { clipboardText, live, op, sim, snapshot } from '../support/app.js';
 import type { BoardSnapshot } from '../../src/core/types.js';
 import { DEMO_TITLE } from '../support/parameters.js';
-import { STATUS } from './board.steps.js';
 import type { MeetUpWorld } from '../support/world.js';
 
 /* ---------- ending ---------- */
 
-When('Notionの会議ノートの録音が止まる', async function (this: MeetUpWorld) {
+When('会議ノートの録音が止まる', async function (this: MeetUpWorld) {
   await sim.stopRecording(this.current.blockId);
 });
 
@@ -18,54 +17,8 @@ When('終了前のAIの要約を覚えておく', async function (this: MeetUpWo
   this.remember('liveSummary', (await snapshot(this.current)).meeting.summary);
 });
 
-Then('最終整理が終わり会議が終了済みになるまでボードの保存を待つ', async function (this: MeetUpWorld) {
-  this.remember('ended', await boardWhere(this.current, 'the final pass ran and the meeting ended', (board) => board.meeting.status === 'ended'));
-});
-
-Then('会議が終了済みになるまでボードの保存を待つ', async function (this: MeetUpWorld) {
-  await boardWhere(this.current, 'the meeting ended', (board) => board.meeting.status === 'ended');
-});
-
-Then('終了時刻が記録されている', async function (this: MeetUpWorld) {
-  check((await snapshot(this.current)).meeting.endedAt !== '', 'the end time is recorded');
-});
-
-Then('すべての議題が完了になっている', async function (this: MeetUpWorld) {
-  check(live(await snapshot(this.current), 'topic').every((topic) => topic.status === 'done'), 'the final pass closed every topic');
-});
-
 Then('要約は最終整理で書き直されている', async function (this: MeetUpWorld) {
   check((await snapshot(this.current)).meeting.summary !== this.recall('liveSummary'), 'the final pass wrote the outcome summary');
-});
-
-Then('次に決めることは何も残っていない', async function (this: MeetUpWorld) {
-  equal((await snapshot(this.current)).meeting.nextUp, '', 'nothing is left to decide next after the end');
-});
-
-Then('確定済みの論点{text}は最終整理のあとも{text}である', async function (this: MeetUpWorld, question: string, status: string) {
-  equal(byText(await snapshot(this.current), question).status, STATUS[status], 'the confirmed decision survived the final pass');
-});
-
-Then('論点{text}は決定されないまま{text}になっている', async function (this: MeetUpWorld, question: string, status: string) {
-  // A final board with no decision keeps the question open for the follow-up (持ち越し), not silently dropped.
-  equal(byText(await snapshot(this.current), question).status, STATUS[status], 'an undecided issue is carried over');
-});
-
-Then('会議は進行中のままである', async function (this: MeetUpWorld) {
-  equal((await snapshot(this.current)).meeting.status, 'live', 'the meeting is still live');
-});
-
-When('{person}が{text}メニューから{text}を選ぶ', async function (this: MeetUpWorld, name: string, menu: string, item: string) {
-  await this.page(name).getByRole('button', { name: menu }).click();
-  await this.page(name).getByRole('menuitem', { name: item }).click();
-});
-
-Then('{person}の画面に会議の終了の確認が表示される', async function (this: MeetUpWorld, name: string) {
-  await visible(this.page(name).getByRole('menu', { name: '会議の終了の確認' }), 'the end confirmation');
-});
-
-When('{person}が会議の終了の確認で{text}を選ぶ', async function (this: MeetUpWorld, name: string, item: string) {
-  await this.page(name).getByRole('menu', { name: '会議の終了の確認' }).getByRole('menuitem', { name: item }).click();
 });
 
 /* ---------- the Markdown export ---------- */
@@ -104,10 +57,6 @@ const repairs = (world: MeetUpWorld): number =>
 
 Then('会議の更新の連鎖が直された回数は{int}回である', function (this: MeetUpWorld, count: number) {
   equal(repairs(this), count, count === 0 ? 'a sweep leaves a healthy chain alone' : 'a chain was repaired');
-});
-
-Then('会議の更新の連鎖が直された回数は{int}回のままである', function (this: MeetUpWorld, count: number) {
-  equal(repairs(this), count, 'no further repair once the chain is alive');
 });
 
 When('会議の次の更新の予約が失われる', async function (this: MeetUpWorld) {
@@ -176,17 +125,12 @@ Then('ボードに載ったメモの数は、受け付けられた書き込み�
   equal(live(await snapshot(this.current), 'note').length, accepted, 'exactly the accepted writes are on the board');
 });
 
-const checkbox = (world: MeetUpWorld, name: string, action: string) => card(world.page(name), 'アクション', action).getByRole('checkbox', { name: '完了' });
 const ROUTE = /\/api\/meetings\/[^/]+\/ops$/;
 const REFUSALS: Record<string, { status: number; error: string }> = { 操作の集中: { status: 429, error: 'rate_limited' }, サーバーの混雑: { status: 503, error: 'busy' } };
 
-Then('{person}の画面にアクションカード{text}の完了チェックが表示される', async function (this: MeetUpWorld, name: string, action: string) {
-  await visible(checkbox(this, name, action), 'the action item');
-});
-
 type Route = { request(): { method(): string }; fulfill(response: object): Promise<void>; fallback(): Promise<void> };
 
-When('サーバーが書き込みを{text}を理由に断る状態にして、{person}が{text}の完了チェックを押す', async function (this: MeetUpWorld, reason: string, name: string, action: string) {
+When('{person}の画面でサーバーが書き込みを{text}を理由に断る状態になる', async function (this: MeetUpWorld, name: string, reason: string) {
   const { status, error } = REFUSALS[reason] ?? { status: 0, error: '' };
   check(status !== 0, `a known reason for refusing writes: ${reason}`);
   let attempts = 0;
@@ -199,32 +143,12 @@ When('サーバーが書き込みを{text}を理由に断る状態にして、{p
   this.remember('attempts', 0);
   this.remember('refusalHandler', handler);
   await this.page(name).route(ROUTE, handler);
-  await checkbox(this, name, action).click();
 });
 
 Then('画面は書き込みを{int}回試してから諦めた', function (this: MeetUpWorld, attempts: number) {
   equal(this.recall('attempts'), attempts, 'the client tried the write that many times before giving up');
 });
 
-When('サーバーが書き込みを断らない状態に戻し、{person}が警告を閉じる', async function (this: MeetUpWorld, name: string) {
-  const page = this.page(name);
-  await page.unroute(ROUTE, this.recall('refusalHandler'));
-  await page.getByRole('alert').getByRole('button', { name: 'お知らせを閉じる' }).first().click();
-});
-
-Then('{person}の画面で{text}の完了チェックは付いていない', async function (this: MeetUpWorld, name: string, action: string) {
-  equal(await checkbox(this, name, action).isChecked(), false, 'the action item is not shown as done');
-});
-
-When('{person}が{text}の完了チェックを押す', async function (this: MeetUpWorld, name: string, action: string) {
-  await checkbox(this, name, action).click();
-});
-
-Then('サーバーが受け付けたあと、アクションカード{text}は完了になる', async function (this: MeetUpWorld, action: string) {
-  await eventually('the action item is done once the server accepts', async () => byText(await snapshot(this.current), action).status, (status) => status === 'done');
-});
-
-Then('{person}の画面で表示の切り替え{text}はまだ使える', async function (this: MeetUpWorld, name: string, view: string) {
-  // A key holder's view keeps working: reading was never throttled.
-  await visible(this.page(name).getByRole('navigation', { name: '表示の切り替え' }).getByRole('button', { name: view, exact: true }), 'the board is still usable');
+When('{person}の画面でサーバーが書き込みを断らない状態に戻る', async function (this: MeetUpWorld, name: string) {
+  await this.page(name).unroute(ROUTE, this.recall('refusalHandler'));
 });

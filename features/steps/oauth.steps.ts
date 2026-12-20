@@ -17,12 +17,8 @@ Given('顧客のNotionワークスペースに、利用者Aと利用者Bがい�
   newTenant(this);
 });
 
-When('利用者Aがブラウザでサインインを始め、Notionの同意画面で許可する', async function (this: MeetUpWorld) {
-  await signIn(this, 'A');
-});
-
-When('利用者Bが別のブラウザでサインインを始め、Notionの同意画面で許可する', async function (this: MeetUpWorld) {
-  await signIn(this, 'B');
+When('{person}がブラウザでサインインを始め、Notionの同意画面で許可する', async function (this: MeetUpWorld, name: string) {
+  await signIn(this, name.endsWith('B') ? 'B' : 'A');
 });
 
 Then('ブラウザはURLに何も残らない「接続できました」のページで終わる', async function (this: MeetUpWorld) {
@@ -133,10 +129,6 @@ Then('登録したページの通知は処理され、ページに利用者Aの�
 
 Then('運営のNotionワークスペースには何も書き込まれていない', async function (this: MeetUpWorld) {
   equal(await sim.boardLinks(tenant(this).note!.pageId), [], "nothing was written to the deployment's own Notion workspace");
-});
-
-Then('利用者Aのボードは進行中である', async function (this: MeetUpWorld) {
-  equal((await snapshot(tenant(this).meetingA!)).meeting.status, 'live', "A's board is live");
 });
 
 Then('利用者Aは自分の会議の一覧にその会議を見つけられる', async function (this: MeetUpWorld) {
@@ -256,36 +248,27 @@ Then('利用者Aの鍵では、利用者Bの会議は何も開けない', async 
   equal((await http('GET', `${BASE}/api/meetings/${state.meetingB!.meetingId}`, undefined, { authorization: `Bearer ${state.meetingA!.key}` })).status, 404, "A's key opens nothing of B");
 });
 
-Then('利用者Aの会議の一覧には利用者Aの会議だけがある', async function (this: MeetUpWorld) {
-  equal((await api(pageOf(this, 'A'), 'GET', '/api/my/meetings')).body.meetings.length, 1, "A's list holds A's meeting only");
-});
-
-Then('利用者Bの会議の一覧には利用者Bの会議だけがある', async function (this: MeetUpWorld) {
-  equal((await api(pageOf(this, 'B'), 'GET', '/api/my/meetings')).body.meetings.map((meeting: { id: string }) => meeting.id), [tenant(this).meetingB!.meetingId], "B's list holds B's meeting only");
+Then('{person}の会議の一覧には自分の会議だけがある', async function (this: MeetUpWorld, name: string) {
+  const state = tenant(this);
+  const own = name.endsWith('B') ? state.meetingB! : state.meetingA!;
+  equal((await api(pageOf(this, name.endsWith('B') ? 'B' : 'A'), 'GET', '/api/my/meetings')).body.meetings.map((meeting: { id: string }) => meeting.id), [own.meetingId], `${name}'s list holds ${name}'s meeting only`);
 });
 
 /* ---------- recordings end, signing out ---------- */
 
-When('利用者Aの会議ノートの録音が止まる', async function (this: MeetUpWorld) {
+When('{person}の会議ノートの録音が止まる', async function (this: MeetUpWorld, name: string) {
   const state = tenant(this);
-  await dev('/dev/end', { workspace: state.workspace, blockId: state.note!.blockId });
+  await dev('/dev/end', { workspace: state.workspace, blockId: (name.endsWith('B') ? state.noteB! : state.note!).blockId });
 });
 
-When('利用者Bの会議ノートの録音が止まる', async function (this: MeetUpWorld) {
+Then('{person}の会議は終了済みになる', async function (this: MeetUpWorld, name: string) {
   const state = tenant(this);
-  await dev('/dev/end', { workspace: state.workspace, blockId: state.noteB!.blockId });
+  await boardWhere(name.endsWith('B') ? state.meetingB! : state.meetingA!, `${name}'s meeting ended`, (found) => found.meeting.status === 'ended');
 });
 
-Then('利用者Aの会議は終了済みになる', async function (this: MeetUpWorld) {
-  await boardWhere(tenant(this).meetingA!, "A's meeting ended", (found) => found.meeting.status === 'ended');
-});
-
-Then('利用者Bの会議はまだ進行中である', async function (this: MeetUpWorld) {
-  equal((await snapshot(tenant(this).meetingB!)).meeting.status, 'live', "B's meeting is still live");
-});
-
-Then('利用者Bの会議は終了済みになる', async function (this: MeetUpWorld) {
-  await boardWhere(tenant(this).meetingB!, "B's meeting ended", (found) => found.meeting.status === 'ended');
+Then('{person}の会議はまだ進行中である', async function (this: MeetUpWorld, name: string) {
+  const state = tenant(this);
+  equal((await snapshot(name.endsWith('B') ? state.meetingB! : state.meetingA!)).meeting.status, 'live', `${name}'s meeting is still live`);
 });
 
 When('利用者Aがサインアウトする', async function (this: MeetUpWorld) {

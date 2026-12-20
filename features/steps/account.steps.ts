@@ -23,56 +23,24 @@ Then('サインインの入口はこのサイトのサインインの経路を�
   equal(await this.page('訪問者').getByRole('link', { name: 'Notion でサインイン' }).getAttribute('href'), '/oauth/notion/start', 'the way in is the sign-in route of this site');
 });
 
-When('利用者Aが「アカウント画面を開く」リンクを押す', async function (this: MeetUpWorld) {
-  const page = screen(this);
-  await page.getByRole('link', { name: 'アカウント画面を開く' }).click();
-  await page.waitForURL(`${BASE}/account.html`);
-});
-
 
 /* ---------- registering and removing a page ---------- */
 
 const box = (world: MeetUpWorld) => screen(world).getByLabel('Notion ページの URL または ID');
 
-When('利用者Aが読めないページのIDを登録欄に入れて{text}を押す', async function (this: MeetUpWorld, button: string) {
+When('利用者Aが読めないページのIDを登録欄に入れる', async function (this: MeetUpWorld) {
   await box(this).fill(randomUUID());
-  await screen(this).getByRole('button', { name: button, exact: true }).click();
 });
 
-Then('{person}の画面に副見出し{text}が表示される', async function (this: MeetUpWorld, name: string, heading: string) {
-  await visible(this.page(name).getByRole('heading', { level: 2, name: heading }), `the ${heading} view`);
-});
-
-Then('{person}の画面に{text}の表示がある', async function (this: MeetUpWorld, name: string, text: string) {
-  await visible(this.page(name).getByText(text, { exact: true }), `exactly ${text}`);
-});
-
-Then('{person}の画面に{text}の表示が出ている', async function (this: MeetUpWorld, name: string, text: string) {
-  await visible(this.page(name).getByText(text, { exact: false }).first(), `the page shows ${text}`);
-});
-
-Then('{person}の画面に{text}リンクがある', async function (this: MeetUpWorld, name: string, link: string) {
-  await visible(this.page(name).getByRole('link', { name: link }), `the ${link} link`);
-});
-
-Then('利用者Aの画面に、ページを共有するよう案内する警告が表示される', async function (this: MeetUpWorld) {
-  await visible(screen(this).getByRole('alert').filter({ hasText: '共有' }), 'the page that cannot be read is explained');
-});
-
-When('利用者Aがそのページの共有URLを登録欄に貼って{text}を押す', async function (this: MeetUpWorld, button: string) {
+When('利用者Aがそのページの共有URLを登録欄に貼る', async function (this: MeetUpWorld) {
   const { pageId } = tenant(this).note!;
   await box(this).fill(`https://www.notion.so/Weekly-${pageId.replaceAll('-', '')}`);
-  await screen(this).getByRole('button', { name: button, exact: true }).click();
 });
 
 Then('そのリンクはNotionのそのページを指し、こちらのページを渡さないよう noopener noreferrer が付いている', async function (this: MeetUpWorld) {
   const open = screen(this).getByRole('link', { name: 'Notion のページを開く' });
   equal(await open.getAttribute('href'), `https://www.notion.so/${tenant(this).note!.pageId.replaceAll('-', '')}`, 'it links to the page at Notion');
   equal(await open.getAttribute('rel'), 'noopener noreferrer', 'without handing Notion this page');
-});
-
-Then('登録欄は空に戻っている', async function (this: MeetUpWorld) {
-  equal(await box(this).inputValue(), '', 'the box is empty again');
 });
 
 Then('セッションのない要求には、登録したページの一覧は開かれない', async function () {
@@ -83,14 +51,6 @@ When('利用者Aが幅720のアカウント画面をドキュメント用のス�
   mkdirSync(SHOTS, { recursive: true });
   await screen(this).setViewportSize({ width: 720, height: 900 });
   await screen(this).screenshot({ path: `${SHOTS}/account.png`, fullPage: true });
-});
-
-When('{person}がページの{text}ボタンを押す', async function (this: MeetUpWorld, name: string, label: string) {
-  await this.page(name).getByRole('button', { name: new RegExp(`${label}$`) }).click();
-});
-
-When('{person}が{text}を押す', async function (this: MeetUpWorld, name: string, label: string) {
-  await this.page(name).getByRole('button', { name: label, exact: true }).click();
 });
 
 Then('サーバーでもアカウントが監視するページは0件になっている', async function (this: MeetUpWorld) {
@@ -155,14 +115,9 @@ When('参加者の{person}が、{int}回目の会議のボードをアウトラ�
   this.pages.set(name, await this.env.open(linkOf(this, n).url, { name, view: 'outline' }));
 });
 
-Then('利用者Aの画面に、今月の会議数の上限に達したことを伝える表示が出る', async function (this: MeetUpWorld) {
-  await visible(screen(this).getByRole('status').filter({ hasText: '今月の会議数の上限に達しました' }), 'the account screen says the limit is reached');
-});
-
-When('すべての会議ノートの録音が止まる', async function (this: MeetUpWorld) {
+When('会議ノートの録音がすべて止まる', async function (this: MeetUpWorld) {
   for (const blockId of this.recall<string[]>('blocks')) await dev('/dev/end', { workspace: tenant(this).workspace, blockId });
 });
-
 
 /* ---------- the team ---------- */
 
@@ -219,25 +174,8 @@ Then('利用者Bは利用者Aのアカウントのメンバーとしてサイン
   equal([meB.account.id, meB.account.role, meB.user.id], [meA.account.id, 'member', tenant(this).users.B], "B is a member of A's account");
 });
 
-Then('{person}の画面のメンバーは{int}人である', async function (this: MeetUpWorld, name: string, count: number) {
-  const members = this.page(name).getByRole('region', { name: 'メンバー' }).getByRole('listitem');
-  equal(await eventually(`${count} members`, () => members.count() as Promise<number>, (found) => found === count), count, `${name} sees the members`);
-});
-
 Then('{person}の画面のどこにも{text}はない', async function (this: MeetUpWorld, name: string, text: string) {
   check(!(await this.page(name).content()).includes(text), `${text} is nowhere on the screen of ${name}`);
-});
-
-Then('{person}の画面に{text}ボタンが{int}つある', async function (this: MeetUpWorld, name: string, label: string, count: number) {
-  await visible(this.page(name).getByRole('button', { name: label }).nth(count - 1), `${count} buttons ${label}`);
-});
-
-When('{person}が削除の確認欄に{text}と入力する', async function (this: MeetUpWorld, name: string, word: string) {
-  await this.page(name).getByLabel('確認のため「削除」と入力してください').fill(word);
-});
-
-Then('{person}の画面にはセクションが{int}つだけある', async function (this: MeetUpWorld, name: string, count: number) {
-  equal(await this.page(name).getByRole('region').count(), count, `${name} sees ${count} section only`);
 });
 
 Then('ボードは今もリンクで開き、会議名は{text}である', async function (this: MeetUpWorld, title: string) {

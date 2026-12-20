@@ -2,16 +2,11 @@
 import { Given, Then, When } from '@cucumber/cucumber';
 import { BASE, parseBoardUrl, sim, snapshot, detectedMeeting, type Meeting } from '../support/app.js';
 import { check, equal, eventually, http } from '../support/harness.js';
-import { DEMO_TITLE } from '../support/parameters.js';
 import type { MeetUpWorld } from '../support/world.js';
 
 /** Starts a meeting the way the product does it: a note is recorded, Notion tells, the board link appears in the page. */
 Given('会議{text}が始まり、ボードのリンクがNotionのページに貼られている', async function (this: MeetUpWorld, title: string) {
   this.meeting = await detectedMeeting(title);
-});
-
-Given('デモ会議が始まり、ボードのリンクがNotionのページに貼られている', async function (this: MeetUpWorld) {
-  this.meeting = await detectedMeeting(DEMO_TITLE);
 });
 
 Given('Notionのページ{text}で会議ノートの文字起こしが始まっている', async function (this: MeetUpWorld, title: string) {
@@ -23,19 +18,11 @@ Then('Notionが何も知らせていないうちは、そのページにボー�
 });
 
 When('Notionがそのページの更新を署名付きで知らせる', async function (this: MeetUpWorld) {
-  equal((await sim.notify(this.note!.pageId)).status, 200, 'the signed webhook is accepted');
-});
-
-When('Notionが同じページの更新をもう一度署名付きで知らせる', async function (this: MeetUpWorld) {
-  equal((await sim.notify(this.note!.pageId)).status, 200, 'a repeated webhook is accepted');
+  equal((await sim.notify(this.note!.pageId)).status, 200, 'the signed webhook is accepted (again too)');
 });
 
 When('定期巡回が走る', async function (this: MeetUpWorld) {
   this.remember('swept', await sim.sweep());
-});
-
-When('定期巡回がもう一度走る', async function (this: MeetUpWorld) {
-  await sim.sweep();
 });
 
 Then('定期巡回が会議を1件以上作った', function (this: MeetUpWorld) {
@@ -58,11 +45,6 @@ Then('貼られたリンクはNotionのページ上の囲みブロックであ�
 
 Then('Notionのページのボードのリンクは{int}件のままである', async function (this: MeetUpWorld, count: number) {
   equal((await sim.boardLinks(this.note!.pageId)).length, count, `still exactly ${count} board link`);
-});
-
-Then('会議のタイトルは{text}で、会議は進行中である', async function (this: MeetUpWorld, title: string) {
-  const board = await snapshot(this.current);
-  equal([board.meeting.title, board.meeting.status], [title, 'live'], 'the meeting carries the title of the note and is live');
 });
 
 When('秘密のパスを含まない宛先にNotionの通知を装った要求が届く', async function (this: MeetUpWorld) {

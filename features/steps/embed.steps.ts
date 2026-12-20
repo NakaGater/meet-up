@@ -87,22 +87,16 @@ Then('Notionのページにはボードのリンクと同じリンクの埋め�
 
 const frameOf = (page: Page) => page.frameLocator('iframe[title="board"]');
 
-When('許可する側のページを開き、枠の中のボードに{person}として参加する', async function (this: MeetUpWorld, name: string) {
+When(/^(ブラウザがサードパーティのストレージを遮断している状態で、)?許可する側のページを開き、枠の中のボードに(\S+?)として参加する$/, async function (this: MeetUpWorld, blocked: string | undefined, name: string) {
   const state = embed(this);
-  state.inside = await this.env.open(state.allowed.origin, { board: false });
-  await join(frameOf(state.inside), name);
-});
-
-When('ブラウザがサードパーティのストレージを遮断している状態で、許可する側のページを開き、枠の中のボードに{person}として参加する', async function (this: MeetUpWorld, name: string) {
   // A browser that blocks third-party storage throws on the very access to localStorage inside a frame:
   // the framed board still opens (it only cannot remember the display name).
-  const blocking = await this.env.context();
+  const context = blocked ? await this.env.context() : undefined;
   // (A string, not a function: the transpiler would add helpers the page does not have.)
-  await blocking.addInitScript(
+  await context?.addInitScript(
     "if (window.top !== window) Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('The operation is insecure.', 'SecurityError'); } });",
   );
-  const state = embed(this);
-  state.inside = await this.env.open(state.allowed.origin, { board: false, context: blocking });
+  state.inside = await this.env.open(state.allowed.origin, { board: false, ...(context ? { context } : {}) });
   await join(frameOf(state.inside), name);
 });
 
@@ -145,10 +139,6 @@ When('埋め込みを有効にしていないボードの会議を、許可す�
   const state = embed(this);
   state.framed = (await detectedMeeting('N2 埋め込みなし')).url;
   state.inside = await this.env.open(state.allowed.origin, { board: false });
-});
-
-Then('ブラウザは許可する側の枠でもその表示を拒否する', async function (this: MeetUpWorld) {
-  await eventually('the frame of a board without the option to be refused', () => frameRefused(embed(this).inside), (refused) => refused);
 });
 
 Then('埋め込みを有効にしていないボードは、どんな枠も禁じている', async function () {

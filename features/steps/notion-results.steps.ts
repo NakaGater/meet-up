@@ -3,7 +3,6 @@ import { Then, When } from '@cucumber/cucumber';
 import { RESULTS_HEADING, type NoteBlock } from '../../src/core/results.js';
 import { BASE, byText, op, sim, snapshot } from '../support/app.js';
 import { check, equal, eventually, http } from '../support/harness.js';
-import type { BoardSnapshot } from '../../src/core/types.js';
 import type { MeetUpWorld } from '../support/world.js';
 
 /* ---------- the blocks at the end of the Notion page ---------- */
@@ -42,8 +41,8 @@ Then('結果の欄は決まった見出しで始まる', function (this: MeetUpW
   equal(textsOf(written(this))[0], RESULTS_HEADING, 'the section starts with its marker');
 });
 
-Then('結果の欄に最終の要約が載っている', function (this: MeetUpWorld) {
-  const ended = this.recall<BoardSnapshot>('ended');
+Then('結果の欄に最終の要約が載っている', async function (this: MeetUpWorld) {
+  const ended = await snapshot(this.current);
   check(textsOf(written(this)).includes(ended.meeting.summary.replace(/\s+/g, ' ').trim()), `the final summary is in the section: ${JSON.stringify(textsOf(written(this)))}`);
 });
 
