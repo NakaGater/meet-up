@@ -136,7 +136,7 @@ describe('the landing page by keyboard and by its content', () => {
         const alts = await page.locator('main img').evaluateAll((images) => images.map((image) => image.alt));
         assert.equal(alts.length, 4);
         for (const alt of alts) assert.ok(alt.length > 30, `a picture of the board says what it shows: "${alt}"`);
-        assert.equal((await page.locator('h1').innerText()).replace(/\s/g, ''), '会議が終わる前に、何が決まったかが見えている。');
+        assert.equal((await page.locator('h1').innerText()).replace(/\s/g, ''), '何が決まったか、パッと見える。');
         const text = await page.locator('body').innerText();
         for (const expected of ['¥0', '¥980', '¥4,980', '¥14,800', '予定価格・ベータ期間中は無料でお試しいただけます（変更の可能性があります）']) assert.ok(text.includes(expected), `${expected} is on the page`);
         assert.equal(await page.locator('a, button', { hasText: /購入|申し込|契約/ }).count(), 0, 'there is no buy button: billing is not implemented');

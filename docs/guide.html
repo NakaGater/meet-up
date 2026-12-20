@@ -454,7 +454,7 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 <div class="table-wrap"><table>
 <thead><tr><th>順</th><th>部分</th><th>内容と、その根拠</th></tr></thead>
 <tbody>
-<tr><th>1</th><td>最初の画面</td><td>見出し「会議が終わる前に、何が決まったかが見えている。」、説明、主ボタン、「デモを見る」、安心材料の 4 点（無料プランは月 5 会議・1 回 60 分まで＝<code>src/core/plans.ts</code>、クレジットカード不要＝課金は未実装、インストール不要、会議にボットは参加しない＝Notion が書いた文字起こしを読むだけ）。文字とボタンは静的な HTML で、スクリプトを待たずに表示されます</td></tr>
+<tr><th>1</th><td>最初の画面</td><td>見出し「何が決まったか、パッと見える。」、説明、主ボタン、「デモを見る」、安心材料の 4 点（無料プランは月 5 会議・1 回 60 分まで＝<code>src/core/plans.ts</code>、クレジットカード不要＝課金は未実装、インストール不要、会議にボットは参加しない＝Notion が書いた文字起こしを読むだけ）。文字とボタンは静的な HTML で、スクリプトを待たずに表示されます</td></tr>
 <tr><th>2</th><td>デモ <code>#demo</code></td><td>下の「デモ」のとおり。文章での説明（<code>&lt;details&gt;</code>）と、デモを飛ばすリンクが付きます</td></tr>
 <tr><th>3</th><td>課題と転換</td><td>3 つの困りごとと、「会議の『あと』ではなく、『あいだ』に効かせる。」</td></tr>
 <tr><th>4</th><td>比較表</td><td>「会議のあとに届く AI 議事録との違い」。他社の名前は出さず、一般的な型との違いだけを書いています</td></tr>
@@ -463,7 +463,7 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 <tr><th>7</th><td>読むもの・保存するもの <code>#data</code></td><td>6 項目。<a href="security.html">セキュリティ</a>とプライバシーポリシーの記載に合わせてあります（文字起こしの文は保存する・音声は扱わない、など）</td></tr>
 <tr><th>8</th><td>料金 <code>#pricing</code></td><td>Free を大きく、有料の 3 つは「予定価格」。課金は未実装なので購入のボタンはありません</td></tr>
 <tr><th>9</th><td>よくある質問 <code>#faq</code></td><td>8 問（<code>&lt;details&gt;</code>）。Notion 側のプランの条件は断定せず、Notion の案内を見るように書いています</td></tr>
-<tr><th>10</th><td>最後の帯とフッター</td><td>「次の会議を、決まる会議に。」と主ボタン、法務の草案とアカウント画面へのリンク</td></tr>
+<tr><th>10</th><td>最後の帯とフッター</td><td>「次の会議を、パッと決まる会議に。」と主ボタン、法務の草案とアカウント画面へのリンク</td></tr>
 </tbody></table></div>
 <p><strong>デモ</strong>は録画ではなく、<strong>製品と同じボード</strong>です。<code>web/demo.html</code>（束は <code>assets/demo.js</code>。紹介ページとは別の束で、紹介ページが <code>loading="lazy"</code> の iframe で読み込みます）が、製品の <code>&lt;App&gt;</code>・ストア・部品をそのまま描き、サーバーの代わりにページの中の会議（<code>web/src/demo/backend.ts</code>）につなぎます。この会議は、台本（<code>web/src/demo/script.ts</code>：発言と、それに対して AI が返す操作）を、サーバーと同じ規則（<code>src/core/board.ts</code> の <code>applyAiResult</code>・<code>applyHumanOp</code>）でボードに当てます。だから「AI は仮決定まで、確定は人」「人が直した内容を AI は上書きしない」も製品と同じに動き、再生を止めたとき・終わったあとは、見ている人がそのままカードを直し、仮決定を確定し、付箋を足せます。通信は一切なく、AI も動いていません（台本の会議は架空で、そのことはページの文章にも書いてあります）。編集はそのページの中だけで、読み込み直すと消えます。</p>
 <ul>
