@@ -49,6 +49,8 @@ class FakeNotionApi {
   private created = 0;
   /** The most children one page of a listing holds, whatever page size the client asks for (Notion: 100). */
   maxPageSize = 100;
+  /** The pages the connection was given. */
+  readonly pages = new Set<string>();
   readonly seen: Seen[] = [];
 
   /** Adds `block` as the last child of `parentId` (a page or a block); returns it as stored. */
@@ -111,6 +113,9 @@ class FakeNotionApi {
       const all = [...this.blocks.values()].filter((block) => block.type === 'meeting_notes');
       return [200, { results: all.slice(0, limit), has_more: all.length > limit }];
     }
+    // (Notion: a page is retrieved as a page; the id of a block that is no page is no page.)
+    const page = /^\/v1\/pages\/([^/]+)$/.exec(path);
+    if (method === 'GET' && page) return this.pages.has(page[1] as string) ? [200, { object: 'page', id: page[1] }] : [404, { code: 'object_not_found' }];
     const match = /^\/v1\/blocks\/([^/]+)(\/children)?$/.exec(path);
     if (!match) return [404, {}];
     const blockId = match[1] as string;
@@ -366,28 +371,37 @@ describe('HttpNotionGateway.findMeetingBlocks', () => {
 });
 
 describe('HttpNotionGateway.canReadPage', () => {
-  it('asks Notion once for the first child of the page, and says yes when Notion answers, with children or without', async () => {
+  it('asks Notion once for the page, as a page, and says yes when Notion has it for this connection', async () => {
     const { api, gateway, sleeps } = setup();
+    api.pages.add(PAGE);
     expect(await gateway.canReadPage(PAGE)).toBe(true);
-    api.add(PAGE, paragraph('x1', 'intro'));
     expect(await gateway.canReadPage(PAGE.replaceAll('-', '').toUpperCase())).toBe(true);
     expect(api.seen.map((seen) => [seen.method, seen.url])).toEqual([
-      ['GET', `https://api.notion.com/v1/blocks/${PAGE}/children?page_size=1`],
-      ['GET', `https://api.notion.com/v1/blocks/${PAGE}/children?page_size=1`],
+      ['GET', `https://api.notion.com/v1/pages/${PAGE}`],
+      ['GET', `https://api.notion.com/v1/pages/${PAGE}`],
     ]);
     expect(sleeps).toEqual([]);
   });
 
+  it('says no for a block that is no page, though the connection can read it and its children (security review)', async () => {
+    const { api, gateway } = setup();
+    api.pages.add(PAGE);
+    const block = api.add(PAGE, paragraph('x1', 'a block in the page'));
+    api.add(block.id, paragraph('x2', 'its child'), 'block_id');
+    expect(await gateway.canReadPage(block.id)).toBe(false);
+    expect(api.seen.map((seen) => seen.path)).toEqual([`/v1/pages/${block.id}`]);
+  });
+
   it.each([404, 400])('says no when Notion answers %d: no such page for this connection', async (status) => {
     const { api, gateway } = setup();
-    api.script('GET', `/v1/blocks/${PAGE}/children`, { status });
+    api.script('GET', `/v1/pages/${PAGE}`, { status });
     expect(await gateway.canReadPage(PAGE)).toBe(false);
     expect(api.seen).toHaveLength(1);
   });
 
   it.each([401, 403, 429, 500, 503])('fails when Notion answers %d, after the one request: whoever registers a page is not kept waiting for retries', async (status) => {
     const { api, gateway, sleeps } = setup();
-    api.script('GET', `/v1/blocks/${PAGE}/children`, { status }, { status });
+    api.script('GET', `/v1/pages/${PAGE}`, { status }, { status });
     await expect(gateway.canReadPage(PAGE)).rejects.toMatchObject({ name: 'NotionHttpError', status });
     expect(api.seen).toHaveLength(1);
     expect(sleeps).toEqual([]);
@@ -395,7 +409,7 @@ describe('HttpNotionGateway.canReadPage', () => {
 
   it('fails when Notion does not answer, and refuses what is no Notion id without a request', async () => {
     const { api, gateway } = setup();
-    api.script('GET', `/v1/blocks/${PAGE}/children`, { throws: new Error('connection reset') });
+    api.script('GET', `/v1/pages/${PAGE}`, { throws: new Error('connection reset') });
     await expect(gateway.canReadPage(PAGE)).rejects.toThrow('connection reset');
     expect(api.seen).toHaveLength(1);
     await expect(gateway.canReadPage('../users/me')).rejects.toBeInstanceOf(InvalidNotionIdError);

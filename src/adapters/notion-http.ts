@@ -215,12 +215,13 @@ export class HttpNotionGateway implements NotionGateway {
 
   /** Every child block of `blockId`, following pagination from `cursor` on. */
   /**
-   * ONE request, made once (it runs in the http function: a rate limit is not waited out): the first child
-   * of the page, which Notion lists only for a page the connection was given. "Not there" (404: no such
-   * page for this connection) and "not a block" (400) are a no; anything else rejects.
+   * ONE request, made once (it runs in the http function: a rate limit is not waited out): the page,
+   * retrieved AS A PAGE, which Notion answers only for a page the connection was given (the id of a block
+   * in such a page is no page: only pages are watched). "Not there" (404: no such page for this
+   * connection) and "not an id" (400) are a no; anything else rejects.
    */
   async canReadPage(pageId: string): Promise<boolean> {
-    const path = blockPath(pageId, '/children?page_size=1');
+    const path = `/v1/pages/${requireNotionId(pageId)}`;
     try {
       await this.request('GET', path, undefined, 1);
       return true;
