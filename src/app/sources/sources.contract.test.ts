@@ -39,7 +39,7 @@ function registered(): MeetingSourceProvider[] {
   const sources = createSourceRegistry();
   const creation = createCreation(k, createUsage(k, metering), createLinks(k, sources));
   const accounts = createAccounts(deps, config, false, metering, notionPages(deps.orgConnections));
-  registerSources(sources, { k, creation, accounts, publicConnection: false });
+  registerSources(sources, { k, creation, accounts, metering, publicConnection: false });
   return sources.all();
 }
 

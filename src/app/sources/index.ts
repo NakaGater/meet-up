@@ -6,6 +6,7 @@ import type { MeetingSourceProvider, SourceRegistry } from '../../core/ports.js'
 import type { Accounts } from '../accounts.js';
 import type { Creation } from '../meetings/creation.js';
 import type { Kernel } from '../meetings/kernel.js';
+import type { Metering } from '../metering.js';
 import { createNotionSource } from './notion.js';
 import { createSlackSource } from './slack.js';
 
@@ -14,6 +15,7 @@ export interface SourceContext {
   k: Kernel;
   creation: Pick<Creation, 'ensure' | 'ensureAll'>;
   accounts: Pick<Accounts, 'readerOf' | 'claimOf'>;
+  metering: Pick<Metering, 'planOf'>;
   /** Whether the deployment has its public Notion connection (people can sign in). */
   publicConnection: boolean;
 }

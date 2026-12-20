@@ -310,7 +310,10 @@ export function createTicks(
       }
     }
 
-    if (!final) return true;
+    // A meeting that gets no AI keeps no chain of its own going: the sweep sends it a tick whenever its
+    // chain has been silent for long enough (`recoverChains`), which stores what was said, ends it when
+    // its source ended, and takes the chain up again once the AI is allowed.
+    if (!final) return !meeting.usageLimited;
     // Nothing was left to digest on this final pass: the model still gets one call to close the board
     // (reserved like every call; none for a meeting that ended meanwhile or has no budget left).
     const reserved = digested && (await allowed()) ? await reserveCall(meetingId, (current) => current.status !== 'ended') : undefined;

@@ -31,6 +31,7 @@ import {
   attemptSignIn,
   connectionWebhook,
   deliver,
+  endLive,
   expectAppError,
   inviteToken,
   joinAs,
@@ -996,6 +997,8 @@ describe('handing a page over to another reader', () => {
 
   it('switches the live meeting of the page to the new reader\'s connection from the next read on; who the meeting was created for is not rewritten', async () => {
     const t = await teamWithPages();
+    // (A third live board: more than the free plan has at once.)
+    await t.app.setAccountPlan(ADMIN, t.a.orgId, { plan: 'team' });
     const [meeting] = (await t.meetings.listMeetings(t.a.orgId, 10)).meetings.filter((found) => found.source.type === 'notion' && found.source.pageId === PAGE) as [Meeting];
     // Bob's connection sees the same page and block (it is shared with him), with what is said there.
     record(t.b.notion, PAGE, BLOCK);
@@ -1020,6 +1023,8 @@ describe('handing a page over to another reader', () => {
 
   it('keeps the team\'s records going when the first reader leaves: the page is still read, with the reader it was handed to', async () => {
     const t = await teamWithPages();
+    // (A third live board: more than the free plan has at once.)
+    await t.app.setAccountPlan(ADMIN, t.a.orgId, { plan: 'team' });
     t.b.notion.sharePage(PAGE);
     await t.app.setPageReader(t.a.write, PAGE, USER_B);
     await t.app.setMemberRole(t.a.write, USER_B, 'owner');
@@ -1326,6 +1331,7 @@ describe('deleting an account is scheduled first', () => {
     expect((await pagesOf(t, a)).map((page) => [page.pageId, page.readerId, page.needsReader])).toEqual([[PAGE_2, USER_B, true], [PAGE, USER_A, false]]);
     expect((await membersOf(t, a)).map((member) => [member.id, member.role])).toEqual([[USER_A, 'owner'], [USER_B, 'member']]);
     expect(await titlesOf(t, a)).toEqual(['Notes of Ann']);
+    await endLive(t, t.a.orgId);
     record(a.notion, PAGE, pageId(950));
     expect(await deliver(t, t.hook, PAGE)).toBe('page_changed');
     expect((await liveOf(t)).some((live) => live.blockId === pageId(950) && live.userId === USER_A)).toBe(true);

@@ -398,7 +398,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
   const transcripts = createTranscripts(k, sources);
   const creation = createCreation(k, usage, links);
   const pushTokens = createPushTokens(k);
-  const { notion, slack } = registerSources(sources, { k, creation, accounts, publicConnection });
+  const { notion, slack } = registerSources(sources, { k, creation, accounts, metering, publicConnection });
 
   return {
     ...notion.routes,

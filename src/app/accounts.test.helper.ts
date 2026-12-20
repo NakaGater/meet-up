@@ -216,6 +216,14 @@ export function justBefore(w: World, orgId: string | undefined, method: 'get' | 
   w.config.forOrg = (id: string) => (id === orgId ? hook(forOrg(id)) : forOrg(id));
 }
 
+/** The live meetings of account `orgId` are over, as far as the store goes: they stand in the way of no further one (the plan's cap on live boards). */
+export async function endLive(w: World, orgId: string): Promise<void> {
+  for (const meetingId of await w.meetings.listLiveMeetingIds()) {
+    const meeting = await w.meetings.getMeeting(meetingId);
+    if (meeting?.orgId === orgId) await w.meetings.commit({ ...meeting, status: 'ended', writeCount: meeting.writeCount + 1 }, meeting.writeCount, []);
+  }
+}
+
 export const warnings = (w: World): Array<Record<string, unknown>> => w.log.entries.filter((entry) => entry.level === 'warn').map((entry) => ({ ...entry.data }));
 export const refusals = (w: World): Array<Record<string, unknown>> => warnings(w).filter((entry) => 'reason' in entry);
 export const keys = async (w: World, orgId?: string): Promise<string[]> => (await (orgId ? w.config.forOrg(orgId) : w.config).list('')).map((entry) => entry.key);

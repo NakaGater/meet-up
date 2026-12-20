@@ -5,6 +5,7 @@
 import { hashKey, safeEqual } from '../../core/auth.js';
 import { parseWebhook, verifySignature } from '../../core/notion.js';
 import { DEFAULT_ORG_ID } from '../../core/org.js';
+import { PLANS } from '../../core/plans.js';
 import type { MeetingSourceProvider, NotionGateway, SourcedMeeting } from '../../core/ports.js';
 import type { DetectedMeetingBlock } from '../../core/types.js';
 import type { App, WebhookSetup } from '../app.js';
@@ -24,7 +25,7 @@ import type { SourceContext } from './index.js';
 import { notionOf as gatewayOf, notionPages } from './notion-pages.js';
 import type { NotionSource } from './notion-pages.js';
 
-export function createNotionSource({ k, creation, accounts, publicConnection }: SourceContext) {
+export function createNotionSource({ k, creation, accounts, metering, publicConnection }: SourceContext) {
   const { deps, config, meetings, clock, ids, log, nowMs, requireAdmin } = k;
   const notionOf = gatewayOf(deps.orgConnections);
   const pages = notionPages(deps.orgConnections);
@@ -46,14 +47,28 @@ export function createNotionSource({ k, creation, accounts, publicConnection }: 
   const notionSourceKey = (orgId: string, blockId: string): string =>
     orgId === DEFAULT_ORG_ID ? `notion:${blockId}` : `org:${orgId}:notion:${blockId}`;
 
-  /** Whether one more board of org `orgId` may go live (see `AppConfig.maxLiveMeetingsPerOrg`): only that org's boards count. */
-  async function hasRoomForOrg(orgId: string): Promise<boolean> {
-    let live = 0;
+  /**
+   * What keeps one more board of account `orgId` from going live ('' = nothing): `org`, the account has as
+   * many as it may (the lower of `AppConfig.maxLiveMeetingsPerOrg` and its plan's `liveMeetings`), or
+   * `all`, the accounts together have `AppConfig.maxLiveAccountMeetings`. The default org's boards count for neither.
+   */
+  async function fullFor(orgId: string): Promise<'' | 'org' | 'all'> {
+    let own = 0;
+    let all = 0;
     for (const meetingId of await meetings.listLiveMeetingIds()) {
-      if ((await meetings.getMeeting(meetingId))?.orgId === orgId) live += 1;
+      const live = (await meetings.getMeeting(meetingId))?.orgId ?? DEFAULT_ORG_ID;
+      if (live !== DEFAULT_ORG_ID) all += 1;
+      if (live === orgId) own += 1;
     }
-    return live < config.maxLiveMeetingsPerOrg;
+    if (all >= config.maxLiveAccountMeetings) return 'all';
+    const { liveMeetings = config.maxLiveMeetingsPerOrg } = PLANS[(await metering.planOf(orgId)).plan];
+    return own >= Math.min(liveMeetings, config.maxLiveMeetingsPerOrg) ? 'org' : '';
   }
+  /** What the log says of a board that was not made. */
+  const FULL = {
+    org: 'too many live boards of the org: this meeting gets none for now',
+    all: 'too many live boards of all accounts: this meeting gets none for now',
+  };
 
   const provider: MeetingSourceProvider<NotionSource, DetectedMeetingBlock> = {
     type: 'notion',
@@ -66,9 +81,10 @@ export function createNotionSource({ k, creation, accounts, publicConnection }: 
     sourceKeys: (orgId, source) => [notionSourceKey(orgId, source.blockId)],
     async hasRoom(orgId) {
       // The default org is the deployment's own: it has no cap, as before there were orgs.
-      if (orgId === DEFAULT_ORG_ID || (await hasRoomForOrg(orgId))) return true;
-      // Stryker disable next-line StringLiteral: log text
-      log.warn('too many live boards of the org: this meeting gets none for now', { orgId });
+      if (orgId === DEFAULT_ORG_ID) return true;
+      const full = await fullFor(orgId);
+      if (full === '') return true;
+      log.warn(FULL[full], { orgId });
       return false;
     },
     async postLink(orgId, userId, block, url) {

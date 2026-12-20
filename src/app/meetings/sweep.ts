@@ -108,8 +108,9 @@ export function createSweep(k: Kernel, sources: SourceRegistry, accounts: Watchi
       const { tickSeq, tickClaimedAt, createdAt } = meeting;
       const seq = chainRecovery({ tickSeq, tickClaimedAt, createdAt, now: clock.now() }, staleSeconds);
       if (seq === undefined) continue;
-      // Stryker disable next-line StringLiteral: log text
-      log.warn('tick chain silent, sending its tick again', { ...ref(meeting), seq });
+      // (A meeting whose AI the plan stopped has no chain by design: this tick is all it gets.)
+      if (meeting.usageLimited) log.info('meeting without AI: sending its tick again', { ...ref(meeting), seq });
+      else log.warn('tick chain silent, sending its tick again', { ...ref(meeting), seq });
       await scheduler.scheduleTick(meetingId, 0, seq);
     }
   }
