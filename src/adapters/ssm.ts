@@ -9,6 +9,10 @@ import { GetParametersCommand, type SSMClient } from '@aws-sdk/client-ssm';
  * `notion-oauth-client-secret` (the client secret of the public Notion connection) exists only in a deployment that
  * lets customers connect their own workspace; only the http function names it then.
  */
+/**
+ * `stripe-secret-key` (Stripe's secret or restricted API key) and `stripe-webhook-secret` (the signing secret of the
+ * webhook endpoint, `whsec_…`) exist only in a deployment that takes payments; the http and the sweep function name them then.
+ */
 export const SECRET_NAMES = [
   'notion-token',
   'admin-key',
@@ -17,6 +21,8 @@ export const SECRET_NAMES = [
   'slack-signing-secret',
   'slack-bot-token',
   'notion-oauth-client-secret',
+  'stripe-secret-key',
+  'stripe-webhook-secret',
 ] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 export type Secrets = Partial<Record<SecretName, string>>;

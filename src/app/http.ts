@@ -166,6 +166,15 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
     },
   ],
   [
+    'POST',
+    // The payment provider's events: no secret in the path, every request is signed over its body as it was sent (and refused unless it is).
+    '/webhooks/stripe',
+    async (app, _id, _key, request) => {
+      await app.handleBillingWebhook(request.body, request.headers['stripe-signature']);
+      return ok({ ok: true });
+    },
+  ],
+  [
     'GET',
     // "Sign in with Notion" begins here: on to Notion, with the state in a cookie of this browser.
     NOTION_OAUTH_START_PATH,
@@ -240,6 +249,9 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
       return NO_CONTENT;
     },
   ],
+  // Paid subscriptions (owners): the answer names the page of the payment provider to go to.
+  ['POST', '/api/account/checkout', async (app, _id, _key, request) => ok(await app.startCheckout(callerOf(request), fieldIn(request.body, 'plan')))],
+  ['POST', '/api/account/billing-portal', async (app, _id, _key, request) => ok(await app.openBillingPortal(callerOf(request)))],
   [
     'GET',
     // 「プランを見る」, from a board, a Notion page or the account screen: counted, then on to a fixed page of this site.

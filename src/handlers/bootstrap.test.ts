@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { ApiGatewayManagementApiClient, DeleteConnectionCommand } from '@aws-sdk/client-apigatewaymanagementapi';
 import { DecryptCommand, EncryptCommand, KMSClient } from '@aws-sdk/client-kms';
 import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
@@ -9,7 +10,7 @@ import { FakeKms } from '../adapters/kms.test.helper.js';
 import { meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
 import type { SummarizerInput } from '../core/ports.js';
 import type { Meeting } from '../core/types.js';
-import { appConfigFromEnv, createRuntimeLoader, lazySummarizer, log, notionOAuthFromEnv, summarizerFromEnv } from './bootstrap.js';
+import { appConfigFromEnv, billingFromEnv, createRuntimeLoader, lazySummarizer, log, notionOAuthFromEnv, summarizerFromEnv } from './bootstrap.js';
 import { ADMIN_KEY, ORIGIN_SECRET, httpEvent, sqsEvent, wsEvent } from '../local/lambda-world.test.helper.js';
 import { SlackSimulator } from '../local/slack-sim.js';
 
@@ -238,6 +239,62 @@ describe('notionOAuthFromEnv', () => {
     const client = fresh.notionOAuthFromEnv({ NOTION_OAUTH_CLIENT_ID: CLIENT_ID }, { 'notion-oauth-client-secret': CLIENT_SECRET });
     await expect(client?.exchangeCode('c', 'https://b/cb')).rejects.toMatchObject({ status: 500 });
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('billingFromEnv', () => {
+  const PRICES = { STRIPE_PRICE_PERSONAL: 'price_personal1', STRIPE_PRICE_TEAM: 'price_team1', STRIPE_PRICE_BUSINESS: 'price_business1' };
+  const KEYS = { 'stripe-secret-key': 'sk_test_SECRET-KEY-do-not-leak', 'stripe-webhook-secret': 'whsec_SIGNING-SECRET-do-not-leak' };
+
+  it('is off (undefined) while nothing of it is configured', () => {
+    expect(billingFromEnv({}, {})).toBeUndefined();
+    expect(billingFromEnv({ STRIPE_PRICE_PERSONAL: '', STRIPE_PRICE_TEAM: '', STRIPE_PRICE_BUSINESS: '' }, { 'notion-token': 'x' })).toBeUndefined();
+  });
+
+  it('is on with the two secrets and the three prices: the gateway signs with the key, asks Stripe, and knows which price is which plan', async () => {
+    const fetcher = vi.fn(async () => Response.json({ id: 'sub_1', customer: 'cus_1', status: 'active', cancel_at_period_end: false, current_period_end: 1_769_904_000, items: { data: [{ price: { id: 'price_team1' } }] } }));
+    const gateway = billingFromEnv(PRICES, KEYS, fetcher as unknown as typeof fetch);
+    expect(await gateway?.subscription('sub_1')).toMatchObject({ id: 'sub_1', plan: 'team', status: 'active' });
+    const [target, init] = fetcher.mock.calls[0] as unknown as [string, { headers: Record<string, string> }];
+    expect(target).toBe('https://api.stripe.com/v1/subscriptions/sub_1');
+    expect(init.headers.authorization).toBe('Bearer sk_test_SECRET-KEY-do-not-leak');
+    // The signing secret is the one webhook requests are checked with.
+    const body = '{}';
+    const signature = `t=1700000000,v1=${createHmac('sha256', KEYS['stripe-webhook-secret']).update(`1700000000.${body}`).digest('hex')}`;
+    expect(gateway?.verify(body, signature, 1_700_000_000_000)).toBe(true);
+  });
+
+  it.each([
+    ['the secret key', PRICES, { 'stripe-webhook-secret': KEYS['stripe-webhook-secret'] }, 'stripe-secret-key'],
+    ['the signing secret', PRICES, { 'stripe-secret-key': KEYS['stripe-secret-key'] }, 'stripe-webhook-secret'],
+    ['a price', { ...PRICES, STRIPE_PRICE_TEAM: undefined }, KEYS, 'STRIPE_PRICE_TEAM'],
+    ['an empty price', { ...PRICES, STRIPE_PRICE_BUSINESS: '' }, KEYS, 'STRIPE_PRICE_BUSINESS'],
+    ['everything but one price', { STRIPE_PRICE_PERSONAL: 'price_personal1' }, {}, 'stripe-secret-key, stripe-webhook-secret, STRIPE_PRICE_TEAM, STRIPE_PRICE_BUSINESS'],
+    ['the prices (only the keys are there)', {}, KEYS, 'STRIPE_PRICE_PERSONAL, STRIPE_PRICE_TEAM, STRIPE_PRICE_BUSINESS'],
+  ])('refuses to start half configured, without %s: the error names what is missing and no value', (_case, env, secrets, missing) => {
+    let message = '';
+    try {
+      billingFromEnv(env, secrets);
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toBe(`Error: Billing is configured in part: missing ${missing}`);
+    expect(message).not.toContain('do-not-leak');
+  });
+
+  it('refuses a price that is no price id (a product id, say), naming the setting', () => {
+    expect(() => billingFromEnv({ ...PRICES, STRIPE_PRICE_TEAM: 'prod_team1' }, KEYS)).toThrow('STRIPE_PRICE_TEAM must be a Stripe price id (price_…)');
+    expect(() => billingFromEnv({ ...PRICES, STRIPE_PRICE_PERSONAL: 'xprice_1' }, KEYS)).toThrow('STRIPE_PRICE_PERSONAL must be a Stripe price id (price_…)');
+  });
+
+  it('a function starts with it, and does not start half configured', async () => {
+    ssmHoldsSecrets({ '/meet-up/stripe-secret-key': KEYS['stripe-secret-key'], '/meet-up/stripe-webhook-secret': KEYS['stripe-webhook-secret'] });
+    const SECRET_NAMES = 'stripe-secret-key,stripe-webhook-secret';
+    await expect(createRuntimeLoader({ ...WIRING, SECRET_NAMES })()).rejects.toThrow('Billing is configured in part: missing STRIPE_PRICE_PERSONAL');
+    const { app } = await createRuntimeLoader({ ...WIRING, ...PRICES, SECRET_NAMES })();
+    // Billing is on: the webhook is there and refuses what is not signed (off, it would not be there at all).
+    await expect(app.handleBillingWebhook('{}', undefined)).rejects.toMatchObject({ code: 'invalid' });
+    await expect((await createRuntimeLoader(WIRING)()).app.handleBillingWebhook('{}', undefined)).rejects.toMatchObject({ code: 'not_found' });
   });
 });
 

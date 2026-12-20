@@ -116,8 +116,8 @@ describe('parseSecretNames', () => {
 
   it('rejects an unknown name, listing the known ones', () => {
     expect(() => parseSecretNames('admin-key,db-password')).toThrow(
-      'Unknown secret "db-password" in SECRET_NAMES (expected: notion-token, admin-key, anthropic-api-key, origin-secret, slack-signing-secret, slack-bot-token, notion-oauth-client-secret)',
+      'Unknown secret "db-password" in SECRET_NAMES (expected: notion-token, admin-key, anthropic-api-key, origin-secret, slack-signing-secret, slack-bot-token, notion-oauth-client-secret, stripe-secret-key, stripe-webhook-secret)',
     );
-    expect(SECRET_NAMES).toEqual(['notion-token', 'admin-key', 'anthropic-api-key', 'origin-secret', 'slack-signing-secret', 'slack-bot-token', 'notion-oauth-client-secret']);
+    expect(SECRET_NAMES).toEqual(['notion-token', 'admin-key', 'anthropic-api-key', 'origin-secret', 'slack-signing-secret', 'slack-bot-token', 'notion-oauth-client-secret', 'stripe-secret-key', 'stripe-webhook-secret']);
   });
 });

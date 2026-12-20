@@ -16,10 +16,11 @@ export const ORIGIN_SECRET = 'origin-secret-0123456789abcdef0123456789';
 export const ADMIN_KEY = 'admin-key-0123456789abcdef0123456789ab';
 export const PAGE = '11111111-2222-4333-8444-555555555555';
 
-export function createWorld(overrides: Partial<AppConfig> = {}) {
+/** `billing`: the app takes payments, through the simulated Stripe. */
+export function createWorld(overrides: Partial<AppConfig> = {}, billing = false) {
   const world = createMemoryWorld();
   const config = defaultConfig({ publicBaseUrl: 'https://board.example', adminKey: ADMIN_KEY, ...overrides });
-  const app = createApp(world, config);
+  const app = createApp(billing ? { ...world, billing: world.stripeGateway } : world, config);
   return { ...world, app, appOf: async () => app, originSecretOf: async () => ORIGIN_SECRET };
 }
 export type World = ReturnType<typeof createWorld>;

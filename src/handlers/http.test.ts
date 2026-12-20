@@ -322,6 +322,36 @@ describe('http handler: request decoding', () => {
   });
 });
 
+describe('http handler: the payment provider\'s webhook', () => {
+  function billingSetup() {
+    const w = createWorld({}, true);
+    const run = makeHttpHandler(w.appOf, w.log, async () => ORIGIN_SECRET);
+    const post = async (body: string, signature: string, base64 = false) => (await run(httpEvent('POST', '/webhooks/stripe', { body, base64, headers: { 'Stripe-Signature': signature } }))) as APIGatewayProxyStructuredResultV2;
+    return { w, post };
+  }
+  // (A signed body that is acted on is one whose signature was checked over exactly the bytes Stripe sent.)
+  const body = JSON.stringify({ id: 'evt_1', type: 'charge.succeeded', note: '領収書 ✓', data: { object: {} } });
+
+  it('checks the signature over the body as it was sent: also one API Gateway hands over base64-encoded', async () => {
+    const { w, post } = billingSetup();
+    const signature = w.stripe.sign(body);
+    expect((await post(body, signature)).statusCode).toBe(200);
+    expect((await post(Buffer.from(body, 'utf8').toString('base64'), signature, true)).statusCode).toBe(200);
+    // The encoded text is not what was signed, and neither is a body one byte longer.
+    const refused = await post(Buffer.from(body, 'utf8').toString('base64'), signature);
+    expect([refused.statusCode, refused.body]).toEqual([400, '{"error":"invalid","message":"invalid"}']);
+    expect((await post(Buffer.from(`${body}\n`, 'utf8').toString('base64'), signature, true)).statusCode).toBe(400);
+    expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([1, 2].map(() => ({ level: 'warn', message: 'billing webhook refused', data: undefined })));
+  });
+
+  it('is behind the origin check like every route', async () => {
+    const { w } = billingSetup();
+    const run = makeHttpHandler(w.appOf, w.log, async () => ORIGIN_SECRET);
+    const result = (await run(httpEvent('POST', '/webhooks/stripe', { body, direct: true, headers: { 'Stripe-Signature': w.stripe.sign(body) } }))) as APIGatewayProxyStructuredResultV2;
+    expect(result.statusCode).toBe(403);
+  });
+});
+
 describe('http handler: the Notion webhook path (second audit, N4)', () => {
   const eventBody = (w: World): string =>
     JSON.stringify({ id: 'aaaaaaaa-0000-4000-8000-000000000001', timestamp: w.clock.now(), type: 'page.content_updated', entity: { id: PAGE, type: 'page' }, data: {} });

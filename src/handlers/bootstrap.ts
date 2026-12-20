@@ -18,13 +18,14 @@ import { CachedOrgConnections } from '../adapters/org-connections.js';
 import { KmsOrgTokenStore, noOrgTokens } from '../adapters/org-tokens.js';
 import { HttpSlackGateway } from '../adapters/slack-http.js';
 import { SqsTickScheduler } from '../adapters/sqs.js';
+import { HttpStripeGateway } from '../adapters/stripe-http.js';
 import { loadSecrets, parseSecretNames } from '../adapters/ssm.js';
 import type { Secrets } from '../adapters/ssm.js';
 import { jsonLogger, memoizeAsync, randomIds, requireEnv, sleep, systemClock } from '../adapters/system.js';
 import { createApp, type App } from '../app/app.js';
 import { defaultConfig, tuningFromEnv } from '../app/config.js';
 import type { AppConfig } from '../app/config.js';
-import type { Logger, NotionGateway, NotionOAuthClient, SlackGateway, Summarizer } from '../core/ports.js';
+import type { BillingGateway, Logger, NotionGateway, NotionOAuthClient, SlackGateway, Summarizer } from '../core/ports.js';
 
 export const log = jsonLogger((line) => console.log(line));
 
@@ -39,6 +40,9 @@ export const log = jsonLogger((line) => console.log(line));
  *  SLACK_TEAM_ID, SLACK_APP_ID   the one Slack workspace / app whose events are acted on (http; without both the events route answers 404)
  *  NOTION_OAUTH_CLIENT_ID  client id of the public Notion connection (http). Customers can connect a workspace only when it is set
  *                        AND the function was given the secret `notion-oauth-client-secret`; otherwise the install routes answer 404
+ *  STRIPE_PRICE_PERSONAL, STRIPE_PRICE_TEAM, STRIPE_PRICE_BUSINESS   the Stripe price of each paid plan (http, sweep). Payments are taken
+ *                        only when all three are set AND the function was given the secrets `stripe-secret-key` and
+ *                        `stripe-webhook-secret`; none of the five = billing off; a part of them = the function does not start
  *  NOTION_WORKSPACE_ID   the Notion workspace of the deployment's own token (http): it cannot be connected through the public connection as well
  *  MAX_LIVE_MEETINGS_PER_ORG  most live boards of one org other than the default one (default 10)
  *  MONTHLY_AI_HOURS_CAP  the free plan's pool: most metered AI hours of all accounts on the free plan per calendar month (tick, http; unset = none)
@@ -100,6 +104,31 @@ export function notionOAuthFromEnv(env: NodeJS.ProcessEnv, secrets: Secrets, fet
   return clientId && clientSecret ? new HttpNotionOAuthClient({ clientId, clientSecret, fetch: fetcher }) : undefined;
 }
 
+const PRICE_SETTINGS = { personal: 'STRIPE_PRICE_PERSONAL', team: 'STRIPE_PRICE_TEAM', business: 'STRIPE_PRICE_BUSINESS' } as const;
+const BILLING_SECRETS = ['stripe-secret-key', 'stripe-webhook-secret'] as const;
+
+/**
+ * The payment provider of the deployment, or undefined (billing is off) while NOTHING of it is configured:
+ * the secrets `stripe-secret-key` and `stripe-webhook-secret`, and one price id per paid plan
+ * (STRIPE_PRICE_PERSONAL, STRIPE_PRICE_TEAM, STRIPE_PRICE_BUSINESS). A part of them is a start-up error
+ * that names what is missing (never a value): nothing is sold half configured.
+ */
+export function billingFromEnv(env: NodeJS.ProcessEnv, secrets: Secrets, fetcher: typeof fetch = fetch): BillingGateway | undefined {
+  const settings = Object.values(PRICE_SETTINGS);
+  const missing = [...BILLING_SECRETS.filter((name) => !secrets[name]), ...settings.filter((name) => !env[name])];
+  if (missing.length === BILLING_SECRETS.length + settings.length) return undefined;
+  if (missing.length > 0) throw new Error(`Billing is configured in part: missing ${missing.join(', ')}`);
+  for (const name of settings) {
+    if (!(env[name] as string).startsWith('price_')) throw new Error(`${name} must be a Stripe price id (price_…)`);
+  }
+  return new HttpStripeGateway({
+    secretKey: secrets['stripe-secret-key'] as string,
+    webhookSecret: secrets['stripe-webhook-secret'] as string,
+    prices: { personal: env.STRIPE_PRICE_PERSONAL as string, team: env.STRIPE_PRICE_TEAM as string, business: env.STRIPE_PRICE_BUSINESS as string },
+    fetch: fetcher,
+  });
+}
+
 /** A summarizer whose model client is created by `create` on the first `summarize`, then kept. */
 export function lazySummarizer(create: () => Summarizer): Summarizer {
   let summarizer: Summarizer | undefined;
@@ -154,6 +183,7 @@ export async function build(env: NodeJS.ProcessEnv): Promise<Runtime> {
         clock: systemClock,
       }),
       notionOAuth: notionOAuthFromEnv(env, secrets),
+      billing: billingFromEnv(env, secrets),
       summarizer: summarizerFromEnv(env, secrets),
       clock: systemClock,
       ids: randomIds,
