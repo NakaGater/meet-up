@@ -6,56 +6,264 @@
     <meta name="referrer" content="no-referrer" />
     <meta name="robots" content="noindex" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="description" content="Notion の AI ミーティングノートの文字起こしを、会議中に、みんなで直せる共有ボードにするサービスです。" />
-    <title>{{name}} — 会議中に、議事を共有ボードにする</title>
+    <meta name="description" content="Notion の AI ミーティングノートの文字起こしを、会議のあいだに、論点・選択肢・決定・アクションのボードにします。参加者の全員で直せて、決定を確定するのは人です。無料プランあり。" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="{{name}} — 会議が終わる前に、何が決まったかが見えている。" />
+    <meta property="og:description" content="Notion の AI ミーティングノートの文字起こしを、会議のあいだに、論点・選択肢・決定・アクションのボードにします。" />
+    <meta property="og:image" content="{{origin}}/welcome-og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="会議中のボード。論点「定期購入をいつリリースするか」に二つの選択肢と根拠が並び、AI の仮決定に「確定」のボタンが付いている。" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <title>{{name}} — 会議が終わる前に、何が決まったかが見えている。</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body class="lp">
     <a class="skip" href="#main">本文へ移動</a>
-    <header class="lp-head">
-      <p class="wordmark">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
-        <span class="wordmark-name">{{name}}</span>
-      </p>
-      <nav aria-label="ページ内">
-        <ul class="lp-nav">
-          <li><a href="#how">使い方</a></li>
-          <li><a href="#data">扱うデータ</a></li>
-          <li><a href="#pricing">料金</a></li>
-        </ul>
-      </nav>
+    <header class="lp-head" id="top">
+      <div class="lp-head-in">
+        <p class="wordmark">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+          <span class="wordmark-name">{{name}}</span>
+        </p>
+        <nav aria-label="ページ内">
+          <ul class="lp-nav">
+            <li><a href="#demo">デモ</a></li>
+            <li><a href="#features">できること</a></li>
+            <li><a href="#how">始め方</a></li>
+            <li><a href="#pricing">料金</a></li>
+            <li><a href="#faq">よくある質問</a></li>
+          </ul>
+        </nav>
+        <a class="btn lp-head-cta" data-tone="primary" href="/oauth/notion/start">無料で始める</a>
+      </div>
     </header>
 
     <main id="main">
       <section class="lp-hero" aria-labelledby="lp-title">
-        <h1 id="lp-title">会議の文字起こしが、会議のあいだに、みんなで直せるボードになる</h1>
-        <p class="lp-lead">Notion の AI ミーティングノートの文字起こしを AI が整理し、議題・論点・選択肢・決定・未決事項・アクションのボードを、会議中に作り続けます。ボードは参加者の全員で直せます。</p>
-        <p class="lp-cta">
-          <a class="btn" data-tone="primary" data-size="lg" href="/oauth/notion/start">Notion でサインイン</a>
+        <p class="lp-eyebrow"><span class="lp-chip" data-kind="issue">Notion の AI ミーティングノートと使う</span></p>
+        <h1 id="lp-title">会議が終わる前に、<span class="lp-keep"><span class="lp-mark">何が決まったか</span>が見えている。</span></h1>
+        <p class="lp-lead">Notion の AI ミーティングノートの文字起こしを、会議のあいだに AI が整理します。論点・選択肢・決定・アクションが並ぶ 1 枚のボードを、参加者の全員で見て、その場で直せます。</p>
+        <p class="lp-cta" id="lp-cta">
+          <a class="btn" data-tone="primary" data-size="lg" href="/oauth/notion/start">無料で始める</a>
+          <a class="btn" data-size="lg" href="#demo">デモを見る<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg></a>
         </p>
-        <p class="lp-note">サインインしても、Notion のページや内容が変わることはありません。接続は、アカウント画面からいつでも外せます。</p>
-        <figure class="lp-shot">
-          <picture>
-            <source srcset="./welcome-board-dark.png" media="(prefers-color-scheme: dark)" />
-            <img src="./welcome-board-light.png" width="1600" height="1125" alt="ボードのマップ表示。「告知とキャンペーン」と「サポート体制」の二つの議題の列に、論点、選択肢、賛成の根拠、懸念・反対、未決、アクションのカードが読める大きさで並ぶ。左の論点には「仮決定」の帯があり、「これは決定で合っていますか？」と確定・まだのボタンが付いている。上部に会議名と「LIVE」の表示がある。" />
-          </picture>
-          <figcaption>会議中のボード（マップ表示）。議題ごとの列に論点・選択肢・根拠・懸念・未決・アクションが並び、AI の「仮決定」は、人が確定するまで仮のままです。</figcaption>
-        </figure>
+        <ul class="lp-assure">
+          <li>無料プランは月 5 会議・1 回 60 分まで</li>
+          <li>クレジットカード不要</li>
+          <li>インストール不要</li>
+          <li>会議にボットは参加しません</li>
+        </ul>
+      </section>
+
+      <section id="demo" class="lp-demo" aria-labelledby="lp-demo-title">
+        <div class="lp-demo-head">
+          <h2 id="lp-demo-title">話したそばから、ボードになる。</h2>
+          <p>左は Notion の文字起こし、右は実際のボードです。再生が終わったら、そのまま触れます。登録は要りません。</p>
+        </div>
+        <a class="skip lp-skip" href="#after-demo">デモを飛ばして次へ</a>
+        <div class="lp-frame">
+          <iframe src="./demo.html" title="デモ：会議の文字起こしがボードになる様子（再生・一時停止でき、ボードは操作できます）" loading="lazy"></iframe>
+        </div>
+        <p class="lp-demo-note" id="after-demo" tabindex="-1"><strong>触ってみてください。このボードは本物です。</strong>製品と同じ画面と同じルールで動いていて、カードを直す、仮決定を確定する、付箋を足す、表示を切り替える、どれもできます。変更はこのページの中だけに残ります。</p>
+        <details class="lp-alt">
+          <summary>このデモで起きること（文章で読む）</summary>
+          <ol>
+            <li>会議が始まり、Notion の文字起こしに発言が 1 行ずつ増えていきます。</li>
+            <li>「リリース時期を決めましょう」という発言から、議題「リリース時期」ができます。</li>
+            <li>「一斉に出すか、5 店舗で試してから広げるか」という問いが論点になり、二つの案が選択肢 A・B として並びます。</li>
+            <li>「年末商戦に間に合う」は賛成の根拠、「結合テストが終わらない」は懸念として、それぞれの選択肢の下に付きます。</li>
+            <li>「どの 5 店舗にするかは決まっていない」は、未決として残ります。</li>
+            <li>「段階リリースでいきましょう」という発言で、AI が「仮決定」を提案します。参加者の佐藤さんが「確定」を押すと、決定になります。</li>
+            <li>「5 店舗の選定は私が持ちます。今週金曜までに」は、担当と期限の付いたアクションになります。</li>
+            <li>次の議題「告知」に移り、二つ目の論点に、まだ誰も確定していない仮決定が残ります。ここからは、自分で「確定」を押せます。</li>
+          </ol>
+          <p>デモの会議は架空のものです。このページでは AI は動いておらず、用意した発言と、それに対する整理の結果を、製品と同じ画面とルールで再生しています。</p>
+        </details>
+      </section>
+
+      <section class="lp-section lp-why" aria-labelledby="lp-why-title">
+        <h2 id="lp-why-title">こんな会議、ありませんか。</h2>
+        <ul class="lp-pains">
+          <li>
+            <p class="lp-kind" data-kind="con">懸念</p>
+            <h3>議論が空中戦になる</h3>
+            <p>いま何を決めようとしているのかが見えないまま、同じ話を何度も繰り返す。</p>
+          </li>
+          <li>
+            <p class="lp-kind" data-kind="open">未決</p>
+            <h3>「で、何が決まったんだっけ？」</h3>
+            <p>時間切れで終わり、決まったことも、誰がやるのかも、あいまいなまま。</p>
+          </li>
+          <li>
+            <p class="lp-kind" data-kind="parking">持ち越し</p>
+            <h3>議事録は、会議のあとに届く</h3>
+            <p>届いたころには話の熱が冷めていて、結局、誰も読まない。</p>
+          </li>
+        </ul>
+        <div class="lp-turn">
+          <p class="lp-kind" data-kind="decision">決定</p>
+          <p class="lp-turn-line">会議の「あと」ではなく、<wbr />「あいだ」に効かせる。</p>
+          <p>話している最中に、論点と選択肢が全員の画面に並ぶ。だから議論はその場で噛み合い、決まったことはその場で確かめられます。</p>
+        </div>
+      </section>
+
+      <section class="lp-section" aria-labelledby="lp-diff-title">
+        <h2 id="lp-diff-title">会議のあとに届く AI 議事録との違い</h2>
+        <div class="lp-table">
+          <table>
+            <thead>
+              <tr>
+                <td></td>
+                <th scope="col">会議のあとに届く AI 議事録</th>
+                <th scope="col" class="lp-us">{{name}}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">いつ役に立つか</th>
+                <td>会議が終わってから、要約が届く</td>
+                <td class="lp-us">会議のあいだに、論点・選択肢・決定に整理されていく</td>
+              </tr>
+              <tr>
+                <th scope="row">間違いの直し方</th>
+                <td>あとで読んで、気づいた人が直す</td>
+                <td class="lp-us">リンクを開いた全員が、その場で直せる</td>
+              </tr>
+              <tr>
+                <th scope="row">「決定」の扱い</th>
+                <td>AI が書いた文が、決定のように見える</td>
+                <td class="lp-us">AI は「仮決定」まで。確定するのは人</td>
+              </tr>
+              <tr>
+                <th scope="row">会議への入り方</th>
+                <td>録音用のボットが、会議に参加する</td>
+                <td class="lp-us">ボットは参加しない。Notion の文字起こしを読むだけ</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="lp-small">左の列は一般的な傾向で、すべての製品に当てはまるわけではありません。</p>
+      </section>
+
+      <section id="features" class="lp-section" aria-labelledby="lp-features-title">
+        <h2 id="lp-features-title">会議のあいだに、できること</h2>
+        <div class="lp-feature">
+          <div class="lp-feature-text">
+            <p class="lp-kind" data-kind="issue">論点と選択肢</p>
+            <h3>論点と選択肢が並ぶから、議論が噛み合う</h3>
+            <p>議題の下に、答えを出したい問い（論点）。その下に選択肢と、賛成の根拠、懸念。前提となる事実やリスクも、どの論点の話なのかが分かる場所に置かれます。</p>
+            <p>話が脱線したらパーキングロットへ。同じ論点に戻ってきたら、その論点の続きとして積み上がります。</p>
+          </div>
+          <figure class="lp-shot">
+            <picture>
+              <source srcset="./welcome-map-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="./welcome-map-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="ボードのマップ表示。議題「リリース時期」の枠の中に、論点「定期購入をいつリリースするか」、選択肢 A と B、それぞれの賛成の根拠と懸念、未決、アクションのカードが並んでいる。" />
+            </picture>
+          </figure>
+        </div>
+        <div class="lp-feature" data-flip>
+          <div class="lp-feature-text">
+            <p class="lp-kind" data-kind="decision">仮決定と確定</p>
+            <h3>AI は仮決定まで。決めるのは人</h3>
+            <p>「これでいきましょう」という発言を、AI は「仮決定」として提案します。「確定」を押すと決定に、「まだ」を押すと議論に戻ります。決定にできるのは人だけです。</p>
+            <p>人が直した欄は、AI が上書きしません。消したカードを、AI が復活させることもありません。</p>
+          </div>
+          <figure class="lp-shot">
+            <picture>
+              <source srcset="./welcome-decide-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="./welcome-decide-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="フォーカス表示。論点「定期購入をいつリリースするか」に、仮決定「5店舗で試してから段階リリース」の帯があり、「これは決定で合っていますか？」と「確定」「まだ」のボタンが付いている。" />
+            </picture>
+          </figure>
+        </div>
+        <div class="lp-feature">
+          <div class="lp-feature-text">
+            <p class="lp-kind" data-kind="action">未決とアクション</p>
+            <h3>未決とアクションに、担当と期限</h3>
+            <p>「私が持ちます。今週金曜までに」は、担当と期限の付いたアクションになります。決まらなかったことは、未決として残ります。</p>
+            <p>担当や期限が付いていないものは「要確認」に集まるので、会議が終わる前に埋められます。</p>
+          </div>
+          <figure class="lp-shot">
+            <picture>
+              <source srcset="./welcome-outline-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="./welcome-outline-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="アウトライン表示。議題「リリース時期」の下に、決定、未決「どの5店舗で試すか」、アクション「試す5店舗を選ぶ」（担当：田中、期限：今週金曜）が並んでいる。" />
+            </picture>
+          </figure>
+        </div>
+        <div class="lp-feature" data-flip>
+          <div class="lp-feature-text">
+            <p class="lp-kind" data-kind="pro">ここまでの要点</p>
+            <h3>遅れて入っても、「ここまでの要点」で追いつける</h3>
+            <p>いまの議題、全体の要約、決まったこと、仮決定、未決の問い、アクション、次に決めるべきこと。途中から入った人が知りたいことが、1 画面に集まっています。</p>
+            <p>「さっきの話、もう一度お願いします」を、言わなくて済みます。</p>
+          </div>
+          <figure class="lp-shot">
+            <picture>
+              <source srcset="./welcome-catchup-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="./welcome-catchup-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="ボードの右に「ここまでの要点」のパネルが開いている。いまの議題、決まったこと、仮決定、未決の問い、アクションが並んでいる。" />
+            </picture>
+          </figure>
+        </div>
+        <div class="lp-feature">
+          <div class="lp-feature-text">
+            <p class="lp-kind" data-kind="fact">会議のあと</p>
+            <h3>会議が終わると、結果が Notion のページに残る</h3>
+            <p>最終サマリー、決定事項、未決事項、アクションが、会議ノートの Notion ページに書き込まれます。アクションは、担当と期限の付いた Notion の ToDo になります。</p>
+            <p>会議のあとでボードを直すと、Notion の欄も書き直されます。</p>
+          </div>
+          <div class="lp-doc" role="img" aria-label="Notion のページに書き込まれる内容のイメージ。最終サマリー、決定事項、未決事項、アクション（ToDo。担当と期限つき）の四つの見出しが並ぶ。">
+            <p class="lp-doc-kind">Notion のページに書き込まれる内容（イメージ）</p>
+            <p class="lp-doc-h">最終サマリー</p>
+            <p class="lp-doc-p">リリースは 5 店舗で試してから段階的に広げる。告知はメールとアプリ通知を組み合わせる。</p>
+            <p class="lp-doc-h">決定事項</p>
+            <p class="lp-doc-p">・5店舗で試してから段階リリース（理由：品質を優先する）</p>
+            <p class="lp-doc-h">未決事項</p>
+            <p class="lp-doc-p">・どの5店舗で試すか</p>
+            <p class="lp-doc-h">アクション</p>
+            <p class="lp-doc-p lp-doc-todo"><i></i>試す5店舗を選ぶ（担当：田中　期限：今週金曜）</p>
+          </div>
+        </div>
+        <ul class="lp-more">
+          <li>
+            <h3>3 つの見方</h3>
+            <p>全体を見るマップ、いまの論点を大きく映すフォーカス、手早く読むアウトライン。同じボードを、場面に合わせて切り替えられます。</p>
+          </li>
+          <li>
+            <h3>根拠の発言に戻れる</h3>
+            <p>カードから、そのもとになった文字起こしの発言に移れます。「そんなこと言ったっけ？」を、その場で確かめられます。</p>
+          </li>
+          <li>
+            <h3>議論の流れをさかのぼる</h3>
+            <p>タイムラインで、いつ仮決定され、いつ覆ったのかを再生できます。</p>
+          </li>
+          <li>
+            <h3>参加者はリンクを開くだけ</h3>
+            <p>サインインするのは、ページを登録する人だけ。参加者は、Notion のページにあるリンクを開けば、名前を入れてすぐ使えます。</p>
+          </li>
+          <li>
+            <h3>スマートフォンでも</h3>
+            <p>スマートフォンでは、読みやすいアウトライン表示で開きます。</p>
+          </li>
+          <li>
+            <h3>Markdown で持ち出す</h3>
+            <p>決定事項やアクションを、Markdown としてコピーできます。</p>
+          </li>
+        </ul>
       </section>
 
       <section id="how" class="lp-section" aria-labelledby="lp-how">
-        <h2 id="lp-how">使い方</h2>
+        <h2 id="lp-how">始め方は、3 ステップ</h2>
         <ol class="lp-steps">
           <li>
             <h3>Notion でサインインする</h3>
-            <p>Notion の認可でサインインすると、あなたのアカウントができます。</p>
+            <p>Notion の認可画面で、使うページを選びます。サインインしても、Notion のページや内容が変わることはありません。</p>
           </li>
           <li>
-            <h3>ページを登録する</h3>
+            <h3>会議ノートのページを登録する</h3>
             <p>会議ノートを書く Notion のページを、アカウント画面から登録します。</p>
           </li>
           <li>
-            <h3>会議を始める</h3>
+            <h3>いつもどおり、会議を始める</h3>
             <p>そのページで AI ミーティングノートの録音を始めると、ボードができ、ボードへのリンクがページに書き込まれます。</p>
           </li>
         </ol>
@@ -63,24 +271,52 @@
 
       <section id="data" class="lp-section" aria-labelledby="lp-data">
         <h2 id="lp-data">読むもの・保存するもの</h2>
-        <ul class="lp-list">
-          <li><strong>読むもの</strong>：登録したページの、AI ミーティングノートの文字起こし。結果は、そのページに書き戻します。</li>
-          <li><strong>保存する個人のデータは最小限</strong>：Notion のユーザー ID と表示名、暗号化した Notion のトークン、会議のボード。メールアドレスは保存しません。</li>
-          <li><strong>ボードを開ける人</strong>：リンクはあなたの Notion のページに書き込まれます。そのページを開ける人が、ボードを開けます。</li>
-          <li><strong>AI は人の編集を上書きしません</strong>：人が直した欄・固定した欄は、AI が書き換えません。決定を確定できるのは人だけです。</li>
+        <ul class="lp-trust">
+          <li>
+            <h3>読むのは、登録したページだけ</h3>
+            <p>登録したページの、AI ミーティングノートの文字起こしを読みます。結果は、そのページに書き戻します。</p>
+          </li>
+          <li>
+            <h3>音声は扱いません</h3>
+            <p>録音と文字起こしをするのは Notion です。受け取るのは、文字起こしのテキストだけです。</p>
+          </li>
+          <li>
+            <h3>保存する個人のデータは最小限</h3>
+            <p>Notion のユーザー ID と表示名、暗号化した Notion のトークン、会議のボードと文字起こし。メールアドレスは保存しません。</p>
+          </li>
+          <li>
+            <h3>ボードを開ける人</h3>
+            <p>リンクはあなたの Notion のページに書き込まれます。そのページを開ける人が、ボードを開けます。リンクは再発行できます。</p>
+          </li>
+          <li>
+            <h3>AI は人の編集を上書きしません</h3>
+            <p>人が直した欄・固定した欄は、AI が書き換えません。決定を確定できるのは人だけです。</p>
+          </li>
+          <li>
+            <h3>いつでも消せます</h3>
+            <p>会議は 1 件ずつ完全に削除できます。Notion との接続は、アカウント画面からいつでも外せます。</p>
+          </li>
         </ul>
         <p>くわしくは、<a href="./privacy.html">プライバシーポリシー</a>と<a href="./terms.html">利用規約</a>をご覧ください（いずれも草案です）。</p>
       </section>
 
       <section id="pricing" class="lp-section" aria-labelledby="lp-pricing">
         <h2 id="lp-pricing">料金</h2>
-        <p class="lp-beta" role="note">予定価格・ベータ期間中は無料でお試しいただけます（変更の可能性があります）</p>
-        <ul class="lp-plans">
-          <li>
+        <div class="lp-free">
+          <div>
+            <p class="lp-kind" data-kind="pro">まずは無料で</p>
             <h3>Free</h3>
             <p class="lp-price">¥0<span> / 月</span></p>
-            <p>AI が整理する会議は月 5 件まで。1 件あたり AI の利用時間 60 分まで。</p>
-          </li>
+          </div>
+          <ul class="lp-ticks">
+            <li>AI が整理する会議は月 5 件まで</li>
+            <li>1 件あたり AI の利用時間 60 分まで</li>
+            <li>クレジットカードの登録は不要</li>
+          </ul>
+          <p class="lp-free-cta"><a class="btn" data-tone="primary" data-size="lg" href="/oauth/notion/start">無料で始める</a></p>
+        </div>
+        <p class="lp-beta" role="note">予定価格・ベータ期間中は無料でお試しいただけます（変更の可能性があります）</p>
+        <ul class="lp-plans">
           <li>
             <h3>Personal</h3>
             <p class="lp-price">¥980<span> / 月</span></p>
@@ -99,6 +335,50 @@
         </ul>
         <p class="lp-small">AI の利用時間は、AI が会議の整理に実際に使った時間で数えます（誰も発言していない時間は数えません）。有料プランのお申し込みは、まだできません。</p>
       </section>
+
+      <section id="faq" class="lp-section" aria-labelledby="lp-faq">
+        <h2 id="lp-faq">よくある質問</h2>
+        <div class="lp-faq">
+          <details>
+            <summary>ボットは会議に参加しますか？</summary>
+            <p>いいえ、参加しません。Notion の AI ミーティングノートが作る文字起こしを、Notion を通じて読むだけです。会議に何かを招待したり、パソコンに何かをインストールしたりする必要はありません。</p>
+          </details>
+          <details>
+            <summary>Notion のどのプランで使えますか？</summary>
+            <p>Notion の「AI ミーティングノート」が使えることが条件です。AI ミーティングノートを使えるプランは、Notion の料金ページでご確認ください。</p>
+          </details>
+          <details>
+            <summary>誰がボードを見られますか？</summary>
+            <p>ボードのリンクを知っている人です。リンクは会議ノートの Notion のページに書き込まれるので、そのページを開ける人は、ボードを開いて編集できます（閲覧専用のリンクはありません）。参加者のサインインは要りません。リンクは再発行でき、再発行すると古いリンクは使えなくなります。</p>
+          </details>
+          <details>
+            <summary>録音や文字起こしは保存されますか？</summary>
+            <p>音声は受け取らず、保存もしません。文字起こしのテキストは、AI による整理と、カードの根拠を示すために、会議のデータとして保存します。会議のデータは、作成から 90 日（現在の設定）で自動的に削除されます。それより前に、会議ごとに削除することもできます。</p>
+          </details>
+          <details>
+            <summary>AI が間違えたら、どうなりますか？</summary>
+            <p>その場で直せます。人が直した欄は AI が上書きせず、消したカードを AI が復活させることもありません。AI が聞き取りに自信のない項目には「要確認」の印が付きます。</p>
+          </details>
+          <details>
+            <summary>日本語以外の会議でも使えますか？</summary>
+            <p>画面は日本語です。カードは会議で話されている言語のまま書かれるように作っていますが、日本語以外の会議では、まだ十分に確かめていません。</p>
+          </details>
+          <details>
+            <summary>Zoom や Teams の会議でも使えますか？</summary>
+            <p>読むのは、Notion の AI ミーティングノートの文字起こしだけです。Zoom や Teams と直接つなぐ機能は、まだありません。</p>
+          </details>
+          <details>
+            <summary>やめたいとき、データを消したいときは？</summary>
+            <p>Notion との接続は、アカウント画面からいつでも外せます。会議は、ボードの共有の画面から 1 件ずつ完全に削除できます。アカウントの削除は、アカウント画面から予約できます（30 日の猶予があります）。有料プランのお申し込みはまだできないので、解約の手続きはありません。</p>
+          </details>
+        </div>
+      </section>
+
+      <section class="lp-final" aria-labelledby="lp-final-title">
+        <h2 id="lp-final-title">次の会議を、<wbr />決まる会議に。</h2>
+        <p class="lp-cta"><a class="btn" data-tone="primary" data-size="lg" href="/oauth/notion/start">無料で始める</a></p>
+        <p class="lp-final-note">無料プランは月 5 会議・1 回 60 分まで。クレジットカード不要、インストール不要。</p>
+      </section>
     </main>
 
     <footer class="lp-foot">
@@ -111,5 +391,6 @@
         </ul>
       </nav>
     </footer>
+    <script type="module" src="./assets/welcome.js"></script>
   </body>
 </html>

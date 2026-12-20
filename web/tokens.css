@@ -84,6 +84,7 @@
   --fs-6xl: 28px;
   --fs-display: clamp(26px, 3.2vw, 44px);
   --fs-headline: clamp(18px, 1.7vw, 24px);
+  --fs-hero: clamp(34px, 5.6vw, 68px); /* the landing page's headline */
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-semibold: 600;
@@ -106,6 +107,7 @@
   --sp-40: 40px;
   --sp-48: 48px;
   --sp-64: 64px;
+  --sp-96: 96px;
 
   /* ---- radius ---- */
   --r-2: 2px;

@@ -1,9 +1,9 @@
 // Builds the web frontend into dist/web:
-//   web/src/main.tsx -> dist/web/assets/app.js (esbuild bundle), index.html, account.html (+ assets/account.js), styles.css, connected.html, connect-failed.html, terms.html, privacy.html, tokushoho.html (drafts), welcome.html (the landing page) with its two pictures,
+//   web/src/main.tsx -> dist/web/assets/app.js (esbuild bundle), index.html, account.html (+ assets/account.js), styles.css, connected.html, connect-failed.html, terms.html, privacy.html, tokushoho.html (drafts), welcome.html (the landing page, + assets/welcome.js) with its pictures, demo.html (+ assets/demo.js: the demo the landing page shows in a frame),
 //   styles.css = web/tokens.css (the design tokens) + web/styles.css; the product name in the pages comes from web/src/ui/brand.json,
 //   config.json {apiBaseUrl, wsUrl} from optional env API_BASE_URL / WS_URL
 //   (empty values make the app fall back to same-origin endpoints).
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, transform } from 'esbuild';
@@ -18,6 +18,8 @@ await mkdir(path.join(out, 'assets'), { recursive: true });
 for (const [entry, outfile] of [
   ['web/src/main.tsx', 'assets/app.js'],
   ['web/src/account/main.tsx', 'assets/account.js'],
+  ['web/src/demo/main.tsx', 'assets/demo.js'],
+  ['web/src/welcome/main.ts', 'assets/welcome.js'],
 ]) await build({
   entryPoints: [path.join(root, entry)],
   outfile: path.join(out, outfile),
@@ -34,14 +36,16 @@ for (const [entry, outfile] of [
 
 // The product's name is written in one place (web/src/ui/brand.json); the static pages carry {{name}} / {{boardName}} for it.
 const brand = JSON.parse(await readFile(path.join(root, 'web/src/ui/brand.json'), 'utf8'));
+// The address of the site, for the one thing that must be absolute: the picture of a link preview (SITE_URL=https://… ; without it the path is relative to the root of the site).
+const origin = (process.env.SITE_URL ?? '').replace(/\/+$/, '');
 const page = async (name) => {
-  const html = (await readFile(path.join(root, 'web', name), 'utf8')).replaceAll('{{name}}', brand.name).replaceAll('{{boardName}}', brand.boardName);
+  const html = (await readFile(path.join(root, 'web', name), 'utf8')).replaceAll('{{name}}', brand.name).replaceAll('{{boardName}}', brand.boardName).replaceAll('{{origin}}', origin);
   await writeFile(path.join(out, name), html);
 };
 // The pages the install of the Notion connection ends on (connected.html, connect-failed.html) are static: no script, nothing of the install in them.
-for (const name of ['index.html', 'account.html', 'connected.html', 'connect-failed.html', 'terms.html', 'privacy.html', 'tokushoho.html', 'welcome.html']) await page(name);
-// The landing page's pictures (a board in each theme, picked with prefers-color-scheme).
-for (const name of ['welcome-board-light.png', 'welcome-board-dark.png']) await copyFile(path.join(root, 'web', name), path.join(out, name));
+for (const name of ['index.html', 'account.html', 'connected.html', 'connect-failed.html', 'terms.html', 'privacy.html', 'tokushoho.html', 'welcome.html', 'demo.html']) await page(name);
+// The landing page's pictures (web/welcome-*: the board in each theme, picked with prefers-color-scheme, and the picture of a link preview; web/dev/lp-shots.mjs takes them).
+for (const name of (await readdir(path.join(root, 'web'))).filter((file) => /^welcome-[a-z-]+\.(png|webp)$/.test(file))) await copyFile(path.join(root, 'web', name), path.join(out, name));
 // One stylesheet for the pages: the tokens first, then the rules that use them.
 // The static pages run no script, so they cannot set data-theme: the dark tokens also apply by the system preference to a page that has not been given a theme (the board and the account screen set it themselves).
 const tokens = await readFile(path.join(root, 'web/tokens.css'), 'utf8');
