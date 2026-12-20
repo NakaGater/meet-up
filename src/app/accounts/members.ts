@@ -17,7 +17,7 @@ export const LAST_OWNER = 'the account needs an owner';
 
 export function createMembers(deps: Pick<Deps, 'clock' | 'ids' | 'log'>, config: Pick<AppConfig, 'publicBaseUrl'>, store: AccountStore, sessions: Sessions) {
   const { clock, ids, log } = deps;
-  const { system, spaceOf, deletionOf, membersOf, memberOf, setRole, entriesOf, putEntry, removeTokens } = store;
+  const { system, spaceOf, deletionOf, membersOf, memberOf, setRole, entriesOf, setReader, removeTokens } = store;
   const { endSessions, requireSameSite, activeSession, permit } = sessions;
 
   /** The account's invitations that are outstanding (one that ran out is not, whether or not its row is gone yet), oldest first. */
@@ -61,7 +61,7 @@ export function createMembers(deps: Pick<Deps, 'clock' | 'ids' | 'log'>, config:
     await removeTokens(orgId, userId);
     await endSessions(orgId, userId);
     // The pages they read stay the account's, and need a reader (nothing of the person stays in the list).
-    for (const entry of await entriesOf(orgId)) if (entry.userId === userId) await putEntry(orgId, { ...entry, userId: NOBODY });
+    for (const entry of await entriesOf(orgId)) if (entry.userId === userId) await setReader(orgId, entry.pageId, NOBODY);
     // Stryker disable next-line StringLiteral: log text
     log.info('member left the account', { orgId });
   }

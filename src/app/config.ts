@@ -298,7 +298,8 @@ export const MAX_USER_NAME = 100;
  * USAGE_PREFIX: counters (never values), `<prefix><period>:<what>`, a period being a calendar month
  * `YYYY-MM` in the usage time zone. In the account's key space: `seconds` (metered seconds of the
  * account), `meetings` (meetings counted), `m:<meeting id>` (the seconds of one meeting that are in
- * `seconds`). System-wide: `seconds` (all metered accounts together) and `m:<meeting id>` likewise.
+ * `seconds`). System-wide: `seconds` (the accounts on a pooled plan together: the pool), `seconds.paid`
+ * (the others together; no cap looks at it) and `m:<meeting id>` (the seconds of the meeting in either).
  * A counter expires USAGE_TTL_SECONDS after it was created (13 months: the usage of a month can be looked
  * up for a year), whatever becomes of the account.
  * METER_MAX_GAP_SECONDS: the longest time one summarizer call counts (see `meteredSpan`); a deployment

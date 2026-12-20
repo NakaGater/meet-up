@@ -195,7 +195,7 @@ export async function register(w: World, person: Person, page = PAGE): Promise<v
  * Forces an interleaving: `action` runs once, right before the first call of `method` with a key that
  * starts with `prefix`, on the key space of account `orgId` (undefined = the system-wide one).
  */
-export function justBefore(w: World, orgId: string | undefined, method: 'get' | 'set' | 'setIfAbsent' | 'replace' | 'list', prefix: string, action: () => Promise<unknown>): void {
+export function justBefore(w: World, orgId: string | undefined, method: 'get' | 'set' | 'setIfAbsent' | 'replace' | 'list' | 'delete', prefix: string, action: () => Promise<unknown>): void {
   let pending = true;
   const hook = <S extends ConfigStore>(space: S): S => {
     const original = (space[method] as (key: string, ...rest: unknown[]) => Promise<unknown>).bind(space);
@@ -214,6 +214,26 @@ export function justBefore(w: World, orgId: string | undefined, method: 'get' | 
   }
   const forOrg = w.config.forOrg.bind(w.config);
   w.config.forOrg = (id: string) => (id === orgId ? hook(forOrg(id)) : forOrg(id));
+}
+
+/** The other way round: `action` runs once, right after the account's key space answered the first listing of `prefix` (what was listed is a snapshot from before it). */
+export function justAfterListing(w: World, orgId: string, prefix: string, action: () => Promise<unknown>): void {
+  let pending = true;
+  const forOrg = w.config.forOrg.bind(w.config);
+  w.config.forOrg = (id: string) => {
+    const space = forOrg(id);
+    if (id !== orgId) return space;
+    const list = space.list.bind(space);
+    space.list = async (asked: string) => {
+      const found = await list(asked);
+      if (pending && asked === prefix) {
+        pending = false;
+        await action();
+      }
+      return found;
+    };
+    return space;
+  };
 }
 
 /** The live meetings of account `orgId` are over, as far as the store goes: they stand in the way of no further one (the plan's cap on live boards). */

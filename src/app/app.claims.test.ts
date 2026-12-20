@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { OrgNotConnectedError } from '../core/org.js';
 import { CLAIM_SETTLE_SECONDS } from './config.js';
-import { ADMIN, PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, deleteForGood, expectAppError, justBefore, keys, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
+import { ADMIN, PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, deleteForGood, expectAppError, joinAs, justAfterListing, justBefore, keys, pageId, record, register, setup, signIn, twoPeople, userIdOf } from './accounts.test.helper.js';
 import type { Person, World } from './accounts.test.helper.js';
 
 const DAY = 24 * 3600;
@@ -398,6 +398,121 @@ describe('a claim without its place on the account\'s list does not stay (securi
     w.clock.advance(CLAIM_SETTLE_SECONDS);
     await w.app.sweep();
     expect(await stateOf(w, w.a)).toEqual({ listed: [], claim: claimOf(w.b), index: [] });
+  });
+
+  it('the sweep leaves a page alone that was registered again after it had looked at what the account holds', async () => {
+    const w = await orphaned();
+    w.clock.advance(CLAIM_SETTLE_SECONDS);
+    justAfterListing(w, w.a.orgId, 'claimed:notion:', () => w.app.addWatchedPage(w.a.write, PAGE));
+    await w.app.sweep();
+    expect(await stateOf(w, w.a)).toEqual({ listed: [PAGE], claim: claimOf(w.a), index: [INDEX] });
+  });
+
+  it('the sweep leaves a registration alone that set out after it had looked at what the account holds', async () => {
+    const w = await orphaned();
+    w.clock.advance(CLAIM_SETTLE_SECONDS);
+    // The registration: it noted that it holds the page, and waits before it takes the claim.
+    let reached = (): void => undefined;
+    let go = (): void => undefined;
+    const atTheClaim = new Promise<void>((resolve) => (reached = resolve));
+    const wait = new Promise<void>((resolve) => (go = resolve));
+    let adding: Promise<unknown> = Promise.resolve();
+    justAfterListing(w, w.a.orgId, 'claimed:notion:', async () => {
+      justBefore(w, undefined, 'setIfAbsent', 'claim:notion:', () => {
+        reached();
+        return wait;
+      });
+      w.clock.advance(1);
+      adding = w.app.addWatchedPage(w.a.write, PAGE);
+      await atTheClaim;
+    });
+    w.fromNowOn();
+    await w.app.sweep();
+    go();
+    await adding;
+    expect(await stateOf(w, w.a)).toEqual({ listed: [PAGE], claim: claimOf(w.a), index: [INDEX] });
+    expect(w.log.entries.filter((entry) => entry.message === 'claim without a place on the list released')).toEqual([]);
+  });
+
+  it('a removal that a registration of the same page ran into takes the page off the list, and the claim it leaves is still the account\'s to release', async () => {
+    const w = await shared();
+    await w.app.addWatchedPage(w.a.write, PAGE);
+    // The removal released the claim; before it takes the page off the list, the page is registered again.
+    justBefore(w, w.a.orgId, 'delete', 'watch:notion:', () => w.app.addWatchedPage(w.a.write, PAGE));
+    await w.app.removeWatchedPage(w.a.write, PAGE);
+    expect(await stateOf(w, w.a)).toEqual({ listed: [], claim: claimOf(w.a), index: [INDEX] });
+    // So it does not stay: the sweep releases it like any claim without its place on the list.
+    w.clock.advance(CLAIM_SETTLE_SECONDS);
+    await w.app.sweep();
+    expect(await stateOf(w, w.a)).toEqual({ listed: [], claim: undefined, index: [] });
+    expect((await w.app.addWatchedPage(w.b.write, PAGE)).pages.map((page) => page.pageId)).toEqual([PAGE]);
+  });
+
+  it('deleting the account frees a claim such a removal left', async () => {
+    const w = await shared();
+    await w.app.addWatchedPage(w.a.write, PAGE);
+    justBefore(w, w.a.orgId, 'delete', 'watch:notion:', () => w.app.addWatchedPage(w.a.write, PAGE));
+    await w.app.removeWatchedPage(w.a.write, PAGE);
+    await deleteForGood(w, w.a);
+    expect(await w.config.get(CLAIM)).toBeUndefined();
+  });
+
+  it('a registration whose note was removed before it took the claim (the operator released the page) notes it again', async () => {
+    const w = await orphaned();
+    justBefore(w, undefined, 'setIfAbsent', 'claim:notion:', () => w.app.releasePageClaim(ADMIN, PAGE));
+    await w.app.addWatchedPage(w.a.write, PAGE);
+    expect(await stateOf(w, w.a)).toEqual({ listed: [PAGE], claim: claimOf(w.a), index: [INDEX] });
+  });
+
+  it('a registration that was under way while its account was deleted for good holds nothing once the account is gone', async () => {
+    const w = await shared();
+    const again = w.a;
+    justBefore(w, undefined, 'setIfAbsent', 'claim:notion:', () => deleteForGood(w, again));
+    await w.app.addWatchedPage(w.a.write, PAGE);
+    expect(await w.config.get(CLAIM)).toBe(claimOf(w.a));
+    await w.app.sweep();
+    expect(await w.config.get(CLAIM)).toBeUndefined();
+    expect([await keys(w, w.a.orgId), (await keys(w)).filter((key) => key.includes(w.a.orgId))]).toEqual([[], []]);
+    expect((await w.app.addWatchedPage(w.b.write, PAGE)).pages.map((page) => page.pageId)).toEqual([PAGE]);
+  });
+
+  it('a handover that was asking Notion while the page was removed does not put the page back on the list', async () => {
+    const w = await shared();
+    await w.app.addWatchedPage(w.a.write, PAGE);
+    const canRead = w.a.notion.canReadPage.bind(w.a.notion);
+    let once = true;
+    w.a.notion.canReadPage = async (id: string) => {
+      if (once) {
+        once = false;
+        await w.app.removeWatchedPage(w.a.write, PAGE);
+      }
+      return canRead(id);
+    };
+    await expectAppError(w.app.setPageReader(w.a.write, PAGE, USER_A), 'not_found');
+    expect(await stateOf(w, w.a)).toEqual({ listed: [], claim: undefined, index: [] });
+  });
+
+  it('a handover goes through when the page was handed to somebody else in the same moment: the later one is the reader', async () => {
+    const w = await shared();
+    const c = await joinAs(w, w.a, userIdOf(3), 'ntn_ACCESS-TOKEN-OF-A-COLLEAGUE');
+    c.notion.sharePage(PAGE);
+    await w.app.addWatchedPage(w.a.write, PAGE);
+    justBefore(w, w.a.orgId, 'replace', 'watch:notion:', () => w.app.setPageReader(w.a.write, PAGE, c.userId));
+    const { pages } = await w.app.setPageReader(w.a.write, PAGE, USER_A);
+    expect(pages.map((page) => page.readerId)).toEqual([USER_A]);
+  });
+
+  it('removing the reader of a page that is removed in the same moment does not put the page back on the list', async () => {
+    const w = await shared();
+    const c = await joinAs(w, w.a, userIdOf(3), 'ntn_ACCESS-TOKEN-OF-A-COLLEAGUE');
+    c.notion.sharePage(PAGE);
+    await w.app.addWatchedPage(c.write, PAGE);
+    const remove = () => w.app.removeWatchedPage(w.a.write, PAGE);
+    // (Right before the page's entry is written, however it is written.)
+    justBefore(w, w.a.orgId, 'set', 'watch:notion:', remove);
+    justBefore(w, w.a.orgId, 'replace', 'watch:notion:', remove);
+    await w.app.removeMember(w.a.write, c.userId);
+    expect(await stateOf(w, w.a)).toEqual({ listed: [], claim: undefined, index: [] });
   });
 
   it('deleting the account frees every page it holds, listed or not', async () => {

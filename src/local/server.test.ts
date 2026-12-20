@@ -390,6 +390,16 @@ describe('local server: the board in a frame of Notion (embedded board)', () => 
     expect(board.headers).not.toHaveProperty('x-frame-options');
   });
 
+  it('lets no other page be framed whatever the case of its name (a file system that does not tell the cases apart serves the same page)', async () => {
+    for (const name of ['account.HTML', 'Connected.Html']) await writeFile(path.join(webRoot, name), '<!doctype html><title>page</title>');
+    const server = await start({ frameAncestors: [NOTION] });
+    for (const pathname of ['/account.HTML', '/Connected.Html']) {
+      const { status, headers } = await send(server, 'GET', pathname);
+      expect(status).toBe(200);
+      expect(headers).toMatchObject(SECURITY_HEADERS);
+    }
+  });
+
   it('never lets anything be framed by default', async () => {
     const server = await start();
     expect((await send(server, 'GET', '/')).headers).toMatchObject(SECURITY_HEADERS);

@@ -732,6 +732,15 @@ describe('the brake on new accounts (the operator sets how many may be made per 
 });
 
 describe('roles', () => {
+  it('changes the role of a member whose row is rewritten in the same moment (they signed in under a new name): nobody is told the member is not there', async () => {
+    const t = await teams();
+    justBefore(t, t.a.orgId, 'replace', `member:${USER_B}`, () => signIn(t, USER_B, TOKEN_B, { userName: 'Robert' }));
+    const { members } = await t.app.setMemberRole(t.a.write, USER_B, 'owner');
+    expect(members.map(({ name, role }) => [name, role])).toEqual([['Ann', 'owner'], ['Robert', 'owner']]);
+    justBefore(t, t.a.orgId, 'replace', `member:${USER_B}`, () => signIn(t, USER_B, TOKEN_B, { userName: 'Bob' }));
+    expect((await t.app.setMemberRole(t.a.write, USER_B, 'member')).members.map(({ name, role }) => [name, role])).toEqual([['Ann', 'owner'], ['Bob', 'member']]);
+  });
+
   it('an owner makes a member an owner, and an owner a member again', async () => {
     const t = await teams();
     const joinedAt = (await membersOf(t, t.a))[1]?.joinedAt;

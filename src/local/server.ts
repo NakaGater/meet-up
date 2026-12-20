@@ -276,7 +276,7 @@ async function staticFile(webRoot: string, pathname: string): Promise<Reply> {
     const file = path.join(webRoot, path.normalize(`/${decoded}`));
     return {
       // Security review, L4: of the pages only the board itself; the account screen and where a sign-in ends are never framed.
-      ...(path.extname(file) === '.html' && path.basename(file) !== 'index.html' ? {} : { page: true }),
+      ...(path.extname(file).toLowerCase() === '.html' && path.basename(file) !== 'index.html' ? {} : { page: true }),
       status: 200,
       headers: {
         'content-type': CONTENT_TYPES.get(path.extname(file)) ?? 'application/octet-stream',

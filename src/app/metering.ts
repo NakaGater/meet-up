@@ -8,7 +8,9 @@
  *    very commit that stores the summarizer's result), and how many of them are in the totals (a counter
  *    per meeting and month, next to each total);
  *  - system-wide per month: the metered seconds of the accounts on a pooled plan (the free one) together:
- *    the operator's pool. What a paid plan uses is counted for its account alone.
+ *    the operator's pool. What a paid plan uses is counted for its account, and system-wide in a total of
+ *    its own that no cap looks at: the counter per meeting says how many of its seconds are in either, so
+ *    a change of plan moves nothing that was counted before it from one to the other.
  *
  * No lost update, no double count. The meeting record is the truth for the meeting (it is committed under
  * the meeting's optimistic lock: a result is stored, and counted, once). `sync` then moves the meeting's
@@ -63,6 +65,8 @@ export interface Metering {
 }
 
 const secondsKey = (period: string): string => `${USAGE_PREFIX}${period}:seconds`;
+/** System-wide: the metered seconds of the accounts on a plan that is not pooled (they count toward no cap). */
+const paidSecondsKey = (period: string): string => `${USAGE_PREFIX}${period}:seconds.paid`;
 const meetingsKey = (period: string): string => `${USAGE_PREFIX}${period}:meetings`;
 const partKey = (period: string, part: string): string => `${USAGE_PREFIX}${period}:m:${part}`;
 /** The parts of an account's totals that came from an account its user deleted (no meeting id reads like them). */
@@ -112,11 +116,15 @@ export function createMetering(deps: Pick<Deps, 'config' | 'clock' | 'log'>, con
     },
 
     async sync({ id, orgId, usage }) {
-      // The pool is what the accounts on a pooled plan use: an account that pays adds nothing to it.
-      const spaces = PLANS[(await planOf(orgId)).plan].pooled === true ? [spaceOf(orgId), system] : [spaceOf(orgId)];
+      // The pool is what the accounts use WHILE they are on a pooled plan. System-wide, too, every second
+      // of the meeting is counted once, and goes to the total the account's plan says at that moment: an
+      // account that pays adds nothing to the pool, and brings nothing into it when its plan is changed.
+      const pooled = PLANS[(await planOf(orgId)).plan].pooled === true;
       for (const [period, seconds] of Object.entries(usage)) {
-        for (const space of spaces) {
-          if (await raise(space, partKey(period, id), seconds, secondsKey(period))) continue;
+        const part = partKey(period, id);
+        const totals: Array<[ConfigStore, string]> = [[spaceOf(orgId), secondsKey(period)], [system, pooled ? secondsKey(period) : paidSecondsKey(period)]];
+        for (const [space, total] of totals) {
+          if (await raise(space, part, seconds, total)) continue;
           // The next tick tries again: the meeting record still says what is to be added.
           // Stryker disable next-line StringLiteral: log text
           log.error('usage of a meeting could not be added to its total', { meetingId: id, orgId, period });

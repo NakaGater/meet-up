@@ -27,8 +27,9 @@ export interface WatchEntry {
 export const NOBODY = '';
 
 /** `keys`: where what the accounts watch is kept. */
-export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'orgConnections'>, keys: WatchKeys) {
+export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'orgConnections' | 'clock'>, keys: WatchKeys) {
   const { orgTokens, orgConnections } = deps;
+  const now = (): string => deps.clock.now();
   const system = deps.config;
   const spaceOf = (orgId: string): ConfigStore => system.forOrg(orgId);
 
@@ -44,6 +45,9 @@ export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'or
     return stored === undefined ? undefined : (JSON.parse(stored) as PageClaim);
   }
 
+  /** Whether account `orgId` holds the claim of the resource now. */
+  const holds = async (orgId: string, pageId: string): Promise<boolean> => (await storedClaim(pageId))?.orgId === orgId;
+
   async function membersOf(orgId: string): Promise<Member[]> {
     return (await spaceOf(orgId).list(MEMBER_PREFIX)).map(({ key, value }) => {
       const { role, name, joinedAt = '' } = JSON.parse(value) as MemberRow;
@@ -52,14 +56,20 @@ export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'or
   }
   const memberIds = async (orgId: string): Promise<string[]> => (await membersOf(orgId)).map(({ id }) => id);
   /**
-   * Changes the row of member `userId` as `change` says, only if it is there and still what was read: a
-   * membership is never written for somebody who is no member (any more). Resolves with whether it was written.
+   * Changes the JSON row at `key` as `change` says, only if it is there, and exactly the row that was
+   * read (compare-and-swap, again with what another writer stored meanwhile): what was removed is never
+   * written back. Resolves with whether it was written: false for a row that is not there (any more).
    */
-  async function changeMember(orgId: string, userId: string, change: (row: MemberRow) => MemberRow): Promise<boolean> {
-    const space = spaceOf(orgId);
-    const stored = await space.get(MEMBER_PREFIX + userId);
-    return stored !== undefined && space.replace(MEMBER_PREFIX + userId, stored, JSON.stringify(change(JSON.parse(stored) as MemberRow)));
+  async function changeRow<Row>(space: ConfigStore, key: string, change: (row: Row) => Row): Promise<boolean> {
+    for (;;) {
+      const stored = await space.get(key);
+      if (stored === undefined) return false;
+      if (await space.replace(key, stored, JSON.stringify(change(JSON.parse(stored) as Row)))) return true;
+    }
   }
+  /** Changes the row of member `userId`: a membership is never written for somebody who is no member (any more). */
+  const changeMember = (orgId: string, userId: string, change: (row: MemberRow) => MemberRow): Promise<boolean> =>
+    changeRow(spaceOf(orgId), MEMBER_PREFIX + userId, change);
   /** Gives member `userId` the role: `not_found` for somebody who is no member (any more). */
   async function setRole(orgId: string, userId: string, role: Role): Promise<void> {
     if (!(await changeMember(orgId, userId, (row) => ({ ...row, role })))) throw new AppError('not_found');
@@ -71,6 +81,9 @@ export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'or
   }
   const putEntry = (orgId: string, { pageId, userId, createdAt }: WatchEntry): Promise<void> =>
     spaceOf(orgId).set(keys.watch + pageId, JSON.stringify({ userId, createdAt }));
+  /** Gives the resource the reader `userId`, while the account lists it: resolves false for one it does not list (any more). */
+  const setReader = (orgId: string, pageId: string, userId: string): Promise<boolean> =>
+    changeRow<Omit<WatchEntry, 'pageId'>>(spaceOf(orgId), keys.watch + pageId, (entry) => ({ ...entry, userId }));
 
   /** The resources account `orgId` noted that it holds (or set out to hold) the claim of, with when. */
   async function claimedBy(orgId: string): Promise<Array<{ pageId: string; since: string }>> {
@@ -89,6 +102,10 @@ export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'or
     await space.delete(keys.unreadable + pageId);
     // (Last: until the claim is gone the account says that it holds it.)
     await space.delete(keys.claimed + pageId);
+    // A claim of an account always has its note. A registration of the same page that got in between
+    // holds the claim again: asked after the note was removed, so whichever of the two came last, the
+    // note is there (the registration, for its part, notes it again after it took the claim).
+    if (await holds(orgId, pageId)) await space.setIfAbsent(keys.claimed + pageId, now());
   }
 
   /** Removes every token of a user of an org, and what is remembered of the user's connections. */
@@ -104,7 +121,7 @@ export function createAccountStore(deps: Pick<Deps, 'config' | 'orgTokens' | 'or
     return member;
   }
 
-  return { system, spaceOf, deletionOf, storedClaim, membersOf, memberIds, memberOf, changeMember, setRole, entriesOf, putEntry, claimedBy, unwatch, removeTokens };
+  return { system, spaceOf, deletionOf, storedClaim, membersOf, memberIds, memberOf, changeMember, setRole, entriesOf, putEntry, setReader, holds, claimedBy, unwatch, removeTokens };
 }
 
 export type AccountStore = ReturnType<typeof createAccountStore>;

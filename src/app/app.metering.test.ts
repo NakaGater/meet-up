@@ -698,14 +698,29 @@ describe("the operator's pool of AI time for the free plan", () => {
     expect(calls(w)).toBe(2);
     expect(await paused(w, ofA)).toBe('');
     expect(await accountSeconds(w, a)).toBe(120);
-    // The paying account's time is its own: neither the pool nor a row of the system holds it.
+    // The paying account's time is its own: the pool does not hold it.
     expect(await systemSeconds(w)).toBe(HOUR);
-    expect(await w.config.counter(`usage:${JAN}:m:${ofA.id}`)).toBe(0);
     // Back on the free plan, the account is in the pool like everybody on it.
     await plan(w, a, 'free');
     await say(w, a, 60, blockId(1));
     expect(calls(w)).toBe(2);
     expect(await paused(w, ofA)).toBe('plan');
+  });
+
+  it('takes into the pool only what an account uses while it is on the free plan: what it used while it paid stays out when its plan is changed, in the middle of a meeting too', async () => {
+    const w = await one({ monthlyAiHoursCap: 1 });
+    await plan(w, w.a, 'personal');
+    await begin(w, w.a);
+    await say(w, w.a, 60);
+    await say(w, w.a, 60);
+    expect([await accountSeconds(w, w.a), await systemSeconds(w)]).toEqual([120, 0]);
+    await plan(w, w.a, 'free');
+    await say(w, w.a, 60);
+    expect([await accountSeconds(w, w.a), await systemSeconds(w)]).toEqual([180, 60]);
+    // And the other way round: what it used on the free plan stays in the pool, what follows is its own.
+    await plan(w, w.a, 'personal');
+    await say(w, w.a, 60);
+    expect([await accountSeconds(w, w.a), await systemSeconds(w)]).toEqual([240, 60]);
   });
 
   it('stops exactly at the pool, and not one second before', async () => {

@@ -21,7 +21,7 @@ export const READER_CANNOT_READ = 'this member cannot read the page';
 export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'clock' | 'log'>, kind: WatchedResourceKind, store: AccountStore, sessions: Sessions) {
   const { orgTokens, meetings, clock, log } = deps;
   const { keys } = kind;
-  const { system, spaceOf, deletionOf, storedClaim, membersOf, memberOf, entriesOf, putEntry, claimedBy, unwatch } = store;
+  const { system, spaceOf, deletionOf, storedClaim, membersOf, memberOf, entriesOf, putEntry, setReader, holds, claimedBy, unwatch } = store;
   const { activeSession, permit } = sessions;
 
   /** The pages as every member of the account sees them: where, who reads, and whether somebody does. Nothing of what is in them. */
@@ -86,11 +86,13 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
     },
 
     async releaseUnlistedClaims(orgId) {
-      const listed = new Set((await entriesOf(orgId)).map((entry) => entry.pageId));
+      const space = spaceOf(orgId);
       const now = Date.parse(clock.now());
       for (const { pageId, since } of await claimedBy(orgId)) {
-        // (A registration that is under way has its claim and not yet its place on the list.)
-        if (listed.has(pageId) || now - Date.parse(since) < CLAIM_SETTLE_SECONDS * 1000) continue;
+        if (now - Date.parse(since) < CLAIM_SETTLE_SECONDS * 1000) continue;
+        // Asked right before the release, not taken from what was listed a while ago: a page that is on
+        // the list, and a registration that set out meanwhile (it noted so afresh), are left alone.
+        if ((await space.get(keys.watch + pageId)) !== undefined || (await space.get(keys.claimed + pageId)) !== since) continue;
         await unwatch(orgId, pageId);
         // Stryker disable next-line StringLiteral: log text
         log.info('claim without a place on the list released', { orgId });
@@ -123,7 +125,7 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
       if (pageId === undefined) throw new AppError('invalid');
       const before = await entriesOf(orgId);
       const listed = before.some((entry) => entry.pageId === pageId);
-      const mine = async (): Promise<boolean> => (await storedClaim(pageId))?.orgId === orgId;
+      const mine = (): Promise<boolean> => holds(orgId, pageId);
       if (listed) {
         if (await mine()) return viewOf(orgId);
       } else if (before.length >= MAX_WATCHED_PAGES) throw new AppError('full');
@@ -141,6 +143,8 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
         await unwatch(orgId, pageId);
         throw new AppError('conflict', PAGE_TAKEN);
       }
+      // (Noted again: a release of the page that ran into this registration may have removed the note.)
+      await space.setIfAbsent(keys.claimed + pageId, clock.now());
       // From now on the sweep gives the account its turns. The page's place on the list last: a page is
       // listed only while the account holds it.
       await system.set(keys.watchers + orgId, clock.now());
@@ -173,7 +177,8 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
       const reader = await memberOf(orgId, target);
       // With the TARGET's own connection: nobody is given a page to read that Notion does not show them.
       if (!(await canRead(orgId, reader.id, entry.pageId))) throw new AppError('conflict', READER_CANNOT_READ);
-      await putEntry(orgId, { ...entry, userId: reader.id });
+      // (A page that was removed while Notion was asked is not put back.)
+      if (!(await setReader(orgId, entry.pageId, reader.id))) throw new AppError('not_found');
       // The page was just read by its reader: whatever was noted against it is over.
       await spaceOf(orgId).delete(keys.unreadable + entry.pageId);
       // Stryker disable next-line StringLiteral: log text
