@@ -131,7 +131,8 @@ const FUNCTION_SPECS: Record<FunctionName, { memoryMb: number; timeoutSeconds: n
  * The secrets each function loads (its `SECRET_NAMES`) and may read (its SSM policy): nothing more (SEC-8).
  * `anthropic-api-key` is added to tick when the Anthropic API is the provider; with Slack huddles on,
  * `slack-signing-secret` and `slack-bot-token` to http and `slack-bot-token` to tick; with the public Notion
- * connection on, `notion-oauth-client-secret` to http (the only function that exchanges a code).
+ * connection on, `notion-oauth-client-secret` to http (the only function that exchanges a code); with paid
+ * subscriptions on, `stripe-secret-key` and `stripe-webhook-secret` to http and sweep.
  */
 const FUNCTION_SECRETS: Record<FunctionName, string[]> = {
   http: ['admin-key', 'notion-token', 'origin-secret'],
@@ -489,18 +490,32 @@ export class MeetUpStack extends Stack {
     if (notionOAuth && (config.monthlyAiHoursCap === undefined || config.maxSignupsPerDay === undefined)) {
       throw new Error('with "notionOAuthClientId" (anybody can sign up) both "monthlyAiHoursCap" and "maxSignupsPerDay" must be given');
     }
+    // Paid subscriptions (off by default): on only when the price of every paid plan is given (see StackConfig).
+    // Then http (Checkout, the portal, the webhook) and sweep (which erases accounts and their Stripe customers)
+    // get the prices and the two secrets: the app refuses to start with a part of them. ws and tick get nothing.
+    const stripePrices = [config.stripePricePersonal, config.stripePriceTeam, config.stripePriceBusiness];
+    const billing = stripePrices.every((price) => price !== undefined);
+    if (!billing && stripePrices.some((price) => price !== undefined)) {
+      throw new Error('stripePricePersonal, stripePriceTeam and stripePriceBusiness must be given together');
+    }
+    const billingSecrets = billing ? ['stripe-secret-key', 'stripe-webhook-secret'] : [];
+    const billingEnvironment: Record<string, string> = billing
+      ? { STRIPE_PRICE_PERSONAL: config.stripePricePersonal!, STRIPE_PRICE_TEAM: config.stripePriceTeam!, STRIPE_PRICE_BUSINESS: config.stripePriceBusiness! }
+      : {};
     const secretNames: Record<FunctionName, string[]> = {
       ...FUNCTION_SECRETS,
       http: [
         ...FUNCTION_SECRETS.http,
         ...(slack ? ['slack-signing-secret', 'slack-bot-token'] : []),
         ...(notionOAuth ? ['notion-oauth-client-secret'] : []),
+        ...billingSecrets,
       ],
       tick: [
         ...FUNCTION_SECRETS.tick,
         ...(config.llmProvider === 'anthropic' ? ['anthropic-api-key'] : []),
         ...(slack ? ['slack-bot-token'] : []),
       ],
+      sweep: [...FUNCTION_SECRETS.sweep, ...billingSecrets],
     };
     // Whose Slack events count: only the http function receives events. (Ids, not secrets.)
     // Likewise the public Notion connection and the deployment's own workspace: only http installs, and only http routes webhook events.
@@ -508,11 +523,12 @@ export class MeetUpStack extends Stack {
       ...(slack ? { SLACK_TEAM_ID: slack.teamId, SLACK_APP_ID: slack.appId } : {}),
       ...(config.notionOAuthClientId !== undefined ? { NOTION_OAUTH_CLIENT_ID: config.notionOAuthClientId } : {}),
       ...(config.notionWorkspaceId !== undefined ? { NOTION_WORKSPACE_ID: config.notionWorkspaceId } : {}),
+      ...billingEnvironment,
     };
     // The key of the orgs' connections is named only to the functions that may use it.
     const connectionsEnvironment = (name: FunctionName): Record<string, string> =>
       CONNECTION_DECRYPT_PROVIDERS[name].length > 0 ? { CONNECTIONS_KMS_ARN: connectionsKey.keyArn } : {};
-    const baseEnvironment: Record<FunctionName, Record<string, string>> = { http: httpEnvironment, ws: {}, tick: tickEnvironment, sweep: {} };
+    const baseEnvironment: Record<FunctionName, Record<string, string>> = { http: httpEnvironment, ws: {}, tick: tickEnvironment, sweep: billingEnvironment };
     const functionEnvironment = Object.fromEntries(
       (Object.keys(baseEnvironment) as FunctionName[]).map((name) => [name, { ...baseEnvironment[name], ...connectionsEnvironment(name) }]),
     ) as Record<FunctionName, Record<string, string>>;
@@ -683,7 +699,9 @@ export class MeetUpStack extends Stack {
     // path holds no secret: every request is signed, and the function refuses what is not (before any work).
     // It is throttled like the Notion webhook, with a bucket of its own: one cannot starve the other.
     const SLACK_ROUTE = '/webhooks/slack/events';
-    const webhookRoutes = [WEBHOOK_ROUTE, ...(slack ? [SLACK_ROUTE] : [])];
+    // Stripe events (only with paid subscriptions on), signed like Slack's and refused likewise; a bucket of its own.
+    const STRIPE_ROUTE = '/webhooks/stripe';
+    const webhookRoutes = [WEBHOOK_ROUTE, ...(slack ? [SLACK_ROUTE] : []), ...(billing ? [STRIPE_ROUTE] : [])];
     // The install of the public Notion connection (only when it is on). Anybody may open these two pages:
     // each has a bucket of its own (`oauthRateLimit`), far above what the WAF lets one address send.
     const oauthRoutes = notionOAuth ? OAUTH_ROUTES : [];

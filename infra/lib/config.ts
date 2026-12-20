@@ -21,7 +21,7 @@ export interface StackConfig {
   budgetEmail?: string;
   /**
    * API Gateway throttling (requests/second and burst), one class per kind of route (SEC-6):
-   * `http*` = the board API (`/api/*`), `webhook*` = `POST /webhooks/notion/{token}` and, with Slack huddles on,
+   * `http*` = the board API (`/api/*`), `webhook*` = `POST /webhooks/notion/{token}` and, when on, `POST /webhooks/stripe` and
    * `POST /webhooks/slack/events` (each route has its own bucket of that size), `admin*` = `/api/admin/*`.
    * A limit is shared by all callers of the route (API Gateway does not throttle per client).
    * Third audit, I1: for the board API it is therefore only a backstop, sized by what the function's
@@ -118,6 +118,17 @@ export interface StackConfig {
    * `notion-oauth-client-secret`, which must exist as an SSM SecureString parameter before the deployment.
    */
   notionOAuthClientId?: string;
+  /**
+   * Paid subscriptions (Stripe). OFF unless all three are given (`-c stripePricePersonal=price_… -c
+   * stripePriceTeam=price_… -c stripePriceBusiness=price_…`): the Stripe Price of each paid plan (ids, not
+   * secrets). Only then does the stack get the route `POST /webhooks/stripe`, and only then do the http
+   * function and the sweep function (which erases accounts, and with them their Stripe customers) name and
+   * may read the secrets `stripe-secret-key` and `stripe-webhook-secret`, which must exist as SSM
+   * SecureString parameters before the deployment.
+   */
+  stripePricePersonal?: string;
+  stripePriceTeam?: string;
+  stripePriceBusiness?: string;
   /**
    * The Notion workspace of the deployment's own token (`notion-token`), passed to the http function as
    * NOTION_WORKSPACE_ID. Optional, recommended with `notionOAuthClientId`: this workspace cannot be
@@ -305,6 +316,9 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SLACK_TEAM_ID = /^T[A-Z0-9]{1,19}$/;
 const SLACK_APP_ID = /^A[A-Z0-9]{1,19}$/;
 
+/** A Stripe Price id, as the app accepts it at start-up (src/handlers/bootstrap.ts). */
+const STRIPE_PRICE = /^price_[A-Za-z0-9]+$/;
+
 /** A Notion id (OAuth client id, workspace id): a UUID, with or without dashes. */
 const NOTION_UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
@@ -362,6 +376,17 @@ export function configFromContext(get: Lookup): StackConfig {
   if ((slackTeamId === undefined) !== (slackAppId === undefined)) {
     throw new Error('context "slackTeamId" and "slackAppId" must be given together');
   }
+  const stripePrice = (key: 'stripePricePersonal' | 'stripePriceTeam' | 'stripePriceBusiness'): string | undefined =>
+    optionalMatching(get(key), STRIPE_PRICE, 'a Stripe price id (price_…)', key);
+  const stripePrices = {
+    stripePricePersonal: stripePrice('stripePricePersonal'),
+    stripePriceTeam: stripePrice('stripePriceTeam'),
+    stripePriceBusiness: stripePrice('stripePriceBusiness'),
+  };
+  // No half-configured billing: a plan that is shown with a button but cannot be sold does not exist.
+  if (new Set(Object.values(stripePrices).map((price) => price === undefined)).size > 1) {
+    throw new Error('context "stripePricePersonal", "stripePriceTeam" and "stripePriceBusiness" must be given together');
+  }
   return {
     pointInTimeRecovery: bool(get('pointInTimeRecovery'), d.pointInTimeRecovery, 'pointInTimeRecovery'),
     sweepEnabled: bool(get('sweepEnabled'), d.sweepEnabled, 'sweepEnabled'),
@@ -403,6 +428,7 @@ export function configFromContext(get: Lookup): StackConfig {
     certificateArn,
     slackTeamId,
     slackAppId,
+    ...stripePrices,
     notionOAuthClientId: optionalMatching(get('notionOAuthClientId'), NOTION_UUID, 'the OAuth client id of a Notion connection (a UUID)', 'notionOAuthClientId'),
     notionWorkspaceId: optionalMatching(get('notionWorkspaceId'), NOTION_UUID, 'a Notion workspace id (a UUID)', 'notionWorkspaceId'),
     retentionDays: nonNegative(get('retentionDays'), d.retentionDays, 'retentionDays'),

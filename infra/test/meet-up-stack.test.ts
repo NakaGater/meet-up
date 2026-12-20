@@ -1550,6 +1550,100 @@ describe('MeetUpStack configuration flags', () => {
     });
   });
 
+  describe('paid subscriptions (Stripe)', () => {
+    const PRICES = { stripePricePersonal: 'price_1Personal', stripePriceTeam: 'price_1Team', stripePriceBusiness: 'price_1Business' };
+    const STRIPE_ROUTE = 'POST /webhooks/stripe';
+    const parameter = (name: string) => `arn:\${AWS::Partition}:ssm:ap-northeast-1:111111111111:parameter/meet-up/${name}`;
+    const readable = (template: Template, fn: Resource): string[] =>
+      asArray(statementsFor(template, fn).find((s) => asArray(s.Action).includes('ssm:GetParameters'))!.Resource).map(render);
+    const routeKeys = (template: Template): string[] =>
+      Object.values(template.findResources('AWS::ApiGatewayV2::Route') as Record<string, Resource>)
+        .map((r) => r.Properties.RouteKey as string)
+        .filter((key) => !key.startsWith('$'))
+        .sort();
+
+    it('are off by default: no route, no function names or may read a Stripe secret, none is told a price', () => {
+      const template = synth();
+      expect(routeKeys(template)).toEqual(['ANY /api/admin/{proxy+}', 'ANY /api/{proxy+}', 'POST /webhooks/notion/{token}']);
+      for (const { fn } of Object.values(appFunctions(template))) {
+        expect(JSON.stringify(fn.Properties.Environment.Variables)).not.toMatch(/stripe/i);
+        expect(JSON.stringify(statementsFor(template, fn))).not.toMatch(/stripe/i);
+      }
+      expect(JSON.stringify(template.toJSON())).not.toMatch(/stripe/i);
+    });
+
+    it('with the three prices: the webhook route goes to the http Lambda, unauthenticated, throttled like the Notion webhook with a bucket of its own', () => {
+      const template = synth({ ...PRICES, webhookRateLimit: 3, webhookBurstLimit: 7 });
+      const fns = appFunctions(template);
+      expect(routeKeys(template)).toEqual(['ANY /api/admin/{proxy+}', 'ANY /api/{proxy+}', 'POST /webhooks/notion/{token}', STRIPE_ROUTE]);
+      const routes = template.findResources('AWS::ApiGatewayV2::Route') as Record<string, Resource>;
+      const [routeId, route] = Object.entries(routes).find(([, r]) => r.Properties.RouteKey === STRIPE_ROUTE)!;
+      const integrationId = JSON.stringify(route.Properties.Target).match(/"Ref":"([^"]+)"/)![1]!;
+      expect((template.findResources('AWS::ApiGatewayV2::Integration') as Record<string, Resource>)[integrationId]!.Properties).toMatchObject({
+        IntegrationType: 'AWS_PROXY',
+        PayloadFormatVersion: '2.0',
+        IntegrationUri: { 'Fn::GetAtt': [fns.http.id, 'Arn'] },
+      });
+      // No authorizer could check a Stripe signature: the function does, before anything else.
+      expect(route.Properties.AuthorizationType).toBe('NONE');
+      const stage = Object.values(template.findResources('AWS::ApiGatewayV2::Stage', { Properties: { StageName: '$default' } }) as Record<string, Resource>)[0]!;
+      expect(stage.Properties.RouteSettings).toEqual({
+        'ANY /api/admin/{proxy+}': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 5 },
+        'POST /webhooks/notion/{token}': { ThrottlingRateLimit: 3, ThrottlingBurstLimit: 7 },
+        [STRIPE_ROUTE]: { ThrottlingRateLimit: 3, ThrottlingBurstLimit: 7 },
+      });
+      expect(stage.DependsOn).toContain(routeId);
+    });
+
+    it('gives the two functions that end a subscription (http, and sweep which erases accounts) the two secrets and the three prices; ws and tick nothing (SEC-8)', () => {
+      const template = synth(PRICES);
+      const fns = appFunctions(template);
+      const names = (name: keyof typeof fns) => fns[name].fn.Properties.Environment.Variables.SECRET_NAMES;
+      expect(names('http')).toBe('admin-key,notion-token,origin-secret,stripe-secret-key,stripe-webhook-secret');
+      expect(names('sweep')).toBe('notion-token,stripe-secret-key,stripe-webhook-secret');
+      expect(names('ws')).toBe('origin-secret');
+      expect(names('tick')).toBe('notion-token');
+      expect(readable(template, fns.http.fn)).toEqual(
+        ['admin-key', 'notion-token', 'origin-secret', 'stripe-secret-key', 'stripe-webhook-secret'].map(parameter),
+      );
+      expect(readable(template, fns.sweep.fn)).toEqual(['notion-token', 'stripe-secret-key', 'stripe-webhook-secret'].map(parameter));
+      const prices = { STRIPE_PRICE_PERSONAL: 'price_1Personal', STRIPE_PRICE_TEAM: 'price_1Team', STRIPE_PRICE_BUSINESS: 'price_1Business' };
+      for (const name of ['http', 'sweep'] as const) {
+        const env = fns[name].fn.Properties.Environment.Variables as Record<string, unknown>;
+        expect(Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('STRIPE')))).toEqual(prices);
+      }
+      for (const name of ['ws', 'tick'] as const) {
+        expect(JSON.stringify(fns[name].fn.Properties.Environment.Variables)).not.toMatch(/stripe/i);
+        expect(JSON.stringify(statementsFor(template, fns[name].fn))).not.toMatch(/stripe/i);
+      }
+      // Parameters are read at run time: the stack neither creates nor resolves them.
+      expect(Object.keys(template.findResources('AWS::SSM::Parameter'))).toEqual([]);
+      expect(JSON.stringify(template.toJSON())).not.toMatch(/resolve:ssm|sk_live|sk_test|whsec_/);
+    });
+
+    it('goes together with Slack huddles and the public Notion connection', () => {
+      const fns = appFunctions(synth({ ...PRICES, slackTeamId: 'T012ABCDE', slackAppId: 'A0XYZ9' }));
+      expect(fns.http.fn.Properties.Environment.Variables.SECRET_NAMES).toBe(
+        'admin-key,notion-token,origin-secret,slack-signing-secret,slack-bot-token,stripe-secret-key,stripe-webhook-secret',
+      );
+    });
+
+    it.each([
+      [{ stripePricePersonal: 'price_1Personal' }],
+      [{ stripePriceTeam: 'price_1Team' }],
+      [{ stripePriceBusiness: 'price_1Business' }],
+      [{ stripePricePersonal: 'price_1Personal', stripePriceTeam: 'price_1Team' }],
+      [{ stripePricePersonal: 'price_1Personal', stripePriceBusiness: 'price_1Business' }],
+      [{ stripePriceTeam: 'price_1Team', stripePriceBusiness: 'price_1Business' }],
+    ])('cannot be half configured: %j is refused (a plan that could be shown but not sold)', (prices) => {
+      expect(() => synth(prices)).toThrow('stripePricePersonal, stripePriceTeam and stripePriceBusiness must be given together');
+    });
+
+    it('needs no change at the edge: /webhooks/stripe is in the webhook class of the WAF', () => {
+      expect(WAF_PATH_CLASSES.webhook.some((prefix) => '/webhooks/stripe'.startsWith(prefix))).toBe(true);
+    });
+  });
+
   describe('the public Notion connection (OAuth)', () => {
     const CLIENT_ID = '43ad872b-0000-4000-8000-000000000001';
     const WORKSPACE = 'aaaaaaaa-0000-4000-8000-00000000000a';
@@ -1870,6 +1964,10 @@ describe('configFromContext', () => {
       slackTeamId: undefined,
       slackAppId: undefined,
       // The public Notion connection is off unless its client id is given.
+      // Paid subscriptions are off unless the three prices are given.
+      stripePricePersonal: undefined,
+      stripePriceTeam: undefined,
+      stripePriceBusiness: undefined,
       notionOAuthClientId: undefined,
       notionWorkspaceId: undefined,
       retentionDays: 90,
@@ -2022,6 +2120,24 @@ describe('configFromContext', () => {
     expect(() => from({ certificateArn })).toThrow('must be given together');
   });
 
+  it('takes the three Stripe price ids together or not at all', () => {
+    const prices = { stripePricePersonal: 'price_1Personal', stripePriceTeam: ' price_1Team ', stripePriceBusiness: 'price_1Business' };
+    expect(from(prices)).toMatchObject({ stripePricePersonal: 'price_1Personal', stripePriceTeam: 'price_1Team', stripePriceBusiness: 'price_1Business' });
+    expect(from({ stripePricePersonal: '', stripePriceTeam: '', stripePriceBusiness: '' })).toMatchObject({
+      stripePricePersonal: undefined,
+      stripePriceTeam: undefined,
+      stripePriceBusiness: undefined,
+    });
+    for (const missing of Object.keys(prices)) {
+      expect(() => from({ ...prices, [missing]: '' })).toThrow(
+        'context "stripePricePersonal", "stripePriceTeam" and "stripePriceBusiness" must be given together',
+      );
+    }
+    for (const given of Object.keys(prices)) {
+      expect(() => from({ [given]: 'price_1' })).toThrow('must be given together');
+    }
+  });
+
   it('takes the client id of the public Notion connection and the own workspace as UUIDs (with or without dashes), and the cap per org as a whole number from 1 to 1000', () => {
     const CLIENT_ID = '43ad872b-0000-4000-8000-000000000001';
     expect(from({ notionOAuthClientId: CLIENT_ID, notionWorkspaceId: 'AAAAAAAA00004000800000000000000A' })).toMatchObject({
@@ -2116,6 +2232,11 @@ describe('configFromContext', () => {
     ['maxLiveMeetingsPerOrg', '0'],
     ['maxLiveMeetingsPerOrg', '1001'],
     ['maxLiveMeetingsPerOrg', '2.5'],
+    ['stripePricePersonal', 'prod_1Personal'],
+    ['stripePriceTeam', 'price_'],
+    ['stripePriceTeam', 'xprice_1'],
+    ['stripePriceBusiness', 'price_1,price_2'],
+    ['stripePriceBusiness', 'sk_live_abc'],
     ['slackTeamId', 'A012ABCDE'],
     ['slackTeamId', 't012abcde'],
     ['slackTeamId', 'T'],
