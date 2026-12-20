@@ -90,10 +90,10 @@ export function createLinks(k: Kernel, sources: SourceRegistry, accounts: Pick<A
   const routes: Pick<App, 'rotateKeys' | 'rotateBoardLinks'> = {
     async rotateBoardLinks(caller, cursor) {
       const { orgId } = await accounts.permitted(caller, 'links.rotateAll');
-      if (cursor !== undefined && typeof cursor !== 'string') throw new AppError('invalid');
       let page;
       try {
-        page = await meetings.listMeetings(orgId, ROTATE_LINKS_PAGE, cursor);
+        // (Whatever is no position the store handed out, a string or not, it refuses.)
+        page = await meetings.listMeetings(orgId, ROTATE_LINKS_PAGE, cursor as string | undefined);
       } catch (error) {
         if (error instanceof InvalidPageError) throw new AppError('invalid');
         throw error;

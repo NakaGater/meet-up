@@ -846,6 +846,28 @@ describe('an owner renews the links of all boards of the account (security revie
     expect([linkOf(t.a, BLOCK), await opens(t, before)]).toEqual([before, true]);
   });
 
+  it('skips a board whose key somebody else replaced while its link was being written: that key is the board\'s, and the board is not counted as renewed', async () => {
+    const t = await teamWithPages();
+    const before = linkOf(t.a, BLOCK);
+    t.clock.advance(60);
+    const update = t.a.notion.updateBoardLink.bind(t.a.notion);
+    let operators = '';
+    t.a.notion.updateBoardLink = async (...args) => {
+      operators = (await t.app.rotateKeys(idOf(before), ADMIN)).url;
+      return update(...args);
+    };
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 1, skipped: 1 });
+    expect([await opens(t, before), await opens(t, operators), await opens(t, linkOf(t.a, BLOCK))]).toEqual([false, true, false]);
+  });
+
+  it('fails as the store failed when the boards cannot be listed: only a cursor is the caller\'s mistake', async () => {
+    const t = await teamWithPages();
+    t.meetings.listMeetings = async () => {
+      throw new Error('table unavailable');
+    };
+    await expect(t.app.rotateBoardLinks(t.a.write)).rejects.toThrow('table unavailable');
+  });
+
   it('skips a board whose link was written within the last 30 seconds (another write of it may be under way)', async () => {
     const t = await teamWithPages();
     t.clock.advance(60);
@@ -870,7 +892,9 @@ describe('an owner renews the links of all boards of the account (security revie
     const first = await t.app.rotateBoardLinks(t.a.write);
     expect(first).toEqual({ rotated: 3, skipped: 0, next: expect.any(String) });
     expect(await Promise.all(before.map((url) => opens(t, url)))).toEqual([true, false, false, false]);
-    expect(await t.app.rotateBoardLinks(t.a.write, first.next)).toEqual({ rotated: 1, skipped: 0 });
+    const last = await t.app.rotateBoardLinks(t.a.write, first.next);
+    expect(last).toEqual({ rotated: 1, skipped: 0 });
+    expect('next' in last).toBe(false);
     expect(await Promise.all(before.map((url) => opens(t, url)))).toEqual([false, false, false, false]);
     await expectAppError(t.app.rotateBoardLinks(t.a.write, 'no cursor'), 'invalid');
     await expectAppError(t.app.rotateBoardLinks(t.a.write, 7), 'invalid');
@@ -1386,6 +1410,24 @@ describe('deleting an account is scheduled first', () => {
     expect(w.summarizer.inputs.length).toBeGreaterThan(1);
     expect(w.calls(again.notion).fetchTranscript).toBeGreaterThan(0);
     expect((await w.meetings.listSegments(meetingId)).map((segment) => segment.text)).toEqual([SPEECH, 'said after the deletion was scheduled']);
+  });
+
+  it('reads nothing with a token that reached the store in the moment the deletion was scheduled (a sign-in that was under way then)', async () => {
+    const w = setup();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    await register(w, a);
+    record(a.notion);
+    await w.app.sweep();
+    await w.app.deleteAccount(a.write);
+    await w.orgTokens.put(a.orgId, USER_A, 'notion', TOKEN_A);
+    a.notion.appendTranscript(BLOCK, SPEECH, 'Ann');
+    w.fromNowOn();
+    for (let n = 0; n < 3; n += 1) {
+      w.clock.advance(120);
+      await pump(w);
+    }
+    expect(w.calls(a.notion)).toEqual({});
+    expect(w.summarizer.inputs).toEqual([]);
   });
 
   it('keeps no token of anybody who signs in while it is scheduled: the session is all they get, with or without a refresh token', async () => {
