@@ -7,7 +7,8 @@
  *  - per meeting: its seconds per month, on the meeting record itself (`Meeting.usage`, written in the
  *    very commit that stores the summarizer's result), and how many of them are in the totals (a counter
  *    per meeting and month, next to each total);
- *  - system-wide per month: the metered seconds of all accounts together (for the operator's cap).
+ *  - system-wide per month: the metered seconds of the accounts on a pooled plan (the free one) together:
+ *    the operator's pool. What a paid plan uses is counted for its account alone.
  *
  * No lost update, no double count. The meeting record is the truth for the meeting (it is committed under
  * the meeting's optimistic lock: a result is stored, and counted, once). `sync` then moves the meeting's
@@ -57,6 +58,8 @@ export interface Metering {
   carryIn(orgId: string, userId: string): Promise<void>;
   /** Removes the account's plan (the account is being deleted). */
   forget(orgId: string): Promise<void>;
+  /** A meeting of a deleted account is being removed: what is counted for it system-wide goes with it (the totals stay). */
+  forgetMeeting(meeting: Pick<Meeting, 'id' | 'usage'>): Promise<void>;
 }
 
 const secondsKey = (period: string): string => `${USAGE_PREFIX}${period}:seconds`;
@@ -109,8 +112,10 @@ export function createMetering(deps: Pick<Deps, 'config' | 'clock' | 'log'>, con
     },
 
     async sync({ id, orgId, usage }) {
+      // The pool is what the accounts on a pooled plan use: an account that pays adds nothing to it.
+      const spaces = PLANS[(await planOf(orgId)).plan].pooled === true ? [spaceOf(orgId), system] : [spaceOf(orgId)];
       for (const [period, seconds] of Object.entries(usage)) {
-        for (const space of [spaceOf(orgId), system]) {
+        for (const space of spaces) {
           if (await raise(space, partKey(period, id), seconds, secondsKey(period))) continue;
           // The next tick tries again: the meeting record still says what is to be added.
           // Stryker disable next-line StringLiteral: log text
@@ -132,7 +137,7 @@ export function createMetering(deps: Pick<Deps, 'config' | 'clock' | 'log'>, con
       // Once per month, whoever notices first: an operator must hear of it. (No account, no meeting: nothing of a customer.)
       if (reason === 'system' && (await system.setIfAbsent(USAGE_CAP_LOGGED_PREFIX + period, now, USAGE_TTL_SECONDS))) {
         // Stryker disable next-line StringLiteral: log text
-        log.error('the system-wide monthly cap of AI time is reached: the AI is stopped for all metered accounts', { period, capHours: config.monthlyAiHoursCap });
+        log.error('the monthly pool of AI time of the free plan is used up: the AI is stopped for every account on the free plan', { period, capHours: config.monthlyAiHoursCap });
       }
       return reason;
     },
@@ -160,6 +165,10 @@ export function createMetering(deps: Pick<Deps, 'config' | 'clock' | 'log'>, con
 
     async forget(orgId) {
       await spaceOf(orgId).delete(PLAN_KEY);
+    },
+
+    async forgetMeeting({ id, usage }) {
+      for (const period of Object.keys(usage)) await system.delete(partKey(period, id));
     },
   };
 }

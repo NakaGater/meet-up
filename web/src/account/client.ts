@@ -68,6 +68,8 @@ export interface AccountClient {
   /** Begins the sign-in of an invited person; the answer is where to go at Notion. */
   beginJoin(invite: string): Promise<Result<string>>;
   deletionPreview(): Promise<Result<BoardCount>>;
+  /** Renews the links of all boards of the account (as many requests as it takes): how many got a new link, how many were left as they are. */
+  rotateLinks(): Promise<Result<{ rotated: number; skipped: number }>>;
   cancelDeletion(): Promise<Result<null>>;
   deleteNow(): Promise<Result<null>>;
 }
@@ -224,6 +226,18 @@ export function createAccountClient(fetchFn: FetchLike): AccountClient {
     revokeInvite: (id) => invites('DELETE', `/api/invites/${encodeURIComponent(id)}`),
     beginJoin: (invite) => read('POST', '/api/join', (body) => (isString(body.url) ? body.url : undefined), { invite }),
     deletionPreview: () => read('GET', '/api/account/deletion', parseCount),
+    async rotateLinks() {
+      const done = { rotated: 0, skipped: 0 };
+      let cursor: string | undefined;
+      do {
+        const result = await read('POST', '/api/account/rotate-links', (body) => (isCount(body.rotated) && isCount(body.skipped) ? { rotated: body.rotated, skipped: body.skipped, next: body.next } : undefined), cursor && { cursor });
+        if (!result.ok) return result;
+        done.rotated += result.data.rotated;
+        done.skipped += result.data.skipped;
+        cursor = isString(result.data.next) ? result.data.next : undefined;
+      } while (cursor !== undefined);
+      return { ok: true, data: done };
+    },
     cancelDeletion: () => nothing('POST', '/api/account/deletion/cancel'),
     deleteNow: () => nothing('POST', '/api/account/deletion/now'),
   };

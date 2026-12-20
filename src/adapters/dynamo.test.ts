@@ -538,7 +538,7 @@ describe('key safety: nothing hostile becomes part of a key', () => {
     await refused(s, 'connection id', () => s.connections.countFrame(connectionId, 1000, 1));
   });
 
-  it.each(['', 'notion', 'notion:', ':b1', 'Notion:b1', 'notion:b#1', 'x notion:b1', 'notion:b1 x', 'notion:b1:c', `notion:${'x'.repeat(74)}`])(
+  it.each(['', 'notion', 'notion:', ':b1', 'Notion:b1', 'notion:b#1', 'x notion:b1', 'notion:b1 x', 'notion:b1:c', 'org:a:b:notion:c', `notion:${'x'.repeat(154)}`])(
     'refuses the source key %j',
     async (sourceKey) => {
       await refused(s, 'source key', () => s.meetings(0).createMeeting(meeting(), sourceKey));
@@ -627,9 +627,9 @@ describe('key safety: nothing hostile becomes part of a key', () => {
   it('accepts ids made of letters, digits, _ and - up to their longest length', async () => {
     const repo = s.meetings(0);
     const id = `Az09_-${'x'.repeat(58)}`;
-    expect(await repo.createMeeting(meeting({ id }), `notion:Az09_-${'s'.repeat(67)}`)).toBe(true);
+    expect(await repo.createMeeting(meeting({ id }), `notion:Az09_-${'s'.repeat(147)}`)).toBe(true);
     expect(await repo.getMeeting(id)).toBeDefined();
-    expect(await repo.findMeetingIdBySource(`notion:Az09_-${'s'.repeat(67)}`)).toBe(id);
+    expect(await repo.findMeetingIdBySource(`notion:Az09_-${'s'.repeat(147)}`)).toBe(id);
     const itemId = `Az09_-${'i'.repeat(34)}`;
     expect(await repo.commit(meeting({ id, writeCount: 1 }), 0, [item(itemId, 1)])).toBe(true);
     expect((await repo.listItems(id)).map((i) => i.id)).toEqual([itemId]);

@@ -25,6 +25,7 @@ import {
   connectionWebhook,
   deleteForGood,
   deliver,
+  endLive,
   expectAppError,
   keys,
   liveOf,
@@ -817,6 +818,8 @@ describe('deleting the account', () => {
       record(a.notion, pageId(n), pageId(900 + n));
       await w.app.addWatchedPage(a.write, pageId(n));
       await deliver(w, hook, pageId(n));
+      // (The free plan has 2 live boards at once: each meeting is over before the next.)
+      await endLive(w, a.orgId);
     }
     record(b.notion, PAGE, BLOCK);
     await w.app.addWatchedPage(b.write, PAGE);
@@ -864,6 +867,7 @@ describe('deleting the account', () => {
       record(w.a.notion, pageId(n), pageId(900 + n));
       await w.app.addWatchedPage(w.a.write, pageId(n));
       await deliver(w, w.hook, pageId(n));
+      await endLive(w, w.a.orgId);
     }
     expect(ORG_PURGE_MEETINGS).toBe(5);
     const [someMeeting] = (await w.meetings.listMeetings(w.a.orgId, 1)).meetings as [Meeting];

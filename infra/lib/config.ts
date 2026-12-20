@@ -34,6 +34,13 @@ export interface StackConfig {
   adminRateLimit: number;
   adminBurstLimit: number;
   /**
+   * Security review, M3: the throttle of each of the two sign-in routes (`GET /oauth/notion/start`, `.../callback`),
+   * shared by everybody who signs in. Far above what the WAF lets one address send (`wafWebhookRateLimit`,
+   * whose class these paths are in), so that one address cannot keep the others from signing in.
+   */
+  oauthRateLimit: number;
+  oauthBurstLimit: number;
+  /**
    * WebSocket stage throttling (handshakes and messages), shared by every connection of the deployment.
    * Third audit, R1: one connection is held to 3 frames per second by the app (it is closed beyond
    * 30 frames per 10 s), so it can use at most 6 % of the default.
@@ -139,11 +146,20 @@ export interface StackConfig {
    */
   maxLiveMeetingsPerOrg?: number;
   /**
-   * Safety valve of usage metering: the most hours of AI time all metered accounts together may use in one
-   * calendar month (Asia/Tokyo), passed to the Lambdas as MONTHLY_AI_HOURS_CAP. When it is reached every
-   * metered account stops being summarized until the next month and one error line is logged. Unset = no cap.
+   * The operator's pool for the free plan: the most hours of AI time all accounts on the free plan together
+   * may use in one calendar month (Asia/Tokyo), passed to the Lambdas as MONTHLY_AI_HOURS_CAP. When it is
+   * reached every account on the free plan stops being summarized until the next month and one error line is
+   * logged; paid plans neither count nor stop. Unset = no cap; REQUIRED with `notionOAuthClientId` (see `maxSignupsPerDay`).
    */
   monthlyAiHoursCap?: number;
+  /**
+   * The brake on new accounts: most accounts that may be made per day (Asia/Tokyo), passed to the Lambdas
+   * as MAX_SIGNUPS_PER_DAY. Unset = no brake. REQUIRED, like `monthlyAiHoursCap`, with `notionOAuthClientId`:
+   * a deployment anybody can sign up to has a bound on what strangers can cost (the stack refuses to synthesize otherwise).
+   */
+  maxSignupsPerDay?: number;
+  /** Most live boards of all accounts together, passed as MAX_LIVE_ACCOUNT_MEETINGS. Unset = the app's own default (100). */
+  maxLiveAccountMeetings?: number;
 }
 
 /** Accepted ranges of the pacing settings and huddle caps (the same ones the app enforces; 900 s is the longest SQS delay). */
@@ -155,6 +171,8 @@ export const TUNING_RANGES = {
   maxLiveHuddlesPerChannel: { min: 1, max: 1000 },
   maxLiveMeetingsPerOrg: { min: 1, max: 1000 },
   monthlyAiHoursCap: { min: 1, max: 1_000_000 },
+  maxSignupsPerDay: { min: 1, max: 100_000 },
+  maxLiveAccountMeetings: { min: 1, max: 10_000 },
 } as const;
 
 /**
@@ -197,6 +215,9 @@ export const DEFAULT_CONFIG: StackConfig = {
   webhookBurstLimit: 20,
   adminRateLimit: 1,
   adminBurstLimit: 5,
+  // 20 requests/s: 10 times the 2 requests/s (600 per 5 minutes) one address is allowed by the WAF.
+  oauthRateLimit: 20,
+  oauthBurstLimit: 40,
   wsRateLimit: 50,
   wsBurstLimit: 100,
   httpConcurrency: 20,
@@ -354,6 +375,8 @@ export function configFromContext(get: Lookup): StackConfig {
     httpBurstLimit: positiveInt(get('httpBurstLimit'), d.httpBurstLimit, 'httpBurstLimit'),
     webhookRateLimit: positive(get('webhookRateLimit'), d.webhookRateLimit, 'webhookRateLimit'),
     webhookBurstLimit: positiveInt(get('webhookBurstLimit'), d.webhookBurstLimit, 'webhookBurstLimit'),
+    oauthRateLimit: positive(get('oauthRateLimit'), d.oauthRateLimit, 'oauthRateLimit'),
+    oauthBurstLimit: positiveInt(get('oauthBurstLimit'), d.oauthBurstLimit, 'oauthBurstLimit'),
     adminRateLimit: positive(get('adminRateLimit'), d.adminRateLimit, 'adminRateLimit'),
     adminBurstLimit: positiveInt(get('adminBurstLimit'), d.adminBurstLimit, 'adminBurstLimit'),
     wsRateLimit: positive(get('wsRateLimit'), d.wsRateLimit, 'wsRateLimit'),
@@ -385,5 +408,7 @@ export function configFromContext(get: Lookup): StackConfig {
     maxLiveHuddlesPerChannel: optionalTuning(get('maxLiveHuddlesPerChannel'), 'maxLiveHuddlesPerChannel'),
     maxLiveMeetingsPerOrg: optionalTuning(get('maxLiveMeetingsPerOrg'), 'maxLiveMeetingsPerOrg'),
     monthlyAiHoursCap: optionalTuning(get('monthlyAiHoursCap'), 'monthlyAiHoursCap'),
+    maxSignupsPerDay: optionalTuning(get('maxSignupsPerDay'), 'maxSignupsPerDay'),
+    maxLiveAccountMeetings: optionalTuning(get('maxLiveAccountMeetings'), 'maxLiveAccountMeetings'),
   };
 }

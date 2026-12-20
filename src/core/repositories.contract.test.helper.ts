@@ -8,6 +8,7 @@
  * the other does too. Not a test file itself (excluded from mutation by its name).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
+import { InvalidKeyError } from './keys.js';
 import { InvalidPageError } from './listing.js';
 import { DEFAULT_ORG_ID, InvalidOrgIdError } from './org.js';
 import type { ConnectionRepository, MeetingRepository, SystemConfigStore } from './ports.js';
@@ -62,6 +63,13 @@ async function write(
   return repo.commit(next, current.writeCount, change.items ?? [], change.event, change.removed);
 }
 
+/** Expects `run` to be refused as something that must not become part of a key. */
+async function refusedKey(run: () => unknown, kind = 'config key'): Promise<void> {
+  const error = await failure(run);
+  expect(error).toBeInstanceOf(InvalidKeyError);
+  expect(error).toMatchObject({ kind });
+}
+
 export function repositoryContract(label: string, make: () => Promise<ContractWorld>): void {
   describe(`persistence contract: ${label}`, () => {
     let w: ContractWorld;
@@ -102,6 +110,82 @@ export function repositoryContract(label: string, make: () => Promise<ContractWo
         expect(await w.config.get(`deleted-source:${sourceKey}`)).toBe('deleted');
         expect(await w.meetings.deleteMeeting('m1')).toBe(true);
         expect(await w.meetings.findMeetingIdBySource(sourceKey)).toBeUndefined();
+      });
+
+      it('binds the meeting of an account to its Notion block (the key the application makes for one, with the longest org id)', async () => {
+        const orgId = `org_${'o'.repeat(60)}`;
+        const source = { type: 'notion' as const, pageId: '11111111-2222-4333-8444-555555555555', blockId: '99999999-2222-4333-8444-555555555555' };
+        const sourceKey = `org:${orgId}:notion:${source.blockId}`;
+        const m = newMeeting('m1', { orgId, source });
+        expect(await w.meetings.createMeeting(m, sourceKey)).toBe(true);
+        expect(await w.meetings.findMeetingIdBySource(sourceKey)).toBe('m1');
+        expect(await w.meetings.findMeetingIdBySource(`notion:${source.blockId}`)).toBeUndefined();
+        expect(await w.meetings.createMeeting(newMeeting('m2', { orgId, source }), sourceKey)).toBe(false);
+        // What the application remembers of the deleted board of an account, in the account's key space.
+        await w.config.forOrg(orgId).set(`deleted-source:${sourceKey}`, 'deleted', 3600);
+        expect(await w.config.forOrg(orgId).get(`deleted-source:${sourceKey}`)).toBe('deleted');
+        expect(await w.meetings.deleteMeeting('m1')).toBe(true);
+        expect(await w.meetings.findMeetingIdBySource(sourceKey)).toBeUndefined();
+      });
+
+      it('refuses, before anything is written, whatever must not become part of a key', async () => {
+        const refused = (kind: string, run: () => unknown): Promise<void> => refusedKey(run, kind);
+        await w.meetings.createMeeting(newMeeting('m1'), undefined);
+        for (const id of ['', 'm#1', 'a:b', 'x'.repeat(65)]) {
+          await refused('meeting id', () => w.meetings.createMeeting(newMeeting(id), undefined));
+          await refused('meeting id', () => w.meetings.getMeeting(id));
+          await refused('meeting id', () => w.meetings.commit(newMeeting(id, { writeCount: 1 }), 0, []));
+          await refused('meeting id', () => w.meetings.listItems(id));
+          await refused('meeting id', () => w.meetings.listSegments(id));
+          await refused('meeting id', () => w.meetings.putSegments(id, [segment(1)]));
+          await refused('meeting id', () => w.meetings.listEvents(id, 0, 10));
+          await refused('meeting id', () => w.meetings.deleteEvents(id));
+          await refused('meeting id', () => w.meetings.deleteMeeting(id));
+          await refused('meeting id', () => w.connections.addConnection({ connectionId: 'c1', meetingId: id, peer: 'p', name: 'n' }));
+          await refused('meeting id', () => w.connections.listConnections(id));
+        }
+        for (const sourceKey of ['', 'notion', 'notion:b#1', 'notion:b1:c', 'org:a:b:notion:c', `notion:${'x'.repeat(154)}`]) {
+          await refused('source key', () => w.meetings.createMeeting(newMeeting('m2'), sourceKey));
+          await refused('source key', () => w.meetings.findMeetingIdBySource(sourceKey));
+        }
+        for (const id of ['', 'i#1', 'x'.repeat(41)]) {
+          await refused('item id', () => w.meetings.commit(newMeeting('m1', { writeCount: 1 }), 0, [item(id, 1)]));
+          await refused('item id', () => w.meetings.commit(newMeeting('m1', { writeCount: 1 }), 0, [], undefined, [id]));
+        }
+        await refused('revision', () => w.meetings.commit(newMeeting('m1', { writeCount: 1 }), 0, [], event(-1)));
+        await refused('revision', () => w.meetings.listEvents('m1', -2, 10));
+        expect(await w.meetings.listEvents('m1', 99_999_999, 10)).toEqual([]);
+        await refused('revision', () => w.meetings.listEvents('m1', 100_000_000, 10));
+        await refused('segment sequence', () => w.meetings.putSegments('m1', [segment(1.5)]));
+        for (const connectionId of ['', 'c#1', 'x'.repeat(129)]) {
+          await refused('connection id', () => w.connections.addConnection({ connectionId, meetingId: 'm1', peer: 'p', name: 'n' }));
+          await refused('connection id', () => w.connections.getConnection(connectionId));
+          await refused('connection id', () => w.connections.removeConnection(connectionId));
+          await refused('connection id', () => w.connections.countUnauthenticated(connectionId));
+          await refused('connection id', () => w.connections.countFrame(connectionId, 1000, 1));
+        }
+        for (const space of [w.config, w.config.forOrg('acme')]) {
+          for (const key of ['', 'k#1', 'k 1', 'x'.repeat(201)]) {
+            await refused('config key', () => space.get(key));
+            await refused('config key', () => space.set(key, 'v'));
+            await refused('config key', () => space.setIfAbsent(key, 'v'));
+            await refused('config key', () => space.delete(key));
+            await refused('config key', () => space.deleteIfEquals(key, 'v'));
+            await refused('config key', () => space.increment(key, 60));
+            await refused('config key', () => space.counter(key));
+            await refused('config key', () => space.advance(key, 0, 1, 'total', 60));
+            await refused('config key', () => space.advance('part', 0, 1, key, 60));
+          }
+          for (const prefix of ['k#', 'k k', 'x'.repeat(201)]) await refused('config key prefix', () => space.list(prefix));
+          expect(await space.list('')).toEqual([]);
+          expect(await space.counter('part')).toBe(0);
+        }
+        // Nothing of what was refused is there.
+        expect(await w.meetings.getMeeting('m2')).toBeUndefined();
+        expect((await w.meetings.getMeeting('m1'))?.writeCount).toBe(0);
+        expect(await w.meetings.listItems('m1')).toEqual([]);
+        expect(await w.meetings.listSegments('m1')).toEqual([]);
+        expect(await w.connections.listConnections('m1')).toEqual([]);
       });
 
       it('creates a meeting without a source', async () => {
@@ -1077,6 +1161,101 @@ export function repositoryContract(label: string, make: () => Promise<ContractWo
           await w.config.set('k', 'mine');
           const removed = await Promise.all([w.config.deleteIfEquals('k', 'mine'), w.config.deleteIfEquals('k', 'mine')]);
           expect([...removed].sort()).toEqual([false, true]);
+        });
+      });
+
+      describe('deleteIfEquals and expiry', () => {
+        it('removes nothing where the value has expired, even while its row may still be stored', async () => {
+          await w.config.set('k', 'mine', 60);
+          w.clock.advance(61);
+          expect(await w.config.deleteIfEquals('k', 'mine')).toBe(false);
+          // The key is free: whoever comes next takes it.
+          expect(await w.config.setIfAbsent('k', 'theirs')).toBe(true);
+          expect(await w.config.get('k')).toBe('theirs');
+        });
+      });
+
+      describe('replace: a value in place of the one that was read', () => {
+        it('stores the new value only where the expected one is stored', async () => {
+          await w.config.set('k', 'old');
+          expect(await w.config.replace('k', 'other', 'new')).toBe(false);
+          expect(await w.config.get('k')).toBe('old');
+          expect(await w.config.replace('k', 'old', 'new')).toBe(true);
+          expect(await w.config.get('k')).toBe('new');
+          expect(await w.config.replace('k', 'old', 'newer')).toBe(false);
+          expect(await w.config.list('')).toEqual([{ key: 'k', value: 'new' }]);
+        });
+
+        it('never brings back what is gone: no value, a removed one, an expired one and a counter stay as they are', async () => {
+          expect(await w.config.replace('k', '', 'new')).toBe(false);
+          await w.config.set('k', 'old');
+          await w.config.delete('k');
+          expect(await w.config.replace('k', 'old', 'new')).toBe(false);
+          await w.config.set('k', 'old', 60);
+          w.clock.advance(61);
+          expect(await w.config.replace('k', 'old', 'new')).toBe(false);
+          expect(await w.config.get('k')).toBeUndefined();
+          await w.config.increment('n', 60);
+          expect(await w.config.replace('n', '1', 'new')).toBe(false);
+          expect(await w.config.counter('n')).toBe(1);
+          expect(await w.config.list('')).toEqual([]);
+        });
+
+        it('keeps the expiry of the value it replaces', async () => {
+          await w.config.set('k', 'old', 60);
+          w.clock.advance(30);
+          expect(await w.config.replace('k', 'old', 'new')).toBe(true);
+          w.clock.advance(29);
+          expect(await w.config.get('k')).toBe('new');
+          w.clock.advance(2);
+          expect(await w.config.get('k')).toBeUndefined();
+        });
+
+        it('lets one of two callers replace a value: the other changes nothing', async () => {
+          await w.config.set('k', 'old');
+          const replaced = await Promise.all([w.config.replace('k', 'old', 'one'), w.config.replace('k', 'old', 'two')]);
+          expect([...replaced].sort()).toEqual([false, true]);
+          expect(await w.config.get('k')).toBe(replaced[0] ? 'one' : 'two');
+        });
+
+        it('replaces only in its own key space', async () => {
+          const acme = w.config.forOrg('acme');
+          await w.config.set('k', 'old');
+          expect(await acme.replace('k', 'old', 'new')).toBe(false);
+          await acme.set('k', 'old');
+          expect(await acme.replace('k', 'old', 'new')).toBe(true);
+          expect([await w.config.get('k'), await acme.get('k')]).toEqual(['old', 'new']);
+          await refusedKey(() => acme.replace('k#1', 'old', 'new'));
+        });
+      });
+
+      describe('keys: everything that is stored, values and counters alike', () => {
+        it('names every key with the prefix that holds a value or a counter, sorted, and none that expired', async () => {
+          expect(await w.config.keys('')).toEqual([]);
+          await w.config.set('b:value', 'v');
+          await w.config.increment('b:counter', 60);
+          await w.config.advance('a:part', 0, 5, 'a:total', 60);
+          await w.config.set('c:short', 'v', 30);
+          expect(await w.config.keys('')).toEqual(['a:part', 'a:total', 'b:counter', 'b:value', 'c:short']);
+          expect(await w.config.keys('b:')).toEqual(['b:counter', 'b:value']);
+          w.clock.advance(31);
+          expect(await w.config.keys('')).toEqual(['a:part', 'a:total', 'b:counter', 'b:value']);
+          w.clock.advance(30);
+          expect(await w.config.keys('')).toEqual(['b:value']);
+          await w.config.delete('b:value');
+          expect(await w.config.keys('')).toEqual([]);
+        });
+
+        it('names the keys of its own key space only, and a counter can be removed like a value', async () => {
+          const acme = w.config.forOrg('acme');
+          await w.config.increment('n', 60);
+          await acme.increment('usage:2026-12:seconds', 60);
+          expect(await acme.keys('')).toEqual(['usage:2026-12:seconds']);
+          expect(await w.config.keys('')).toEqual(['n']);
+          await acme.delete('usage:2026-12:seconds');
+          expect(await acme.keys('')).toEqual([]);
+          expect(await acme.counter('usage:2026-12:seconds')).toBe(0);
+          await refusedKey(() => acme.keys('k#'), 'config key prefix');
         });
       });
 

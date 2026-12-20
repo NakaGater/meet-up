@@ -652,3 +652,7 @@ body.account #app { height: auto; }
 .acct-id { font-size: var(--fs-xs); font-family: var(--font-mono); }
 .ui-confirm[data-framed] { margin-top: var(--sp-12); padding: var(--sp-12); border-radius: var(--r-6); border: 1px solid color-mix(in srgb, var(--kind-con) 45%, var(--c-border)); background: color-mix(in srgb, var(--kind-con) 6%, var(--c-surface)); display: grid; gap: var(--sp-8); }
 .ui-confirm[data-framed] p { margin: 0; }
+
+/* connect-failed.html: the reason the server names in the fragment (#signups, #membership) is the only one shown. */
+.notice .reason { display: none; }
+.notice .reason:target { display: block; font-weight: var(--fw-semibold); }

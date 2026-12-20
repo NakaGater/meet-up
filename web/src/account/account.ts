@@ -44,7 +44,8 @@ export type Action =
   | 'invite'
   | 'revoke'
   | 'join'
-  | 'cancel';
+  | 'cancel'
+  | 'rotate';
 
 /** The number of members an account may have, and of invite links that may be outstanding (the server's limits; this is for the words). */
 export const MEMBER_LIMIT = 50;
@@ -69,6 +70,7 @@ const BY_ACTION: Record<Action, string> = {
   revoke: '招待リンクを取り消せませんでした。',
   join: '参加の手続きを始められませんでした。',
   cancel: '削除を取り消せませんでした。',
+  rotate: '会議ボードのリンクを更新できませんでした。',
 };
 
 const OWNER_NEEDED = 'アカウントにはオーナーが 1 人以上必要です。先にほかのメンバーをオーナーにしてください（1 人だけのアカウントは、アカウントの削除をご利用ください）。';
@@ -167,6 +169,7 @@ const JOIN_NOTICES = new Map([
     'account',
     'すでにお持ちのアカウントに、登録したページ・会議・ほかのメンバーのいずれかがあるため、参加できませんでした。データがアカウントをまたいで移されることはありません。先にそのアカウントでサインインし、アカウントを削除してから、もう一度招待リンクを開いてください。',
   ],
+  ['plan', 'すでにお持ちのアカウントに有料プランまたは追加の利用時間があるため、参加できませんでした。参加するとそのアカウントは消去されます。先に運用者に連絡して、プランを解約してください。'],
   ['full', `参加先のアカウントは、メンバー数の上限（${MEMBER_LIMIT} 人）に達しています。`],
 ]);
 
@@ -283,3 +286,13 @@ export function stateLabel(state: string): string {
   if (state === 'ended') return '終了';
   return state;
 }
+
+/** What an owner is told after the links of all boards were renewed. */
+export function rotateNotice({ rotated, skipped }: { rotated: number; skipped: number }): string {
+  const done = `${rotated} 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。`;
+  if (skipped === 0) return done;
+  return `${done}${skipped} 件は変更できませんでした（リンクは元のままです）。ページに読み取り担当がいないか、Notion に書き込めなかったためです。読み取り担当を決めてから、もう一度実行してください。`;
+}
+
+/** What an owner is told after a member was removed: the links are not renewed by themselves. */
+export const REMOVED_NOTICE = '外した人は、これまでに見た会議ボードのリンクを知っています。その人に見せたくない場合は、下の「すべての会議ボードのリンクを新しくする」を実行してください。';

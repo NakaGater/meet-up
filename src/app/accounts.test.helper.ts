@@ -9,11 +9,12 @@
 import { createHmac } from 'node:crypto';
 import { expect } from 'vitest';
 import { OAuthExchangeError } from '../core/oauth.js';
-import type { NotionGateway, NotionGrant, NotionOAuthClient } from '../core/ports.js';
-import { createMemoryWorld } from '../local/memory.js';
+import type { Clock, ConfigStore, NotionGateway, NotionGrant, NotionOAuthClient } from '../core/ports.js';
+import { createMemoryWorld, memoryOrgConnections } from '../local/memory.js';
 import type { FakeNotion } from '../local/memory.js';
 import type { SessionCaller } from './accounts.js';
 import { createApp } from './app.js';
+import type { Deps } from './app.js';
 import { defaultConfig } from './config.js';
 import type { AppConfig } from './config.js';
 import { AppError } from './errors.js';
@@ -56,8 +57,15 @@ export class FakeOAuth implements NotionOAuthClient {
   }
 }
 
-export function setup(overrides: Partial<AppConfig> = {}, options: { oauth?: boolean } = {}) {
-  const world = createMemoryWorld();
+/** The stores a world can be given in place of the in-memory ones (the real adapters on a test engine). */
+export type Stores = Pick<Deps, 'meetings' | 'connections' | 'config' | 'orgTokens'>;
+
+export function setup(overrides: Partial<AppConfig> = {}, options: { oauth?: boolean; stores?: (clock: Clock) => Stores } = {}) {
+  const memory = createMemoryWorld();
+  const stores = options.stores?.(memory.clock);
+  // (The connections are made from the tokens: with other stores they read those.)
+  // (Typed as the memory world: what only a fake has, like `orgTokens.reads`, is not there with other stores.)
+  const world: typeof memory = stores === undefined ? memory : { ...memory, ...(stores as unknown as typeof memory), orgConnections: memoryOrgConnections({ ...memory, ...stores }, memory) };
   const oauth = new FakeOAuth();
   const config = defaultConfig({ publicBaseUrl: SITE, adminKey: ADMIN, ...overrides });
   const app = createApp({ ...world, ...(options.oauth === false ? {} : { notionOAuth: oauth }) }, config);
@@ -181,6 +189,39 @@ export async function twoPeople(w: World): Promise<{ a: Person; b: Person }> {
 export async function register(w: World, person: Person, page = PAGE): Promise<void> {
   person.notion.sharePage(page);
   await w.app.addWatchedPage(person.write, page);
+}
+
+/**
+ * Forces an interleaving: `action` runs once, right before the first call of `method` with a key that
+ * starts with `prefix`, on the key space of account `orgId` (undefined = the system-wide one).
+ */
+export function justBefore(w: World, orgId: string | undefined, method: 'get' | 'set' | 'setIfAbsent' | 'replace' | 'list', prefix: string, action: () => Promise<unknown>): void {
+  let pending = true;
+  const hook = <S extends ConfigStore>(space: S): S => {
+    const original = (space[method] as (key: string, ...rest: unknown[]) => Promise<unknown>).bind(space);
+    (space as unknown as Record<string, unknown>)[method] = async (key: string, ...rest: unknown[]) => {
+      if (pending && key.startsWith(prefix)) {
+        pending = false;
+        await action();
+      }
+      return original(key, ...rest);
+    };
+    return space;
+  };
+  if (orgId === undefined) {
+    hook(w.config);
+    return;
+  }
+  const forOrg = w.config.forOrg.bind(w.config);
+  w.config.forOrg = (id: string) => (id === orgId ? hook(forOrg(id)) : forOrg(id));
+}
+
+/** The live meetings of account `orgId` are over, as far as the store goes: they stand in the way of no further one (the plan's cap on live boards). */
+export async function endLive(w: World, orgId: string): Promise<void> {
+  for (const meetingId of await w.meetings.listLiveMeetingIds()) {
+    const meeting = await w.meetings.getMeeting(meetingId);
+    if (meeting?.orgId === orgId) await w.meetings.commit({ ...meeting, status: 'ended', writeCount: meeting.writeCount + 1 }, meeting.writeCount, []);
+  }
 }
 
 export const warnings = (w: World): Array<Record<string, unknown>> => w.log.entries.filter((entry) => entry.level === 'warn').map((entry) => ({ ...entry.data }));

@@ -41,7 +41,9 @@ export const log = jsonLogger((line) => console.log(line));
  *                        AND the function was given the secret `notion-oauth-client-secret`; otherwise the install routes answer 404
  *  NOTION_WORKSPACE_ID   the Notion workspace of the deployment's own token (http): it cannot be connected through the public connection as well
  *  MAX_LIVE_MEETINGS_PER_ORG  most live boards of one org other than the default one (default 10)
- *  MONTHLY_AI_HOURS_CAP  system-wide cap on metered AI hours of all accounts per calendar month (tick, http; unset = none)
+ *  MONTHLY_AI_HOURS_CAP  the free plan's pool: most metered AI hours of all accounts on the free plan per calendar month (tick, http; unset = none)
+ *  MAX_SIGNUPS_PER_DAY   most new accounts per day of Tokyo (http; unset = no brake)
+ *  MAX_LIVE_ACCOUNT_MEETINGS  most live boards of all orgs other than the default one together (default 100)
  *  PRESENCE_ENABLED      `false` turns the relay of cursors/selections off (default on)
  *  NOTION_RESULTS_ENABLED  `false` turns writing a meeting's results into its Notion page off (default on)
  *  NOTION_EMBED_ENABLED  `true` adds an embed block showing the board to the link in the Notion page (default off)

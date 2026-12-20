@@ -1,5 +1,5 @@
 // Stryker disable all: the process wiring of `npm run dev` and nothing else: it hands `process` to `runLocal` (src/local/cli.ts,
-// tested and mutation-tested on its own) and ends the process with the status it returns. The e2e suite starts e2e/server.ts, not this file.
+// tested and mutation-tested on its own) and ends the process with the status it returns. The acceptance suite starts bdd/server.ts, not this file.
 /** `npm run dev` / `npm run dev -- --demo`: see src/local/cli.ts for what it does and which environment it reads. */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';

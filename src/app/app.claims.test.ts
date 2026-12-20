@@ -6,7 +6,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { OrgNotConnectedError } from '../core/org.js';
-import { PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, deleteForGood, expectAppError, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
+import { CLAIM_SETTLE_SECONDS } from './config.js';
+import { ADMIN, PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, deleteForGood, expectAppError, justBefore, keys, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
 import type { Person, World } from './accounts.test.helper.js';
 
 const DAY = 24 * 3600;
@@ -211,8 +212,8 @@ describe('a claim nobody can use is released after 14 days', () => {
     w.clock.advance(14 * DAY);
     await w.app.sweep();
     expect(w.calls(w.a.notion)).toEqual({ findMeetingBlocks: 4 });
-    // The release removed the entry and the note, and a successful read removes a note only when there is one.
-    expect(writes).toEqual([`watch:notion:${PAGE}`, MARK]);
+    // The release removed the entry, the note and what said that the account holds the page; a successful read removes a note only when there is one.
+    expect(writes).toEqual([`watch:notion:${PAGE}`, MARK, `claimed:notion:${PAGE}`]);
   });
 
   it('is about that page of that account alone: its other pages, and the pages of others, stay as they are and go on being read', async () => {
@@ -308,6 +309,155 @@ describe('a claim nobody can use is released after 14 days', () => {
     expect(await markOf(w, back)).toBeUndefined();
     w.clock.advance(20 * DAY);
     await w.app.sweep();
+    expect(await w.config.get(CLAIM)).toBe(claimOf(w.a));
+  });
+});
+
+describe('a claim without its place on the account\'s list does not stay (security review, M1)', () => {
+  const INDEX = `claimed:notion:${PAGE}`;
+  const stateOf = async (w: World, person: Person) => ({
+    listed: await watched(w, person),
+    claim: await w.config.get(CLAIM),
+    index: (await keys(w, person.orgId)).filter((key) => key.startsWith('claimed:')),
+  });
+
+  async function shared() {
+    const w = setup();
+    const { a, b } = await twoPeople(w);
+    a.notion.sharePage(PAGE);
+    b.notion.sharePage(PAGE);
+    return { ...w, a, b };
+  }
+  /** A registered the page, and the request died right after the claim was taken: A holds it and does not list it. */
+  async function orphaned() {
+    const w = await shared();
+    justBefore(w, w.a.orgId, 'set', 'watch:notion:', () => Promise.reject(new Error('the function died')));
+    await expect(w.app.addWatchedPage(w.a.write, PAGE)).rejects.toThrow('the function died');
+    expect(await stateOf(w, w.a)).toEqual({ listed: [], claim: claimOf(w.a), index: [INDEX] });
+    await expectAppError(w.app.addWatchedPage(w.b.write, PAGE), 'conflict');
+    return w;
+  }
+
+  it('notes in the account, before the claim is taken, that it holds the page; removing the page removes the note', async () => {
+    const w = await shared();
+    justBefore(w, undefined, 'setIfAbsent', 'claim:notion:', async () => expect(await w.config.forOrg(w.a.orgId).get(INDEX)).toBe(w.clock.now()));
+    await w.app.addWatchedPage(w.a.write, PAGE);
+    expect(await stateOf(w, w.a)).toEqual({ listed: [PAGE], claim: claimOf(w.a), index: [INDEX] });
+    await w.app.removeWatchedPage(w.a.write, PAGE);
+    expect(await stateOf(w, w.a)).toEqual({ listed: [], claim: undefined, index: [] });
+  });
+
+  it.each([
+    ['before the claim is taken', undefined, 'setIfAbsent', 'claim:notion:'],
+    ['after the claim is taken, before the page is listed', 'own', 'set', 'watch:notion:'],
+  ] as const)('a removal in the middle of the registration (%s) finds nothing to remove, and the registration ends whole', async (_when, space, method, prefix) => {
+    const w = await shared();
+    justBefore(w, space && w.a.orgId, method, prefix, () => expectAppError(w.app.removeWatchedPage(w.a.write, PAGE), 'not_found'));
+    expect((await w.app.addWatchedPage(w.a.write, PAGE)).pages.map((page) => page.pageId)).toEqual([PAGE]);
+    expect(await stateOf(w, w.a)).toEqual({ listed: [PAGE], claim: claimOf(w.a), index: [INDEX] });
+    await expectAppError(w.app.addWatchedPage(w.b.write, PAGE), 'conflict');
+  });
+
+  it('a registration that lost the page to another account leaves nothing: no place on the list, no note', async () => {
+    const w = await shared();
+    await w.app.addWatchedPage(w.b.write, PAGE);
+    await expectAppError(w.app.addWatchedPage(w.a.write, PAGE), 'conflict');
+    expect(await stateOf(w, w.a)).toEqual({ listed: [], claim: claimOf(w.b), index: [] });
+  });
+
+  it('the sweep releases a claim its account does not list, once the registration cannot be under way any more (5 minutes)', async () => {
+    expect(CLAIM_SETTLE_SECONDS).toBe(300);
+    const w = await orphaned();
+    w.clock.advance(CLAIM_SETTLE_SECONDS - 1);
+    await w.app.sweep();
+    expect(await stateOf(w, w.a)).toEqual({ listed: [], claim: claimOf(w.a), index: [INDEX] });
+    w.clock.advance(1);
+    w.fromNowOn();
+    await w.app.sweep();
+    expect(await stateOf(w, w.a)).toEqual({ listed: [], claim: undefined, index: [] });
+    expect(w.log.entries).toContainEqual({ level: 'info', message: 'claim without a place on the list released', data: { orgId: w.a.orgId } });
+    // The page is free: for the other account, or for this one again.
+    expect((await w.app.addWatchedPage(w.b.write, PAGE)).pages.map((page) => page.pageId)).toEqual([PAGE]);
+  });
+
+  it('the sweep leaves a registration that is under way alone, and every page that is listed', async () => {
+    const w = await shared();
+    await register(w, w.a, PAGE_2);
+    w.clock.advance(DAY);
+    justBefore(w, w.a.orgId, 'set', 'watch:notion:', () => w.app.sweep());
+    await w.app.addWatchedPage(w.a.write, PAGE);
+    w.clock.advance(DAY);
+    await w.app.sweep();
+    expect(await stateOf(w, w.a)).toEqual({ listed: [PAGE_2, PAGE].sort(), claim: claimOf(w.a), index: [`claimed:notion:${PAGE_2}`, INDEX].sort() });
+    expect(w.log.entries.filter((entry) => entry.message === 'claim without a place on the list released')).toEqual([]);
+  });
+
+  it('releasing it never touches the claim of another account: only the note goes', async () => {
+    const w = await orphaned();
+    await w.config.set(CLAIM, claimOf(w.b));
+    w.clock.advance(CLAIM_SETTLE_SECONDS);
+    await w.app.sweep();
+    expect(await stateOf(w, w.a)).toEqual({ listed: [], claim: claimOf(w.b), index: [] });
+  });
+
+  it('deleting the account frees every page it holds, listed or not', async () => {
+    const w = await orphaned();
+    await register(w, w.a, PAGE_2);
+    await deleteForGood(w, w.a);
+    expect([await w.config.get(CLAIM), await w.config.get(`claim:notion:${PAGE_2}`)]).toEqual([undefined, undefined]);
+    expect((await w.app.addWatchedPage(w.b.write, PAGE)).pages.map((page) => page.pageId)).toEqual([PAGE]);
+  });
+
+  it('a page listed since before the notes were kept is freed with its account as ever', async () => {
+    const w = await shared();
+    await register(w, w.a);
+    await w.config.forOrg(w.a.orgId).delete(INDEX);
+    await deleteForGood(w, w.a);
+    expect(await w.config.get(CLAIM)).toBeUndefined();
+  });
+});
+
+describe('an operator releases the claim on a page by force (security review, M2)', () => {
+  it('frees the page whoever holds it: the claim is gone, the page is off the holder\'s list, and the log names the account and nothing else', async () => {
+    const w = await both();
+    w.fromNowOn();
+    await w.app.releasePageClaim(ADMIN, PAGE);
+    expect(await w.config.get(CLAIM)).toBeUndefined();
+    expect((await keys(w, w.a.orgId)).filter((key) => key.includes(PAGE))).toEqual([]);
+    expect((await w.app.listWatchedPages(w.a.read)).pages).toEqual([]);
+    expect(w.log.entries).toEqual([{ level: 'info', message: 'page claim released by the operator', data: { orgId: w.a.orgId } }]);
+    expect((await w.app.addWatchedPage(w.b.write, PAGE)).pages.map((page) => page.pageId)).toEqual([PAGE]);
+  });
+
+  it('frees a page whose claim was left behind without anything in its account, and takes the page as a person names it (its address at Notion)', async () => {
+    const w = setup();
+    const { a, b } = await twoPeople(w);
+    b.notion.sharePage(PAGE);
+    await w.config.set(CLAIM, claimOf(a));
+    await expectAppError(w.app.addWatchedPage(b.write, PAGE), 'conflict');
+    await w.app.releasePageClaim(ADMIN, `https://www.notion.so/Weekly-${PAGE.replaceAll('-', '')}`);
+    expect(await w.config.get(CLAIM)).toBeUndefined();
+    await w.app.addWatchedPage(b.write, PAGE);
+  });
+
+  it('is for the admin key alone, and says so before anything else', async () => {
+    const w = await both();
+    for (const key of [undefined, '', 'wrong', w.a.session]) {
+      await expectAppError(w.app.releasePageClaim(key, PAGE), 'unauthorized');
+      await expectAppError(w.app.releasePageClaim(key, 'no page'), 'unauthorized');
+    }
+    expect(await w.config.get(CLAIM)).toBe(claimOf(w.a));
+  });
+
+  it.each(['no page', '', 7, undefined, null, ['x']])('refuses what names no page (%j): invalid', async (page) => {
+    const w = await both();
+    await expectAppError(w.app.releasePageClaim(ADMIN, page), 'invalid');
+    expect(await w.config.get(CLAIM)).toBe(claimOf(w.a));
+  });
+
+  it('answers not_found for a page nobody holds', async () => {
+    const w = await both();
+    await expectAppError(w.app.releasePageClaim(ADMIN, PAGE_2), 'not_found');
     expect(await w.config.get(CLAIM)).toBe(claimOf(w.a));
   });
 });

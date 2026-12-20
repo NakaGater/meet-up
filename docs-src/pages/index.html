@@ -17,7 +17,7 @@
 <div class="grid">
 <div class="tile stat"><div class="name">テスト</div><div class="value" data-headline="tests">未計測</div><div class="note">アプリ本体＋インフラ</div></div>
 <div class="tile stat"><div class="name">ミューテーションスコア</div><div class="value" data-headline="mutation">未計測</div><div class="note"><a href="quality.html#mutation">意味と内訳</a></div></div>
-<div class="tile stat"><div class="name">E2E</div><div class="value" data-headline="e2e">未計測</div><div class="note"><a href="quality.html#e2e">ブラウザ通しテスト</a></div></div>
+<div class="tile stat"><div class="name">受け入れシナリオ</div><div class="value" data-headline="e2e">未計測</div><div class="note"><a href="quality.html#e2e">ブラウザ通し（Gherkin）</a></div></div>
 <div class="tile stat"><div class="name">月額（中規模の想定）</div><div class="value" data-headline="cost-medium">未計測</div><div class="note"><a href="cost.html">前提と内訳</a></div></div>
 </div>
 <noscript><p class="callout">数値の表示には JavaScript が必要です。元データは <code>docs/assets/data.js</code> にあります。</p></noscript>
@@ -28,7 +28,7 @@
 <li>手元の PC だけで全体を動かせるローカル環境とデモ（<code>npm run dev -- --demo</code>。<a href="guide.html#local">3 分で試す</a>）。</li>
 <li>振る舞いテスト、ミューテーションテスト、ブラウザ通しテスト（<a href="quality.html">品質と検証</a>）。</li>
 <li>議論の地図の 3 つの表示（マップ・フォーカス・アウトライン）、仮決定と確定、タイムラインの再生、プレゼンス（<a href="guide.html#participant">参加者向けの手引き</a>）。</li>
-<li>独立レビュー（v1：14 件）と、独立監査（第 1 回 H/M/L 14 件、第 2 回 N1〜N10、第 3 回 11 件、第 4 回（Slack 連携）8 件）、それを受けた堅牢化。4 回の監査の指摘はすべて修正済みで、決定は <a href="security.html#audit3">第 3 回</a>・<a href="security.html#audit4">第 4 回</a> にまとめました。</li>
+<li>独立レビュー（v1：14 件）と、独立監査（第 1 回 H/M/L 14 件、第 2 回 N1〜N10、第 3 回 11 件、第 4 回（Slack 連携）8 件、第 5 回（アカウント・利用量）14 件）、それを受けた堅牢化。5 回の監査の指摘はすべて修正済みで、決定は <a href="security.html#audit3">第 3 回</a>・<a href="security.html#audit4">第 4 回</a>・<a href="security.html#audit5">第 5 回</a> にまとめました。</li>
 <li>このドキュメント一式。GitHub Pages でも公開されます（下の<a href="#map">「ドキュメントの地図」</a>）。</li>
 </ul>
 
@@ -56,7 +56,7 @@
 
 <li><strong>Slack のハドル（任意）は、本物の Slack では一度も動かしていません。</strong>Slack にはハドルの文字起こしをリアルタイムに返す API がなく、文字起こしは AI ハドルノート（有料プラン）があるときだけ、最中か終了後かは不明です。ボードがハドルの終了後にしか埋まらない、ノートがなければ空のまま、ということがあります（<a href="quality.html#gap-slack">既知のギャップ 8</a>）。Teams は調べただけで、着手していません（<a href="worklog.html#research-teams">調査</a>）。</li>
 <li>閲覧専用リンク、ログイン、参加者ごとの権限はありません（<a href="spec.html#non-goals">対象外の一覧</a>）。</li>
-<li><strong>4 回の独立監査の指摘はすべて修正済みです</strong>（<a href="security.html#audit3">第 3 回</a>、<a href="security.html#audit4-residual">第 4 回の結果と残るリスク</a>）。ただし本物の AWS・Notion・Claude では動かしていません。</li>
+<li><strong>5 回の独立監査の指摘はすべて修正済みです</strong>（<a href="security.html#audit3">第 3 回</a>、<a href="security.html#audit4-residual">第 4 回の結果と残るリスク</a>、<a href="security.html#audit5-residual">第 5 回の結果と残るリスク</a>）。ただし本物の AWS・Notion・Claude では動かしていません。</li>
 <li>Chrome 拡張は本物の Notion の画面で動かしたことがなく、調整が必要な見込みです。</li>
 
 </ul>
@@ -118,7 +118,7 @@
 <ul>
 <li><strong>原稿</strong>は <code>docs-src/</code> にあります（<code>pages/*.html</code> が各ページの本文、<code>defs.mjs</code> が図）。<code>docs/*.html</code> は生成物なので直接は編集しません。</li>
 <li><code>npm run docs:build</code> で <code>docs/*.html</code> を生成します。このとき、本文が引用しているテスト名が実際のテストファイルに存在するかを 1 件ずつ照合し、存在しなければ失敗します。</li>
-<li><code>npm run docs:data</code> でテスト・カバレッジ・E2E を実行して数値を作り直します。<code>npm run docs:check</code> でリンク・アンカーの切れと、廃止した用語（閲覧用の鍵の名前、現行機能としての閲覧専用リンク）の混入を検査します。</li>
+<li><code>npm run docs:data</code> でテスト・カバレッジ・受け入れシナリオを実行して数値を作り直します。<code>npm run docs:check</code> でリンク・アンカーの切れと、廃止した用語（閲覧用の鍵の名前、現行機能としての閲覧専用リンク）の混入を検査します。</li>
 <li><strong>公開</strong>：<code>docs/</code> は、リポジトリへの push のたびに GitHub Actions（<code>.github/workflows/pages.yml</code>）が GitHub Pages に公開します。公開先は <code>https://nakagater.github.io/meet-up/</code> の見込みです。<strong>最初に 1 回だけ、リポジトリの Settings → Pages → Source を「GitHub Actions」に設定する必要があります。</strong><code>docs/</code> は外部のファイルや CDN に依存しないので、ファイルをそのままブラウザで開いても同じように読めます。</li>
 </ul>
 </section>
@@ -135,7 +135,8 @@
 ├─ web/            ボードの画面（マップ・フォーカス・アウトライン）
 ├─ infra/          AWS の構成定義（CDK）とそのテスト、コスト計算
 ├─ extension/      Chrome 拡張（任意・実験的）
-├─ e2e/            ブラウザ通しテスト
+├─ features/       受け入れシナリオ（Gherkin）とステップ定義
+├─ bdd/            シナリオの実行とローカルサーバー
 ├─ scripts/        画面のビルド、コスト計算、ドキュメント用データの生成
 ├─ docs-src/       このドキュメントの原稿とビルド・検査スクリプト
 ├─ docs/           このドキュメント（生成された HTML）、コストモデル（cost-model.json）
@@ -146,9 +147,9 @@
 <tbody>
 <tr><th><code>npm run dev -- --demo</code></th><td>ローカルサーバーとデモ</td></tr>
 <tr><th><code>npm test</code></th><td>テスト</td></tr>
-<tr><th><code>npm run verify</code></th><td>型検査＋テスト（カバレッジ）＋画面のビルド＋ E2E</td></tr>
+<tr><th><code>npm run verify</code></th><td>型検査＋テスト（カバレッジ）＋画面のビルド＋受け入れシナリオ</td></tr>
 <tr><th><code>npm run mutation</code></th><td>ミューテーションテスト</td></tr>
-<tr><th><code>npm run e2e</code></th><td>ブラウザ通しテスト</td></tr>
+<tr><th><code>npm run bdd</code>（<code>npm run e2e</code> も同じ）</th><td>受け入れシナリオ（ブラウザ通し）</td></tr>
 <tr><th><code>cd infra &amp;&amp; npm run cost</code></th><td>コスト試算</td></tr>
 <tr><th><code>cd infra &amp;&amp; npx cdk deploy</code></th><td>AWS へのデプロイ</td></tr>
 <tr><th><code>npm run docs:data</code>／<code>docs:build</code>／<code>docs:check</code></th><td>ドキュメントの数値の再生成／HTML の生成／リンクの検査</td></tr>

@@ -6,7 +6,7 @@ import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { configFromContext, type StackConfig } from '../lib/config.js';
-import { ACCESS_LOG_FORMAT, CONTENT_SECURITY_POLICY, MeetUpStack, NOTION_FRAME_ANCESTORS, OAUTH_ENCRYPT_ONLY_PROVIDERS, OAUTH_PATH, OAUTH_ROUTES, PERMISSIONS_POLICY, framableContentSecurityPolicy } from '../lib/meet-up-stack.js';
+import { ACCESS_LOG_FORMAT, CONTENT_SECURITY_POLICY, MeetUpStack, NOTION_FRAME_ANCESTORS, OAUTH_ENCRYPT_ONLY_PROVIDERS, OAUTH_PATH, OAUTH_ROUTES, PERMISSIONS_POLICY, UNFRAMED_PAGES, framableContentSecurityPolicy } from '../lib/meet-up-stack.js';
 import { MeetUpWafStack, WAF_PATH_CLASSES } from '../lib/waf-stack.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -922,8 +922,30 @@ describe('MeetUpStack configuration flags', () => {
       expect(site.CustomHeadersConfig.Items).toEqual([{ Header: 'Permissions-Policy', Value: PERMISSIONS_POLICY, Override: true }]);
     });
 
-    it('keeps API, webhook and WebSocket answers unframable', () => {
+    it('lets nothing but the board be framed: the account screen and the pages a sign-in ends on keep DENY and frame-ancestors none (security review, L4)', () => {
+      // Every page of the site but the board itself.
+      const pages = fs.readdirSync(path.resolve(infraDir, '..', 'web')).filter((name) => name.endsWith('.html') && name !== 'index.html').map((name) => `/${name}`).sort();
+      expect(pages).toEqual(['/account.html', '/connect-failed.html', '/connected.html']);
+      expect([...UNFRAMED_PAGES].sort()).toEqual(pages);
       const behaviors = distributionConfig(embedded).CacheBehaviors as any[];
+      const site = distributionConfig(embedded).DefaultCacheBehavior;
+      for (const page of pages) {
+        const behavior = behaviors.find((b) => b.PathPattern === page)!;
+        const { SecurityHeadersConfig, CustomHeadersConfig } = policyOf(embedded, behavior);
+        expect(SecurityHeadersConfig.ContentSecurityPolicy.ContentSecurityPolicy).toBe(STRICT_CSP);
+        expect(SecurityHeadersConfig.FrameOptions).toEqual({ FrameOption: 'DENY', Override: true });
+        // Otherwise it is served like the rest of the site: from the bucket, cached, by GET and HEAD.
+        expect(CustomHeadersConfig.Items).toEqual([{ Header: 'Permissions-Policy', Value: PERMISSIONS_POLICY, Override: true }]);
+        const { PathPattern: _path, ResponseHeadersPolicyId: _policy, ...served } = behavior;
+        const { ResponseHeadersPolicyId: _sitePolicy, ...siteServed } = site;
+        expect(served).toEqual(siteServed);
+      }
+      // Without the embedded board every page is unframable by the site's own policy: no behaviour is added.
+      expect((distributionConfig(synth()).CacheBehaviors as any[]).map((b) => b.PathPattern).sort()).toEqual(['/api/*', '/webhooks/*', '/ws']);
+    });
+
+    it('keeps API, webhook and WebSocket answers unframable', () => {
+      const behaviors = (distributionConfig(embedded).CacheBehaviors as any[]).filter((b) => !UNFRAMED_PAGES.includes(b.PathPattern));
       expect(behaviors).toHaveLength(3);
       for (const behavior of behaviors) {
         const { SecurityHeadersConfig } = policyOf(embedded, behavior);
@@ -934,7 +956,13 @@ describe('MeetUpStack configuration flags', () => {
 
     it('changes nothing else of the stack, and nothing at all while it is off', () => {
       const strip = (template: Template): string =>
-        JSON.stringify(template.toJSON(), (key, value) => (key === 'SecurityHeadersConfig' || key === 'NOTION_EMBED_ENABLED' ? undefined : value));
+        JSON.stringify(template.toJSON(), (key, value) => {
+          if (key === 'SecurityHeadersConfig' || key === 'NOTION_EMBED_ENABLED') return undefined;
+          // (The behaviours of the pages that stay unframable, and the policy they are served with.)
+          if (key === 'CacheBehaviors') return (value as any[]).filter((b) => !UNFRAMED_PAGES.includes(b.PathPattern));
+          if (value && typeof value === 'object' && !Array.isArray(value)) return Object.fromEntries(Object.entries(value).filter(([id]) => !id.startsWith('PageHeaders')));
+          return value;
+        });
       expect(strip(embedded)).toBe(strip(synth()));
       expect(synth({ notionEmbed: false }).toJSON()).toEqual(synth().toJSON());
       const site = policyOf(synth(), distributionConfig(synth()).DefaultCacheBehavior);
@@ -1052,9 +1080,22 @@ describe('MeetUpStack configuration flags', () => {
       ]);
     });
 
+    it('the sign-in routes and the first step of joining are in the class of the webhooks: what anybody can call without a key has the per-address limit of that class, not the general one (security review, M3)', () => {
+      expect(rule('RateLimitWebhookPerIp')).toMatchObject({
+        Action: tooMany,
+        Statement: {
+          RateBasedStatement: {
+            Limit: 400,
+            AggregateKeyType: 'IP',
+            EvaluationWindowSec: 300,
+            ScopeDownStatement: { OrStatement: { Statements: [startsWith('/webhooks/'), startsWith('/oauth/'), startsWith('/api/join')] } },
+          },
+        },
+      });
+    });
+
     it.each([
       ['RateLimitAdminPerIp', 20, '/api/admin/'],
-      ['RateLimitWebhookPerIp', 400, '/webhooks/'],
       ['RateLimitWsPerIp', 200, '/ws'],
     ])('%s blocks an IP above %i requests per 5 minutes to %s', (name, limit, prefix) => {
       expect(rule(name)).toMatchObject({
@@ -1066,7 +1107,7 @@ describe('MeetUpStack configuration flags', () => {
     });
 
     it('the general rate limit covers exactly what the three classes do not', () => {
-      expect(WAF_PATH_CLASSES).toEqual({ admin: '/api/admin/', webhook: '/webhooks/', ws: '/ws' });
+      expect(WAF_PATH_CLASSES).toEqual({ admin: ['/api/admin/'], webhook: ['/webhooks/', '/oauth/', '/api/join'], ws: ['/ws'] });
       expect(rule('RateLimitPerIp')).toMatchObject({
         Action: tooMany,
         Statement: {
@@ -1075,7 +1116,7 @@ describe('MeetUpStack configuration flags', () => {
             AggregateKeyType: 'IP',
             EvaluationWindowSec: 300,
             ScopeDownStatement: {
-              NotStatement: { Statement: { OrStatement: { Statements: [startsWith('/api/admin/'), startsWith('/webhooks/'), startsWith('/ws')] } } },
+              NotStatement: { Statement: { OrStatement: { Statements: [startsWith('/api/admin/'), startsWith('/webhooks/'), startsWith('/oauth/'), startsWith('/api/join'), startsWith('/ws')] } } },
             },
           },
         },
@@ -1101,7 +1142,7 @@ describe('MeetUpStack configuration flags', () => {
       };
       collect(acl().Rules);
       // Three classes, each once on its own and once in the negation of the general rule.
-      expect(matches.map((m) => m.SearchString).sort()).toEqual(['/api/admin/', '/api/admin/', '/webhooks/', '/webhooks/', '/ws', '/ws']);
+      expect(matches.map((m) => m.SearchString).sort()).toEqual(['/api/admin/', '/api/admin/', '/api/join', '/api/join', '/oauth/', '/oauth/', '/webhooks/', '/webhooks/', '/ws', '/ws']);
       for (const match of matches) {
         expect(match).toEqual(startsWith(match.SearchString).ByteMatchStatement);
         // No lower-casing: `/api/Admin/` is not an admin route anywhere behind the distribution.
@@ -1356,14 +1397,15 @@ describe('MeetUpStack configuration flags', () => {
       // CachingDisabled and AllViewerExceptHostHeader (AWS managed policies).
       expect(behavior.CachePolicyId).toBe('4135ea2d-6df8-44a3-9df3-4b5a84be39ad');
       expect(behavior.OriginRequestPolicyId).toBe('b689b0a8-53d0-40ab-baf2-68738e2966ac');
-      expect('/webhooks/slack/events'.startsWith(WAF_PATH_CLASSES.webhook)).toBe(true);
+      expect(WAF_PATH_CLASSES.webhook.some((prefix) => '/webhooks/slack/events'.startsWith(prefix))).toBe(true);
     });
   });
 
   describe('the public Notion connection (OAuth)', () => {
     const CLIENT_ID = '43ad872b-0000-4000-8000-000000000001';
     const WORKSPACE = 'aaaaaaaa-0000-4000-8000-00000000000a';
-    const ON = { notionOAuthClientId: CLIENT_ID, notionWorkspaceId: WORKSPACE };
+    // (With the public connection the operator's pool of AI hours and the brake on new accounts are required: see below.)
+    const ON = { notionOAuthClientId: CLIENT_ID, notionWorkspaceId: WORKSPACE, monthlyAiHoursCap: 300, maxSignupsPerDay: 50 };
     const START = 'GET /oauth/notion/start';
     const CALLBACK = 'GET /oauth/notion/callback';
     const parameter = (name: string) => `arn:\${AWS::Partition}:ssm:ap-northeast-1:111111111111:parameter/meet-up/${name}`;
@@ -1392,8 +1434,18 @@ describe('MeetUpStack configuration flags', () => {
       expect(JSON.stringify(template.toJSON())).not.toMatch(/oauth/i);
     });
 
-    it('with a client id: the two install routes go to the http Lambda by GET alone, each throttled like a webhook with a bucket of its own', () => {
-      const template = synth({ ...ON, webhookRateLimit: 3, webhookBurstLimit: 7 });
+    it.each([
+      ['no pool of AI hours for the free plan', { maxSignupsPerDay: 50 }],
+      ['no brake on new accounts per day', { monthlyAiHoursCap: 300 }],
+      ['neither', {}],
+    ])('refuses to synthesize with a client id and %s: anybody could sign up and use the AI at the cost of the operator without a bound', (_what, caps) => {
+      expect(() => synth({ notionOAuthClientId: CLIENT_ID, ...caps })).toThrow(
+        'with "notionOAuthClientId" (anybody can sign up) both "monthlyAiHoursCap" and "maxSignupsPerDay" must be given',
+      );
+    });
+
+    it('with a client id: the two install routes go to the http Lambda by GET alone, each with a throttle of its own class and a bucket of its own (security review, M3)', () => {
+      const template = synth({ ...ON, webhookRateLimit: 3, webhookBurstLimit: 7, oauthRateLimit: 11, oauthBurstLimit: 13 });
       const fns = appFunctions(template);
       expect(OAUTH_ROUTES.map((route) => `GET ${route}`)).toEqual([START, CALLBACK]);
       expect(routeKeys(template)).toEqual(['ANY /api/admin/{proxy+}', 'ANY /api/{proxy+}', CALLBACK, START, 'POST /webhooks/notion/{token}']);
@@ -1415,9 +1467,14 @@ describe('MeetUpStack configuration flags', () => {
       expect(stage.Properties.RouteSettings).toEqual({
         'ANY /api/admin/{proxy+}': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 5 },
         'POST /webhooks/notion/{token}': { ThrottlingRateLimit: 3, ThrottlingBurstLimit: 7 },
-        [START]: { ThrottlingRateLimit: 3, ThrottlingBurstLimit: 7 },
-        [CALLBACK]: { ThrottlingRateLimit: 3, ThrottlingBurstLimit: 7 },
+        [START]: { ThrottlingRateLimit: 11, ThrottlingBurstLimit: 13 },
+        [CALLBACK]: { ThrottlingRateLimit: 11, ThrottlingBurstLimit: 13 },
       });
+      // By default: 20 requests a second (burst 40), ten times what the WAF lets ONE address send to them (600 per 5 minutes).
+      const defaults = Object.values(synth(ON).findResources('AWS::ApiGatewayV2::Stage', { Properties: { StageName: '$default' } }) as Record<string, Resource>)[0]!;
+      expect(defaults.Properties.RouteSettings[START]).toEqual({ ThrottlingRateLimit: 20, ThrottlingBurstLimit: 40 });
+      expect(defaults.Properties.RouteSettings[CALLBACK]).toEqual({ ThrottlingRateLimit: 20, ThrottlingBurstLimit: 40 });
+      expect(configFromContext(() => undefined)).toMatchObject({ oauthRateLimit: 20, oauthBurstLimit: 40, wafWebhookRateLimit: 600 });
     });
 
     it('sends /oauth/* to the API at the edge: never cached, with the query string and the cookie, HTTPS only', () => {
@@ -1482,7 +1539,7 @@ describe('MeetUpStack configuration flags', () => {
       expect(env.SECRET_NAMES).toBe('admin-key,notion-token,origin-secret');
       expect(routeKeys(template)).toEqual(['ANY /api/admin/{proxy+}', 'ANY /api/{proxy+}', 'POST /webhooks/notion/{token}']);
       expect(behaviors(template).map((b) => b.PathPattern)).not.toContain(OAUTH_PATH);
-      const alone = appFunctions(synth({ notionOAuthClientId: CLIENT_ID })).http.fn.Properties.Environment.Variables;
+      const alone = appFunctions(synth({ ...ON, notionWorkspaceId: undefined })).http.fn.Properties.Environment.Variables;
       expect(alone.NOTION_OAUTH_CLIENT_ID).toBe(CLIENT_ID);
       expect(alone).not.toHaveProperty('NOTION_WORKSPACE_ID');
     });
@@ -1510,6 +1567,16 @@ describe('MeetUpStack configuration flags', () => {
     for (const { fn } of Object.values(appFunctions(synth({ pollIntervalSeconds: 30 })))) {
       expect(fn.Properties.Environment.Variables).not.toHaveProperty('MONTHLY_AI_HOURS_CAP');
     }
+  });
+
+  it('the brake on new accounts and the cap on live boards of all accounts are passed to every function when given, and only then', () => {
+    for (const { fn } of Object.values(appFunctions(synth({ maxSignupsPerDay: 40, maxLiveAccountMeetings: 60 })))) {
+      expect(fn.Properties.Environment.Variables).toMatchObject({ MAX_SIGNUPS_PER_DAY: '40', MAX_LIVE_ACCOUNT_MEETINGS: '60' });
+    }
+    const one = appFunctions(synth({ maxSignupsPerDay: 40 })).http.fn.Properties.Environment.Variables;
+    expect(one.MAX_SIGNUPS_PER_DAY).toBe('40');
+    expect(one).not.toHaveProperty('MAX_LIVE_ACCOUNT_MEETINGS');
+    expect(appFunctions(synth({ maxLiveAccountMeetings: 60 })).http.fn.Properties.Environment.Variables).not.toHaveProperty('MAX_SIGNUPS_PER_DAY');
   });
 
   it('pacing settings are passed to the functions when given, each on its own', () => {
@@ -1626,6 +1693,8 @@ describe('configFromContext', () => {
       webhookBurstLimit: 20,
       adminRateLimit: 1,
       adminBurstLimit: 5,
+      oauthRateLimit: 20,
+      oauthBurstLimit: 40,
       wsRateLimit: 50,
       wsBurstLimit: 100,
       httpConcurrency: 20,
@@ -1661,6 +1730,8 @@ describe('configFromContext', () => {
       maxLiveHuddlesPerChannel: undefined,
       maxLiveMeetingsPerOrg: undefined,
       monthlyAiHoursCap: undefined,
+      maxSignupsPerDay: undefined,
+      maxLiveAccountMeetings: undefined,
     });
   });
 
@@ -1669,6 +1740,16 @@ describe('configFromContext', () => {
     expect(from({ monthlyAiHoursCap: 1 }).monthlyAiHoursCap).toBe(1);
     expect(from({ monthlyAiHoursCap: '1000000' }).monthlyAiHoursCap).toBe(1_000_000);
     expect(from({ monthlyAiHoursCap: '' }).monthlyAiHoursCap).toBeUndefined();
+  });
+
+  it('reads the brake on new accounts (1 to 100000) and the cap on live boards of all accounts (1 to 10000) as whole numbers, ends included', () => {
+    expect(from({ maxSignupsPerDay: '1', maxLiveAccountMeetings: 1 })).toMatchObject({ maxSignupsPerDay: 1, maxLiveAccountMeetings: 1 });
+    expect(from({ maxSignupsPerDay: 100000, maxLiveAccountMeetings: '10000' })).toMatchObject({ maxSignupsPerDay: 100_000, maxLiveAccountMeetings: 10_000 });
+    expect(from({ maxSignupsPerDay: '', maxLiveAccountMeetings: '' })).toMatchObject({ maxSignupsPerDay: undefined, maxLiveAccountMeetings: undefined });
+    for (const bad of [{ maxSignupsPerDay: 0 }, { maxSignupsPerDay: 100001 }, { maxSignupsPerDay: '1.5' }, { maxLiveAccountMeetings: 0 }, { maxLiveAccountMeetings: 10001 }]) {
+      expect(() => from(bad)).toThrow(/must be a whole number from 1 to/);
+    }
+    expect(from({ oauthRateLimit: '30', oauthBurstLimit: 60 })).toMatchObject({ oauthRateLimit: 30, oauthBurstLimit: 60 });
   });
 
   it('S7: reads the caps on live huddle boards as whole numbers from 1 to 1000, ends included', () => {

@@ -722,6 +722,8 @@ describe('the sweep reads the watched pages of the accounts, within a budget', (
     const list: Array<{ orgId: string; person: Person; notion: FakeNotion; pages: string[] }> = [];
     for (let n = 1; n <= count; n += 1) {
       const person = await signIn(w, userIdOf(n), `ntn_ORG-${n}`);
+      // (A paid plan: the free one has 2 live boards at once, and this is about the sweep.)
+      await w.app.setAccountPlan(ADMIN, person.orgId, { plan: 'business' });
       const watched = Array.from({ length: pages(n) }, (_, i) => pageId(n * 100 + i + 1));
       for (const page of watched) {
         record(person.notion, page, page.replace(/^0/, 'b'));
@@ -1011,6 +1013,65 @@ describe('the cap on live boards is per account', () => {
     }
     expect((await w.meetings.listMeetings(DEFAULT_ORG_ID, 10)).meetings).toHaveLength(3);
     expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([]);
+  });
+
+  it('the free plan has at most 2 live boards at once, whatever the operator allows an account; a paid plan has what the operator allows', async () => {
+    const w = await capped(4);
+    await w.meet(w.a);
+    await w.meet(w.a);
+    const third = await w.meet(w.a);
+    expect(await meetingsOf(w, w.a)).toHaveLength(2);
+    expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([
+      { level: 'warn', message: 'too many live boards of the org: this meeting gets none for now', data: { orgId: w.a.orgId } },
+    ]);
+    await w.app.setAccountPlan(ADMIN, w.a.orgId, { plan: 'personal' });
+    expect(await deliver(w, w.path, third)).toBe('page_changed');
+    await w.meet(w.a);
+    expect(await meetingsOf(w, w.a)).toHaveLength(4);
+    await w.meet(w.a);
+    expect(await meetingsOf(w, w.a)).toHaveLength(4);
+  });
+
+  it('the operator\'s cap per account holds for the free plan too when it is the lower one', async () => {
+    const w = await capped(1);
+    await w.meet(w.a);
+    await w.meet(w.a);
+    expect(await meetingsOf(w, w.a)).toHaveLength(1);
+  });
+
+  it('all accounts together have at most as many live boards as the operator set; the boards of the default org neither count nor are capped', async () => {
+    const w = setup({ maxLiveAccountMeetings: 2 });
+    const { a, b } = await twoPeople(w);
+    const own = await webhook(w);
+    const path = await connectionWebhook(w);
+    const page = (n: number) => [pageId(n), pageId(n).replace(/^0/, 'b')] as const;
+    const meet = async (person: Person, n: number) => {
+      record(person.notion, ...page(n));
+      await w.app.addWatchedPage(person.write, pageId(n));
+      await deliver(w, path, pageId(n));
+    };
+    for (const n of [1, 2, 3]) {
+      record(w.notion, ...page(n));
+      await deliver(w, own, pageId(n), WS_OWN);
+    }
+    await meet(a, 4);
+    await meet(b, 5);
+    w.fromNowOn();
+    await meet(b, 6);
+    expect((await liveOf(w)).length).toBe(5);
+    expect(w.log.entries.filter((entry) => entry.level === 'warn')).toEqual([
+      { level: 'warn', message: 'too many live boards of all accounts: this meeting gets none for now', data: { orgId: b.orgId } },
+    ]);
+    expect(w.calls(b.notion).postBoardLink).toBeUndefined();
+    // The default org still gets its boards.
+    record(w.notion, ...page(7));
+    await deliver(w, own, pageId(7), WS_OWN);
+    expect((await w.meetings.listMeetings(DEFAULT_ORG_ID, 10)).meetings).toHaveLength(4);
+    // Once a board of any account ended there is room again.
+    const [first] = (await w.meetings.listMeetings(a.orgId, 10)).meetings;
+    await w.meetings.commit({ ...(first as NonNullable<typeof first>), status: 'ended', writeCount: (first?.writeCount as number) + 1 }, first?.writeCount as number, []);
+    await deliver(w, path, pageId(6));
+    expect((await w.meetings.listMeetings(b.orgId, 10)).meetings).toHaveLength(2);
   });
 
   it('holds for boards the sweep would make as well', async () => {

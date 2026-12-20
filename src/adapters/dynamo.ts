@@ -20,7 +20,7 @@
  * `ttl` (epoch seconds) is the table's time-to-live attribute: DynamoDB deletes the row
  * some time after it. Connections live 24 h; meeting data lives for the retention period.
  *
- * Keys: every key is built from a value that matched a strict pattern (`InvalidKeyError`
+ * Keys: every key is built from a value that matched a strict pattern (core/keys.ts: `InvalidKeyError`
  * otherwise, before any request is made), so a hostile id can neither reach another
  * partition nor another kind of row.
  *
@@ -53,6 +53,7 @@ import {
   UpdateCommand,
   type DynamoDBDocumentClient,
 } from '@aws-sdk/lib-dynamodb';
+import { InvalidKeyError, MAX_SEQ, keyPart, seqPart } from '../core/keys.js';
 import { cursorPosition, listPosition, pageLimit } from '../core/listing.js';
 import { DEFAULT_ORG_ID, orgId as checkedOrgId } from '../core/org.js';
 import { checkAdvance } from '../core/plans.js';
@@ -78,12 +79,11 @@ const PURGE = 'PURGE';
 const CONFIG = 'CFG';
 const NOT_EXISTS = 'attribute_not_exists(pk)';
 const SECONDS_PER_DAY = 24 * 60 * 60;
-/** Sequence numbers and revisions are stored as 8 digits so that they sort as numbers. */
-const SEQ_DIGITS = 8;
-const MAX_SEQ = 99_999_999;
 /** Largest `Limit` of a query. */
 const MAX_QUERY_LIMIT = 2_147_483_647;
 export const DEFAULT_RETENTION_DAYS = 90;
+
+export { InvalidKeyError };
 
 /**
  * Retention period in seconds from the `RETENTION_DAYS` setting: a number of days,
@@ -92,39 +92,6 @@ export const DEFAULT_RETENTION_DAYS = 90;
 export function retentionSeconds(retentionDays: string | undefined): number {
   const days = Number(retentionDays || DEFAULT_RETENTION_DAYS);
   return (days >= 0 ? days : DEFAULT_RETENTION_DAYS) * SECONDS_PER_DAY;
-}
-
-/** A value that must not become part of a table key. The value itself is never put in the message. */
-export class InvalidKeyError extends Error {
-  constructor(readonly kind: string) {
-    super(`Invalid ${kind}`);
-    this.name = 'InvalidKeyError';
-  }
-}
-
-/** What may become part of a key, per kind of value: allowed characters (whole string) and longest length. */
-const KEY_PARTS = {
-  'meeting id': { pattern: /^[A-Za-z0-9_-]+$/, max: 64 },
-  'item id': { pattern: /^[A-Za-z0-9_-]+$/, max: 40 },
-  // API Gateway connection ids are base64 text.
-  'connection id': { pattern: /^[A-Za-z0-9_=+/-]+$/, max: 128 },
-  // `<source type>:<id in the source>`, e.g. `notion:<block uuid>`.
-  'source key': { pattern: /^[a-z]+:[A-Za-z0-9_-]+$/, max: 80 },
-  'config key': { pattern: /^[A-Za-z0-9._:-]+$/, max: 200 },
-  // A prefix may be empty (everything) and need not be a complete key.
-  'config key prefix': { pattern: /^[A-Za-z0-9._:-]*$/, max: 200 },
-} as const;
-
-function keyPart(kind: keyof typeof KEY_PARTS, value: string): string {
-  const { pattern, max } = KEY_PARTS[kind];
-  if (typeof value !== 'string' || value.length > max || !pattern.test(value)) throw new InvalidKeyError(kind);
-  return value;
-}
-
-/** A sequence number / revision as a fixed-width sort-key part. */
-function seqPart(kind: string, value: number): string {
-  if (!Number.isInteger(value) || value < 0 || value > MAX_SEQ) throw new InvalidKeyError(kind);
-  return String(value).padStart(SEQ_DIGITS, '0');
 }
 
 type Row = Record<string, unknown>;
@@ -756,17 +723,36 @@ class DynamoKeySpace implements ConfigStore {
   }
 
   async deleteIfEquals(key: string, expected: string): Promise<boolean> {
+    return conditional(() => this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: this.partition, sk: keyPart('config key', key) }, ...this.holds(expected) })));
+  }
+
+  async replace(key: string, expected: string, value: string): Promise<boolean> {
+    const held = this.holds(expected);
     return conditional(() =>
       this.doc.send(
-        new DeleteCommand({
+        new UpdateCommand({
           TableName: this.table,
           Key: { pk: this.partition, sk: keyPart('config key', key) },
-          ConditionExpression: '#value = :expected',
-          ExpressionAttributeNames: { '#value': 'value' },
-          ExpressionAttributeValues: { ':expected': expected },
+          UpdateExpression: 'SET #value = :value',
+          ...held,
+          ExpressionAttributeValues: { ...held.ExpressionAttributeValues, ':value': value },
         }),
       ),
     );
+  }
+
+  async keys(prefix: string): Promise<string[]> {
+    const rows = await queryAll(this.doc, this.table, this.partition, keyPart('config key prefix', prefix));
+    return rows.filter((row) => this.isCurrent(row)).map((row) => row.sk as string);
+  }
+
+  /** The condition of a write that is for the value `expected` and for nothing else: not for one that expired (its row may still be stored). */
+  private holds(expected: string): { ConditionExpression: string; ExpressionAttributeNames: Record<string, string>; ExpressionAttributeValues: Row } {
+    return {
+      ConditionExpression: '#value = :expected AND (attribute_not_exists(#ttl) OR #ttl > :now)',
+      ExpressionAttributeNames: { '#value': 'value', '#ttl': 'ttl' },
+      ExpressionAttributeValues: { ':expected': expected, ':now': this.now() },
+    };
   }
 
   private now(): number {

@@ -258,8 +258,8 @@
 <tr><th>トピックの入れ子は 1 段まで</th><td>画面と AI の両方を単純に保つため</td><td>同上</td></tr>
 <tr><th>トピックを削除しても配下の項目のひもづけは残す</th><td>復元したときに元の構造へ戻せるようにするため</td><td>同上</td></tr>
 <tr><th>編集者名が空なら <code>anonymous</code>（画面は「匿名」を送る）</th><td>名前の入力を強制して編集の敷居を上げないため</td><td><code>src/core/board.ts</code>、<code>web/src/components/Board.tsx</code></td></tr>
-<tr><th>キーが違う場合と会議がない場合を同じ 404 にする</th><td>会議 ID の存在を探られないようにするため</td><td><code>src/app/app.ts</code> の <code>authorize</code></td></tr>
-<tr><th>終了後のボードも編集可能</th><td>会議直後に議事録を整える使い方を想定</td><td><code>src/app/app.ts</code></td></tr>
+<tr><th>キーが違う場合と会議がない場合を同じ 404 にする</th><td>会議 ID の存在を探られないようにするため</td><td><code>src/app/meetings/kernel.ts</code> の <code>authorize</code></td></tr>
+<tr><th>終了後のボードも編集可能</th><td>会議直後に議事録を整える使い方を想定</td><td><code>src/app/meetings/board.ts</code></td></tr>
 <tr><th>検知時点で終了済みでも、30 分以内なら会議を作る</th><td>Webhook の遅れや短い会議でも、最終要約だけは残せるようにするため</td><td><code>recentlyEndedWindowSeconds</code></td></tr>
 <tr><th>Notion には編集リンクと閲覧専用リンクの両方を書き込む</th><td>Notion のページを見られる人＝会議の参加者とみなし、参加者には編集を許す、と解釈した。当初は編集リンクだけだったが、閲覧専用リンクを渡す手段がなかったため両方を書くようにした</td><td><code>src/core/notion.ts</code> の <code>boardLinkBlocks</code></td></tr>
 <tr><th>会議データは作成から 90 日で自動削除する。テーブル自体はスタック削除後も残す</th><td>当初は無期限でしたが、発言の文字起こしを無期限に持つべきではないというレビューの指摘で保存期間を導入しました。90 日は「四半期の振り返りまでは残る」程度の目安で、根拠のある数字ではありません</td><td><code>-c retentionDays=…</code></td></tr>

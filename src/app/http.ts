@@ -210,6 +210,12 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
     '/api/watched-pages/:id/reader',
     async (app, id, _key, request) => ok(await app.setPageReader(callerOf(request), id, fieldIn(request.body, 'userId'))),
   ],
+  [
+    'POST',
+    // An owner renews the links of all boards of the account, a few per request.
+    '/api/account/rotate-links',
+    async (app, _id, _key, request) => ok(await app.rotateBoardLinks(callerOf(request), fieldIn(request.body, 'cursor'))),
+  ],
   ['GET', '/api/my/meetings', async (app, _id, _key, request) => ok(await app.listMyMeetings(callerOf(request), request.query.cursor))],
   [
     'DELETE',
@@ -349,6 +355,15 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
     async (app, id, key, request) => {
       const { plan, extraHours } = jsonObject(request.body);
       return ok(await app.setAccountPlan(key, id, { plan, extraHours }));
+    },
+  ],
+  [
+    'DELETE',
+    // An operator frees a watched page from the account that holds it.
+    '/api/admin/page-claims/:id',
+    async (app, id, key) => {
+      await app.releasePageClaim(key, id);
+      return NO_CONTENT;
     },
   ],
   [

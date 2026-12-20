@@ -173,7 +173,7 @@ export const MAX_WS_FRAME_BYTES = 32 * 1024;
 const WS_IDLE_MS = 600_000;
 
 interface Reply {
-  /** Set on a file of the web board: the one kind of answer that `frameAncestors` may show in a frame. */
+  /** Set on a file of the web board (its document and assets, no other page): the one kind of answer that `frameAncestors` may show in a frame. */
   page?: true;
   status: number;
   headers: Record<string, string>;
@@ -275,7 +275,8 @@ async function staticFile(webRoot: string, pathname: string): Promise<Reply> {
     // The path is absolute, so normalizing it first keeps any '..' inside the web root.
     const file = path.join(webRoot, path.normalize(`/${decoded}`));
     return {
-      page: true,
+      // Security review, L4: of the pages only the board itself; the account screen and where a sign-in ends are never framed.
+      ...(path.extname(file) === '.html' && path.basename(file) !== 'index.html' ? {} : { page: true }),
       status: 200,
       headers: {
         'content-type': CONTENT_TYPES.get(path.extname(file)) ?? 'application/octet-stream',

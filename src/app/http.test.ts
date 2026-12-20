@@ -1255,6 +1255,7 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
       ['POST', '/api/members/leave'],
       ['POST', '/api/invites'],
       ['DELETE', '/api/invites/some-invite'],
+      ['POST', '/api/account/rotate-links'],
       ['POST', '/api/account/deletion/cancel'],
       ['POST', '/api/account/deletion/now'],
       ['DELETE', '/api/account'],
@@ -1325,6 +1326,39 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
           expect((await route(w.app, { method, path: `/api/admin/accounts/${w.orgId}/plan`, query: {}, headers: { authorization: `Bearer ${ADMIN}` }, body: '{"plan":"team"}' })).status, method).toBe(404);
         }
         expect((await route(w.app, { method: 'PUT', path: `/api/admin/accounts/${w.orgId}`, query: {}, headers: { authorization: `Bearer ${ADMIN}` }, body: '{"plan":"team"}' })).status).toBe(404);
+      });
+    });
+
+    it('POST /api/account/rotate-links: the owner renews the links of all boards; the body may name where to go on, and need not be there', async () => {
+      const w = await signedIn();
+      for (const body of [undefined, '{}', '']) {
+        const response = await w.as('POST', '/api/account/rotate-links', body);
+        expect([response.status, JSON.parse(response.body)]).toEqual([200, { rotated: 0, skipped: 0 }]);
+      }
+      expect((await w.as('POST', '/api/account/rotate-links', '{"cursor":"no cursor"}')).status).toBe(400);
+      expect((await w.as('POST', '/api/account/rotate-links', '{"cursor":7}')).status).toBe(400);
+      expect(w.errors).toEqual([]);
+    });
+
+    describe('DELETE /api/admin/page-claims/{page id}', () => {
+      const PAGE_ID = '11111111-2222-4333-8444-555555555555';
+      const release = (w: Awaited<ReturnType<typeof signedIn>>, id: string, headers: Record<string, string | undefined> = { authorization: `Bearer ${ADMIN}` }): Promise<HttpResponse> =>
+        route(w.app, { method: 'DELETE', path: `/api/admin/page-claims/${id}`, query: {}, headers, body: '' }, (error) => w.errors.push(error));
+
+      it('releases the claim on the page with the admin key (204); 401 without it, 404 when nobody holds the page, 400 for what is no page id', async () => {
+        const w = await signedIn();
+        await w.config.set(`claim:notion:${PAGE_ID}`, JSON.stringify({ orgId: w.orgId, userId: USER }));
+        expect((await release(w, PAGE_ID, {})).status).toBe(401);
+        expect((await release(w, PAGE_ID, { cookie: `${SESSION}=${w.session}`, origin: SITE, 'x-requested-with': 'meetup' })).status).toBe(401);
+        expect(await w.config.get(`claim:notion:${PAGE_ID}`)).toBeDefined();
+        const response = await release(w, PAGE_ID);
+        expect([response.status, response.body]).toEqual([204, '']);
+        expect(await w.config.get(`claim:notion:${PAGE_ID}`)).toBeUndefined();
+        expect((await release(w, PAGE_ID)).status).toBe(404);
+        expect((await release(w, 'nothing')).status).toBe(400);
+        for (const method of ['GET', 'POST', 'PUT']) {
+          expect((await route(w.app, { method, path: `/api/admin/page-claims/${PAGE_ID}`, query: {}, headers: { authorization: `Bearer ${ADMIN}` }, body: '' })).status, method).toBe(404);
+        }
       });
     });
 

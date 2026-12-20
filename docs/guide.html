@@ -19,7 +19,7 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#start">はじめに：この手引きの使い方</a></li><li><a href="#local">手元で 3 分で試す</a><ol><li><a href="#local-manual">自分で操作してみる</a></li><li><a href="#local-slack">Slack のハドルとして試す</a></li></ol></li><li><a href="#participant">参加者向け：ボードを使う</a><ol><li><a href="#views">3 つの見方</a></li><li><a href="#topbar">画面上部の部品</a></li><li><a href="#editing">カードを直す・足す・消す</a></li><li><a href="#decisions-ui">決定を確認する・差し戻す</a></li><li><a href="#summary-edit">要約と「次に決めるべきこと」</a></li><li><a href="#catchup">途中から参加したとき：「ここまでの要点」</a></li><li><a href="#replay">議論の流れをさかのぼる（タイムライン）</a></li><li><a href="#share">共有と持ち出し</a></li><li><a href="#shortcuts">ショートカット</a></li></ol></li><li><a href="#operator">運用者向け：デプロイから運用まで</a><ol><li><a href="#deploy">1. AWS への初回デプロイ</a></li><li><a href="#notion">2. Notion の設定</a></li><li><a href="#smoke">3. 動作確認（最初の 1 回）</a></li><li><a href="#slack-setup">4. Slack の設定（任意・未検証）</a></li><li><a href="#slack-use">Slack のハドルでの使い方</a></li><li><a href="#notion-oauth">5. Notion でサインインするアカウントを使えるようにする（任意・公開コネクション）</a></li><li><a href="#team">チームで使う：メンバー、読み取り担当の引き継ぎ、アカウントの削除</a></li><li><a href="#usage-limit">プランと利用量の上限（アカウント）</a></li><li><a href="#manual">手動でボードを作る（管理者）</a></li></ol></li><li><a href="#extension">Chrome 拡張（任意・実験的）</a></li><li><a href="#ops">運用</a><ol><li><a href="#ops-monitor">見るべきもの（監視とアラーム）</a></li><li><a href="#ops-logs">ログの読み方</a></li><li><a href="#ops-dlq">tick が止まった会議（DLQ）</a></li><li><a href="#ops-tuning">速さと費用の調整</a></li><li><a href="#ops-cost">費用の歯止め</a></li><li><a href="#ops-keys">キーの更新</a></li><li><a href="#ops-data">データの保存、履歴の消去、会議の削除</a></li><li><a href="#faq">困ったとき（FAQ・トラブルシューティング）</a></li><li><a href="#uninstall">撤去</a></li></ol></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#start">はじめに：この手引きの使い方</a></li><li><a href="#local">手元で 3 分で試す</a><ol><li><a href="#local-manual">自分で操作してみる</a></li><li><a href="#local-slack">Slack のハドルとして試す</a></li></ol></li><li><a href="#participant">参加者向け：ボードを使う</a><ol><li><a href="#views">3 つの見方</a></li><li><a href="#topbar">画面上部の部品</a></li><li><a href="#editing">カードを直す・足す・消す</a></li><li><a href="#decisions-ui">決定を確認する・差し戻す</a></li><li><a href="#summary-edit">要約と「次に決めるべきこと」</a></li><li><a href="#catchup">途中から参加したとき：「ここまでの要点」</a></li><li><a href="#replay">議論の流れをさかのぼる（タイムライン）</a></li><li><a href="#share">共有と持ち出し</a></li><li><a href="#shortcuts">ショートカット</a></li></ol></li><li><a href="#operator">運用者向け：デプロイから運用まで</a><ol><li><a href="#deploy">1. AWS への初回デプロイ</a></li><li><a href="#notion">2. Notion の設定</a></li><li><a href="#smoke">3. 動作確認（最初の 1 回）</a></li><li><a href="#slack-setup">4. Slack の設定（任意・未検証）</a></li><li><a href="#slack-use">Slack のハドルでの使い方</a></li><li><a href="#notion-oauth">5. Notion でサインインするアカウントを使えるようにする（任意・公開コネクション）</a></li><li><a href="#team">チームで使う：メンバー、読み取り担当の引き継ぎ、アカウントの削除</a></li><li><a href="#usage-limit">プランと利用量の上限（アカウント）</a></li><li><a href="#manual">手動でボードを作る（管理者）</a></li></ol></li><li><a href="#developer">開発者向け：機能はシナリオから始める</a><ol><li><a href="#steps">ステップの語彙</a></li></ol></li><li><a href="#extension">Chrome 拡張（任意・実験的）</a></li><li><a href="#ops">運用</a><ol><li><a href="#ops-monitor">見るべきもの（監視とアラーム）</a></li><li><a href="#ops-logs">ログの読み方</a></li><li><a href="#ops-dlq">tick が止まった会議（DLQ）</a></li><li><a href="#ops-tuning">速さと費用の調整</a></li><li><a href="#ops-claims">ページの専有を運用者が外す</a></li><li><a href="#ops-cost">費用の歯止め</a></li><li><a href="#ops-keys">キーの更新</a></li><li><a href="#ops-data">データの保存、履歴の消去、会議の削除</a></li><li><a href="#faq">困ったとき（FAQ・トラブルシューティング）</a></li><li><a href="#uninstall">撤去</a></li></ol></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">利用の手引き</li></ol></nav>
@@ -36,6 +36,7 @@
 <tr><th>まず手元で動かして見たい</th><td><a href="#local">手元で試す</a></td></tr>
 <tr><th>システムを動かす（運用者）</th><td><a href="#operator">運用者向け</a>（<a href="#deploy">デプロイ</a> → <a href="#notion">Notion の設定</a> → <a href="#smoke">動作確認</a>）</td></tr>
 <tr><th>Slack のハドルでも使いたい（運用者）</th><td><a href="#slack-setup">Slack の設定（任意・未検証）</a>、<a href="#slack-use">Slack のハドルでの使い方</a></td></tr>
+<tr><th>機能を足す・直す（開発者）</th><td><a href="#developer">開発者向け</a>（シナリオを先に書く）</td></tr>
 <tr><th>困っている</th><td><a href="#faq">FAQ</a></td></tr>
 </tbody></table></div>
 </section>
@@ -335,7 +336,9 @@ read -rs V &amp;&amp; aws ssm put-parameter --type SecureString --name /meet-up/
 <p>Notion の設定で公開（Public）のコネクションを作り、権限は内部インテグレーションと同じ 3 つにします。リダイレクト URI に <code>https://&lt;SiteUrl&gt;/oauth/notion/callback</code> を、<strong>1 文字も違えずに</strong>登録します。発行される OAuth クライアント ID とクライアントシークレットを控えます。</p></li>
 <li><strong>シークレットを登録してデプロイする</strong>
 <pre><code>read -rs V &amp;&amp; aws ssm put-parameter --type SecureString --name /meet-up/notion-oauth-client-secret --value "$V"
-npx cdk deploy -c notionOAuthClientId=&lt;クライアント ID&gt; -c notionWorkspaceId=&lt;自分のワークスペースの ID（任意）&gt; --parameters OriginSecret="$ORIGIN_SECRET"</code></pre>
+npx cdk deploy -c notionOAuthClientId=&lt;クライアント ID&gt; -c monthlyAiHoursCap=300 -c maxSignupsPerDay=50 \
+  -c notionWorkspaceId=&lt;自分のワークスペースの ID（任意）&gt; --parameters OriginSecret="$ORIGIN_SECRET"</code></pre>
+<p><strong><code>monthlyAiHoursCap</code>（無料プラン全体の月の AI の時間）と <code>maxSignupsPerDay</code>（1 日に作れる新しいアカウントの数）は必須です</strong>。どちらかが無いと、デプロイは <code>with "notionOAuthClientId" (anybody can sign up) both "monthlyAiHoursCap" and "maxSignupsPerDay" must be given</code> で止まります（だれでも登録できるデプロイの費用に、必ず歯止めを付けるため。値の決め方は<a href="#ops-cost">費用の歯止め</a>）。</p>
 <p><code>notionWorkspaceId</code>（UUID）を指定すると、自分のワークスペースを公開コネクションでつなぐこと（同じ会議に 2 枚のボードができる原因）を断ります。指定は任意です。</p></li>
 <li><strong>公開コネクション用の Webhook を武装し、購読を作る</strong>
 <pre><code>curl -s -X POST -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/connection-webhook-arm"
@@ -390,11 +393,11 @@ npx cdk deploy -c notionOAuthClientId=&lt;クライアント ID&gt; -c notionWor
 <tbody>
 <tr><th>だれに何が見えるか</th><td><strong>メンバー全員</strong>：メンバーの名前と役割、アカウントに登録されたページの場所（Notion の URL とページ ID）、その読み取り担当の名前、登録日時、読まれているかどうか。<strong>自分だけ</strong>：自分が読み取り担当のページの会議の一覧（タイトル・状態・日時）。<strong>オーナーを含め、だれにも見えない</strong>：ほかの人が担当するページの会議のタイトル。オーナーに追加で見えるのは、招待リンクの一覧（期限だけ）と、アカウントの削除で失われる会議ボードの<strong>件数</strong>だけです。ページごとの利用時間は出していません。</td></tr>
 <tr><th>オーナーとメンバーにできること</th><td><strong>オーナー</strong>：招待リンクの作成と取り消し、メンバーを外す、役割の変更、どのページでも読み取り担当の変更と登録の解除、アカウントの削除。<strong>メンバー</strong>：自分のページの登録と解除、ほかの人のページを自分が引き継ぐ、退出。</td></tr>
-<tr><th>だれかがチームを去るとき</th><td>先に、その人が担当するページを、残る人が引き継いでおきます（上の 5）。その人が「このアカウントから退出する」を押すか、オーナーが「外す」と、その人は<strong>すぐにサインアウトされ、Notion との接続も消えます</strong>。会議ボードと登録ページは<strong>アカウントに残ります</strong>。引き継いでいなかったページは「いま読み取られていません」の警告つきで登録されたまま残り（別のアカウントは登録できません）、だれかが引き継げばまた読まれます。<strong>引き継がないまま 14 日たつと、登録が自動で外れます</strong>。去った人がもう一度サインインすると、その人だけの新しいアカウントになります。</td></tr>
+<tr><th>だれかがチームを去るとき</th><td>先に、その人が担当するページを、残る人が引き継いでおきます（上の 5）。その人が「このアカウントから退出する」を押すか、オーナーが「外す」と、その人は<strong>すぐにサインアウトされ、Notion との接続も消えます</strong>。会議ボードと登録ページは<strong>アカウントに残ります</strong>。引き継いでいなかったページは「いま読み取られていません」の警告つきで登録されたまま残り（別のアカウントは登録できません）、だれかが引き継げばまた読まれます。<strong>引き継がないまま 14 日たつと、登録が自動で外れます</strong>。去った人がもう一度サインインすると、その人だけの新しいアカウントになります。<strong>外された人・去った人は、それまでに見た会議ボードのリンクを知っています</strong>（リンクは人に結びついていません）。見せたくない場合は、オーナーが「メンバー」の欄の<strong>「すべての会議ボードのリンクを新しくする」</strong>を実行します：すべてのボードのリンクが作り直され、Notion のページの囲みが新しいリンクに書き換わり、古いリンクは開けなくなります。読み取り担当のいないページや Notion に書けなかったボードは<strong>元のリンクのまま</strong>で、その件数が表示されます（担当を決めてから、もう一度実行します）。自動では行われません。</td></tr>
 <tr><th>読み取り担当が Notion の接続を外した・取り消したとき</th><td>去ったときと同じ「いま読み取られていません」の状態です。その人が「Notion に接続し直す」か、ほかのメンバーが引き継ぎます。</td></tr>
-<tr><th>アカウントを削除するとき</th><td>オーナーが「アカウントを削除する」を押すと、失われる会議ボードの件数が示され、「削除」と入力して「削除を予約する」と、<strong>30 日後の削除が予約</strong>されます。その時点で、会議の検出と AI による整理が止まり、メンバー全員がサインアウトされ、Notion との接続と招待リンクが消えます。<strong>会議ボードは、消去の日までリンクから開けます</strong>。登録ページの専有も、その日まで持ったままです。予約のあいだにサインインすると、画面は「アカウントの削除が予約されています」だけになり、オーナーは<strong>「削除を取り消す」</strong>（元どおり使えます。メンバーは、もう一度サインインすると Notion に接続し直されます）か<strong>「今すぐ削除する」</strong>（「削除」と入力。元に戻せません）を選べます。30 日たつと、登録ページ・メンバー・会議ボードがすべて消えます。Notion のページに書かれたリンクの囲みは残ります（開けなくなります）。</td></tr>
+<tr><th>アカウントを削除するとき</th><td>オーナーが「アカウントを削除する」を押すと、失われる会議ボードの件数が示され、「削除」と入力して「削除を予約する」と、<strong>30 日後の削除が予約</strong>されます。その時点で、会議の検出と AI による整理が止まり、メンバー全員がサインアウトされ、Notion との接続と招待リンクが消えます（予約のあいだにサインインしても、接続は保存されません）。<strong>会議ボードは、消去の日までリンクから開けます</strong>。登録ページの専有も、その日まで持ったままです。予約のあいだにサインインすると、画面は「アカウントの削除が予約されています」だけになり、オーナーは<strong>「削除を取り消す」</strong>（Notion との接続は、取り消したあとに、<strong>オーナーもメンバーも、もう一度サインインすると戻ります</strong>。それまでページは読まれません）か<strong>「今すぐ削除する」</strong>（「削除」と入力。元に戻せません）を選べます。30 日たつと、登録ページ・メンバー・会議ボードがすべて消えます。Notion のページに書かれたリンクの囲みは残ります（開けなくなります）。</td></tr>
 <tr><th>1 人だけのアカウントをやめるとき</th><td>「退出」は出ません。アカウントの削除を使います。</td></tr>
-<tr><th>参加できなかったとき</th><td>「この招待リンクは使えません…」：使用済み・期限切れ・取り消し済み、または招待したアカウントの削除が予約されています。新しいリンクを作ってもらいます。「すでにお持ちのアカウントに…」：上の 3 のとおり、先に自分のアカウントを削除します。「…上限（50 人）に達しています」：だれかを外してもらいます（リンクはそのまま使えます）。</td></tr>
+<tr><th>参加できなかったとき</th><td>「この招待リンクは使えません…」：使用済み・期限切れ・取り消し済み、または招待したアカウントの削除が予約されています。新しいリンクを作ってもらいます。「すでにお持ちのアカウントに…」：上の 3 のとおり、先に自分のアカウントを削除します。有料プランか追加時間の付いたアカウントをお持ちの場合は、空でも参加できません（払った分を参加で消さないため）。運用者に無料プランへ戻してもらうか、アカウントを削除してから参加します。「…上限（50 人）に達しています」：だれかを外してもらいます（リンクはそのまま使えます）。</td></tr>
 </tbody></table></div>
 
 <h3 id="usage-limit">プランと利用量の上限（アカウント）<a class="anchor" href="#usage-limit" aria-label="この見出しへのリンク">#</a></h3>
@@ -418,7 +421,7 @@ npx cdk deploy -c notionOAuthClientId=&lt;クライアント ID&gt; -c notionWor
 <pre><code>curl -X PUT "$API/api/admin/accounts/org_…/plan" \
   -H "authorization: Bearer $ADMIN_KEY" -H "content-type: application/json" \
   -d '{"plan":"personal"}'            # 追加時間を付けるなら {"plan":"personal","extraHours":5}</code></pre>
-<p><code>extraHours</code> は毎月足される時間で、省略すると 0 に戻ります。変更は次の AI の呼び出しから効きます（<a href="api.html#ep-plan">API</a>）。<strong>公開コネクションを有効にするなら、全体の上限も設定してください</strong>（<a href="#ops-cost">費用の歯止め</a>の <code>monthlyAiHoursCap</code>）：無料プランのアカウントはだれでも作れるので、アカウントごとの上限だけでは、アカウントをたくさん作る悪用を止められません。</p>
+<p><code>extraHours</code> は毎月足される時間で、省略すると 0 に戻ります。変更は次の AI の呼び出しから効きます（<a href="api.html#ep-plan">API</a>）。<strong>公開コネクションを有効にするデプロイでは、無料プラン全体の枠と新規登録のブレーキが必須です</strong>（<a href="#ops-cost">費用の歯止め</a>の <code>monthlyAiHoursCap</code>・<code>maxSignupsPerDay</code>）：無料プランのアカウントはだれでも作れるので、アカウントごとの上限だけでは、アカウントをたくさん作る悪用を止められません。無料プランは、同時に動く会議ボードも 2 つまでです。</p>
 
 <h3 id="manual">手動でボードを作る（管理者）<a class="anchor" href="#manual" aria-label="この見出しへのリンク">#</a></h3>
 <pre><code># 録音中（または終了から 30 分以内）のミーティングノートを持つ Notion ページから
@@ -428,6 +431,31 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" \
 # Notion に依存しない題名だけの会議（拡張機能の代わりに手で文字起こしを送る場合）
 curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{"title":"臨時の会議"}'</code></pre>
 <p>404 はそのページにミーティングノートがない場合、409 はすでにボードがある、または録音中でも直近に終了してもいない場合です。</p>
+</section>
+
+<section class="card">
+<h2 id="developer">開発者向け：機能はシナリオから始める<a class="anchor" href="#developer" aria-label="この見出しへのリンク">#</a></h2>
+<p>新しい機能や振る舞いの変更は、実装の前に <strong>Gherkin のシナリオ</strong>として書きます。シナリオは日本語の文章で、そのまま <code>npm run bdd</code> で実行されるテストになります。詳しい規約は <a href="quality.html#bdd">品質ページの Cucumber の節</a>にあります。</p>
+<ol>
+<li><strong>書く</strong>：<code>features/&lt;領域&gt;/&lt;機能&gt;.feature</code> に、見出しは英語（<code>Feature:</code>・<code>Scenario:</code>・<code>Given</code>／<code>When</code>／<code>Then</code>／<code>And</code>）、本文は日本語で、利用者の言葉で書く。領域のタグ（<code>@board</code> など）を付け、仕様書に要件があれば <code>@SPEC-…</code> を付ける。</li>
+<li><strong>失敗を見る</strong>：<code>npm run bdd -- features/&lt;領域&gt;/&lt;機能&gt;.feature</code>。まだ無いステップは「未定義」と出て、定義の雛形が表示される。</li>
+<li><strong>実装する</strong>：ステップ定義を <code>features/steps/</code> に足し（既存のステップを組み合わせられないか先に探す）、機能を実装して成功させる。</li>
+<li><strong>確かめる</strong>：<code>npm run bdd:check</code>（曖昧・未使用のステップがないこと）、<code>npm test</code>、<code>npm run typecheck</code>。</li>
+</ol>
+<p>一部だけ実行するには <code>npm run bdd -- --tags @G2</code>、<code>npm run bdd -- --name "鍵"</code>（シナリオ名）、<code>npm run bdd -- features/slack/huddle.feature</code> を使います。結果は端末と <code>reports/bdd.html</code> で読めます。CI では e2e ジョブと並んで bdd ジョブが走ります。</p>
+<h3 id="steps">ステップの語彙<a class="anchor" href="#steps" aria-label="この見出しへのリンク">#</a></h3>
+<p>文は少数の<strong>パラメーター型</strong>（<code>features/support/parameters.ts</code>）で組み立てます。新しい文を足す前に、次の型で言い表せないか確かめてください（登録は 264 件で、<code>npm run bdd:check</code> が全件の使用を確かめます）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>型</th><th>書き方の例</th></tr></thead>
+<tbody>
+<tr><th><code>{person}</code></th><td>佐藤、利用者A、<code>『&lt;img …&gt;』</code>（空白や記号を含む名前）</td></tr>
+<tr><th><code>{text}</code></th><td><code>「リリース時期の問い」</code>（デモ会議のカードは別名で呼べる）</td></tr>
+<tr><th><code>{thing}</code>（画面の部品）</th><td><code>論点「…」の「決定の確認」の枠の「確定」ボタン</code>、<code>選択肢カード「A案」</code>、<code>ダイアログ「共有」</code>（「の」でつなぐと範囲が狭まる）</td></tr>
+<tr><th><code>{screen}</code></th><td><code>画面</code>、<code>画面の論点「…」</code></td></tr>
+<tr><th><code>{attribute}</code>・<code>{meetingAttribute}</code></th><td>サーバーに保存された状態の項目：<code>サーバーに保存された状態で、論点「…」の状態は「決定済み」である</code></td></tr>
+<tr><th><code>{lines}</code>・<code>{digestion}</code></th><td>デモ会議の台本：<code>デモ会議の1行目から14行目が話され、AIが整理していずれかの論点が仮決定になる</code></td></tr>
+</tbody></table></div>
+<p class="small">この表は手で書いています。定義そのものは <code>features/steps/</code> にあり、未定義の文は <code>npm run bdd</code> が雛形つきで示します。</p>
 </section>
 
 <section class="card">
@@ -513,18 +541,27 @@ node extension/build.mjs</code></pre></li>
 <p><strong>Notion まわりの切り替え</strong>：<code>-c notionResults=false</code> で、結果の欄の書き戻しを止めます（既定は有効）。<code>-c notionEmbed=true</code> で、ボードを Notion のページの中に表示します（リンクの囲みの直後に埋め込みブロックを書き、画面を Notion の枠の中でだけ表示可能にします。既定は無効）。<strong>埋め込みは本物の Notion で一度も確かめていません</strong>。有効にする前に、テスト用のワークスペースで <a href="quality.html#unverified-notion-results">確認項目</a> を確かめてください。埋め込みの中では、表示名をもう一度聞かれます（保存場所がブラウザによって分けられるため）。</p>
 <p>そのほか、<code>-c presenceEnabled=false</code>（カーソル共有を止める）や <code>-c wafEnabled=false</code> も費用を下げます。変更後の費用は <code>cd infra &amp;&amp; npm run cost</code> で試算できます（<a href="cost.html#levers">費用の下げ方</a>）。</p>
 
+<h3 id="ops-claims">ページの専有を運用者が外す<a class="anchor" href="#ops-claims" aria-label="この見出しへのリンク">#</a></h3>
+<p>公開コネクションのアカウントでは、1 つの Notion のページを監視できるアカウントは 1 つだけです（専有）。「このページは登録できません」という問い合わせで、持ち主のアカウントが分からない・放棄されている・関数の停止で専有だけが残った（通常は定期巡回が 5 分ほどで外します）ときは、運用者が外せます。</p>
+<pre><code>curl -s -o /dev/null -w "%{http_code}\n" -X DELETE -H "Authorization: Bearer $ADMIN" "$SITE_URL/api/admin/page-claims/&lt;ページ ID&gt;"</code></pre>
+<p>204 なら外れています（404：だれも持っていない。400：ページの ID でない）。<strong>持っていたアカウントの一覧からもそのページが消え、そのアカウントでは新しい会議が検知されなくなります</strong>（すでにある会議ボードは残ります）。持ち主への通知はありません。ログには <code>page claim released by the operator</code> とアカウントの ID だけが残ります。外したあと、問い合わせた人がページを登録し直します（<a href="api.html#ep-claims">API</a>、<a href="security.html#audit5">第 5 回監査 M2</a>）。</p>
+
 <h3 id="ops-cost">費用の歯止め<a class="anchor" href="#ops-cost" aria-label="この見出しへのリンク">#</a></h3>
 <ul>
 <li><strong>1 会議の LLM 呼び出しは 600 回まで</strong>（<a href="cost.html#worst-case">最悪の場合の費用</a>）。超えると AI の更新だけが止まり、会議は続きます。</li>
 <li>予算アラート（<code>-c budgetEmail=…</code>、既定 25 米ドル）。実績が 80%、予測が 100% を超えるとメールが届きます。<strong>通知だけで、自動停止はしません。</strong></li>
 <li>会議は最長 4 時間で必ず終了し、LLM は発話があるときしか呼ばれません。</li>
-<li><strong>アカウント全体の月の上限</strong>（任意。公開コネクションを有効にしたデプロイ向け）：<code>-c monthlyAiHoursCap=500</code>（1〜1,000,000 の整数の時間。既定は無し）。計測するすべてのアカウントの AI の時間の合計が、その月（日本時間）にこの値に達すると、<strong>すべてのアカウントで AI による整理が止まり</strong>（会議・文字起こし・編集は続きます。既定の組織は対象外）、エラーのログが月に 1 行だけ出ます（<code>the system-wide monthly cap of AI time is reached…</code>。月と上限だけ）。<strong>メールやアラームは出ません</strong>。上げるには値を変えて再デプロイします（次の呼び出しから動きます）。アカウントごとの上限は<a href="#usage-limit">プラン</a>です。</li>
+<li><strong>無料プラン全体の月の枠</strong>（公開コネクションを有効にしたデプロイでは<strong>必須</strong>）：<code>-c monthlyAiHoursCap=300</code>（1〜1,000,000 の整数の時間）。<strong>無料プランのアカウント</strong>の AI の時間の合計が、その月（日本時間）にこの値に達すると、<strong>無料プランのアカウントで AI による整理が止まり</strong>（会議・文字起こし・編集は続きます。有料プランと既定の組織は数えず、止まりません）、エラーのログが月に 1 行だけ出ます（<code>the system-wide monthly cap of AI time is reached…</code>。月と上限だけ）。<strong>メールやアラームは出ません</strong>。上げるには値を変えて再デプロイします（次の呼び出しから動きます）。目安：無料プランは 1 アカウントが月に最大 5 時間なので、「見込む無料のアカウントの数 × 5」より小さい値にすると、費用の上限になります。アカウントごとの上限は<a href="#usage-limit">プラン</a>です。</li>
+<li><strong>新規登録のブレーキ</strong>（公開コネクションを有効にしたデプロイでは<strong>必須</strong>）：<code>-c maxSignupsPerDay=50</code>（1〜100,000 の整数）。1 日（日本時間）に作れる新しいアカウントの数です。達すると、新しい人のサインインは失敗のページに「現在、新規登録を一時的に停止しています」と出て、翌日（日本時間 0 時）に戻ります。<strong>すでにアカウントを持つ人と、招待で参加する人は止まりません</strong>。達した日に、エラーのログが 1 行出ます（<code>the limit of new accounts per day is reached…</code>）。正当な登録が止まるようなら、値を上げて再デプロイします。</li>
+<li><strong>同時に動く会議ボードの上限</strong>：無料プランは 1 アカウント 2 つ、有料プランは <code>-c maxLiveMeetingsPerOrg</code>（既定 10）まで。すべてのアカウントの合計は <code>-c maxLiveAccountMeetings=100</code>（1〜10,000、既定 100）まで（既定の組織は数えません）。合計に達しているあいだ、新しく検知された会議にはボードができず、警告のログ（<code>too many live boards of all accounts…</code>）が出ます。プランの上限で AI が止まった会議は、約 5 分ごとにしか処理されません（文字起こしの保存と、終了・結果の書き戻しだけ）。</li>
+<li><strong>サインインの入口の流量</strong>：<code>-c oauthRateLimit=20 -c oauthBurstLimit=40</code>（既定）。サインインの 2 つの経路それぞれの、全員で共有する毎秒の上限です。1 つのアドレスは、WAF が 5 分 600（<code>wafWebhookRateLimit</code>。<code>/webhooks/*</code>・<code>/oauth/*</code>・<code>/api/join</code> の合計）までに縛ります。</li>
 <li>緊急停止：Notion の Webhook 購読と Slack の Event Subscriptions（または <code>slackTeamId</code>・<code>slackAppId</code> を外して再デプロイ）を止め、定期巡回を止め（<code>-c sweepEnabled=false</code>）、tick キューを空にします。</li>
 </ul>
 
 <h3 id="ops-keys">キーの更新<a class="anchor" href="#ops-keys" aria-label="この見出しへのリンク">#</a></h3>
 <dl class="defs">
 <dt>会議の鍵（リンクが漏れた）</dt><dd>画面の共有ダイアログの「リンクを再発行」、または <code>POST /api/meetings/&lt;会議ID&gt;/rotate-keys</code>（会議の鍵または管理者キー）。古いリンクはただちに使えなくなり、新しい URL が返ります。<strong>鍵を持つ人は、同じ会議で 30 秒に 1 回まで</strong>です（それより早いと 429。管理者は制限なし）。Notion の囲み・Slack の返信の書き換えは待たずに 1 回だけで、失敗したときは次の tick が<strong>さらに新しいリンク</strong>で書き直します。その場合、返された URL が使えなくなることがあるので、<strong>入力元（Notion の囲み、ハドルのスレッド）に書かれた最新のリンクを使ってください</strong>。</dd>
+<dt>アカウントのすべての会議ボードのリンク（メンバーを外したあとなど）</dt><dd>アカウントのオーナーが、アカウントの画面の「メンバー」の欄の「すべての会議ボードのリンクを新しくする」を実行します（<code>POST /api/account/rotate-links</code>。運用者の経路はありません）。新しくできなかったボードの件数が表示されます（<a href="#team">チームで使う</a>）。</dd>
 <dt>Slack の署名シークレット・ボットトークン</dt><dd>SSM の <code>/meet-up/slack-signing-secret</code>・<code>/meet-up/slack-bot-token</code> を <code>--overwrite</code> で更新し、Lambda を入れ替えます（起動時に 1 回しか読みません）。署名シークレットを Slack 側で作り直したら、SSM の値の更新が済むまで、イベントは 401 になります。</dd>
 <dt>管理者キー・Notion トークン・Anthropic API キー</dt><dd>SSM の値を <code>aws ssm put-parameter --overwrite …</code> で更新します。Lambda は起動時に 1 回しか読まないため、反映には再デプロイなど Lambda の入れ替えが必要です。管理者キーは 32 文字以上。</dd>
 <dt>オリジン秘密</dt><dd>SSM の <code>/meet-up/origin-secret</code> を新しい値にし、<code>cdk deploy --parameters OriginSecret=&lt;新しい値&gt;</code> で再デプロイして、Lambda を入れ替えます。切り替わるまでの数分間は 403 が出ます。</dd>

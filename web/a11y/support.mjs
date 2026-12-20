@@ -1,5 +1,5 @@
 // Shared by the accessibility checks: serves the static Storybook (dist/storybook) and drives it with headless Chromium.
-// Playwright is not a dependency of the repo (CI installs it with the browser, like the e2e job); it is found the way e2e/harness.ts finds it.
+// Playwright is not a dependency of the repo (CI installs it with the browser, like the bdd job); it is found the way features/support/harness.ts finds it.
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import http from 'node:http';

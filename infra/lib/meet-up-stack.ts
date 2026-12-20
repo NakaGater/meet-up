@@ -137,6 +137,11 @@ export const CONNECTION_DECRYPT_PROVIDERS: Record<FunctionName, string[]> = {
 /** The install routes of the public Notion connection (src/app/config.ts), and the path the edge sends to the API for them. */
 export const OAUTH_ROUTES = ['/oauth/notion/start', '/oauth/notion/callback'];
 export const OAUTH_PATH = '/oauth/*';
+/**
+ * Security review, L4: the pages of the site that are never shown in a frame, also with `notionEmbed`
+ * (every page but the board document): the account screen and where a sign-in ends.
+ */
+export const UNFRAMED_PAGES = ['/account.html', '/connected.html', '/connect-failed.html'];
 export const SLACK_CONNECTION_FUNCTIONS: FunctionName[] = ['http', 'tick'];
 /** A token is stored (encrypted) only where a connection is made: the http function. */
 export const CONNECTION_ENCRYPT_FUNCTIONS: FunctionName[] = ['http'];
@@ -261,7 +266,7 @@ export class MeetUpStack extends Stack {
       frameOptions: { frameOption: cloudfront.HeadersFrameOption.DENY, override: true },
     };
     const permissionsPolicy = { header: 'Permissions-Policy', value: PERMISSIONS_POLICY, override: true };
-    // ADR-18: with the embedded board the pages of the site (and only they) may be framed, by Notion (and
+    // ADR-18: with the embedded board the board document (and only it: see `pageHeaders`) may be framed, by Notion (and
     // only by it). X-Frame-Options cannot name an origin and DENY would win over the CSP: it is not sent then.
     const { frameOptions: _deny, ...framableBehavior } = securityHeadersBehavior;
     const framableHeadersBehavior: cloudfront.ResponseSecurityHeadersBehavior = {
@@ -273,6 +278,14 @@ export class MeetUpStack extends Stack {
       securityHeadersBehavior: config.notionEmbed ? framableHeadersBehavior : securityHeadersBehavior,
       customHeadersBehavior: { customHeaders: [permissionsPolicy] },
     });
+    // L4: only the board document is framed. With the embedded board the other pages get the strict headers back.
+    const pageHeaders = config.notionEmbed
+      ? new cloudfront.ResponseHeadersPolicy(this, 'PageHeaders', {
+          comment: 'meet-up: security headers (pages of the site that are never framed)',
+          securityHeadersBehavior,
+          customHeadersBehavior: { customHeaders: [permissionsPolicy] },
+        })
+      : undefined;
     // API answers carry meeting content: additionally never stored by browsers or intermediaries.
     const apiHeaders = new cloudfront.ResponseHeadersPolicy(this, 'ApiHeaders', {
       comment: 'meet-up: security headers + no-store (API, webhook, WebSocket)',
@@ -350,6 +363,14 @@ export class MeetUpStack extends Stack {
             minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021,
           }
         : {};
+    const siteBehavior: cloudfront.BehaviorOptions = {
+      origin: origins.S3BucketOrigin.withOriginAccessControl(siteBucket),
+      viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+      allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
+      cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+      responseHeadersPolicy: siteHeaders,
+      compress: true,
+    };
     const distribution = new cloudfront.Distribution(this, 'Distribution', {
       comment: 'meet-up SPA + same-origin API + WebSocket',
       ...customDomain,
@@ -362,15 +383,10 @@ export class MeetUpStack extends Stack {
       // No custom error responses on purpose: they are distribution-wide and would rewrite the
       // API's own 403/404 JSON answers into index.html. The SPA uses hash routing (/#/m/...),
       // so it never needs a path fallback.
-      defaultBehavior: {
-        origin: origins.S3BucketOrigin.withOriginAccessControl(siteBucket),
-        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-        allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
-        cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
-        responseHeadersPolicy: siteHeaders,
-        compress: true,
-      },
+      defaultBehavior: siteBehavior,
       additionalBehaviors: {
+        // L4: with the embedded board, only the board may be framed; the other pages keep the strict headers.
+        ...Object.fromEntries(pageHeaders === undefined ? [] : UNFRAMED_PAGES.map((page) => [page, { ...siteBehavior, responseHeadersPolicy: pageHeaders }])),
         '/api/*': apiBehavior,
         '/webhooks/*': apiBehavior,
         // The install of the public Notion connection (only when it is on; otherwise the path is the site's, a 403/404 of the bucket).
@@ -411,6 +427,9 @@ export class MeetUpStack extends Stack {
       ...(config.maxLiveMeetingsPerOrg !== undefined ? { MAX_LIVE_MEETINGS_PER_ORG: String(config.maxLiveMeetingsPerOrg) } : {}),
       // The system-wide monthly cap on metered AI hours (safety valve), likewise only when given: unset = no cap.
       ...(config.monthlyAiHoursCap !== undefined ? { MONTHLY_AI_HOURS_CAP: String(config.monthlyAiHoursCap) } : {}),
+      // The brake on new accounts per day and the cap on live boards of all accounts, likewise.
+      ...(config.maxSignupsPerDay !== undefined ? { MAX_SIGNUPS_PER_DAY: String(config.maxSignupsPerDay) } : {}),
+      ...(config.maxLiveAccountMeetings !== undefined ? { MAX_LIVE_ACCOUNT_MEETINGS: String(config.maxLiveAccountMeetings) } : {}),
     };
 
     // How the model is asked: only the tick function calls it.
@@ -430,6 +449,10 @@ export class MeetUpStack extends Stack {
       : undefined;
     // The public Notion connection (off by default): on only when its client id is given (see StackConfig).
     const notionOAuth = config.notionOAuthClientId !== undefined;
+    // Security review, H2: a deployment anybody can sign up to must bound what strangers can cost the operator.
+    if (notionOAuth && (config.monthlyAiHoursCap === undefined || config.maxSignupsPerDay === undefined)) {
+      throw new Error('with "notionOAuthClientId" (anybody can sign up) both "monthlyAiHoursCap" and "maxSignupsPerDay" must be given');
+    }
     const secretNames: Record<FunctionName, string[]> = {
       ...FUNCTION_SECRETS,
       http: [
@@ -626,7 +649,7 @@ export class MeetUpStack extends Stack {
     const SLACK_ROUTE = '/webhooks/slack/events';
     const webhookRoutes = [WEBHOOK_ROUTE, ...(slack ? [SLACK_ROUTE] : [])];
     // The install of the public Notion connection (only when it is on). Anybody may open these two pages:
-    // they are throttled like the webhooks, each with a bucket of its own.
+    // each has a bucket of its own (`oauthRateLimit`), far above what the WAF lets one address send.
     const oauthRoutes = notionOAuth ? OAUTH_ROUTES : [];
     const classRoutes = [
       ...httpApi.addRoutes({ path: ADMIN_ROUTE, methods: [apigwv2.HttpMethod.ANY], integration: httpIntegration }),
@@ -638,11 +661,9 @@ export class MeetUpStack extends Stack {
     cfnHttpStage.routeSettings = {
       [`ANY ${ADMIN_ROUTE}`]: { ThrottlingRateLimit: config.adminRateLimit, ThrottlingBurstLimit: config.adminBurstLimit },
       ...Object.fromEntries(
-        [...webhookRoutes.map((route) => `POST ${route}`), ...oauthRoutes.map((route) => `GET ${route}`)].map((key) => [
-          key,
-          { ThrottlingRateLimit: config.webhookRateLimit, ThrottlingBurstLimit: config.webhookBurstLimit },
-        ]),
+        webhookRoutes.map((route) => [`POST ${route}`, { ThrottlingRateLimit: config.webhookRateLimit, ThrottlingBurstLimit: config.webhookBurstLimit }]),
       ),
+      ...Object.fromEntries(oauthRoutes.map((route) => [`GET ${route}`, { ThrottlingRateLimit: config.oauthRateLimit, ThrottlingBurstLimit: config.oauthBurstLimit }])),
     };
     // Route settings may only name routes that exist.
     for (const route of classRoutes) httpStage.node.addDependency(route);

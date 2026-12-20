@@ -35,10 +35,18 @@ export interface PlanLimits {
   monthlyMeetings?: number;
   /** Metered seconds of ONE meeting. */
   meetingSeconds?: number;
+  /** Boards of the account that may be live at once (a meeting beyond them gets its board when one of the others ended). */
+  liveMeetings?: number;
+  /**
+   * The plan draws on the operator's pool: what its accounts use counts toward the system-wide cap, and
+   * only they are stopped by it. A plan that is paid for is bounded by its own limits and by nothing
+   * anybody else uses.
+   */
+  pooled?: true;
 }
 
 export const PLANS: Record<PlanId, PlanLimits> = {
-  free: { monthlyMeetings: 5, meetingSeconds: HOUR },
+  free: { monthlyMeetings: 5, meetingSeconds: HOUR, liveMeetings: 2, pooled: true },
   personal: { monthlySeconds: 10 * HOUR },
   team: { monthlySeconds: 40 * HOUR },
   business: { monthlySeconds: 150 * HOUR },
@@ -56,6 +64,11 @@ const OFFSET_MS = USAGE_UTC_OFFSET_MINUTES * 60_000;
 /** The usage period (`YYYY-MM`, a calendar month in USAGE_TIME_ZONE) that ISO time `iso` lies in. */
 export function usagePeriod(iso: string): string {
   return new Date(Date.parse(iso) + OFFSET_MS).toISOString().slice(0, 7);
+}
+
+/** The day (`YYYY-MM-DD`, of USAGE_TIME_ZONE) that ISO time `iso` lies in. */
+export function usageDay(iso: string): string {
+  return new Date(Date.parse(iso) + OFFSET_MS).toISOString().slice(0, 10);
 }
 
 /** The instant (ISO, UTC) at which period `period` ends and the next one begins. */
@@ -86,7 +99,8 @@ export function totalSeconds(usage: Record<string, number>): number {
  *  - `meetings`: the meeting is beyond the meetings its plan allows per month;
  *  - `meeting_time`: the meeting itself used the time its plan allows one meeting;
  *  - `month`: the account used the time its plan (plus its extra allowance) allows per month;
- *  - `system`: all metered accounts together used the operator's cap for the month (0 = no cap).
+ *  - `system`: the accounts on a pooled plan (the free one) together used the operator's cap for the month
+ *    (0 = no cap); never the reason for a plan that is not pooled.
  * A limit is reached when what was used EQUALS it.
  */
 export type StopReason = '' | 'meetings' | 'meeting_time' | 'month' | 'system';
@@ -98,7 +112,7 @@ export interface UsageNow {
   meetingSeconds: number;
   /** Metered seconds of the account in the current period. */
   usedSeconds: number;
-  /** Metered seconds of all accounts in the current period. */
+  /** Metered seconds of all accounts on a pooled plan in the current period. */
   systemSeconds: number;
 }
 
@@ -107,7 +121,7 @@ export function stopReason(limits: PlanLimits, extraSeconds: number, systemCapSe
   if (now.ordinal > (limits.monthlyMeetings ?? Infinity)) return 'meetings';
   if (now.meetingSeconds >= (limits.meetingSeconds ?? Infinity)) return 'meeting_time';
   if (now.usedSeconds >= (limits.monthlySeconds ?? Infinity) + extraSeconds) return 'month';
-  return systemCapSeconds > 0 && now.systemSeconds >= systemCapSeconds ? 'system' : '';
+  return limits.pooled === true && systemCapSeconds > 0 && now.systemSeconds >= systemCapSeconds ? 'system' : '';
 }
 
 /** What an account is told of its usage: only the limits its plan has. */

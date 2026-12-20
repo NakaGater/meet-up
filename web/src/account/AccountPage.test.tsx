@@ -53,6 +53,7 @@ function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; meeting
     revoke: { ok: true, data: [] } as Result<Invite[]>,
     reader: undefined as Result<WatchedPage[]> | undefined,
     join: { ok: true, data: 'https://api.notion.com/v1/oauth/authorize?state=s' } as Result<string>,
+    rotate: { ok: true, data: { rotated: 4, skipped: 0 } } as Result<{ rotated: number; skipped: number }>,
     cancel: { ok: true, data: null } as Result<null>,
     now: { ok: true, data: null } as Result<null>,
   };
@@ -88,6 +89,7 @@ function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; meeting
     revokeInvite: (id) => answer('revoke', () => (calls.push(`revoke ${id}`), state.revoke)),
     setReader: (pageId, userId) => answer('reader', () => (calls.push(`reader ${pageId} ${userId}`), state.reader ?? { ok: true, data: [{ ...page(1), readerId: userId, readerName: '引き継いだ人' }] })),
     beginJoin: (invite) => answer('join', () => (calls.push(`join ${invite}`), state.join)),
+    rotateLinks: () => answer('rotate', () => (calls.push('rotate'), state.rotate)),
     cancelDeletion: () => answer('cancel', () => (calls.push('cancel'), state.cancel)),
     deleteNow: () => answer('now', () => (calls.push('now'), state.now)),
   };
@@ -743,6 +745,52 @@ describe('the members of the account', () => {
     expect(h.calls.filter((call) => call.startsWith('removeMember'))).toHaveLength(1);
     expect(within(card()).getByRole('alert').textContent).toBe('このメンバーはすでにアカウントにいません。');
     expect(within(card()).getAllByRole('listitem')).toHaveLength(2);
+  });
+  it('after a member was removed, says that they still know the board links and points to renewing them; nothing is renewed by itself', async () => {
+    const h = await open(fake({ members: TEAM }));
+    expect(within(card()).queryByText(/外した人は/)).toBeNull();
+    await h.user.click(within(card()).getByRole('button', { name: '外す' }));
+    await h.user.click(button('アカウントから外す'));
+    expect(within(card()).getByRole('status').textContent).toBe('外した人は、これまでに見た会議ボードのリンクを知っています。その人に見せたくない場合は、下の「すべての会議ボードのリンクを新しくする」を実行してください。');
+    expect(h.calls).not.toContain('rotate');
+  });
+  it('says nothing of the kind when removing failed', async () => {
+    const h = await open(fake({ members: TEAM }));
+    h.state.removeMember = { ok: false, status: 500 };
+    await h.user.click(within(card()).getByRole('button', { name: '外す' }));
+    await h.user.click(button('アカウントから外す'));
+    expect(within(card()).queryByRole('status')).toBeNull();
+  });
+  it('an owner renews the links of all boards only after asking, with what it means in plain words, and is told what was done', async () => {
+    const h = await open(fake({ members: TEAM }));
+    await h.user.click(within(card()).getByRole('button', { name: 'すべての会議ボードのリンクを新しくする' }));
+    const ask = screen.getByRole('group', { name: 'すべての会議ボードのリンクを新しくしますか？' });
+    expect(ask.textContent).toContain('Notion のページにあるリンクは、新しいものに書き換えられます');
+    expect(ask.textContent).toContain('古いリンクでは開けなくなります');
+    expect(ask.textContent).toContain('読み取り担当がいないページの会議ボードは、変更されません');
+    expect(h.calls).not.toContain('rotate');
+    h.hold('rotate');
+    await h.user.click(within(ask).getByRole('button', { name: 'リンクを新しくする' }));
+    expect((button('リンクを新しくする') as HTMLButtonElement).disabled).toBe(true);
+    await h.release();
+    expect(h.calls.filter((call) => call === 'rotate')).toHaveLength(1);
+    expect(within(card()).getByRole('status').textContent).toBe('4 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。');
+    expect(within(card()).queryByRole('alert')).toBeNull();
+  });
+  it('says so when renewing the links failed, and what was said before is gone', async () => {
+    const h = await open(fake({ members: TEAM }));
+    await h.user.click(within(card()).getByRole('button', { name: '外す' }));
+    await h.user.click(button('アカウントから外す'));
+    h.state.rotate = { ok: false, status: 503 };
+    await h.user.click(within(card()).getByRole('button', { name: 'すべての会議ボードのリンクを新しくする' }));
+    await h.user.click(button('リンクを新しくする'));
+    expect(within(card()).getByRole('alert').textContent).toContain('会議ボードのリンクを更新できませんでした。');
+    expect(within(card()).queryByRole('status')).toBeNull();
+    // The next one that works says what it did, and the complaint is gone.
+    h.state.rotate = { ok: true, data: { rotated: 1, skipped: 1 } };
+    await h.user.click(button('リンクを新しくする'));
+    expect(within(card()).getByRole('status').textContent).toContain('1 件は変更できませんでした');
+    expect(within(card()).queryByRole('alert')).toBeNull();
   });
   it('shows a member the list, and nothing that only an owner may do', async () => {
     const h = await open(fake({ me: { ok: true, data: AS_MEMBER }, members: TEAM, invites: { ok: true, data: [INVITE] } }));

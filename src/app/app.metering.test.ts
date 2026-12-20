@@ -10,7 +10,7 @@ import { USAGE_LIMIT_NOTICE } from '../core/plans.js';
 import type { ConfigStore } from '../core/ports.js';
 import type { Meeting } from '../core/types.js';
 import type { AppConfig } from './config.js';
-import { ADMIN, BLOCK, PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, connectionWebhook, deleteForGood, deliver, expectAppError, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
+import { ADMIN, BLOCK, PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, connectionWebhook, deleteForGood, deliver, endLive, expectAppError, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
 import type { Person, World } from './accounts.test.helper.js';
 
 const HOUR = 3600;
@@ -36,15 +36,42 @@ async function begin(w: World, person: Person, block = BLOCK, page = PAGE): Prom
   return { id: meetingId, key: url.slice(url.lastIndexOf('/') + 1) };
 }
 
+/**
+ * The meetings on blocks `from`..`to` begin one after the other. Those between the first and the last are
+ * over at once, as far as the store goes: the free plan has 2 live boards at a time.
+ */
+async function beginEach(w: World, person: Person, from: number, to: number): Promise<Board[]> {
+  const boards: Board[] = [];
+  for (let n = from; n <= to; n += 1) {
+    const board = await begin(w, person, blockId(n));
+    boards.push(board);
+    const meeting = await stored(w, board.id);
+    if (n > from && n < to) await w.meetings.commit({ ...meeting, status: 'ended', writeCount: meeting.writeCount + 1 }, meeting.writeCount, []);
+  }
+  return boards;
+}
+
 /** Plays the tick queue once: every tick that is waiting runs, one after the other. */
 async function pump(w: World): Promise<void> {
   for (const tick of w.scheduler.drain()) await w.app.tick(tick.meetingId, tick.seq);
 }
 
-/** Somebody speaks in the meeting of `block` for `seconds`, and the next tick runs. */
+/**
+ * A live meeting whose AI the plan stopped has no chain of ticks of its own: the sweep sends it a tick
+ * about every 5 minutes (see "keeps no chain of ticks going"). Here that tick is queued without the wait.
+ */
+async function nudge(w: World): Promise<void> {
+  for (const id of await w.meetings.listLiveMeetingIds()) {
+    const meeting = await w.meetings.getMeeting(id);
+    if (meeting?.status === 'live' && meeting.usageLimited && !w.scheduler.ticks.some((tick) => tick.meetingId === id)) await w.scheduler.scheduleTick(id, 0, meeting.tickSeq);
+  }
+}
+
+/** Somebody speaks in the meeting of `block` for `seconds`, and the next tick runs (also that of a meeting without a chain: `nudge`). */
 async function say(w: World, person: Person, seconds: number, block = BLOCK): Promise<void> {
   person.notion.appendTranscript(block, SPEECH, 'Ann');
   w.clock.advance(seconds);
+  await nudge(w);
   await pump(w);
 }
 
@@ -138,19 +165,37 @@ describe('what is metered', () => {
     expect((await stored(w, board.id)).usage).toEqual({ [JAN]: 660 + 661 });
   });
 
-  it('counts nothing for a call of the summarizer that failed: the time is counted with the next result that is stored', async () => {
+  it('counts a call of the summarizer that failed like one that was stored (a failure that somebody induces is not free), and the next one from there', async () => {
     const w = await one();
     const board = await begin(w, w.a);
     w.summarizer.enqueue(new Error('model down'));
     await say(w, w.a, 60);
     expect(calls(w)).toBe(1);
-    expect(await stored(w, board.id)).toMatchObject({ usage: {}, meteredAt: '', summarizeFailures: 1 });
-    expect(await accountSeconds(w, w.a)).toBe(0);
-    // (The retry waits out its backoff of two minutes.)
+    expect(await stored(w, board.id)).toMatchObject({ usage: { [JAN]: 60 }, meteredAt: w.clock.now(), summarizeFailures: 1 });
+    // (The retry waits out its backoff of two minutes; the tick that makes it adds the failed call's time to the totals first.)
     w.clock.advance(120);
     await pump(w);
     expect(calls(w)).toBe(2);
     expect((await stored(w, board.id)).usage).toEqual({ [JAN]: 180 });
+    expect(await accountSeconds(w, w.a)).toBe(180);
+  });
+
+  it('counts a failed call at most one gap, like any call, and nothing for a failure whose transcript somebody else digested meanwhile', async () => {
+    const w = await one();
+    const board = await begin(w, w.a);
+    w.clock.advance(3600);
+    w.summarizer.enqueue(new Error('model down'));
+    await say(w, w.a, 60);
+    expect((await stored(w, board.id)).usage).toEqual({ [JAN]: 300 });
+    // The default org is not metered, whatever fails.
+    const d = setup();
+    d.notion.addMeetingBlock({ pageId: PAGE, blockId: BLOCK });
+    const [own] = await d.app.sweep();
+    d.summarizer.enqueue(new Error('model down'));
+    d.notion.appendTranscript(BLOCK, SPEECH, 'Ann');
+    d.clock.advance(60);
+    await pump(d);
+    expect(await d.meetings.getMeeting((own as { meetingId: string }).meetingId)).toMatchObject({ usage: {}, meteredAt: '', summarizeFailures: 1 });
   });
 
   it('meters every account by itself: what A uses is never in what B used', async () => {
@@ -247,8 +292,10 @@ describe('the month is the calendar month in Tokyo', () => {
 describe('the free plan: 5 meetings a month, 60 minutes of AI each', () => {
   it('lets the AI work on the first five meetings of the month; the sixth still gets its board and link, with the AI stopped from the start', async () => {
     const w = await one();
-    const boards: Board[] = [];
-    for (let n = 1; n <= 6; n += 1) boards.push(await begin(w, w.a, blockId(n)));
+    // (The first four are over when the fifth begins: the fifth and the sixth are the 2 live boards the plan has at a time.)
+    const boards = await beginEach(w, w.a, 1, 4);
+    await endLive(w, w.a.orgId);
+    boards.push(...(await beginEach(w, w.a, 5, 6)));
     expect((await Promise.all(boards.map((board) => stored(w, board.id)))).map((meeting) => [meeting.planOrdinal, meeting.usageLimited])).toEqual([
       [1, false],
       [2, false],
@@ -398,8 +445,7 @@ describe('the paid plans: hours of AI a month', () => {
   it('has no limit of meetings and none of time per meeting', async () => {
     const w = await one();
     await plan(w, w.a, 'personal');
-    const boards: Board[] = [];
-    for (let n = 1; n <= 6; n += 1) boards.push(await begin(w, w.a, blockId(n)));
+    const boards = await beginEach(w, w.a, 1, 6);
     expect(await paused(w, boards[5] as Board)).toBe('');
     for (let n = 0; n < 13; n += 1) await say(w, w.a, 300, blockId(1));
     expect(calls(w)).toBe(13);
@@ -408,11 +454,96 @@ describe('the paid plans: hours of AI a month', () => {
   });
 });
 
+describe('a meeting whose AI the plan stopped keeps no chain of ticks going (security review, M5)', () => {
+  /** The sixth meeting of the month on the free plan: its AI is stopped from the start. Its first tick ran. */
+  async function stopped() {
+    const w = await one();
+    await beginEach(w, w.a, 1, 5);
+    await endLive(w, w.a.orgId);
+    await pump(w);
+    const board = await begin(w, w.a, blockId(6));
+    expect(w.scheduler.ticks).toEqual([{ meetingId: board.id, delaySeconds: 0, seq: 0 }]);
+    await pump(w);
+    return { ...w, board };
+  }
+  const repairs = (w: World) => w.log.entries.filter((entry) => entry.message.includes('sending its tick again'));
+
+  it('its tick asks for no next one; the sweep sends it one about every 5 minutes, and that is how what is said is still stored', async () => {
+    const w = await stopped();
+    // The first tick posted the link and asked for no successor.
+    expect(w.a.notion.boardLinks.map((link) => link.blockId)).toContain(blockId(6));
+    expect(w.scheduler.ticks).toEqual([]);
+    w.a.notion.appendTranscript(blockId(6), SPEECH, 'Ann');
+    w.clock.advance(314);
+    await w.app.sweep();
+    expect(w.scheduler.ticks).toEqual([]);
+    w.clock.advance(1);
+    w.fromNowOn();
+    await w.app.sweep();
+    expect(w.scheduler.ticks).toEqual([{ meetingId: w.board.id, delaySeconds: 0, seq: 0 }]);
+    // (Nothing is wrong with this chain: the repair says so, and is no warning.)
+    expect(repairs(w)).toEqual([{ level: 'info', message: 'meeting without AI: sending its tick again', data: { meetingId: w.board.id, orgId: w.a.orgId, seq: 0 } }]);
+    await pump(w);
+    expect(w.scheduler.ticks).toEqual([]);
+    expect([calls(w), (await w.app.getTranscript(w.board.id, w.board.key)).segments.map((segment) => segment.text)]).toEqual([0, [SPEECH]]);
+  });
+
+  it('ends when its recording ended, and its results are written into the page: the sweep\'s tick sees to it', async () => {
+    const w = await stopped();
+    w.a.notion.appendTranscript(blockId(6), SPEECH, 'Ann');
+    w.a.notion.updateBlock(blockId(6), { state: 'ended' });
+    // The first of the sweep's ticks finds the recording ended, the second (the settling time is long over) ends the meeting;
+    // from there the chain runs by itself until the results are in the page.
+    for (let n = 0; n < 2; n += 1) {
+      w.clock.advance(315);
+      await w.app.sweep();
+      await pump(w);
+    }
+    expect((await stored(w, w.board.id)).status).toBe('ended');
+    for (let n = 0; n < 3; n += 1) {
+      w.clock.advance(60);
+      await pump(w);
+    }
+    expect(await stored(w, w.board.id)).toMatchObject({ status: 'ended', usageLimited: true, llmCalls: 0, resultsPendingSince: '' });
+    expect(w.a.notion.pageBlocks(PAGE).some((entry) => (entry.block as { text: string }).text.includes(USAGE_LIMIT_NOTICE))).toBe(true);
+    expect(w.scheduler.ticks).toEqual([]);
+  });
+
+  it('a meeting that reaches its limit while it is live stops its chain with the tick that found out; one whose limit is lifted has its chain again from the sweep\'s next tick', async () => {
+    const w = await one();
+    const board = await begin(w, w.a);
+    for (let n = 0; n < 11; n += 1) await say(w, w.a, 300);
+    expect(w.scheduler.ticks).toHaveLength(1);
+    await say(w, w.a, 300);
+    expect(await stored(w, board.id)).toMatchObject({ usage: { [JAN]: 3600 }, usageLimited: true, status: 'live' });
+    expect(w.scheduler.ticks).toEqual([]);
+    // A paid plan from now on: the sweep's tick finds the AI allowed again, calls it, and the chain goes on.
+    await plan(w, w.a, 'personal');
+    w.a.notion.appendTranscript(BLOCK, SPEECH, 'Ann');
+    w.clock.advance(315);
+    w.fromNowOn();
+    await w.app.sweep();
+    expect(repairs(w).map((entry) => entry.level)).toEqual(['info']);
+    await pump(w);
+    expect(calls(w)).toBe(13);
+    expect(w.scheduler.ticks).toEqual([{ meetingId: board.id, delaySeconds: 15, seq: expect.any(Number) }]);
+  });
+
+  it('the repair of a chain that should be running is still a warning', async () => {
+    const w = await one();
+    const board = await begin(w, w.a);
+    w.scheduler.drain();
+    w.clock.advance(315);
+    w.fromNowOn();
+    await w.app.sweep();
+    expect(repairs(w)).toEqual([{ level: 'warn', message: 'tick chain silent, sending its tick again', data: { meetingId: board.id, orgId: w.a.orgId, seq: 0 } }]);
+  });
+});
+
 describe('a change of plan takes effect with the next call', () => {
   it('lets the AI go on for a meeting that was stopped, and stops it again when the plan is taken back', async () => {
     const w = await one();
-    const boards: Board[] = [];
-    for (let n = 1; n <= 6; n += 1) boards.push(await begin(w, w.a, blockId(n)));
+    const boards = await beginEach(w, w.a, 1, 6);
     const sixth = boards[5] as Board;
     await say(w, w.a, 60, blockId(6));
     expect(calls(w)).toBe(0);
@@ -507,10 +638,9 @@ describe('at the limit, the meeting itself goes on', () => {
   });
 });
 
-describe("the operator's cap on the whole system", () => {
+describe("the operator's pool of AI time for the free plan", () => {
   it('is off by default: no total, however large, stops an account that is within its plan', async () => {
     const w = await one();
-    await plan(w, w.a, 'business');
     await w.config.advance(`usage:${JAN}:m:others`, 0, 1_000_000 * HOUR, `usage:${JAN}:seconds`, TTL);
     const board = await begin(w, w.a);
     await say(w, w.a, 60);
@@ -519,16 +649,15 @@ describe("the operator's cap on the whole system", () => {
     expect(errors(w)).toEqual([]);
   });
 
-  it('stops the AI for every metered account once all of them together reach it, and says so in ONE error line per month that names no customer', async () => {
+  it('stops the AI for every account on the free plan once they reach it together, and says so in ONE error line per month that names no customer', async () => {
     const w = setup({ monthlyAiHoursCap: 2 });
     at(w, '2026-01-31T14:00:00.000Z');
     const { a, b } = await twoPeople(w);
-    await plan(w, a, 'business');
     await w.config.advance(`usage:${JAN}:m:others`, 0, 2 * HOUR - 1, `usage:${JAN}:seconds`, TTL);
     const ofA = await begin(w, a, blockId(1));
     const ofB = await begin(w, b, blockId(2), pageId(7));
     expect([await paused(w, ofA), await paused(w, ofB)]).toEqual(['', '']);
-    // One second is left in the system: A's call is made, and reaches the cap.
+    // One second is left in the pool: A's call is made, and reaches it.
     await say(w, a, 60, blockId(1));
     expect(calls(w)).toBe(1);
     expect(await systemSeconds(w)).toBe(2 * HOUR + 59);
@@ -538,10 +667,9 @@ describe("the operator's cap on the whole system", () => {
     expect(calls(w)).toBe(1);
     expect(await paused(w, ofB)).toBe('plan');
     expect(errors(w)).toEqual([{ level: 'error', message: expect.any(String), data: { period: JAN, capHours: 2 } }]);
-    // The accounts themselves are far from their own limits.
-    expect(await usageOf(w, a)).toMatchObject({ usedSeconds: 60, limitSeconds: 150 * HOUR });
-    // A new month: everybody goes on (A and B each get the call they were refused); and the cap is announced again when it is reached again.
+    // A new month: everybody goes on (A and B each get the call they were refused); and the pool is announced again when it is used up again.
     at(w, '2026-01-31T15:00:00.000Z');
+    await nudge(w);
     await pump(w);
     expect(calls(w)).toBe(3);
     expect([await paused(w, ofA), await paused(w, ofB)]).toEqual(['', '']);
@@ -556,7 +684,31 @@ describe("the operator's cap on the whole system", () => {
     expect((await w.config.list('usage-cap-logged:')).map((entry) => entry.key)).toEqual([`usage-cap-logged:${JAN}`, `usage-cap-logged:${FEB}`]);
   });
 
-  it('stops exactly at the cap, and not one second before', async () => {
+  it('never stops a paid plan, and nothing a paid plan uses counts toward it: free accounts cannot switch the AI off for paying ones', async () => {
+    const w = setup({ monthlyAiHoursCap: 1 });
+    const { a, b } = await twoPeople(w);
+    await plan(w, a, 'personal');
+    // The free accounts used the pool up.
+    await w.config.advance(`usage:${JAN}:m:others`, 0, HOUR, `usage:${JAN}:seconds`, TTL);
+    const ofA = await begin(w, a, blockId(1));
+    const ofB = await begin(w, b, blockId(2), pageId(7));
+    expect([await paused(w, ofA), await paused(w, ofB)]).toEqual(['', 'plan']);
+    await say(w, a, 60, blockId(1));
+    await say(w, a, 60, blockId(1));
+    expect(calls(w)).toBe(2);
+    expect(await paused(w, ofA)).toBe('');
+    expect(await accountSeconds(w, a)).toBe(120);
+    // The paying account's time is its own: neither the pool nor a row of the system holds it.
+    expect(await systemSeconds(w)).toBe(HOUR);
+    expect(await w.config.counter(`usage:${JAN}:m:${ofA.id}`)).toBe(0);
+    // Back on the free plan, the account is in the pool like everybody on it.
+    await plan(w, a, 'free');
+    await say(w, a, 60, blockId(1));
+    expect(calls(w)).toBe(2);
+    expect(await paused(w, ofA)).toBe('plan');
+  });
+
+  it('stops exactly at the pool, and not one second before', async () => {
     const w = await one({ monthlyAiHoursCap: 1 });
     await w.config.advance(`usage:${JAN}:m:others`, 0, HOUR, `usage:${JAN}:seconds`, TTL);
     const board = await begin(w, w.a);
@@ -634,7 +786,8 @@ describe('nothing is counted twice, nothing is lost', () => {
       await Promise.all(w.scheduler.drain().map((tick) => w.app.tick(tick.meetingId, tick.seq)));
     }
     expect(calls(w)).toBe(12);
-    expect([await accountSeconds(w, w.a), await systemSeconds(w)]).toEqual([720, 720]);
+    // (A paid plan: all of it is the account's, none of it the pool's.)
+    expect([await accountSeconds(w, w.a), await systemSeconds(w)]).toEqual([720, 0]);
     expect((await usageOf(w, w.a)).usedSeconds).toBe(720);
   });
 
@@ -714,7 +867,8 @@ describe('nothing is counted twice, nothing is lost', () => {
 
   it('counts a sixth meeting that only its first tick could count as the sixth: stopped before any call', async () => {
     const w = await one();
-    for (let n = 1; n <= 5; n += 1) await begin(w, w.a, blockId(n));
+    await beginEach(w, w.a, 1, 5);
+    await endLive(w, w.a.orgId);
     record(w.a.notion, PAGE, blockId(6));
     const forOrg = w.config.forOrg.bind(w.config);
     w.config.forOrg = (orgId: string) => {
@@ -810,8 +964,7 @@ describe('deleting the account does not reset the month', () => {
     // What was carried over is a part of each total of its own, next to the parts of the meetings.
     expect([await spaceOf(w, third).counter(`usage:${JAN}:m:carried.seconds`), await spaceOf(w, third).counter(`usage:${JAN}:m:carried.meetings`)]).toEqual([120, 2]);
     // The next meetings are the third, fourth and fifth of the month; the one after them is beyond the plan.
-    const boards: Board[] = [];
-    for (let n = 3; n <= 6; n += 1) boards.push(await begin(w, third, blockId(n)));
+    const boards = await beginEach(w, third, 3, 6);
     expect((await Promise.all(boards.map((board) => stored(w, board.id)))).map((meeting) => [meeting.planOrdinal, meeting.usageLimited])).toEqual([
       [3, false],
       [4, false],

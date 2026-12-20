@@ -100,12 +100,25 @@ export interface AppConfig {
    */
   maxLiveMeetingsPerOrg: number;
   /**
-   * The operator's safety valve: most hours of metered AI time (core/plans.ts) of ALL metered accounts
-   * together per calendar month; 0 (the default) = no cap. Once the month's total reaches it, the AI stops
-   * for every metered account exactly as at an account's own limit, and one error line is logged per
-   * month. The default org is not metered and not stopped.
+   * The operator's pool for the free plan: most hours of metered AI time (core/plans.ts) of all accounts
+   * on the free plan together per calendar month; 0 (the default) = no cap. Once the month's total reaches
+   * it, the AI stops for every account on the free plan exactly as at an account's own limit, and one
+   * error line is logged per month. A paid plan neither counts toward it nor is stopped by it; the default
+   * org is not metered and not stopped.
    */
   monthlyAiHoursCap: number;
+  /**
+   * The brake on new accounts: most accounts that may be made per day (of USAGE_TIME_ZONE); 0 (the
+   * default) = no brake. Whoever would make one more is not signed in (the failure page says that new
+   * registrations are paused); people who have an account, and people who join one with an invitation,
+   * are never stopped. One error line is logged per day it is reached.
+   */
+  maxSignupsPerDay: number;
+  /**
+   * Most live boards all orgs other than the default one may have together: beyond it a meeting gets no
+   * board until another ended (as with `maxLiveMeetingsPerOrg`, and checked the same way).
+   */
+  maxLiveAccountMeetings: number;
 }
 
 export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -140,6 +153,8 @@ export function defaultConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     notionWorkspaceId: '',
     maxLiveMeetingsPerOrg: 10,
     monthlyAiHoursCap: 0,
+    maxSignupsPerDay: 0,
+    maxLiveAccountMeetings: 100,
     ...overrides,
   };
 }
@@ -156,6 +171,8 @@ export const TUNING_LIMITS = {
   MAX_LIVE_HUDDLES_PER_CHANNEL: { min: 1, max: 1000 },
   MAX_LIVE_MEETINGS_PER_ORG: { min: 1, max: 1000 },
   MONTHLY_AI_HOURS_CAP: { min: 1, max: 1_000_000 },
+  MAX_SIGNUPS_PER_DAY: { min: 1, max: 100_000 },
+  MAX_LIVE_ACCOUNT_MEETINGS: { min: 1, max: 10_000 },
 } as const;
 
 export type TuningVariable = keyof typeof TUNING_LIMITS;
@@ -164,9 +181,10 @@ export type TuningVariable = keyof typeof TUNING_LIMITS;
  * The settings that can be tuned per deployment without a code change: the pacing, read from
  * `POLL_INTERVAL_SECONDS`, `SUMMARIZE_MIN_CHARS` and `SUMMARIZE_MAX_WAIT_SECONDS`, and the caps on live
  * boards of Slack huddles, from `MAX_LIVE_HUDDLES` and `MAX_LIVE_HUDDLES_PER_CHANNEL` (fourth audit, S7),
- * and the cap on live boards per org, from `MAX_LIVE_MEETINGS_PER_ORG`, and the system-wide cap on metered
- * AI hours per month, from `MONTHLY_AI_HOURS_CAP` (unset = no cap; so is a value that is ignored: the
- * warning is the only sign that a cap that was meant is not there).
+ * and the caps on live boards per org and of all accounts together, from `MAX_LIVE_MEETINGS_PER_ORG` and
+ * `MAX_LIVE_ACCOUNT_MEETINGS`, and the free plan's pool of metered AI hours per month, from
+ * `MONTHLY_AI_HOURS_CAP`, and the brake on new accounts per day, from `MAX_SIGNUPS_PER_DAY` (for these two
+ * unset = none; so is a value that is ignored: the warning is the only sign that one that was meant is not there).
  * A variable that is unset or empty means the default. A value that is not a whole number
  * within `TUNING_LIMITS` is ignored with a warning: a typo must not take the service down
  * (or make it poll every millisecond).
@@ -174,7 +192,7 @@ export type TuningVariable = keyof typeof TUNING_LIMITS;
 export function tuningFromEnv(
   env: Partial<Record<TuningVariable, string>>,
   log: Pick<Logger, 'warn'>,
-): Pick<AppConfig, 'pollIntervalSeconds' | 'summarize' | 'maxLiveHuddles' | 'maxLiveHuddlesPerChannel' | 'maxLiveMeetingsPerOrg' | 'monthlyAiHoursCap'> {
+): Pick<AppConfig, 'pollIntervalSeconds' | 'summarize' | 'maxLiveHuddles' | 'maxLiveHuddlesPerChannel' | 'maxLiveMeetingsPerOrg' | 'monthlyAiHoursCap' | 'maxSignupsPerDay' | 'maxLiveAccountMeetings'> {
   const defaults = defaultConfig();
   const read = (name: TuningVariable, fallback: number): number => {
     const raw = env[name];
@@ -196,6 +214,8 @@ export function tuningFromEnv(
     maxLiveHuddlesPerChannel: read('MAX_LIVE_HUDDLES_PER_CHANNEL', defaults.maxLiveHuddlesPerChannel),
     maxLiveMeetingsPerOrg: read('MAX_LIVE_MEETINGS_PER_ORG', defaults.maxLiveMeetingsPerOrg),
     monthlyAiHoursCap: read('MONTHLY_AI_HOURS_CAP', defaults.monthlyAiHoursCap),
+    maxSignupsPerDay: read('MAX_SIGNUPS_PER_DAY', defaults.maxSignupsPerDay),
+    maxLiveAccountMeetings: read('MAX_LIVE_ACCOUNT_MEETINGS', defaults.maxLiveAccountMeetings),
   };
 }
 
@@ -251,6 +271,12 @@ export const OAUTH_USED_PREFIX = 'oauth:notion:used:';
  * other roles fit the same shape). MAX_USER_NAME: the longest name kept of a person.
  */
 export const USER_PREFIX = 'user:notion:';
+/** How many accounts were made on a day (a counter, system-wide; see `AppConfig.maxSignupsPerDay`): followed by the day. */
+export const SIGNUPS_PREFIX = 'signups:';
+/** Set once the day's limit was reported in the log: followed by the day. */
+export const SIGNUPS_REPORTED_PREFIX = 'signups:reported:';
+/** How long both are kept. */
+export const SIGNUPS_SECONDS = 2 * 24 * 3600;
 export const NEW_ORG_PREFIX = 'org_';
 export const MEMBER_PREFIX = 'member:';
 export const MAX_USER_NAME = 100;
@@ -310,6 +336,10 @@ export const CSRF_VALUE = 'meetup';
  * CLAIM_PREFIX: system-wide, `<prefix><page id>` = `{ orgId, userId }`: the ONE account that watches the
  * page, and the user whose connection it is read with. Taken atomically; whatever is done for a page is
  * done for the holder of its claim.
+ * CLAIMED_PREFIX: in the account's key space, `<prefix><page id>` = when the account set out to take the
+ * page's claim: every claim an account holds is found there, also one whose WATCH_PREFIX entry was never
+ * written (a request that died in between). The sweep releases such a claim (CLAIM_SETTLE_SECONDS after
+ * the note), and erasing an account releases every claim noted.
  * WATCHERS_PREFIX: system-wide, one entry `<prefix><org id>` per account that has (or had) watched pages:
  * what the sweep goes through. WATCH_CURSOR_KEY (org) / SWEEP_ORG_CURSOR_KEY (system): where the sweep
  * goes on next time, among the account's pages and among the accounts.
@@ -327,6 +357,9 @@ export const CSRF_VALUE = 'meetup';
  */
 export const WATCH_PREFIX = 'watch:notion:';
 export const CLAIM_PREFIX = 'claim:notion:';
+export const CLAIMED_PREFIX = 'claimed:notion:';
+/** How long a claim may be without its place on the list before the sweep takes it for left behind (a registration takes far less). */
+export const CLAIM_SETTLE_SECONDS = 300;
 export const WATCHERS_PREFIX = 'watchers:notion:';
 export const WATCH_CURSOR_KEY = 'notion.watchCursor';
 export const SWEEP_ORG_CURSOR_KEY = 'sweep.notion.orgCursor';
@@ -406,6 +439,8 @@ export const SLACK_DELETED_SECONDS = 30 * 24 * 3600;
  * LINK_RETRY_SECONDS: for how long after the meeting ended the tick chain goes on for an owed link.
  */
 export const ROTATE_MIN_INTERVAL_SECONDS = 30;
+/** How many boards one request to renew all links of an account goes through (each is one write to Notion; the request has 15 seconds). */
+export const ROTATE_LINKS_PAGE = 3;
 export const LINK_CONFIRM_SECONDS = 15;
 export const LINK_RETRY_SECONDS = 3600;
 /**
