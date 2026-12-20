@@ -339,6 +339,8 @@ export interface OrgTokenStore {
   get(orgId: string, userId: string, provider: TokenKind): Promise<string | undefined>;
   /** Removes the token (no-op when absent). */
   delete(orgId: string, userId: string, provider: TokenKind): Promise<void>;
+  /** Removes every token kept for the org, whoever of (the org is erased): none is left under its name. */
+  deleteAll(orgId: string): Promise<void>;
 }
 
 /**

@@ -16,7 +16,7 @@ import { meeting as fixtureMeeting } from '../core/fixture.test.helper.js';
 import { DELETION_SCHEDULED, LAST_OWNER, NO_DELETION, READER_CANNOT_READ } from './accounts.js';
 import type { SessionCaller } from './accounts.js';
 import { JOINED, createApp } from './app.js';
-import { BOARD_COUNT_MAX, BOARD_COUNT_PAGE, DELETION_GRACE_SECONDS, INVITE_SECONDS, MAX_INVITES, MAX_MEMBERS, OAUTH_STATE_SECONDS, ROTATE_LINKS_PAGE, STALE_CLAIM_SECONDS } from './config.js';
+import { BOARD_COUNT_MAX, BOARD_COUNT_PAGE, DELETION_GRACE_SECONDS, INVITE_SECONDS, LINK_RETRY_SECONDS, MAX_INVITES, MAX_MEMBERS, OAUTH_STATE_SECONDS, ROTATE_LINKS_PAGE, STALE_CLAIM_SECONDS } from './config.js';
 import {
   ADMIN,
   BLOCK,
@@ -119,6 +119,27 @@ async function pump(w: World): Promise<void> {
 async function plant(w: World, orgId: string, token: string, expiresAt: string): Promise<void> {
   await w.config.set(`invite:${hashKey(token)}`, JSON.stringify({ orgId, id: `planted-${token}`, expiresAt }));
 }
+
+/** Forces an interleaving: `action` runs once, right before the first token of `userId` is stored. */
+function beforeTokenOf(w: World, userId: string, action: () => Promise<unknown>): void {
+  const put = w.orgTokens.put.bind(w.orgTokens);
+  let pending = true;
+  w.orgTokens.put = async (...args) => {
+    if (pending && args[1] === userId) {
+      pending = false;
+      await action();
+    }
+    return put(...args);
+  };
+}
+const TOKEN_KINDS = ['notion', 'notion-refresh', 'slack'] as const;
+/** What is kept of `userId`'s connections in account `orgId`: nothing, when all is well with somebody who does not belong to it. */
+async function tokensOf(w: World, orgId: string, userId: string): Promise<Array<string | undefined>> {
+  const found = [];
+  for (const kind of TOKEN_KINDS) found.push(await w.orgTokens.get(orgId, userId, kind));
+  return found;
+}
+const NO_TOKENS = [undefined, undefined, undefined];
 
 const membersOf = async (w: World, person: Person) => (await w.app.listMembers(person.read)).members;
 const pagesOf = async (w: World, person: Person) => (await w.app.listWatchedPages(person.read)).pages;
@@ -603,6 +624,53 @@ describe('signing in without an invitation', () => {
     expect(b.orgId).not.toBe(t.a.orgId);
   });
 
+  it.each([
+    ['their token is stored', (t: Teams, go: () => Promise<unknown>) => beforeTokenOf(t, USER_B, go)],
+    ['their session is written', (t: Teams, go: () => Promise<unknown>) => justBefore(t, undefined, 'set', 'session:', go)],
+  ])('keeps nothing of whoever is taken out of the account while they sign in (right before %s): no token, no session, signed in nowhere (third review, M1)', async (_when, arm) => {
+    const t = await teams();
+    arm(t, () => t.app.removeMember(t.a.write, USER_B));
+    const done = await attemptSignIn(t, USER_B, 'ntn_NEW-TOKEN-OF-B', { refreshToken: 'nrt_NEW-OF-B' });
+    expect(done).toEqual({ redirectUrl: `${FAILED}#membership` });
+    expect(refusals(t).at(-1)).toEqual({ reason: 'membership' });
+    expect(await tokensOf(t, t.a.orgId, USER_B)).toEqual(NO_TOKENS);
+    expect(await t.orgConnections.notionFor(t.a.orgId, USER_B)).toBeUndefined();
+    // No session was left behind, dead or alive: the owner's is the account's only one, and the system knows those of Ann, Cid and Dee.
+    expect((await t.config.forOrg(t.a.orgId).list('session:')).map((entry) => entry.value)).toEqual([USER_A]);
+    expect((await keys(t)).filter((key) => key.startsWith('session'))).toHaveLength(6);
+    expect((await membersOf(t, t.a)).map((member) => member.id)).toEqual([USER_A]);
+    // The next sign-in is an ordinary first one: an account of their own, with their connection.
+    const b = await signIn(t, USER_B, TOKEN_B);
+    expect(b.orgId).not.toBe(t.a.orgId);
+    expect((await t.app.me(b.read)).notion).toEqual({ connected: true });
+  });
+
+  it('keeps nothing in the empty account of somebody who joins another one in the same moment (two tabs): the sign-in to the account that is given up is refused, the one that joined stands (third review, M1)', async () => {
+    const t = await teams();
+    const e = await signIn(t, USER_E, TOKEN_E);
+    const invite = await inviteToken(t, t.a);
+    let joined: Person | undefined;
+    beforeTokenOf(t, USER_E, async () => {
+      joined = await signIn(t, USER_E, TOKEN_E, { invite });
+    });
+    const done = await attemptSignIn(t, USER_E, 'ntn_OTHER-TAB-OF-E', { refreshToken: 'nrt_OTHER-TAB-OF-E' });
+    expect(done).toEqual({ redirectUrl: `${FAILED}#membership` });
+    expect(await tokensOf(t, e.orgId, USER_E)).toEqual(NO_TOKENS);
+    expect((await keys(t, e.orgId)).filter((key) => key.startsWith('session'))).toEqual([]);
+    expect(await t.app.me((joined as Person).read)).toMatchObject({ account: { id: t.a.orgId, role: 'member' }, notion: { connected: true } });
+    expect(await tokensOf(t, t.a.orgId, USER_E)).toEqual([TOKEN_E, undefined, undefined]);
+  });
+
+  it('counts what an account the person deleted had used only for a sign-in that stands', async () => {
+    const t = await teams();
+    await t.config.set(`usage-carry:${USER_B}`, JSON.stringify({ period: '2026-01', seconds: 90, meetings: 1 }));
+    beforeTokenOf(t, USER_B, () => t.app.removeMember(t.a.write, USER_B));
+    expect((await attemptSignIn(t, USER_B, TOKEN_B)).redirectUrl).toBe(`${FAILED}#membership`);
+    expect((await t.app.me(t.a.read)).account.usage).toMatchObject({ usedSeconds: 0, meetingsUsed: 0 });
+    const b = await signIn(t, USER_B, TOKEN_B);
+    expect((await t.app.me(b.read)).account.usage).toMatchObject({ usedSeconds: 90, meetingsUsed: 1 });
+  });
+
   it('keeps the role and the day a member joined, and takes the name Notion shows now; a member from before the day was recorded gets it at the next sign-in', async () => {
     const t = await teams();
     const joinedAt = (await membersOf(t, t.a))[1]?.joinedAt;
@@ -721,6 +789,63 @@ describe('the brake on new accounts (the operator sets how many may be made per 
     expect(done).toEqual([{ redirectUrl: STOPPED }, { redirectUrl: STOPPED }]);
     expect((await attemptSignIn(w, USER_C, TOKEN_C)).redirectUrl).toBe(STOPPED);
     expect((await keys(w)).filter((key) => !before.includes(key) && !key.startsWith('oauth:'))).toEqual(['signups:reported:2026-01-01']);
+  });
+
+  it('lets a person in whose sign-in stopped while they were being counted: half a minute later the next one takes over, and the day counts them once (third review, L1)', async () => {
+    const w = setup({ maxSignupsPerDay: 2 });
+    const increment = w.config.increment.bind(w.config);
+    let failing = true;
+    w.config.increment = async (...args) => {
+      if (failing) {
+        failing = false;
+        throw new Error('throttled');
+      }
+      return increment(...args);
+    };
+    await expect(attemptSignIn(w, USER_A, TOKEN_A)).rejects.toThrow('throttled');
+    // While the sign-in that is counting may still be under way, it is the one that goes on.
+    expect((await attemptSignIn(w, USER_A, TOKEN_A)).redirectUrl).toBe(STOPPED);
+    w.clock.advance(29);
+    expect((await attemptSignIn(w, USER_A, TOKEN_A)).redirectUrl).toBe(STOPPED);
+    w.clock.advance(1);
+    const a = await signIn(w, USER_A, TOKEN_A);
+    expect([await w.config.counter('signups:2026-01-01'), await w.config.get(`signups:counted:2026-01-01:${USER_A}`)]).toEqual([1, 'admitted']);
+    expect((await signIn(w, USER_A, TOKEN_A)).orgId).toBe(a.orgId);
+    // (The mark runs out when the day's count does, taken over or not.)
+    w.clock.advance(2 * DAY - 31);
+    expect(await w.config.get(`signups:counted:2026-01-01:${USER_A}`)).toBe('admitted');
+    w.clock.advance(1);
+    expect(await w.config.get(`signups:counted:2026-01-01:${USER_A}`)).toBeUndefined();
+  });
+
+  it('gives a mark that was left behind to one sign-in only: of two that find it at the same moment one takes the place, and it is counted once more at most', async () => {
+    const w = setup({ maxSignupsPerDay: 5 });
+    await w.config.set(`signups:counted:2026-01-01:${USER_A}`, w.clock.now(), 2 * DAY);
+    await w.config.increment('signups:2026-01-01', 2 * DAY);
+    w.clock.advance(30);
+    const done = await Promise.all([1, 2].map(() => attemptSignIn(w, USER_A, TOKEN_A)));
+    expect(done.map((result) => result.redirectUrl).sort()).toEqual([STOPPED, CONNECTED]);
+    expect(await w.config.counter('signups:2026-01-01')).toBe(2);
+  });
+
+  it('refuses whoever takes over a mark on a day that is full by then, and keeps nothing of them', async () => {
+    const w = setup({ maxSignupsPerDay: 1 });
+    await w.config.set(`signups:counted:2026-01-01:${USER_C}`, w.clock.now(), 2 * DAY);
+    await signIn(w, USER_A, TOKEN_A);
+    w.clock.advance(30);
+    expect((await attemptSignIn(w, USER_C, TOKEN_C)).redirectUrl).toBe(STOPPED);
+    expect((await keys(w)).filter((key) => key.startsWith('signups:'))).toEqual([`signups:counted:2026-01-01:${USER_A}`, 'signups:reported:2026-01-01']);
+  });
+
+  it('refuses a sign-in whose other one was refused in the same moment (its mark is gone again): the day is full', async () => {
+    const w = setup({ maxSignupsPerDay: 1 });
+    await signIn(w, USER_A, TOKEN_A);
+    const mark = `signups:counted:2026-01-01:${USER_C}`;
+    await w.config.set(mark, w.clock.now(), 2 * DAY);
+    justBefore(w, undefined, 'get', mark, () => w.config.delete(mark));
+    expect((await attemptSignIn(w, USER_C, TOKEN_C)).redirectUrl).toBe(STOPPED);
+    expect(await w.config.counter('signups:2026-01-01')).toBe(1);
+    expect(await w.config.get(mark)).toBeUndefined();
   });
 
   it('is off unless the operator sets it (0)', async () => {
@@ -988,6 +1113,35 @@ describe('an owner renews the links of all boards of the account (security revie
     expect([await opens(t, before), await opens(t, linkOf(t.a, BLOCK))]).toEqual([false, true]);
     expect(t.scheduler.ticks.map((tick) => [tick.delaySeconds, tick.seq]).sort()).toEqual([[30, 0], [30, 0]]);
     expect(t.scheduler.ticks.map((tick) => tick.meetingId).sort()).toEqual([idOf(before), idOf(linkOf(t.b, pageId(902)))].sort());
+  });
+
+  it('queues one tick for an ended board whose link is owed, however often the links are renewed, and the hour it is tried for is not begun again (third review, L3)', async () => {
+    expect(LINK_RETRY_SECONDS).toBe(3600);
+    const t = await teamWithPages();
+    const ids = [idOf(linkOf(t.a, BLOCK)), idOf(linkOf(t.b, pageId(902)))].sort();
+    await endLive(t, t.a.orgId);
+    t.scheduler.drain();
+    t.clock.advance(60);
+    for (const person of [t.a, t.b]) person.notion.failures.updateBoardLink = new Error('notion is down');
+    const first = t.clock.now();
+    for (let n = 0; n < 40; n += 1) {
+      expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 0, pending: 2 });
+      t.clock.advance(1);
+    }
+    expect(t.scheduler.ticks.map((tick) => [tick.meetingId, tick.delaySeconds, tick.seq]).sort()).toEqual(ids.map((id) => [id, 30, 0]));
+    for (const id of ids) expect((await t.meetings.getMeeting(id))?.linkPendingSince).toBe(first);
+    // The hour runs from when the link became owed: the chain stops then, whatever was asked for meanwhile.
+    t.clock.advance(LINK_RETRY_SECONDS - 41);
+    expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 0, pending: 2 });
+    expect(t.scheduler.ticks).toHaveLength(2);
+    t.clock.advance(1);
+    await pump(t);
+    expect(t.scheduler.ticks).toEqual([]);
+    // After it, renewing the links begins a new hour, with one tick per board again.
+    const again = t.clock.now();
+    for (let n = 0; n < 3; n += 1) expect(await t.app.rotateBoardLinks(t.a.write)).toEqual({ rotated: 0, pending: 2 });
+    expect(t.scheduler.ticks.map((tick) => tick.meetingId).sort()).toEqual(ids);
+    for (const id of ids) expect((await t.meetings.getMeeting(id))?.linkPendingSince).toBe(again);
   });
 
   it('an account without boards: nothing to do', async () => {
@@ -1268,6 +1422,23 @@ describe('handing a page over to another reader', () => {
     expect(await tick(2, 'three')).toEqual(['one', 'two', 'three']);
     expect(t.calls(t.c.notion)).toEqual({});
     expect(t.orgTokens.reads.every((read) => read.orgId === t.a.orgId && read.userId === USER_A)).toBe(true);
+  });
+
+  it('a meeting of a page the account no longer watches is read with no connection at all once the person it was created for is no member, whatever is still stored under their name (third review, M1)', async () => {
+    const t = await teamWithPages();
+    const [meeting] = (await t.meetings.listMeetings(t.a.orgId, 10)).meetings.filter((found) => found.source.type === 'notion' && found.source.pageId === PAGE_2) as [Meeting];
+    expect(meeting.connectionUserId).toBe(USER_B);
+    await t.app.removeWatchedPage(t.b.write, PAGE_2);
+    await t.app.removeMember(t.a.write, USER_B);
+    // (A token that a sign-in which ran into the removal left behind, as it could before.)
+    await t.orgTokens.put(t.a.orgId, USER_B, 'notion', TOKEN_B);
+    t.b.notion.appendTranscript(pageId(902), 'said after Bob was removed', 'Bob');
+    t.clock.advance(301);
+    t.fromNowOn();
+    await t.app.tick(meeting.id, 0);
+    expect(t.calls(t.b.notion)).toEqual({});
+    expect(t.orgTokens.reads.filter((read) => read.userId === USER_B)).toEqual([]);
+    expect(await t.meetings.listSegments(meeting.id)).toEqual([]);
   });
 });
 
@@ -1647,6 +1818,28 @@ describe('deleting an account is scheduled first', () => {
     const fresh = await signIn(t, USER_B, TOKEN_B);
     expect(fresh.orgId).not.toBe(t.a.orgId);
     expect((await t.app.me(fresh.read)).account).toMatchObject({ role: 'owner', usage: { meetingsUsed: 2 } });
+  });
+
+  it('erasing an account removes every token kept under it, whoever it is of: also of somebody who is no member (third review, M1)', async () => {
+    const t = await scheduled();
+    const a = await signIn(t, USER_A, TOKEN_A);
+    for (const kind of TOKEN_KINDS) await t.orgTokens.put(t.a.orgId, USER_E, kind, `stray-${kind}`);
+    await t.orgTokens.put(t.c.orgId, USER_E, 'notion', 'of-another-account');
+    await t.app.deleteAccountNow(a.write);
+    expect(await tokensOf(t, t.a.orgId, USER_E)).toEqual(NO_TOKENS);
+    expect(await t.orgTokens.get(t.c.orgId, USER_E, 'notion')).toBe('of-another-account');
+    expect(await tokensOf(t, t.c.orgId, USER_C)).toEqual([TOKEN_C, undefined, undefined]);
+  });
+
+  it('the last pass over an erased account removes a token that was stored under it after it was erased (third review, M1)', async () => {
+    const t = await scheduled();
+    const a = await signIn(t, USER_A, TOKEN_A);
+    await t.app.deleteAccountNow(a.write);
+    for (const kind of TOKEN_KINDS) await t.orgTokens.put(t.a.orgId, USER_B, kind, `late-${kind}`);
+    await t.app.sweep();
+    await t.app.sweep();
+    expect(await t.config.get(`purge:org:${t.a.orgId}`)).toBeUndefined();
+    expect(await tokensOf(t, t.a.orgId, USER_B)).toEqual(NO_TOKENS);
   });
 
   it('erasing an account leaves alone what leads one of its people elsewhere by then, and the claim another account holds', async () => {

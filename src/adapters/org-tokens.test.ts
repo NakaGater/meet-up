@@ -290,6 +290,41 @@ describe('KmsOrgTokenStore', () => {
     expect(await s.store.get('acme', U, 'notion')).toBe(ACME_NOTION);
   });
 
+  it('removes every token of an org at once, whoever they are of and however many, and nothing of another org', async () => {
+    const s = await setup();
+    const users = Array.from({ length: 40 }, (_, n) => `user-${n}`);
+    for (const user of users) await s.store.put('acme', user, 'notion', ACME_NOTION);
+    await s.store.put('acme', U, 'notion-refresh', 'nrt_acme-refresh-0003');
+    await s.store.put('acme', U, 'slack', ACME_SLACK);
+    await s.store.put('acme-2', U, 'notion', BETA_NOTION);
+    await s.store.put('acm', U, 'notion', BETA_NOTION);
+    const kmsCalls = s.kms.calls.length;
+    await s.store.deleteAll('acme');
+    for (const user of users) expect(await s.store.get('acme', user, 'notion')).toBeUndefined();
+    expect([await s.store.get('acme', U, 'notion-refresh'), await s.store.get('acme', U, 'slack')]).toEqual([undefined, undefined]);
+    expect([await s.store.get('acme-2', U, 'notion'), await s.store.get('acm', U, 'notion')]).toEqual([BETA_NOTION, BETA_NOTION]);
+    // (Nothing is decrypted to remove it: two reads of what is left, and no more.)
+    expect(s.kms.calls).toHaveLength(kmsCalls + 2);
+    // An org that has none: nothing to do.
+    await s.store.deleteAll('acme');
+    await s.store.deleteAll('gamma');
+    await expect(s.store.deleteAll('a#b')).rejects.toBeInstanceOf(InvalidOrgIdError);
+  });
+
+  it('lists what it removes consistently, and by the key of the row alone', async () => {
+    const s = await setup();
+    const seen: unknown[] = [];
+    const send = s.doc.send.bind(s.doc);
+    const spying = { send: (command: unknown) => (seen.push(command), send(command as never)) } as unknown as typeof s.doc;
+    const store = new KmsOrgTokenStore(spying, s.table, s.kms.client, KEY, s.clock);
+    await store.put('acme', U, 'notion', ACME_NOTION);
+    seen.length = 0;
+    await store.deleteAll('acme');
+    const listing = { TableName: s.table, KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': 'TOK#acme' }, ProjectionExpression: 'sk', ConsistentRead: true };
+    expect(seen.map((command) => (command as { input: unknown }).input)).toEqual([listing, { TableName: s.table, Key: { pk: 'TOK#acme', sk: `notion#${U}` } }, listing]);
+    expect(seen.map((command) => (command as object).constructor.name)).toEqual(['QueryCommand', 'DeleteCommand', 'QueryCommand']);
+  });
+
   it('reads the row consistently: a token that was just replaced is the one that is read', async () => {
     const s = await setup();
     const seen: unknown[] = [];
@@ -308,7 +343,7 @@ describe('noOrgTokens (a function that was given no key)', () => {
     expect(await noOrgTokens.get('acme', U, 'notion')).toBeUndefined();
     await expect(noOrgTokens.get('a#b', U, 'notion')).rejects.toBeInstanceOf(InvalidOrgIdError);
     await expect(noOrgTokens.get('acme', 'a#b', 'notion')).rejects.toBeInstanceOf(InvalidUserIdError);
-    for (const attempt of [noOrgTokens.put('acme', U, 'notion', ACME_NOTION), noOrgTokens.delete('acme', U, 'notion')]) {
+    for (const attempt of [noOrgTokens.put('acme', U, 'notion', ACME_NOTION), noOrgTokens.delete('acme', U, 'notion'), noOrgTokens.deleteAll('acme')]) {
       const error = (await failure(attempt)) as ConnectionUnreadableError;
       expect(error).toBeInstanceOf(ConnectionUnreadableError);
       expect(error.reason).toBe('NoKey');

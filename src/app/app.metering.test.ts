@@ -10,7 +10,7 @@ import { USAGE_LIMIT_NOTICE } from '../core/plans.js';
 import type { ConfigStore } from '../core/ports.js';
 import type { Meeting } from '../core/types.js';
 import type { AppConfig } from './config.js';
-import { ADMIN, BLOCK, PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, connectionWebhook, deleteForGood, deliver, endLive, expectAppError, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
+import { ADMIN, BLOCK, PAGE, TOKEN_A, TOKEN_B, USER_A, USER_B, connectionWebhook, deleteForGood, deliver, endLive, expectAppError, justBefore, pageId, record, register, setup, signIn, twoPeople } from './accounts.test.helper.js';
 import type { Person, World } from './accounts.test.helper.js';
 
 const HOUR = 3600;
@@ -898,6 +898,65 @@ describe('nothing is counted twice, nothing is lost', () => {
     await pump(w);
     expect(calls(w)).toBe(0);
     expect(await stored(w, (created as { meetingId: string }).meetingId)).toMatchObject({ planOrdinal: 6, usageLimited: true });
+  });
+});
+
+describe('an account that is erased while a tick of its meeting is under way (third review, L4)', () => {
+  const paidSeconds = (w: World): Promise<number> => w.config.counter(`usage:${JAN}:seconds.paid`);
+  /** `action` runs once, right after the next result of a meeting is stored: between the commit and the counting. */
+  function afterTheResultIsStored(w: World, action: () => Promise<unknown>): void {
+    const commit = w.meetings.commit.bind(w.meetings);
+    let pending = true;
+    w.meetings.commit = async (...args) => {
+      const done = await commit(...args);
+      if (pending && done && Object.keys(args[0].usage).length > 0) {
+        pending = false;
+        await action();
+      }
+      return done;
+    };
+  }
+  /** Everything system-wide that is counted for a meeting. */
+  const partsOf = async (w: World, board: Board) => (await w.config.keys('usage:')).filter((key) => key.includes(board.id));
+
+  it.each([
+    ['and its meeting was removed by the sweep', true],
+    ['and its meeting is still there', false],
+  ])('adds nothing to the pool of the free plan for what an account that paid had used (%s), and leaves nothing behind', async (_what, swept) => {
+    const w = await one();
+    await plan(w, w.a, 'business');
+    const board = await begin(w, w.a);
+    await say(w, w.a, 240);
+    expect([await systemSeconds(w), await paidSeconds(w)]).toEqual([0, 240]);
+    afterTheResultIsStored(w, async () => {
+      await deleteForGood(w, w.a);
+      if (swept) await w.app.sweep();
+    });
+    await say(w, w.a, 120);
+    expect((await w.meetings.getMeeting(board.id)) === undefined).toBe(swept);
+    // The account is gone and its plan with it: what its tick still had to count is counted nowhere.
+    expect([await systemSeconds(w), await paidSeconds(w)]).toEqual([0, 240]);
+    expect(await accountSeconds(w, w.a)).toBe(240);
+    expect((await partsOf(w, board)).length).toBe(swept ? 0 : 1);
+    // Nothing of it stays once the sweep is done with the account.
+    await w.app.sweep();
+    await w.app.sweep();
+    expect(await w.config.get(`purge:org:${w.a.orgId}`)).toBeUndefined();
+    expect([await w.config.forOrg(w.a.orgId).keys(''), await partsOf(w, board)]).toEqual([[], []]);
+    expect([await systemSeconds(w), await paidSeconds(w)]).toEqual([0, 240]);
+  });
+
+  it.each([
+    ['before its plan is read (the plan that is read then is nobody\'s)', (w: World, orgId: string, go: () => Promise<unknown>) => justBefore(w, orgId, 'get', 'plan', go)],
+    ['after its plan was read', (w: World, orgId: string, go: () => Promise<unknown>) => justBefore(w, undefined, 'get', `purge:org:${orgId}`, go)],
+  ])('counts nothing when the account is erased in the very moment of the counting: right %s', async (_when, arm) => {
+    const w = await one();
+    await plan(w, w.a, 'business');
+    await begin(w, w.a);
+    await say(w, w.a, 240);
+    afterTheResultIsStored(w, async () => arm(w, w.a.orgId, () => deleteForGood(w, w.a)));
+    await say(w, w.a, 120);
+    expect([await systemSeconds(w), await paidSeconds(w)]).toEqual([0, 240]);
   });
 });
 

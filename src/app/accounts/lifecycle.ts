@@ -27,6 +27,7 @@ import {
   SIGNUPS_REPORTED_PREFIX,
   SIGNUPS_SECONDS,
   SIGNUP_ADMITTED,
+  SIGNUP_COUNTING_SECONDS,
   USER_PREFIX,
 } from '../config.js';
 import type { AppConfig } from '../config.js';
@@ -48,7 +49,7 @@ export function createLifecycle(
 ) {
   const { orgTokens, orgConnections, meetings, clock, ids, log } = deps;
   const { system, spaceOf, deletionOf, memberIds, changeMember, entriesOf, claimedBy, unwatch, removeTokens } = store;
-  const { endSession, endSessions, sessionOf, activeSession, permit, deletingSession } = sessions;
+  const { endSession, endSessions, membership, sessionOf, activeSession, permit, deletingSession } = sessions;
   const { usableInvite, dropInvites } = members;
 
   async function countBoards(orgId: string): Promise<BoardCount> {
@@ -79,8 +80,7 @@ export function createLifecycle(
     // 2. The connections of its members. 3. Its meetings: the sweep deletes them, a few per run.
     for (const member of members) await removeTokens(orgId, member);
     await system.set(ORG_PURGE_PREFIX + orgId, clock.now());
-    // 4. Its sessions and invitations. 5. Its members, and what leads each of them to it (only while it does).
-    await endSessions(orgId);
+    // 4. Its invitations. 5. Its members, and what leads each of them to it (only while it does).
     await dropInvites(orgId);
     await metering.forget(orgId);
     // (What leads to the account first: it never leads to an account without the person's membership.)
@@ -88,6 +88,11 @@ export function createLifecycle(
       await system.deleteIfEquals(USER_PREFIX + member, orgId);
       await space.delete(MEMBER_PREFIX + member);
     }
+    // 6. Its sessions, and every token kept under it, whoever of. After the members: a sign-in that was
+    // under way either finds that the person is no member (and takes back what it wrote), or wrote it
+    // before this (`signIn`).
+    await endSessions(orgId);
+    await orgTokens.deleteAll(orgId);
     await system.delete(ORG_DELETION_PREFIX + orgId);
     // Stryker disable next-line StringLiteral: log text
     log.info('account deleted', { orgId });
@@ -106,7 +111,15 @@ export function createLifecycle(
     // Somebody else has the mark: this person was counted today (and let in or not), or is being counted
     // right now by another sign-in of theirs, which is the one that goes on.
     const counting = clock.now();
-    if (!(await system.setIfAbsent(mark, counting, SIGNUPS_SECONDS))) return (await system.get(mark)) === SIGNUP_ADMITTED;
+    if (!(await system.setIfAbsent(mark, counting, SIGNUPS_SECONDS))) {
+      // (No mark any more: the other sign-in was refused in this moment, and so is this one.)
+      const held = (await system.get(mark)) ?? counting;
+      if (held === SIGNUP_ADMITTED) return true;
+      // A sign-in that has been counting for SIGNUP_COUNTING_SECONDS stopped half-way (its function died):
+      // its mark is taken over, by one sign-in (compare-and-swap), and the person is counted from here.
+      // (At most once more: nobody knows whether the one that stopped had counted them.)
+      if (Date.parse(counting) - Date.parse(held) < SIGNUP_COUNTING_SECONDS * 1000 || !(await system.replace(mark, held, counting))) return false;
+    }
     if ((await system.increment(SIGNUPS_PREFIX + day, SIGNUPS_SECONDS)) <= maxSignupsPerDay) return system.replace(mark, counting, SIGNUP_ADMITTED);
     await system.delete(mark);
     if (await system.setIfAbsent(SIGNUPS_REPORTED_PREFIX + day, clock.now(), SIGNUPS_SECONDS)) {
@@ -204,6 +217,8 @@ export function createLifecycle(
       await system.delete(keys.watchers + orgId);
       const space = spaceOf(orgId);
       for (const key of await space.keys('')) await space.delete(key);
+      // (And a token that was stored under it after it was erased.)
+      await orgTokens.deleteAll(orgId);
       await system.delete(ORG_PURGE_PREFIX + orgId);
     },
 
@@ -226,8 +241,6 @@ export function createLifecycle(
       // While the deletion of the account is scheduled no token is kept. Asked after the token was stored:
       // a deletion that is scheduled in this very moment finds the token and removes it, or is found here.
       if ((await deletionOf(orgId)) !== undefined) await removeTokens(orgId, userId);
-      // Deleting an account does not reset the month: what the person's deleted account used counts here.
-      await metering.carryIn(orgId, userId);
       // Rotation: a session id from before the sign-in is worth nothing after it, and the new one is made
       // here, never taken from the browser (no fixation).
       if (presentedSession !== undefined) await endSession(presentedSession);
@@ -236,6 +249,17 @@ export function createLifecycle(
       await space.set(SESSION_PREFIX + hash, userId, SESSION_SECONDS);
       await system.set(SESSION_SEEN_PREFIX + hash, clock.now(), SESSION_IDLE_SECONDS);
       await system.set(SESSION_PREFIX + hash, JSON.stringify({ orgId, userId }), SESSION_SECONDS);
+      // Third review, M1: the person may have been taken out of the account, or the account erased, while
+      // all this was written. Asked after the writes: whoever took them out removes the membership first
+      // and the tokens and sessions after it, so either they find what was written here, or it is found
+      // here that the person does not belong to the account (any more), and it is taken back.
+      if ((await membership(orgId, userId)) === undefined) {
+        await removeTokens(orgId, userId);
+        await endSession(session);
+        return { failed: 'membership' };
+      }
+      // Deleting an account does not reset the month: what the person's deleted account used counts here.
+      await metering.carryIn(orgId, userId);
       // Stryker disable next-line StringLiteral: log text
       log.info('signed in', { orgId, created: 'created' in account && account.created });
       return { orgId, userId, session };

@@ -21,7 +21,7 @@ export const READER_CANNOT_READ = 'this member cannot read the page';
 export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'clock' | 'log'>, kind: WatchedResourceKind, store: AccountStore, sessions: Sessions) {
   const { orgTokens, meetings, clock, log } = deps;
   const { keys } = kind;
-  const { system, spaceOf, deletionOf, storedClaim, membersOf, memberOf, entriesOf, putEntry, setReader, holds, claimedBy, unwatch } = store;
+  const { system, spaceOf, deletionOf, storedClaim, membersOf, memberIds, memberOf, entriesOf, putEntry, setReader, holds, claimedBy, unwatch } = store;
   const { activeSession, permit } = sessions;
 
   /** The pages as every member of the account sees them: where, who reads, and whether somebody does. Nothing of what is in them. */
@@ -60,7 +60,12 @@ export function createWatching(deps: Pick<Deps, 'orgTokens' | 'meetings' | 'cloc
     async readerOf({ orgId, connectionUserId }, resourceId) {
       if ((await deletionOf(orgId)) !== undefined) return NOBODY;
       const entry = await spaceOf(orgId).get(keys.watch + resourceId);
-      return entry === undefined ? connectionUserId : (JSON.parse(entry) as WatchEntry).userId;
+      if (entry !== undefined) return (JSON.parse(entry) as WatchEntry).userId;
+      // A page the account does not watch (any more): the person the meeting was created for. In an
+      // account (an org that has members) only while they are one of them: nothing is read in the name
+      // of somebody who was taken out of it, whatever is still stored of them (third review, M1).
+      const members = await memberIds(orgId);
+      return members.length === 0 || members.includes(connectionUserId) ? connectionUserId : NOBODY;
     },
 
     async unreadablePages(orgId) {

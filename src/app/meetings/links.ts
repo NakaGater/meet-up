@@ -98,16 +98,19 @@ export function createLinks(k: Kernel, sources: SourceRegistry, accounts: Pick<A
     // the rotation is neither rate limited per second nor held up by the lease, and it out-retries a stream of ops.
     // S3: `stamp` is set when this rotation is the one writer of the link at the source ('' = another
     // write of it may still be under way: the key is replaced all the same, a key holder has to wait).
-    const { value: stamp, meeting } = await transact<string>(
+    // `chained`: the link was owed already and is still being settled (third review, L3: its hour is not
+    // begun again, and an ended meeting has the ticks it needs).
+    const { value: { stamp, chained }, meeting } = await transact<{ stamp: string; chained: boolean }>(
       meetingId,
       async (current) => {
         const busy = linkBusy(current);
         if (busy && !always) throw new AppError('rate_limited');
         const now = clock.now();
         const rotatedAt = busy ? current.rotatedAt : now;
+        const chained = linkOwed(current);
         // The posted link is dead from this commit on: it is owed until it is rewritten.
-        const linkPendingSince = current.calloutBlockIds.length > 0 ? now : current.linkPendingSince;
-        return { value: busy ? '' : now, change: quietly({ editKeyHash, rotatedAt, linkPendingSince }) };
+        const linkPendingSince = current.calloutBlockIds.length > 0 && !chained ? now : current.linkPendingSince;
+        return { value: { stamp: busy ? '' : now, chained }, change: quietly({ editKeyHash, rotatedAt, linkPendingSince }) };
       },
       'ai',
     );
@@ -118,7 +121,8 @@ export function createLinks(k: Kernel, sources: SourceRegistry, accounts: Pick<A
     if (owed) {
       // An ended meeting has no tick chain: one is started for the owed link, before the link is
       // written, so that it is settled whatever becomes of this call. (It stops at once when nothing is owed.)
-      if (meeting.status === 'ended') await scheduler.scheduleTick(meetingId, ROTATE_MIN_INTERVAL_SECONDS, meeting.tickSeq);
+      // One per link that becomes owed, however often its key is replaced meanwhile.
+      if (meeting.status === 'ended' && !chained) await scheduler.scheduleTick(meetingId, ROTATE_MIN_INTERVAL_SECONDS, meeting.tickSeq);
       try {
         if (stamp !== '') owed = !(await confirmLink(meetingId, stamp, editKeyHash, await writeLink(meeting, url)));
       } catch (error) {

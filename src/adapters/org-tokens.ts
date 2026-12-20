@@ -17,7 +17,7 @@
  * Neither a token nor a ciphertext is ever part of an error or a log line.
  */
 import { DecryptCommand, EncryptCommand, type KMSClient } from '@aws-sdk/client-kms';
-import { DeleteCommand, GetCommand, PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, GetCommand, PutCommand, QueryCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { orgId as checkedOrgId, userId as checkedUserId } from '../core/org.js';
 import { TOKEN_KINDS } from '../core/ports.js';
 import type { Clock, OrgTokenStore, TokenKind } from '../core/ports.js';
@@ -96,6 +96,19 @@ export class KmsOrgTokenStore implements OrgTokenStore {
     const { key } = this.address(orgId, userId, provider);
     await this.doc.send(new DeleteCommand({ TableName: this.table, Key: key }));
   }
+
+  /** Lists the org's rows (they share a partition) and deletes them, until a listing finds none. Nothing is decrypted. */
+  async deleteAll(orgId: string): Promise<void> {
+    const pk = `${TOKENS}#${checkedOrgId(orgId)}`;
+    for (;;) {
+      const found = await this.doc.send(
+        new QueryCommand({ TableName: this.table, KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': pk }, ProjectionExpression: 'sk', ConsistentRead: true }),
+      );
+      const rows = found.Items as Array<{ sk: string }>;
+      if (rows.length === 0) return;
+      for (const { sk } of rows) await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk, sk } }));
+    }
+  }
 }
 
 /**
@@ -112,6 +125,9 @@ export const noOrgTokens: OrgTokenStore = {
     throw new ConnectionUnreadableError('NoKey');
   },
   delete: async () => {
+    throw new ConnectionUnreadableError('NoKey');
+  },
+  deleteAll: async () => {
     throw new ConnectionUnreadableError('NoKey');
   },
 };

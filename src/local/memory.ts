@@ -740,6 +740,11 @@ export class MemoryOrgTokenStore implements OrgTokenStore {
   async delete(orgId: string, userId: string, provider: TokenKind): Promise<void> {
     this.tokens.delete(MemoryOrgTokenStore.key(orgId, userId, provider));
   }
+
+  async deleteAll(orgId: string): Promise<void> {
+    const prefix = `${checkedOrgId(orgId)}#`;
+    for (const key of [...this.tokens.keys()]) if (key.startsWith(prefix)) this.tokens.delete(key);
+  }
 }
 
 /**

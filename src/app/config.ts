@@ -284,6 +284,8 @@ export const SIGNUPS_REPORTED_PREFIX = 'signups:reported:';
  */
 export const SIGNUPS_COUNTED_PREFIX = 'signups:counted:';
 export const SIGNUP_ADMITTED = 'admitted';
+/** How long a sign-in may be counting a person before its mark counts as left behind (the two writes take milliseconds; a function runs for 30 s at most). */
+export const SIGNUP_COUNTING_SECONDS = 30;
 /** How long all of them are kept. */
 export const SIGNUPS_SECONDS = 2 * 24 * 3600;
 export const NEW_ORG_PREFIX = 'org_';

@@ -30,7 +30,7 @@ import { PLANS, DEFAULT_PLAN, stopReason, totalSeconds, usagePeriod, usageView }
 import type { PlanId, StopReason, UsageView } from '../core/plans.js';
 import type { Meeting } from '../core/types.js';
 import type { Deps } from './app.js';
-import { PLAN_KEY, USAGE_CAP_LOGGED_PREFIX, USAGE_CARRY_PREFIX, USAGE_CARRY_SECONDS, USAGE_PREFIX, USAGE_SYNC_ATTEMPTS, USAGE_TTL_SECONDS } from './config.js';
+import { ORG_PURGE_PREFIX, PLAN_KEY, USAGE_CAP_LOGGED_PREFIX, USAGE_CARRY_PREFIX, USAGE_CARRY_SECONDS, USAGE_PREFIX, USAGE_SYNC_ATTEMPTS, USAGE_TTL_SECONDS } from './config.js';
 import type { AppConfig } from './config.js';
 
 /** What an operator set for an account. */
@@ -120,6 +120,11 @@ export function createMetering(deps: Pick<Deps, 'config' | 'clock' | 'log'>, con
       // of the meeting is counted once, and goes to the total the account's plan says at that moment: an
       // account that pays adds nothing to the pool, and brings nothing into it when its plan is changed.
       const pooled = PLANS[(await planOf(orgId)).plan].pooled === true;
+      // Third review, L4: nothing is counted for an account that is erased (its plan is forgotten: what a
+      // tick that was under way still counted would all go to the pool, a second time once the sweep has
+      // removed the meeting's counters). Asked after the plan was read: the mark is written before the
+      // plan is forgotten, so a plan that was read without the mark being there was the account's.
+      if ((await system.get(ORG_PURGE_PREFIX + orgId)) !== undefined) return;
       for (const [period, seconds] of Object.entries(usage)) {
         const part = partKey(period, id);
         const totals: Array<[ConfigStore, string]> = [[spaceOf(orgId), secondsKey(period)], [system, pooled ? secondsKey(period) : paidSecondsKey(period)]];

@@ -48,6 +48,15 @@ export function createSessions(deps: Pick<Deps, 'clock'>, config: Pick<AppConfig
     }
   }
 
+  /**
+   * The row of member `userId` of account `orgId`, while the account is the ONE the person belongs to:
+   * undefined for a removed member, a deleted account and somebody who went elsewhere, whatever is left of them.
+   */
+  async function membership(orgId: string, userId: string): Promise<string | undefined> {
+    const member = await spaceOf(orgId).get(MEMBER_PREFIX + userId);
+    return (await system.get(USER_PREFIX + userId)) === orgId ? member : undefined;
+  }
+
   /** Refuses a request that changes something unless a page of this site sent it. */
   function requireSameSite(caller: SessionCaller): void {
     const sameSite = config.publicBaseUrl !== '' && caller.origin === config.publicBaseUrl;
@@ -62,11 +71,9 @@ export function createSessions(deps: Pick<Deps, 'clock'>, config: Pick<AppConfig
     const stored = await system.get(SESSION_PREFIX + hash);
     if (stored === undefined || (await system.get(SESSION_SEEN_PREFIX + hash)) === undefined) throw new AppError('unauthorized');
     const { orgId, userId } = JSON.parse(stored) as PageClaim;
-    // The user must still be a member of the account, and the account the ONE the person belongs to: the
-    // sessions of a removed member, of a deleted account and of somebody who went elsewhere are over,
-    // whatever is left of them.
-    const member = await spaceOf(orgId).get(MEMBER_PREFIX + userId);
-    if (member === undefined || (await system.get(USER_PREFIX + userId)) !== orgId) throw new AppError('unauthorized');
+    // The user must still be a member of the account, and the account the ONE the person belongs to.
+    const member = await membership(orgId, userId);
+    if (member === undefined) throw new AppError('unauthorized');
     await system.set(SESSION_SEEN_PREFIX + hash, clock.now(), SESSION_IDLE_SECONDS);
     const { role, name } = JSON.parse(member) as MemberRow;
     return { orgId, userId, role, name, deletion: await deletionOf(orgId) };
@@ -92,7 +99,7 @@ export function createSessions(deps: Pick<Deps, 'clock'>, config: Pick<AppConfig
     return session;
   }
 
-  return { endSession, endSessions, requireSameSite, sessionOf, activeSession, permit, deletingSession };
+  return { endSession, endSessions, membership, requireSameSite, sessionOf, activeSession, permit, deletingSession };
 }
 
 export type Sessions = ReturnType<typeof createSessions>;

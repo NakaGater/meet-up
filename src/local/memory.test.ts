@@ -1093,6 +1093,20 @@ describe('MemoryOrgTokenStore', () => {
     expect(await store.get('beta', U, 'notion')).toBe('ntn_beta');
   });
 
+  it('removes every token of an org at once, whoever they are of, and nothing of another org', async () => {
+    const store = new MemoryOrgTokenStore();
+    await store.put('acme', U, 'notion', 'ntn_acme');
+    await store.put('acme', 'user-2', 'notion-refresh', 'nrt_acme');
+    await store.put('acme', 'user-3', 'slack', 'xoxb-acme');
+    await store.put('acme-2', U, 'notion', 'ntn_other');
+    await store.put('acm', U, 'notion', 'ntn_short');
+    await store.deleteAll('acme');
+    expect([await store.get('acme', U, 'notion'), await store.get('acme', 'user-2', 'notion-refresh'), await store.get('acme', 'user-3', 'slack')]).toEqual([undefined, undefined, undefined]);
+    expect([await store.get('acme-2', U, 'notion'), await store.get('acm', U, 'notion')]).toEqual(['ntn_other', 'ntn_short']);
+    await store.deleteAll('acme');
+    await expect(store.deleteAll('a#b')).rejects.toBeInstanceOf(InvalidOrgIdError);
+  });
+
   it('records every read, in order', async () => {
     const store = new MemoryOrgTokenStore();
     await store.get('acme', U, 'notion');
