@@ -488,7 +488,7 @@ describe('a meeting whose AI the plan stopped keeps no chain of ticks going (sec
     expect([calls(w), (await w.app.getTranscript(w.board.id, w.board.key)).segments.map((segment) => segment.text)]).toEqual([0, [SPEECH]]);
   });
 
-  it('ends when its recording ended, and its results are written into the page: the sweep\'s tick sees to it', async () => {
+  it("ends when its recording ended, and its results are written into the page: the sweep's tick sees to it", async () => {
     const w = await stopped();
     w.a.notion.appendTranscript(blockId(6), SPEECH, 'Ann');
     w.a.notion.updateBlock(blockId(6), { state: 'ended' });
@@ -509,7 +509,7 @@ describe('a meeting whose AI the plan stopped keeps no chain of ticks going (sec
     expect(w.scheduler.ticks).toEqual([]);
   });
 
-  it('a meeting that reaches its limit while it is live stops its chain with the tick that found out; one whose limit is lifted has its chain again from the sweep\'s next tick', async () => {
+  it("a meeting that reaches its limit while it is live stops its chain with the tick that found out; one whose limit is lifted has its chain again from the sweep's next tick", async () => {
     const w = await one();
     const board = await begin(w, w.a);
     for (let n = 0; n < 11; n += 1) await say(w, w.a, 300);
@@ -1122,7 +1122,7 @@ describe('shortly before a limit, the board and the account say so; at the limit
     expect(await stoppedCounts(w)).toEqual({ meetings: 1, meeting_time: 0, month: 0, system: 0 });
   });
 
-  it('free: the meeting that used its 60 minutes says that it is this meeting\'s limit, also when it is the last one of the month', async () => {
+  it("free: the meeting that used its 60 minutes says that it is this meeting's limit, also when it is the last one of the month", async () => {
     const w = await one();
     await beginEach(w, w.a, 1, 4);
     await endLive(w, w.a.orgId);
@@ -1162,7 +1162,7 @@ describe('shortly before a limit, the board and the account say so; at the limit
     expect(await view(w, board)).toEqual(['', '', '']);
   });
 
-  it('by the hour: at the limit the board says it is the account\'s month, and the stop is counted once however long it lasts', async () => {
+  it("by the hour: at the limit the board says it is the account's month, and the stop is counted once however long it lasts", async () => {
     const w = await one();
     await plan(w, w.a, 'personal');
     await used(w, w.a, 10 * HOUR - 1);
@@ -1182,7 +1182,7 @@ describe('shortly before a limit, the board and the account say so; at the limit
     expect(await stoppedCounts(w)).toEqual({ meetings: 0, meeting_time: 0, month: 2, system: 0 });
   });
 
-  it('the operator\'s pool: the board says that the free plan as a whole is used up, and the results in the page blame nobody and link nowhere', async () => {
+  it("the operator's pool: the board says that the free plan as a whole is used up, and the results in the page blame nobody and link nowhere", async () => {
     const w = setup({ monthlyAiHoursCap: 2 });
     const a = await signIn(w, USER_A, TOKEN_A);
     await w.config.advance(`usage:${JAN}:m:others`, 0, 2 * HOUR, `usage:${JAN}:seconds`, TTL);

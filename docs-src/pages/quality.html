@@ -265,7 +265,7 @@
 <tr><th><code>@G2</code>、<code>@V5</code>、<code>@N1</code> など</th><td>シナリオ ID（旧来の E2E の ID を引き継いでいる）。<code>npm run bdd -- --tags @G2</code> で 1 つだけ実行できる。</td></tr>
 <tr><th><code>@board</code>、<code>@notion</code>、<code>@slack</code>、<code>@security</code>、<code>@oauth</code>、<code>@account</code> など</th><td>領域。ファイルの置き場所（<code>features/&lt;領域&gt;/</code>）と対応する。</td></tr>
 <tr><th><code>@SPEC-EDT-01</code> など</th><td><a href="spec.html">仕様書</a>の要件 ID。シナリオがその要件を確かめる。</td></tr>
-<tr><th><code>@expects-refusals</code>、<code>@expects-conflict</code>、<code>@expects-throttling</code>、<code>@expects-frame-refusal</code> など</th><td>そのシナリオで出てよいブラウザのコンソールエラー（401/403/404、409、429/503、枠への表示の拒否）。付けていないエラーは失敗になる。</td></tr>
+<tr><th><code>@expects-refusals</code>、<code>@expects-conflict</code>、<code>@expects-throttling</code>、<code>@expects-invalid-input</code>、<code>@expects-frame-refusal</code> など</th><td>そのシナリオで出てよいブラウザのコンソールエラー（401/403/404、409、429/503、入力の誤りの 400、枠への表示の拒否）。付けていないエラーは失敗になる。</td></tr>
 </tbody></table></div>
 <h3 id="bdd-new">新しい機能を足すとき</h3>
 <ol>

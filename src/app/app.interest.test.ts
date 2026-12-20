@@ -80,7 +80,7 @@ describe('registering interest in the paid plans', () => {
     expect((await funnel(w)).interest).toEqual({ registered: 1, withdrawn: 0 });
   });
 
-  it('is each member\'s own: an owner and a member both register, and neither sees the other\'s', async () => {
+  it("is each member's own: an owner and a member both register, and neither sees the other's", async () => {
     const w = setup();
     const a = await signIn(w, USER_A, TOKEN_A);
     const b = await joinAs(w, a, USER_B, TOKEN_B);
@@ -151,7 +151,7 @@ describe('withdrawing it', () => {
     expect((await funnel(w)).interest).toEqual({ registered: 2, withdrawn: 1 });
   });
 
-  it('withdraws only the caller\'s own', async () => {
+  it("withdraws only the caller's own", async () => {
     const w = setup();
     const { a, b } = await twoPeople(w);
     await w.app.setPlanInterest(a.write, { email: EMAIL });
@@ -217,7 +217,7 @@ describe('the address goes with the person and with the account', () => {
   });
 });
 
-describe('the operator\'s list', () => {
+describe("the operator's list", () => {
   it('is for the admin key alone, and logs how many it returned: no address, no account', async () => {
     const w = setup();
     const a = await signIn(w, USER_A, TOKEN_A);

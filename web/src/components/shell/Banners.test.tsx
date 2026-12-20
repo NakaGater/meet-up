@@ -61,7 +61,7 @@ describe('Banners', () => {
       expect(text[0]).toContain('このアカウントの今月の利用上限');
     });
 
-    it('says that it is this meeting\'s 60 minutes, when it is', async () => {
+    it("says that it is this meeting's 60 minutes, when it is", async () => {
       await stopped('meeting_time');
       expect(paragraphs()).toEqual([`この会議の AI 利用時間が、無料プランの 1 件あたりの上限（60 分）に達したため、AI による整理を停止しました。${STILL}`, '有料プラン（準備中）には、1 件あたりの上限がありません。 プランを見る']);
     });
