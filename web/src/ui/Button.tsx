@@ -20,7 +20,8 @@ interface Look {
   size?: ButtonSize;
 }
 
-const look = ({ variant = 'secondary', size = 'md' }: Look) => ({ 'data-tone': TONE[variant], 'data-size': size === 'md' ? undefined : size });
+// No variant is the secondary look, which carries no tone either: the table answers undefined for both.
+const look = ({ variant, size = 'md' }: Look) => ({ 'data-tone': TONE[variant!], 'data-size': size === 'md' ? undefined : size });
 
 export type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'size' | 'loading'> &
   Look & {
