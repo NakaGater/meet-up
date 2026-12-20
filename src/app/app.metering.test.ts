@@ -1212,6 +1212,39 @@ describe('shortly before a limit, the board and the account say so; at the limit
     expect(w.log.entries.filter((entry) => entry.level === 'info')).toEqual([]);
   });
 
+  it('a meeting that was stopped before the cause was recorded goes on when its account has room again', async () => {
+    const w = await one();
+    await plan(w, w.a, 'personal');
+    await used(w, w.a, 10 * HOUR);
+    const board = await begin(w, w.a);
+    const meeting = await stored(w, board.id);
+    await w.meetings.commit({ ...meeting, usageStop: '', writeCount: meeting.writeCount + 1 }, meeting.writeCount, []);
+    await plan(w, w.a, 'team');
+    await say(w, w.a, 60);
+    expect(await stored(w, board.id)).toMatchObject({ usageLimited: false, usageStop: '' });
+    expect(await paused(w, board)).toBe('');
+    // (Going on is not a stop: the counters of the month are the ones of the stop that was, and no other.)
+    expect(await w.config.keys('funnel:')).toEqual([`funnel:${JAN}:stopped.month`]);
+  });
+
+  it('a look at the limits that finds nothing new writes nothing to the meeting: a result takes as many writes as for a meeting nobody meters', async () => {
+    /** The writes one more minute of speech takes, once the meeting is under way. */
+    const writes = async (w: World, id: string, speak: () => Promise<void>): Promise<number> => {
+      await speak();
+      const before = (await stored(w, id)).writeCount;
+      await speak();
+      return (await stored(w, id)).writeCount - before;
+    };
+    const metered = await one();
+    const board = await begin(metered, metered.a);
+    const plain = await one();
+    record(plain.notion, PAGE, BLOCK);
+    const [created] = await plain.app.detectPage(PAGE);
+    const unmetered = await writes(plain, (created as { meetingId: string }).meetingId, () => say(plain, { notion: plain.notion } as Person, 60));
+    expect(unmetered).toBeGreaterThan(0);
+    expect(await writes(metered, board.id, () => say(metered, metered.a, 60))).toBe(unmetered);
+  });
+
   it('the default org is told nothing of the kind', async () => {
     const w = await one();
     record(w.notion, PAGE, BLOCK);

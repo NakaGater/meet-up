@@ -30,16 +30,17 @@ interface Props {
   onMe(me: Me): void;
   refused: Refused;
   /** The page was opened for this section (`#plan`): it is brought into view. */
-  reveal?: boolean;
+  reveal: boolean;
 }
 
-export function PlanSection({ client, me, onMe, refused, reveal = false }: Props): JSX.Element {
-  const facts = me.usage === undefined ? [] : usageFacts(me.usage);
-  const meters = me.usage === undefined ? [] : usageMeters(me.usage);
+export function PlanSection({ client, me, onMe, refused, reveal }: Props): JSX.Element {
+  const { usage } = me;
+  /** The lines of the usage, each with its bar when it has a limit. */
+  const facts = usage === undefined ? [] : usageFacts(usage).map((fact) => ({ ...fact, meter: usageMeters(usage).find((entry) => entry.term === fact.term) }));
   const limit = me.usage === undefined ? '' : usageNotice(me.usage);
   const warning = me.usage === undefined ? '' : usageWarningNotice(me.usage);
   useOnce(() => {
-    if (reveal) document.getElementById(PLAN_SECTION_ID)?.scrollIntoView();
+    if (reveal) (document.getElementById(PLAN_SECTION_ID) as HTMLElement).scrollIntoView();
   });
   return (
     <Card as="section" id={PLAN_SECTION_ID} aria-labelledby="acct-plan">
@@ -47,8 +48,7 @@ export function PlanSection({ client, me, onMe, refused, reveal = false }: Props
       <dl class="acct-facts">
         <dt>現在のプラン</dt>
         <dd>{planLabel(me.plan)}</dd>
-        {facts.map(({ term, text }) => {
-          const meter = meters.find((entry) => entry.term === term);
+        {facts.map(({ term, text, meter }) => {
           return (
             <Fragment key={term}>
               <dt>{term}</dt>
@@ -82,7 +82,7 @@ export function PlanSection({ client, me, onMe, refused, reveal = false }: Props
           </thead>
           <tbody>
             {planRows(me.plan).map((row) => (
-              <tr key={row.id} data-current={row.current || undefined}>
+              <tr key={row.id}>
                 <th scope="row">
                   {row.name}
                   {row.current && <span class="acct-now">現在のプラン</span>}
@@ -98,8 +98,7 @@ export function PlanSection({ client, me, onMe, refused, reveal = false }: Props
         {PLAN_PRICE_NOTE}
       </p>
       <p class="muted">
-        AI の利用時間は、AI が会議の整理に実際に使った時間で数えます（誰も発言していない時間は数えません）。有料プランのお申し込みは、まだできません。{' '}
-        <Link href={plansHref('', 'account')}>料金のページを見る</Link>
+        AI の利用時間は、AI が会議の整理に実際に使った時間で数えます（誰も発言していない時間は数えません）。有料プランのお申し込みは、まだできません。 <Link href={plansHref('', 'account')}>料金のページを見る</Link>
       </p>
       <Interest client={client} me={me} onMe={onMe} refused={refused} />
     </Card>
@@ -119,7 +118,7 @@ function Interest({ client, me, onMe, refused }: Omit<Props, 'reveal'>): JSX.Ele
   const register = (event: Event): Promise<void> => {
     event.preventDefault();
     return run(async () => {
-      const result = await client.setPlanInterest(email.trim(), plan);
+      const result = await client.setPlanInterest(email, plan);
       setDone(undefined);
       setInvalid(!result.ok && result.status === 400);
       setProblem(result.ok || result.status === 400 ? undefined : refused('interest', result));
@@ -168,7 +167,7 @@ function Interest({ client, me, onMe, refused }: Omit<Props, 'reveal'>): JSX.Ele
           </SelectField>
           <p class="muted">{INTEREST_CONSENT}</p>
           <Stack direction="row" wrap align="center" gap={8}>
-            <Button type="submit" disabled={busy || email.trim() === ''}>
+            <Button type="submit" disabled={busy || email === ''}>
               知らせてもらう
             </Button>
           </Stack>

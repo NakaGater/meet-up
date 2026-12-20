@@ -62,8 +62,9 @@ const RESULTS_STOPPED_BY: Partial<Record<StopReason, string>> = {
 export const RESULTS_PLANS_LINK = 'プランを見る';
 
 /** The one line of a meeting whose AI was stopped at a limit. `plansUrl` '' = no link. */
-function stoppedLine(cause: StopReason, plansUrl: string): NoteBlock {
-  const text = RESULTS_STOPPED_BY[cause] ?? RESULTS_STOPPED;
+function stoppedLine(cause: StopReason | undefined, plansUrl: string): NoteBlock {
+  // (A cause that is not known, or has no words of its own, reads as the account's month.)
+  const text = RESULTS_STOPPED_BY[cause as StopReason] ?? RESULTS_STOPPED;
   // The shared pool is not the customer's to change: no way forward is offered for it.
   return cause === 'system' || plansUrl === '' ? { type: 'paragraph', text } : { type: 'paragraph', text, link: { text: RESULTS_PLANS_LINK, url: plansUrl } };
 }
@@ -126,7 +127,7 @@ export function resultsBlocks(meeting: Pick<Meeting, 'summary'> & Partial<Pick<M
 
   return [
     { type: 'heading', level: 2, text: RESULTS_HEADING },
-    ...(meeting.usageLimited ? [stoppedLine(meeting.usageStop ?? '', plansUrl), { type: 'paragraph' as const, text: `${RESULTS_NOTICE}${RESULTS_BOARD}` }] : [{ type: 'paragraph' as const, text: RESULTS_NOTICE }]),
+    ...(meeting.usageLimited ? [stoppedLine(meeting.usageStop, plansUrl), { type: 'paragraph' as const, text: `${RESULTS_NOTICE}${RESULTS_BOARD}` }] : [{ type: 'paragraph' as const, text: RESULTS_NOTICE }]),
     { type: 'paragraph', text: noteText(meeting.summary) || RESULTS_NO_SUMMARY },
     ...section('決定事項', decided),
     ...section('未決事項', open),

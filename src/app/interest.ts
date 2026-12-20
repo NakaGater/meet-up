@@ -130,7 +130,7 @@ export function createInterest(
       const interests: PlanInterestEntry[] = [];
       /** The mark of the last entry of the page, once a further one was found. */
       let next: string | undefined;
-      let last = '';
+      let last: string | undefined;
       for (const mark of marks) {
         const [orgId, userId] = mark.split(':') as [string, string];
         let stored: Stored | undefined;

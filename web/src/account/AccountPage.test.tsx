@@ -287,10 +287,10 @@ describe('signed in: asking to be told when paid plans begin', () => {
     expect(inPlan().queryByRole('alert')).toBeNull();
   });
 
-  it('sends the address (trimmed) and the plan, and then shows the address masked, as the server answered, with the way to take it back', async () => {
+  it('sends the address and the plan, and then shows the address masked, as the server answered, with the way to take it back', async () => {
     const h = await open();
     h.state.interest = { ok: true, data: REGISTERED };
-    await h.user.type(emailBox(), '  hanako@example.com ');
+    await h.user.type(emailBox(), 'hanako@example.com');
     await h.user.selectOptions(inPlan().getByLabelText('関心のあるプラン（任意）'), 'team');
     await h.user.click(button('知らせてもらう'));
     await settle();
@@ -299,6 +299,14 @@ describe('signed in: asking to be told when paid plans begin', () => {
     expect(inPlan().queryByLabelText('メールアドレス')).toBeNull();
     expect(section(PLAN).textContent).not.toContain('hanako');
     expect(button('取り消す')).toBeTruthy();
+  });
+
+  it('is sent by the form itself (Enter in the field), without the page being loaded anew', async () => {
+    const h = await open();
+    await h.user.type(emailBox(), 'hanako@example.com');
+    expect(fireEvent.submit(emailBox().closest('form') as HTMLFormElement)).toBe(false);
+    await settle();
+    expect(h.calls).toContain('interest hanako@example.com');
   });
 
   it('sends no plan when none was chosen, and says nothing of one afterwards', async () => {
@@ -320,7 +328,15 @@ describe('signed in: asking to be told when paid plans begin', () => {
     expect(inPlan().getByRole('status').textContent).toBe('お知らせの登録を取り消しました。保存していたメールアドレスは削除しました。');
     expect(emailBox().value).toBe('');
     expect(section(PLAN).textContent).not.toContain('h***@example.com');
-    // Registering again says what is registered, and no longer that something was taken back.
+    // An address the server does not take: that is what is said now, and no longer that something was taken back.
+    h.state.interest = { ok: false, status: 400, code: 'invalid' };
+    await h.user.type(emailBox(), 'hanako');
+    await h.user.click(button('知らせてもらう'));
+    await settle();
+    expect(inPlan().queryByRole('status')).toBeNull();
+    expect(inPlan().getByRole('alert').textContent).toContain('形式を確認');
+    h.state.interest = { ok: true, data: { email: 'h***@example.com', registeredAt: REGISTERED.registeredAt } };
+    await h.user.clear(emailBox());
     await h.user.type(emailBox(), 'hanako@example.com');
     await h.user.click(button('知らせてもらう'));
     await settle();

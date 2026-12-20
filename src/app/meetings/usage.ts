@@ -37,7 +37,7 @@ export function createUsage(k: Kernel, metering: Metering, funnel: Pick<Funnel, 
     if (usageLimited === meeting.usageLimited) return after;
     // Stryker disable next-line StringLiteral: log text
     log.info(usageLimited ? 'usage limit reached: the AI is stopped for the meeting' : 'usage limit no longer reached: the AI goes on', ref(meeting));
-    if (usageStop !== '') await funnel.count(`stopped.${usageStop}`);
+    if (usageLimited) await funnel.count(`stopped.${usageStop as Exclude<typeof usageStop, ''>}`);
     return after;
   }
 

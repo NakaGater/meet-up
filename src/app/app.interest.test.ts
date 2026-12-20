@@ -24,7 +24,7 @@ describe('registering interest in the paid plans', () => {
   it('stores the address the person typed, with the plan they named and when; shows it masked to them, whole to the operator', async () => {
     const w = setup();
     const a = await signIn(w, USER_A, TOKEN_A);
-    expect(await interestOf(w, a)).toBeUndefined();
+    expect('planInterest' in (await w.app.me(a.read))).toBe(false);
     expect(await listed(w)).toEqual([]);
     const answer = await w.app.setPlanInterest(a.write, { email: EMAIL, plan: 'team' });
     expect(answer).toEqual({ interest: { email: 'a***@example.com', plan: 'team', registeredAt: T0 } });
@@ -51,7 +51,8 @@ describe('registering interest in the paid plans', () => {
     for (const plan of ['personal', 'team', 'business'] as const) expect((await w.app.setPlanInterest(a.write, { email: EMAIL, plan })).interest.plan).toBe(plan);
     for (const input of [{ email: EMAIL }, { email: EMAIL, plan: '' }, { email: EMAIL, plan: undefined }]) {
       const { interest } = await w.app.setPlanInterest(a.write, input);
-      expect(interest).toEqual({ email: 'a***@example.com', registeredAt: T0 });
+      expect(interest).toStrictEqual({ email: 'a***@example.com', registeredAt: T0 });
+      expect(await interestOf(w, a)).toStrictEqual({ email: 'a***@example.com', registeredAt: T0 });
     }
     expect(await listed(w)).toEqual([{ accountId: a.orgId, plan: '', registeredAt: T0, email: EMAIL }]);
   });

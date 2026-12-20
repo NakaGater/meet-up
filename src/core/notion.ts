@@ -230,7 +230,8 @@ const NOTE_BLOCK_TYPE = { paragraph: 'paragraph', bullet: 'bulleted_list_item', 
 export function noteBlocks(blocks: readonly NoteBlock[]): unknown[] {
   return blocks.map((block) => {
     const type = block.type === 'heading' ? (`heading_${block.level}` as const) : NOTE_BLOCK_TYPE[block.type];
-    const link = block.type === 'paragraph' ? block.link : undefined;
+    // (Only a paragraph has one.)
+    const { link } = block as Extract<NoteBlock, { type: 'paragraph' }>;
     const rich_text = [{ type: 'text', text: { content: block.text } }, ...(link === undefined ? [] : [{ type: 'text', text: { content: link.text, link: { url: link.url } } }])];
     return { object: 'block', type, [type]: block.type === 'todo' ? { rich_text, checked: block.checked } : { rich_text } };
   });

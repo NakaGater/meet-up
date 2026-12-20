@@ -41,7 +41,7 @@ function Section({ me: first, status = 0 }: { me: Me; status?: number }): JSX.El
   } as unknown as AccountClient;
   return (
     <div class="acct" style={{ margin: 0 }}>
-      <PlanSection client={client} me={me} onMe={setMe} refused={() => 'お知らせの登録ができませんでした。時間をおいて、もう一度お試しください。'} />
+      <PlanSection client={client} me={me} onMe={setMe} reveal={false} refused={() => 'お知らせの登録ができませんでした。時間をおいて、もう一度お試しください。'} />
     </div>
   );
 }

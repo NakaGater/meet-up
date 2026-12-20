@@ -44,12 +44,12 @@ export function Banners({ ctx, plansUrl = plansHref('', 'board') }: { ctx: Ctx; 
   const { model, store } = ctx;
   const live = (store.getState().board as BoardSnapshot).meeting;
   const access = store.getState().access;
-  /** The warning the person closed: it stays closed until there is another one to give. */
+  /** The warning the person closed ('' = none to close: no warning is no banner): it stays closed until there is another one to give. */
   const [closed, setClosed] = useState('');
   const warning = warningText(live.usageWarning);
   return (
     <>
-      {warning !== '' && warning !== closed && (
+      {warning !== closed && (
         <Banner tone="info">
           <span>
             {warning}
