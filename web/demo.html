@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{{name}} のデモ：会議ノートがボードになる様子</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body class="demo-page">
+    <div id="demo"></div>
+    <noscript>
+      <picture>
+        <source srcset="./welcome-board-dark.png" media="(prefers-color-scheme: dark)" />
+        <img class="demo-still" src="./welcome-board-light.png" width="1600" height="1125" alt="会議中のボード（マップ表示）。議題の列に、論点、選択肢、賛成の根拠、懸念、未決、アクションのカードが並び、論点には AI の「仮決定」の帯と「確定」「まだ」のボタンがある。" />
+      </picture>
+    </noscript>
+    <script type="module" src="./assets/demo.js"></script>
+  </body>
+</html>
