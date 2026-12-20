@@ -883,7 +883,7 @@ body.demo-page #demo { height: 100%; }
 
 /* ---------- limits of the plan (board banner) ---------- */
 /* A notice of more than a line: the text reads as text (left-aligned, a comfortable measure), the way on is quieter than what still works. */
-.banner-body { display: grid; gap: var(--sp-2); max-width: 78ch; text-align: left; line-height: 1.6; }
+.banner-body { display: grid; gap: var(--sp-2); max-width: 62em; text-align: left; line-height: 1.6; }
 .banner-body p { margin: 0; }
 .banner-next { color: var(--c-text-secondary); }
 .banner .ui-link { white-space: nowrap; }
@@ -899,6 +899,8 @@ body.demo-page #demo { height: 100%; }
 .acct-plans th, .acct-plans td { text-align: left; padding: var(--sp-8) var(--sp-12) var(--sp-8) 0; border-bottom: 1px solid var(--c-border); vertical-align: top; }
 .acct-plans thead th { font-size: var(--fs-xs); font-weight: var(--fw-bold); color: var(--c-muted); }
 .acct-plans tbody th { font-weight: var(--fw-bold); white-space: nowrap; } .acct-plans td:nth-child(2) { white-space: nowrap; }
+/* A narrow screen: the names may wrap and the cells sit closer, so that what a plan allows keeps most of the line. */
+@media (max-width: 520px) { .acct-plans tbody th { white-space: normal; min-width: 5.5em; } .acct-plans th, .acct-plans td { padding-right: var(--sp-8); } .acct-plans td:last-child { padding-right: 0; } }
 .acct-now { display: block; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--c-text-secondary); }
 .acct-plans + p, .acct-scroll + p { margin-top: var(--sp-8); }
 .acct-interest { margin-top: var(--sp-16); padding-top: var(--sp-4); border-top: 1px solid var(--c-border); }
