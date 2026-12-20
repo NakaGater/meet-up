@@ -434,7 +434,7 @@ describe('a claim without its place on the account\'s list does not stay (securi
     expect(w.log.entries.filter((entry) => entry.message === 'claim without a place on the list released')).toEqual([]);
   });
 
-  it('a removal that a registration of the same page ran into takes the page off the list, and the claim it leaves is still the account\'s to release', async () => {
+  it('a removal that a registration of the same page ran into takes the page off the list, and the claim it leaves is still one the account can release', async () => {
     const w = await shared();
     await w.app.addWatchedPage(w.a.write, PAGE);
     // The removal released the claim; before it takes the page off the list, the page is registered again.
