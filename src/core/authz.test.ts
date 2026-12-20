@@ -25,6 +25,7 @@ const MEMBER: Record<AccountAction, 'always' | 'own' | 'never'> = {
   'account.deleteNow': 'never',
   'links.rotateAll': 'never',
   'interest.set': 'always',
+  'billing.manage': 'never',
 };
 
 const ACCOUNT_ACTIONS = Object.keys(MEMBER) as AccountAction[];

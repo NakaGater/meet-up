@@ -457,6 +457,8 @@ export interface BoardSnapshot {
     historyClearedAt?: string;
   };
   items: BoardItem[];
+  /** Present (true) while the deployment takes payments: a notice of a usage limit then says that paid plans can be bought, not that they are being prepared. */
+  paidPlans?: true;
 }
 
 /** Pushed over WebSocket whenever the board changes. */

@@ -8,6 +8,7 @@ import type { Detection, MeetingSourceProvider } from '../../core/ports.js';
 import type { DetectedHuddle, DetectedMeetingBlock } from '../../core/types.js';
 import { createMemoryWorld } from '../../local/memory.js';
 import { createAccounts } from '../accounts.js';
+import { createSubscriptions } from '../billing.js';
 import { defaultConfig } from '../config.js';
 import { createCreation } from '../meetings/creation.js';
 import { createFunnel } from '../funnel.js';
@@ -38,7 +39,7 @@ function registered(): MeetingSourceProvider[] {
   const k = createKernel(deps, config);
   const metering = createMetering(deps, config);
   const sources = createSourceRegistry();
-  const accounts = createAccounts(deps, config, false, metering, notionPages(deps.orgConnections));
+  const accounts = createAccounts(deps, config, false, metering, notionPages(deps.orgConnections), createSubscriptions(deps, metering));
   const creation = createCreation(k, createUsage(k, metering, createFunnel(deps)), createLinks(k, sources, accounts));
   registerSources(sources, { k, creation, accounts, metering, publicConnection: false });
   return sources.all();

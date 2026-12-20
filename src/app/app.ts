@@ -10,6 +10,7 @@
  */
 import type { PlanId } from '../core/plans.js';
 import type {
+  BillingGateway,
   Broadcaster,
   Clock,
   SystemConfigStore,
@@ -27,6 +28,8 @@ import type { BoardEvent, BoardSnapshot, DetectedMeetingBlock, HumanOp, Transcri
 import { createAccounts } from './accounts.js';
 import type { Accounts, SessionCaller } from './accounts.js';
 import { createAdmin } from './admin.js';
+import { createBilling, createSubscriptions } from './billing.js';
+import type { Billing } from './billing.js';
 import { createFunnel } from './funnel.js';
 import { createInterest } from './interest.js';
 import type { Interest } from './interest.js';
@@ -69,6 +72,8 @@ export interface Deps {
    * in: neither the sign-in routes nor the routes of a signed-in person exist.
    */
   notionOAuth?: NotionOAuthClient;
+  /** The payment provider (billing.ts). Absent = billing is off: nothing is sold, and nothing of it is shown. */
+  billing?: BillingGateway;
   summarizer: Summarizer;
   config: SystemConfigStore;
   clock: Clock;
@@ -140,7 +145,10 @@ export type AccountRoutes = Pick<
  */
 export type InterestRoutes = Interest;
 
-export interface App extends AccountRoutes, InterestRoutes {
+/** Paid subscriptions (billing.ts): the way to the provider's payment page and portal, and the provider's webhook. */
+export type BillingRoutes = Billing;
+
+export interface App extends AccountRoutes, InterestRoutes, BillingRoutes {
   /**
    * Notion webhook (SEC-5; second audit N4, N10a). `pathToken` is the last segment of the URL the
    * request came to: unless it is the secret token of the current webhook URL (see `armWebhook`;
@@ -410,7 +418,8 @@ export function createApp(deps: Deps, config: AppConfig): App {
   const oauth = deps.notionOAuth;
   const publicConnection = oauth !== undefined;
   const metering = createMetering(deps, config);
-  const accounts = createAccounts(deps, config, publicConnection, metering, notionPages(deps.orgConnections));
+  const subscriptions = createSubscriptions(deps, metering);
+  const accounts = createAccounts(deps, config, publicConnection, metering, notionPages(deps.orgConnections), subscriptions);
 
   const sources = createSourceRegistry();
   const funnel = createFunnel(deps);
@@ -428,7 +437,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     ...createSweep(k, sources, accounts, creation, metering),
     ...createManual(k, pushTokens, creation, notion.provider, notion.pages),
     ...createTicks(k, sources, { usage, links, results, transcripts, metering, accounts }),
-    ...createBoards(k, sources, results),
+    ...createBoards(k, sources, results, subscriptions.enabled),
     ...transcripts.routes,
     ...links.routes,
     ...createRealtime(k),
@@ -436,6 +445,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
     ...createAdmin(k, metering, accounts),
     ...createSignIn(k, oauth && notionIdentity(oauth, config), accounts),
     ...createInterest(deps, config, accounts, funnel, k.requireAdmin),
+    ...createBilling(deps, config, accounts, subscriptions),
 
     me: accounts.me,
     signOut: accounts.signOut,

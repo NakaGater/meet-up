@@ -60,7 +60,7 @@ export class FakeOAuth implements NotionOAuthClient {
 /** The stores a world can be given in place of the in-memory ones (the real adapters on a test engine). */
 export type Stores = Pick<Deps, 'meetings' | 'connections' | 'config' | 'orgTokens'>;
 
-export function setup(overrides: Partial<AppConfig> = {}, options: { oauth?: boolean; stores?: (clock: Clock) => Stores } = {}) {
+export function setup(overrides: Partial<AppConfig> = {}, options: { oauth?: boolean; stores?: (clock: Clock) => Stores; /** The app takes payments, through the simulated Stripe (`stripe`). */ billing?: boolean } = {}) {
   const memory = createMemoryWorld();
   const stores = options.stores?.(memory.clock);
   // (The connections are made from the tokens: with other stores they read those.)
@@ -68,7 +68,7 @@ export function setup(overrides: Partial<AppConfig> = {}, options: { oauth?: boo
   const world: typeof memory = stores === undefined ? memory : { ...memory, ...(stores as unknown as typeof memory), orgConnections: memoryOrgConnections({ ...memory, ...stores }, memory) };
   const oauth = new FakeOAuth();
   const config = defaultConfig({ publicBaseUrl: SITE, adminKey: ADMIN, ...overrides });
-  const app = createApp({ ...world, ...(options.oauth === false ? {} : { notionOAuth: oauth }) }, config);
+  const app = createApp({ ...world, ...(options.oauth === false ? {} : { notionOAuth: oauth }), ...(options.billing === true ? { billing: world.stripeGateway } : {}) }, config);
   const counts = new Map<NotionGateway, Record<string, number>>();
   /** Counts every call to the workspace from now on (once per workspace). */
   const watch = (notion: FakeNotion): FakeNotion => {

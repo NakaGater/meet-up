@@ -19,6 +19,8 @@ export function createBoards(
   k: Kernel,
   sources: SourceRegistry,
   results: Pick<Results, 'writesResults' | 'resultsOwed'>,
+  /** Whether the deployment takes payments (the snapshot says so). */
+  paidPlans: boolean,
 ): Pick<App, 'getSnapshot' | 'getEvents' | 'applyOp' | 'clearHistory' | 'endMeeting' | 'deleteMeeting'> {
   const { config, meetings, connections, scheduler, clock, log, ref, orgConfig, flagsOf, drop, transact, quietly, authorize, authorizeOwner } = k;
   const { writesResults, resultsOwed } = results;
@@ -26,7 +28,8 @@ export function createBoards(
   return {
     async getSnapshot(meetingId, key) {
       const meeting = await authorize(meetingId, key);
-      return toSnapshot(meeting, await meetings.listItems(meetingId), flagsOf(meeting));
+      const snapshot = toSnapshot(meeting, await meetings.listItems(meetingId), flagsOf(meeting));
+      return paidPlans ? { ...snapshot, paidPlans } : snapshot;
     },
 
     async getEvents(meetingId, key, after) {

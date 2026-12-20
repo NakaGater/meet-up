@@ -33,6 +33,7 @@ import {
 import type { AppConfig } from '../config.js';
 import { AppError } from '../errors.js';
 import { planInterestOf } from '../interest.js';
+import type { Subscriptions } from '../billing.js';
 import type { Metering } from '../metering.js';
 import type { Members } from './members.js';
 import type { Sessions } from './sessions.js';
@@ -50,6 +51,7 @@ export function createLifecycle(
   store: AccountStore,
   sessions: Sessions,
   members: Pick<Members, 'usableInvite' | 'dropInvites'>,
+  subscriptions: Pick<Subscriptions, 'view' | 'end' | 'forget'>,
 ) {
   const { orgTokens, orgConnections, meetings, clock, ids, log } = deps;
   const { system, spaceOf, deletionOf, memberIds, changeMember, entriesOf, claimedBy, unwatch, removeTokens } = store;
@@ -73,6 +75,9 @@ export function createLifecycle(
    */
   async function erase(orgId: string): Promise<void> {
     const space = spaceOf(orgId);
+    // Its customer at the payment provider first (its subscriptions end with it): while that cannot be
+    // done nothing is erased, and whoever asked (the owner, the sweep) comes back.
+    await subscriptions.forget(orgId);
     // Its invitations before anything else (fourth review, N6): nobody joins an account that is being
     // taken apart, and whoever joined before this is one of the members below.
     await dropInvites(orgId);
@@ -310,11 +315,13 @@ export function createLifecycle(
       const { plan, usage } = await metering.usageOf(orgId);
       const account = { id: orgId, plan, role, usage };
       const planInterest = await planInterestOf(orgTokens, orgId, userId);
+      const billing = await subscriptions.view(orgId);
       return {
         account: deletion === undefined ? account : { ...account, deletion: { ...deletion, ...(await countBoards(orgId)) } },
         user: { id: userId, name },
         notion: { connected },
         ...(planInterest === undefined ? {} : { planInterest }),
+        ...(billing === undefined ? {} : { billing }),
       };
     },
 
@@ -345,6 +352,8 @@ export function createLifecycle(
     async deleteAccount(caller) {
       const { orgId } = permit(await activeSession(caller, true), 'account.delete');
       const count = await countBoards(orgId);
+      // Nothing is charged for an account that is going: its subscription ends now, before anything else.
+      await subscriptions.end(orgId);
       const scheduledAt = clock.now();
       const deletion = { scheduledAt, purgeAt: new Date(Date.parse(scheduledAt) + DELETION_GRACE_SECONDS * 1000).toISOString() };
       // First what stops everything: from this write on nothing is detected for the account, nothing of it

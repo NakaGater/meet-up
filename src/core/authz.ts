@@ -50,6 +50,7 @@ const RULES = {
   'account.deleteNow': OWNERS,
   'links.rotateAll': OWNERS,
   'interest.set': EVERY_MEMBER,
+  'billing.manage': OWNERS,
 };
 export type AccountAction = keyof typeof RULES;
 

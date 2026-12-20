@@ -45,7 +45,9 @@ import { createMembers } from './accounts/members.js';
 import { createSessions } from './accounts/sessions.js';
 import { createAccountStore } from './accounts/store.js';
 import { createWatching } from './accounts/watching.js';
+import type { BillingView } from '../core/billing.js';
 import type { Deps } from './app.js';
+import type { Subscriptions } from './billing.js';
 import type { AppConfig } from './config.js';
 import type { PlanInterest } from './interest.js';
 import type { Metering } from './metering.js';
@@ -124,6 +126,11 @@ export interface Me {
   notion: { connected: boolean };
   /** Present when the person asked to be told when paid plans begin: their address, masked (interest.ts). */
   planInterest?: PlanInterest;
+  /**
+   * Present while the deployment takes payments: what the account's subscription is like (nothing while it
+   * never had one). No id of a customer or a subscription is ever part of it.
+   */
+  billing?: BillingView;
 }
 
 export interface Member {
@@ -263,7 +270,9 @@ export interface Accounts {
   /** Owner only. How many boards deleting the account would lose. */
   deletionPreview(caller: SessionCaller): Promise<BoardCount>;
   /**
-   * Owner only. Schedules the deletion of the account, DELETION_GRACE_SECONDS from now. At once: nothing
+   * Owner only. Schedules the deletion of the account, DELETION_GRACE_SECONDS from now. First its paid
+   * subscription, if it has one, is ended at the payment provider (`busy`, and nothing scheduled, when that
+   * cannot be done now); cancelling the deletion does not bring it back. At once: nothing
    * is detected for the account and its AI is stopped, the tokens of all its members and its invitations
    * are deleted, and every session ends (members sign in again to see what is scheduled, owners to
    * cancel or finish it). Its pages stay claimed (nobody takes them meanwhile) and its boards stay where
@@ -348,6 +357,7 @@ export function createAccounts(
   enabled: boolean,
   metering: Metering,
   kind: WatchedResourceKind,
+  subscriptions: Pick<Subscriptions, 'view' | 'end' | 'forget'>,
 ): Accounts {
   const store = createAccountStore(deps, kind.keys);
   const sessions = createSessions(deps, config, enabled, store);
@@ -356,6 +366,6 @@ export function createAccounts(
     permitted: async (caller, action) => sessions.permit(await sessions.activeSession(caller, true), action),
     ...members.routes,
     ...createWatching(deps, kind, store, sessions),
-    ...createLifecycle(deps, config, kind.keys, metering, store, sessions, members),
+    ...createLifecycle(deps, config, kind.keys, metering, store, sessions, members, subscriptions),
   };
 }

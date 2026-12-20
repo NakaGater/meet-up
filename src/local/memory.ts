@@ -26,7 +26,9 @@ import { MAX_SEQ, keyPart, seqPart } from '../core/keys.js';
 import { cursorPosition, listPosition, pageLimit } from '../core/listing.js';
 import { DEFAULT_ORG_ID, orgId as checkedOrgId, userId as checkedUserId } from '../core/org.js';
 import { CachedOrgConnections } from '../adapters/org-connections.js';
+import { HttpStripeGateway } from '../adapters/stripe-http.js';
 import { HttpSlackGateway } from '../adapters/slack-http.js';
+import { StripeSimulator } from './stripe-sim.js';
 import { SlackSimulator } from './slack-sim.js';
 import { checkAdvance } from '../core/plans.js';
 import type { NoteBlock } from '../core/results.js';
@@ -833,7 +835,12 @@ export function createMemoryWorld() {
   const orgTokens = new MemoryOrgTokenStore();
   /** The workspaces of every other org, by the token stored for it. */
   const workspaces = new MemoryWorkspaces(() => Date.parse(clock.now()), sleep);
+  /** The simulated Stripe; `stripeGateway` is the real gateway talking to it (an app has billing only when it is given that as `billing`). */
+  const stripe = new StripeSimulator(() => Date.parse(clock.now()));
+  const stripeGateway = new HttpStripeGateway({ secretKey: stripe.secretKey, webhookSecret: stripe.webhookSecret, prices: stripe.prices, fetch: stripe.fetch });
   return {
+    stripe,
+    stripeGateway,
     sleeps,
     sleep,
     slackSim,

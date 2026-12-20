@@ -567,3 +567,20 @@ export const WS_MALFORMED_WEIGHT = 2;
 export const SWEEP_PURGES = 3;
 /** Shown instead of a human display name that reads as "AI" (the AI's authorship cannot be spoofed). */
 export const RESERVED_NAME_REPLACEMENT = 'AI（参加者）';
+
+/**
+ * Paid subscriptions (billing.ts).
+ * BILLING_KEY: in an account's key space, ALL that is stored of its billing (`BillingRow`).
+ * BILLING_CUSTOMER_PREFIX: system-wide, `<prefix><customer id>` = the account the customer was made for.
+ * BILLING_EVENT_PREFIX / BILLING_EVENT_SECONDS: the ids of the provider's events that were acted on, and
+ * for how long they are remembered (the provider sends an event again for up to three days).
+ * BILLING_PAGES_PREFIX: counter per account and UTC day (`<prefix><YYYY-MM-DD>`) of the provider's pages
+ * (payment page, portal) opened for it; it lives BILLING_PAGES_TTL_SECONDS. MAX_BILLING_PAGES_PER_DAY: how many.
+ */
+export const BILLING_KEY = 'billing';
+export const BILLING_CUSTOMER_PREFIX = 'billing:customer:';
+export const BILLING_EVENT_PREFIX = 'billing:event:';
+export const BILLING_EVENT_SECONDS = 7 * 24 * 3600;
+export const BILLING_PAGES_PREFIX = 'billing:pages:';
+export const BILLING_PAGES_TTL_SECONDS = 2 * 24 * 3600;
+export const MAX_BILLING_PAGES_PER_DAY = 20;

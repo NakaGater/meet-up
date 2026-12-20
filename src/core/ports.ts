@@ -3,6 +3,7 @@
  * these interfaces; adapters in src/adapters (AWS / Notion / Claude) and
  * src/local (in-memory) implement them.
  */
+import type { BillingEvent, PaidPlan, Subscription } from './billing.js';
 import type {
   AiResult,
   BoardItem,
@@ -564,6 +565,35 @@ export interface IdentityProvider {
   authorizeUrl(redirectUri: string, state: string): string;
   /** Exchanges the callback's code for the person it proves. Never rejects for what the provider answered. */
   verify(code: string, redirectUri: string): Promise<VerifiedPerson | IdentityRefusal>;
+}
+
+/**
+ * The payment provider (Stripe; src/adapters/stripe-http.ts), as the application asks it. Provider
+ * independent: ids are the provider's and opaque here, a plan is one of ours (which price stands for it is
+ * the adapter's business), and so is the event of a webhook request (`BillingEvent`).
+ * Every method that calls the provider rejects with a `BillingError` (a status and a short code, nothing
+ * else) when the provider did not do what was asked.
+ */
+export interface BillingGateway {
+  /** Makes the customer of account `accountId` (which the customer is labelled with) and resolves with its id. Asked twice for one account within a day, it is the same customer. */
+  createCustomer(accountId: string): Promise<string>;
+  /**
+   * Begins the purchase of a subscription to `plan` for the customer, on a payment page of the provider:
+   * resolves with the address of that page. The provider sends the browser back to `successUrl` or `cancelUrl`.
+   */
+  createCheckout(input: { customerId: string; accountId: string; plan: PaidPlan; successUrl: string; cancelUrl: string }): Promise<string>;
+  /** The address of the provider's page on which the customer manages the subscription, the card and the invoices; it leads back to `returnUrl`. */
+  createPortal(input: { customerId: string; returnUrl: string }): Promise<string>;
+  /** The subscription as it is NOW; undefined when the provider knows none with this id. */
+  subscription(id: string): Promise<Subscription | undefined>;
+  /** Ends the subscription at once; resolves with what it is afterwards. */
+  cancelSubscription(id: string): Promise<Subscription>;
+  /** Deletes the customer and what the provider holds of it (its subscriptions end with it). A customer that is gone already is fine. */
+  deleteCustomer(id: string): Promise<void>;
+  /** Whether a webhook request (its body as it was sent, and its signature header) was signed by the provider, not long before or after `nowMs`. */
+  verify(rawBody: string, signatureHeader: string | undefined, nowMs: number): boolean;
+  /** What the body of a VERIFIED webhook request says that is acted on; undefined when it is nothing of the kind. Never throws. */
+  eventOf(rawBody: string): BillingEvent | undefined;
 }
 
 export interface Logger {
