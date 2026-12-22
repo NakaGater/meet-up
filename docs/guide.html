@@ -19,7 +19,7 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#start">はじめに：この手引きの使い方</a></li><li><a href="#local">手元で 3 分で試す</a><ol><li><a href="#local-manual">自分で操作してみる</a></li><li><a href="#local-slack">Slack のハドルとして試す</a></li></ol></li><li><a href="#participant">参加者向け：ボードを使う</a><ol><li><a href="#views">3 つの見方</a></li><li><a href="#topbar">画面上部の部品</a></li><li><a href="#editing">カードを直す・足す・消す</a></li><li><a href="#decisions-ui">決定を確認する・差し戻す</a></li><li><a href="#summary-edit">要約と「次に決めるべきこと」</a></li><li><a href="#catchup">途中から参加したとき：「ここまでの要点」</a></li><li><a href="#replay">議論の流れをさかのぼる（タイムライン）</a></li><li><a href="#share">共有と持ち出し</a></li><li><a href="#shortcuts">ショートカット</a></li></ol></li><li><a href="#operator">運用者向け：デプロイから運用まで</a><ol><li><a href="#deploy">1. AWS への初回デプロイ</a></li><li><a href="#notion">2. Notion の設定</a></li><li><a href="#smoke">3. 動作確認（最初の 1 回）</a></li><li><a href="#slack-setup">4. Slack の設定（任意・未検証）</a></li><li><a href="#slack-use">Slack のハドルでの使い方</a></li><li><a href="#notion-oauth">5. Notion でサインインするアカウントを使えるようにする（任意・公開コネクション）</a></li><li><a href="#team">チームで使う：メンバー、読み取り担当の引き継ぎ、アカウントの削除</a></li><li><a href="#usage-limit">プランと利用量の上限（アカウント）</a></li><li><a href="#billing">有料プラン（Stripe）を始める（運用者・任意・本物の Stripe では未検証）</a></li><li><a href="#plan-interest">上限から有料プランの案内へ：申し込みの一覧と、件数を見る（運用者）</a></li><li><a href="#manual">手動でボードを作る（管理者）</a></li><li><a href="#landing-page">紹介ページ（最初に見る 1 ページ）</a></li><li><a href="#legal-drafts">公開前の法務ページ（草案）</a></li></ol></li><li><a href="#developer">開発者向け：機能はシナリオから始める</a><ol><li><a href="#steps">ステップの語彙</a></li></ol></li><li><a href="#extension">Chrome 拡張（任意・実験的）</a></li><li><a href="#ops">運用</a><ol><li><a href="#ops-monitor">見るべきもの（監視とアラーム）</a></li><li><a href="#ops-alarms">知らせが届いたら</a></li><li><a href="#ops-logs">ログの読み方</a></li><li><a href="#ops-dlq">tick が止まった会議（DLQ）</a></li><li><a href="#ops-tuning">速さと費用の調整</a></li><li><a href="#ops-claims">ページの専有を運用者が外す</a></li><li><a href="#ops-cost">費用の歯止め</a></li><li><a href="#ops-keys">キーの更新</a></li><li><a href="#ops-data">データの保存、履歴の消去、会議の削除</a></li><li><a href="#faq">困ったとき（FAQ・トラブルシューティング）</a></li><li><a href="#uninstall">撤去</a></li></ol></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#start">はじめに：この手引きの使い方</a></li><li><a href="#local">手元で 3 分で試す</a><ol><li><a href="#local-manual">自分で操作してみる</a></li><li><a href="#local-slack">Slack のハドルとして試す</a></li></ol></li><li><a href="#participant">参加者向け：ボードを使う</a><ol><li><a href="#views">3 つの見方</a></li><li><a href="#topbar">画面上部の部品</a></li><li><a href="#editing">カードを直す・足す・消す</a></li><li><a href="#decisions-ui">決定を確認する・差し戻す</a></li><li><a href="#summary-edit">要約と「次に決めるべきこと」</a></li><li><a href="#catchup">途中から参加したとき：「ここまでの要点」</a></li><li><a href="#replay">議論の流れをさかのぼる（タイムライン）</a></li><li><a href="#share">共有と持ち出し</a></li><li><a href="#shortcuts">ショートカット</a></li></ol></li><li><a href="#operator">運用者向け：デプロイから運用まで</a><ol><li><a href="#deploy">1. AWS への初回デプロイ</a></li><li><a href="#notion">2. Notion の設定</a></li><li><a href="#smoke">3. 動作確認（最初の 1 回）</a></li><li><a href="#slack-setup">4. Slack の設定（任意・未検証）</a></li><li><a href="#slack-use">Slack のハドルでの使い方</a></li><li><a href="#notion-oauth">5. Notion でサインインするアカウントを使えるようにする（任意・公開コネクション）</a></li><li><a href="#team">チームで使う：メンバー、読み取り担当の引き継ぎ、アカウントの削除</a></li><li><a href="#usage-limit">プランと利用量の上限（アカウント）</a></li><li><a href="#billing">有料プラン（Stripe）を始める（運用者・任意・本物の Stripe での支払いは未検証）</a></li><li><a href="#plan-interest">上限から有料プランの案内へ：申し込みの一覧と、件数を見る（運用者）</a></li><li><a href="#manual">手動でボードを作る（管理者）</a></li><li><a href="#landing-page">紹介ページ（最初に見る 1 ページ）</a></li><li><a href="#legal-drafts">公開前の法務ページ（草案）</a></li><li><a href="#launch">有料提供の開始までの手順</a></li><li><a href="#notion-application">Notion の公開インテグレーションの申請（草案）</a></li></ol></li><li><a href="#developer">開発者向け：機能はシナリオから始める</a><ol><li><a href="#steps">ステップの語彙</a></li></ol></li><li><a href="#extension">Chrome 拡張（任意・実験的）</a></li><li><a href="#ops">運用</a><ol><li><a href="#ops-monitor">見るべきもの（監視とアラーム）</a></li><li><a href="#ops-alarms">知らせが届いたら</a></li><li><a href="#ops-logs">ログの読み方</a></li><li><a href="#ops-dlq">tick が止まった会議（DLQ）</a></li><li><a href="#ops-tuning">速さと費用の調整</a></li><li><a href="#ops-claims">ページの専有を運用者が外す</a></li><li><a href="#ops-cost">費用の歯止め</a></li><li><a href="#ops-keys">キーの更新</a></li><li><a href="#ops-data">データの保存、履歴の消去、会議の削除</a></li><li><a href="#faq">困ったとき（FAQ・トラブルシューティング）</a></li><li><a href="#uninstall">撤去</a></li></ol></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">利用の手引き</li></ol></nav>
@@ -35,6 +35,7 @@
 <tr><th>会議に出ていて、ボードのリンクをもらった</th><td><a href="#participant">参加者向け</a>（<a href="#views">3 つの見方</a>、<a href="#editing">カードを直す</a>、<a href="#decisions-ui">決定を確認する</a>）</td></tr>
 <tr><th>まず手元で動かして見たい</th><td><a href="#local">手元で試す</a></td></tr>
 <tr><th>システムを動かす（運用者）</th><td><a href="#operator">運用者向け</a>（<a href="#deploy">デプロイ</a> → <a href="#notion">Notion の設定</a> → <a href="#smoke">動作確認</a>）</td></tr>
+<tr><th>有料で公開するまでの順番を知りたい（運用者）</th><td><a href="#launch">有料提供の開始までの手順</a>、<a href="#notion-application">Notion の申請の草案</a></td></tr>
 <tr><th>Slack のハドルでも使いたい（運用者）</th><td><a href="#slack-setup">Slack の設定（任意・未検証）</a>、<a href="#slack-use">Slack のハドルでの使い方</a></td></tr>
 <tr><th>機能を足す・直す（開発者）</th><td><a href="#developer">開発者向け</a>（シナリオを先に書く）</td></tr>
 <tr><th>困っている</th><td><a href="#faq">FAQ</a></td></tr>
@@ -425,7 +426,7 @@ npx cdk deploy -c notionOAuthClientId=&lt;クライアント ID&gt; -c monthlyAi
   -d '{"plan":"personal"}'            # 追加時間を付けるなら {"plan":"personal","extraHours":5}</code></pre>
 <p><code>extraHours</code> は毎月足される時間で、省略すると 0 に戻ります。変更は次の AI の呼び出しから効きます（<a href="api.html#ep-plan">API</a>）。<strong>公開コネクションを有効にするデプロイでは、無料プラン全体の枠と新規登録のブレーキが必須です</strong>（<a href="#ops-cost">費用の歯止め</a>の <code>monthlyAiHoursCap</code>・<code>maxSignupsPerDay</code>）：無料プランのアカウントはだれでも作れるので、アカウントごとの上限だけでは、アカウントをたくさん作る悪用を止められません。無料プランは、同時に動く会議ボードも 2 つまでです。</p>
 
-<h3 id="billing">有料プラン（Stripe）を始める（運用者・任意・本物の Stripe では未検証）<a class="anchor" href="#billing" aria-label="この見出しへのリンク">#</a></h3>
+<h3 id="billing">有料プラン（Stripe）を始める（運用者・任意・本物の Stripe での支払いは未検証）<a class="anchor" href="#billing" aria-label="この見出しへのリンク">#</a></h3>
 <p>決済は既定で<strong>無効</strong>です。下の 5 つの設定がすべてそろったときだけ有効になり、一部だけではデプロイも起動も失敗します（<a href="spec.html#ac-bill">SPEC-BILL-01</a>、設計は <a href="architecture.html#adr-billing">ADR-26</a>、脅威は <a href="security.html#billing">セキュリティ</a>）。前提：Notion でサインインするアカウント（<a href="#notion-oauth">5.</a>）が有効であること。まず Stripe の<strong>テスト環境</strong>で最後まで通してから、本番の鍵で同じことをしてください。</p>
 <ol>
 <li><strong>商品と価格を 3 つ作る</strong>（Stripe のダッシュボード → 商品カタログ）。パーソナル 980 円、チーム 4,980 円、ビジネス 14,800 円。どれも<strong>継続・毎月・日本円・税込（<code>tax_behavior: inclusive</code>）</strong>の価格を 1 つずつ。それぞれの価格 ID（<code>price_…</code>）を控えます。金額は <code>src/core/plans.ts</code> と同じにします（画面はそちらを表示します）。</li>
@@ -537,6 +538,255 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 <li><strong>弁護士が確認する</strong>：個人情報保護法第 28 条の国外移転の文言（AWS・Anthropic・Notion・Stripe は米国の事業者）、委託か第三者提供かの整理、要配慮個人情報が含まれ得ることの扱い、AI の提供元（Bedrock・Anthropic の API）の規約で入力が学習に使われないことの確認（リポジトリの文書には記載がありません）、安全管理措置と漏えい時の報告の記載、開示等の請求の手続、同意の取り方（定型約款の要件）、責任の制限と消費者契約法、専属的合意管轄裁判所、電気通信事業法の届出・通信の秘密の要否、特定商取引法の表記が必要か・住所等の非公開の扱い、解約・返金の表記、AI の提供元の規約に照らした禁止事項、出力の権利の帰属、商標の調査、外部送信規律（今後アクセス解析を入れる場合）。</li>
 </ul>
 <p>決める前に、<code>web/privacy.html</code> の表（保存する情報・外部の事業者・Cookie）が、その時点のコードと設定に合っているかを、変更のたびに確かめてください。</p>
+
+<h3 id="launch">有料提供の開始までの手順<a class="anchor" href="#launch" aria-label="この見出しへのリンク">#</a></h3>
+<p>ここまでの節と<a href="security.html#unverified">未検証事項</a>を、有料で公開するまでの 1 本の順番に並べたものです。個々の手順はリンク先が正本で、ここには順番と、ほかの節に無いことだけを書きます。<strong>この順番は、一度も通して実行していません。</strong></p>
+<div class="table-wrap"><table>
+<thead><tr><th>段階</th><th>すること</th><th>次へ進む条件</th></tr></thead>
+<tbody>
+<tr><th><a href="#launch-0">0. 前提</a></th><td>運営者が決める・取得する</td><td>ドメイン、事業者の情報、各申請の見通し</td></tr>
+<tr><th><a href="#launch-1">1. 検証環境</a></th><td>Stripe の<strong>テストの鍵</strong>と、テスト用の Notion ワークスペースでデプロイする</td><td>デプロイとサインインと支払いの画面が動く</td></tr>
+<tr><th><a href="#launch-2">2. 確認</a></th><td>デプロイ後の確認表を実行する</td><td>全項目が期待どおり（または、直してやり直した）</td></tr>
+<tr><th><a href="#launch-3">3. 本番</a></th><td>本番の鍵に替え、自分で最初の支払いと返金をして、登録を開ける</td><td>本物の支払いが反映され、返金できた</td></tr>
+<tr><th><a href="#launch-4">4. 最初の 1 週間</a></th><td>毎日見る</td><td>知らせと費用が想定の範囲</td></tr>
+</tbody></table></div>
+
+<h4 id="launch-0">段階 0：運営者が決める・取得するもの</h4>
+<div class="table-wrap"><table>
+<thead><tr><th>もの</th><th>内容</th></tr></thead>
+<tbody>
+<tr><th>独自ドメインと証明書</th><td>ドメインと、<strong>us-east-1 の ACM 証明書</strong>（<code>-c domainName=…</code> と <code>-c certificateArn=…</code> は 2 つ一緒に指定）。<code>SiteUrl</code> はこのドメインになります。Notion のリダイレクト URI と Stripe の Webhook の URL は <code>SiteUrl</code> で登録するので、<strong>先に決めて</strong>ください。後で変えると、両方の登録と申請をやり直します。</td></tr>
+<tr><th>AWS アカウント</th><td>検証用と本番用を<strong>別の AWS アカウントにする</strong>ことを勧めます。スタック名と SSM のパス（<code>/meet-up/</code>）が固定なので、同じアカウント・リージョンに 2 つは並べて置けません。</td></tr>
+<tr><th>販売事業者の情報</th><td>特定商取引法に基づく表記に載せる事業者名・代表者・住所・電話・問い合わせ先（下の一覧）</td></tr>
+<tr><th>Stripe の本番利用の申請</th><td>本番の鍵を使うための、事業者の情報と口座の登録。審査が何を求めるか（公開済みの表記や規約の URL を含むか）は<strong>未確認</strong>です。</td></tr>
+<tr><th>Notion の公開インテグレーション</th><td>申請する文面は<a href="#notion-application">下の草案</a>。公開 URL が要るので、提出はデプロイのあとです。審査の有無と期間は<strong>未確認</strong>です。</td></tr>
+<tr><th>弁護士の確認</th><td>利用規約・プライバシーポリシー・特定商取引法に基づく表記（<a href="#legal-drafts">草案</a>）。下の【要確認】をすべて埋めるか消してから、草案の帯と <code>noindex</code> を外します。</td></tr>
+</tbody></table></div>
+<p>【要確認】は 74 か所あります（利用規約 27、プライバシーポリシー 32、特商法の表記 15）。行番号はこの節を書いた時点のもので、直すと動きます（<code>grep -n 【要確認 web/*.html</code> で数え直せます）。</p>
+<details class="more"><summary>【要確認】の一覧（ファイルと行）</summary>
+<div class="table-wrap"><table>
+<thead><tr><th>場所</th><th>決める・確かめること</th></tr></thead>
+<tbody>
+<tr><th><code>web/terms.html</code> 16 行</th><td>事業者の名称（個人事業主か法人か。特商法の表記と同じにする）</td></tr>
+<tr><th><code>web/terms.html</code> 16 行</th><td>サービス名の確定</td></tr>
+<tr><th><code>web/terms.html</code> 22 行</th><td>規約への同意の取り方（同意画面か、接続時のみなし同意か）</td></tr>
+<tr><th><code>web/terms.html</code> 32 行</th><td>Notion の規約に照らして提供形態に問題がないこと</td></tr>
+<tr><th><code>web/terms.html</code> 37 行</th><td>ベータ期間の扱い</td></tr>
+<tr><th><code>web/terms.html</code> 70 行</th><td>決済の開始時期</td></tr>
+<tr><th><code>web/terms.html</code> 71 行</th><td>開始のお知らせの送信方法</td></tr>
+<tr><th><code>web/terms.html</code> 72 行</th><td>プラン・料金・上限の変更の通知の方法と時期</td></tr>
+<tr><th><code>web/terms.html</code> 78 行</th><td>支払いの再試行の期間と回数の表示</td></tr>
+<tr><th><code>web/terms.html</code> 79 行</th><td>アカウントの削除で終了するときの残りの期間の扱い</td></tr>
+<tr><th><code>web/terms.html</code> 81 行</th><td>離れた人からの解約・返金の申し出への対応</td></tr>
+<tr><th><code>web/terms.html</code> 82 行</th><td>返金の可否と条件</td></tr>
+<tr><th><code>web/terms.html</code> 83 行</th><td>適格請求書を発行できない旨の文言・登録番号</td></tr>
+<tr><th><code>web/terms.html</code> 98 行</th><td>機密性の高い会議での利用の禁止・制限</td></tr>
+<tr><th><code>web/terms.html</code> 105 行</th><td>保存期間の確定値と約束の仕方</td></tr>
+<tr><th><code>web/terms.html</code> 119 行</th><td>AI の提供元の規約に照らした禁止事項</td></tr>
+<tr><th><code>web/terms.html</code> 125 行</th><td>停止の事前通知と有料利用者への返金</td></tr>
+<tr><th><code>web/terms.html</code> 130 行</th><td>提供終了の通知期間と返金</td></tr>
+<tr><th><code>web/terms.html</code> 135 行</th><td>AI の出力の権利の書き方</td></tr>
+<tr><th><code>web/terms.html</code> 136 行</th><td>名称・ロゴの商標の調査と出願</td></tr>
+<tr><th><code>web/terms.html</code> 143 行</th><td>責任の上限と消費者契約法</td></tr>
+<tr><th><code>web/terms.html</code> 151 行</th><td>問い合わせ窓口</td></tr>
+<tr><th><code>web/terms.html</code> 151 行</th><td>通知を画面の掲示だけで行ってよいか</td></tr>
+<tr><th><code>web/terms.html</code> 154 行</th><td>規約の変更の通知と周知期間</td></tr>
+<tr><th><code>web/terms.html</code> 165 行</th><td>専属的合意管轄裁判所</td></tr>
+<tr><th><code>web/terms.html</code> 169 行</th><td>制定日・施行日</td></tr>
+<tr><th><code>web/terms.html</code> 170 行</th><td>電気通信事業法の届出・通信の秘密の要否</td></tr>
+<tr><th><code>web/privacy.html</code> 16 行</th><td>事業者の名称・住所・代表者</td></tr>
+<tr><th><code>web/privacy.html</code> 16 行</th><td>サービス名の確定</td></tr>
+<tr><th><code>web/privacy.html</code> 44 行</th><td>保存期間の確定値</td></tr>
+<tr><th><code>web/privacy.html</code> 73 行</th><td>お知らせの送信方法・送信元、同意の記録と配信停止</td></tr>
+<tr><th><code>web/privacy.html</code> 98 行</th><td>要配慮個人情報と同意の取り方</td></tr>
+<tr><th><code>web/privacy.html</code> 99 行</th><td>列挙していない配信・ログの設定の有無（実際のデプロイは未確認）</td></tr>
+<tr><th><code>web/privacy.html</code> 109 行</th><td>マーケティング・統計への利用の有無</td></tr>
+<tr><th><code>web/privacy.html</code> 111 行</th><td>広告や自社の学習に使わない約束を書いてよいか</td></tr>
+<tr><th><code>web/privacy.html</code> 122 行</th><td>実際のデプロイのリージョン</td></tr>
+<tr><th><code>web/privacy.html</code> 127 行</th><td>実際に使うリージョンとモデルの設定、国外処理の可能性</td></tr>
+<tr><th><code>web/privacy.html</code> 131 行</th><td>Anthropic の API を本番で使うか</td></tr>
+<tr><th><code>web/privacy.html</code> 132 行</th><td>その提供元の処理の場所と規約</td></tr>
+<tr><th><code>web/privacy.html</code> 141 行</th><td>決済の開始時期、委託か第三者提供か</td></tr>
+<tr><th><code>web/privacy.html</code> 142 行</th><td>Stripe の所在などの記載（項目名なし）</td></tr>
+<tr><th><code>web/privacy.html</code> 146 行</th><td>入力が学習に使われないことの確認（リポジトリの文書には記載なし）</td></tr>
+<tr><th><code>web/privacy.html</code> 147 行</th><td>Slack を提供する場合の追記</td></tr>
+<tr><th><code>web/privacy.html</code> 151 行</th><td>個人情報保護法第 28 条の国外移転の記載</td></tr>
+<tr><th><code>web/privacy.html</code> 155 行</th><td>保存期間の確定値</td></tr>
+<tr><th><code>web/privacy.html</code> 160 行</th><td>バックアップが有効か、保持期間</td></tr>
+<tr><th><code>web/privacy.html</code> 161 行</th><td>削除依頼の連絡先・本人確認・対応期間</td></tr>
+<tr><th><code>web/privacy.html</code> 170 行</th><td>運営者のアクセスの範囲・記録・内部ルール</td></tr>
+<tr><th><code>web/privacy.html</code> 176 行</th><td>Cookie の名前（改名で変わる可能性）</td></tr>
+<tr><th><code>web/privacy.html</code> 179 行</th><td>アクセス解析を入れる場合の同意</td></tr>
+<tr><th><code>web/privacy.html</code> 189 行</th><td>実際のデプロイの設定（削除保護・バックアップ）</td></tr>
+<tr><th><code>web/privacy.html</code> 191 行</th><td>安全管理措置と漏えい時の報告・通知</td></tr>
+<tr><th><code>web/privacy.html</code> 198 行</th><td>開示などの請求の窓口・方法・手数料・期限</td></tr>
+<tr><th><code>web/privacy.html</code> 198 行</th><td>「保有個人データ」の範囲と公表事項</td></tr>
+<tr><th><code>web/privacy.html</code> 201 行</th><td>法人利用の想定、未成年者の扱い</td></tr>
+<tr><th><code>web/privacy.html</code> 204 行</th><td>文書の変更の通知方法</td></tr>
+<tr><th><code>web/privacy.html</code> 207 行</th><td>事業者の名称・住所・代表者</td></tr>
+<tr><th><code>web/privacy.html</code> 208 行</th><td>個人情報の窓口・担当者</td></tr>
+<tr><th><code>web/privacy.html</code> 209 行</th><td>制定日・改定日</td></tr>
+<tr><th><code>web/tokushoho.html</code> 16 行</th><td>この表記が必要か、その範囲（弁護士）</td></tr>
+<tr><th><code>web/tokushoho.html</code> 20 行</th><td>サービス名の確定</td></tr>
+<tr><th><code>web/tokushoho.html</code> 21 行</th><td>販売事業者の氏名・法人名</td></tr>
+<tr><th><code>web/tokushoho.html</code> 22 行</th><td>運営統括責任者</td></tr>
+<tr><th><code>web/tokushoho.html</code> 23 行</th><td>所在地（非公開にできるか）</td></tr>
+<tr><th><code>web/tokushoho.html</code> 24 行</th><td>電話番号</td></tr>
+<tr><th><code>web/tokushoho.html</code> 25 行</th><td>メールアドレス・窓口と対応時間</td></tr>
+<tr><th><code>web/tokushoho.html</code> 37 行</th><td>適格請求書を発行できない旨の文言・登録番号</td></tr>
+<tr><th><code>web/tokushoho.html</code> 40 行</th><td>その他の費用の有無</td></tr>
+<tr><th><code>web/tokushoho.html</code> 41 行</th><td>決済の開始時期、使えるカードのブランド</td></tr>
+<tr><th><code>web/tokushoho.html</code> 42 行</th><td>引き落とし時期の表示</td></tr>
+<tr><th><code>web/tokushoho.html</code> 44 行</th><td>更新前の通知の要否</td></tr>
+<tr><th><code>web/tokushoho.html</code> 46 行</th><td>返品・返金の方針</td></tr>
+<tr><th><code>web/tokushoho.html</code> 47 行</th><td>対応するブラウザの範囲</td></tr>
+<tr><th><code>web/tokushoho.html</code> 49 行</th><td>制定日・改定日</td></tr>
+</tbody></table></div>
+</details>
+
+<h4 id="launch-1">段階 1：検証環境にデプロイする（Stripe はテスト、Notion はテスト用）</h4>
+<ol class="steps">
+<li><strong>最初のデプロイ</strong>：<a href="#deploy">初回デプロイ</a>の手順 1〜4 を、検証用のアカウントで行います（独自ドメインの指定もここで）。表示された <code>SiteUrl</code> を控えます。</li>
+<li><strong>自分のワークスペース</strong>：<a href="#notion">Notion の設定</a>を、テスト用のワークスペースで行い、<a href="#smoke">動作確認</a>をします。</li>
+<li><strong>公開コネクション</strong>：<a href="#notion-oauth">手順 5 の 1〜2</a> のとおりに作り、クライアントシークレットを SSM に置きます（デプロイは下の手順 5 でまとめます）。</li>
+<li><strong>Stripe（テスト環境）</strong>：<a href="#billing">有料プランを始める</a>の 1〜5 を行います。Webhook のエンドポイントは <code>https://&lt;サイト&gt;/webhooks/stripe</code> を<strong>このデプロイより先に</strong>登録し、表示された本物の <code>whsec_…</code> を SSM に置きます。仮の値を使わないので、置いたあとに関数を読み直させる手間がありません。</li>
+<li><strong>全部の設定を付けてデプロイする</strong>（<code>infra/</code> で）：
+<pre><code>(cd .. &amp;&amp; npm ci &amp;&amp; node scripts/build-web.mjs)
+ORIGIN_SECRET=$(aws ssm get-parameter --with-decryption --name /meet-up/origin-secret --query Parameter.Value --output text)
+npx cdk deploy --all --parameters MeetUpStack:OriginSecret="$ORIGIN_SECRET" \
+  -c budgetEmail=you@example.com -c alarmEmail=you@example.com \
+  -c domainName=&lt;ドメイン&gt; -c certificateArn=&lt;us-east-1 の証明書の ARN&gt; \
+  -c notionOAuthClientId=&lt;クライアント ID&gt; -c notionWorkspaceId=&lt;自分のワークスペースの ID&gt; \
+  -c monthlyAiHoursCap=300 -c maxSignupsPerDay=50 \
+  -c stripePricePersonal=price_… -c stripePriceTeam=price_… -c stripePriceBusiness=price_…
+unset ORIGIN_SECRET</code></pre>
+<p><code>domainName</code>／<code>certificateArn</code> は独自ドメインを使う場合だけ、<code>notionWorkspaceId</code> は任意です。<code>notionOAuthClientId</code> を指定するなら <code>monthlyAiHoursCap</code> と <code>maxSignupsPerDay</code> が必須、価格 ID は 3 つ一緒です。WAF を無効にした場合は <code>--all</code> と <code>MeetUpStack:</code> を外します。LLM の設定を変えた場合（<code>bedrockRegion</code> など）も同じ行に足します。意味と既定値は<a href="api.html#cdk-context">デプロイ設定の一覧</a>。</p></li>
+<li><strong>公開コネクションの Webhook</strong>：<a href="#notion-oauth">手順 5 の 3</a>。</li>
+</ol>
+<div class="callout warn"><span class="label">2 回目以降も、同じ設定をすべて付ける</span><p><code>-c</code> の値はどこにも保存されません。付け忘れて <code>cdk deploy</code> すると、その機能（サインイン、決済、アラームのメール、独自ドメインなど）が<strong>外れます</strong>。上のコマンドを、秘密を含めずに自分の手元に保存してください。<code>OriginSecret</code> のパラメーターだけは CloudFormation が前回の値を保持します。</p></div>
+
+<h4 id="launch-2">段階 2：デプロイ後の確認表</h4>
+<p><code>$SITE_URL</code> と <code>$ADMIN</code> は<a href="#notion">Notion の設定</a>と同じです。<strong>どの行も、デプロイした環境ではまだ一度も確かめていません。</strong>失敗したら、ログ（<a href="#ops-logs">読み方</a>）と<a href="#faq">FAQ</a> を見て、直してからその行をやり直します。</p>
+<p><strong>基盤と Notion</strong></p>
+<div class="table-wrap"><table>
+<thead><tr><th>操作</th><th>期待する結果</th><th>これで分かること</th></tr></thead>
+<tbody>
+<tr><th>ボードを開き、ブラウザの開発者ツールで <code>/ws</code> の接続とコンソールを見る</th><td>接続でき、CSP の違反が出ない</td><td>CloudFront 経由の WebSocket と、<code>connect-src 'self'</code> で <code>wss://</code> が許されること</td></tr>
+<tr><th>ボードを 3 分以上操作せずに置き、別のタブで編集する</th><td>最初のタブにも反映される</td><td>アイドルの WebSocket が切られないこと（切れても取り直せること）</td></tr>
+<tr><th><code>curl -s -o /dev/null -w '%{http_code}\n' "$SITE_URL/api/meetings/nope"</code> と、同じパスを API Gateway の生のアドレスに</th><td>CloudFront 経由は 404、生のアドレスは 403。生の WebSocket は拒否される</td><td>オリジン秘密の往復</td></tr>
+<tr><th>HTTP API の流量制限の画面を見て、<code>/api/admin/setup</code> を連打する</th><td>経路別の設定があり、429 になる</td><td>経路別の流量制限</td></tr>
+<tr><th><a href="#smoke">動作確認</a>（共有したページで録音する）</th><td>1 分以内にリンクが出て、<strong>録音中に</strong>ボードが埋まる</td><td>Notion が録音中の文字起こしを API で返すか（<a href="quality.html#gap-transcript">最重要の前提</a>）。ブロックの追記の形</td></tr>
+<tr><th>録音を終え、ページを見る。次に<a href="#ops-keys">リンクを再発行</a>し、テスト用の会議を完全に削除する</th><td>結果の欄が書かれ、囲みのリンクが書き換わり、削除で囲みが消える</td><td>結果の書き戻しと、ブロックの <code>PATCH</code>・<code>DELETE</code>（<a href="quality.html#unverified-notion-results">確認項目</a>）</td></tr>
+<tr><th>tick のログを見る</th><td><code>AccessDenied</code> が無い</td><td>Bedrock の権限の ARN とリージョンの指定</td></tr>
+<tr><th>Bedrock のモデル利用と料金を、コンソールと請求で確かめる。要約の内容を人が読む</th><td>指定のモデルが呼べ、単価が<a href="cost.html#prices">前提</a>と合い、要約が使える</td><td>モデル ID・価格・本物のモデルでの要約の質</td></tr>
+<tr><th>Lambda の設定で予約済み同時実行を見る</th><td>デプロイが通り、予約が入っている（通らなければ<a href="#deploy">注意</a>のとおり）</td><td>アカウントの同時実行の枠</td></tr>
+<tr><th>別の人（テスト用のアカウント）でサインインし、ページを登録して録音する</th><td>そのページにボードのリンクが出る</td><td>公開コネクションの Webhook が認可した各人のページに届き、録音の開始と変更が <code>page.content_updated</code> になること。<code>__Host-</code> のクッキーと <code>Origin</code> ヘッダーが CloudFront と API Gateway を通ること</td></tr>
+<tr><th>巡回だけで検知されていないか、http 関数のログで Webhook の到着を確かめる</th><td>Webhook のイベントが届いている</td><td>上の行が、定期巡回で偶然通ったのではないこと</td></tr>
+<tr><th>同じ人がサインアウトして入り直す。別のワークスペースを選んで入り直す</th><td>同じアカウントになる</td><td>Notion のユーザー ID が同じ人に常に同じであること</td></tr>
+<tr><th>トークンの応答に更新トークンがあるかを、DynamoDB の <code>notion-refresh#…</code> の行の有無で見る。期限は数日後に巡回が読めているかで見る</th><td>（どちらでも記録する）数日後も読める</td><td><code>refresh_token</code> の有無とアクセストークンの期限（トークンの更新は未実装）</td></tr>
+<tr><th><code>alarmEmail</code> の確認メールを承認し、SNS からテストを送る</th><td>メールが届く</td><td>知らせが実際に届くこと</td></tr>
+<tr><th>Slack を有効にする場合だけ：<a href="#slack-smoke">Slack の動作確認</a></th><td>署名つきで届き、流量制限に当たらず、AI ノートの出方が分かる</td><td>Slack の連携と、WAF・CloudFront を通る経路（既定は無効で、不要）</td></tr>
+<tr><th><a href="#extension">Chrome 拡張</a>を配る場合だけ：実際の Notion の画面で試す</th><td>文字起こしが取れる</td><td>画面要素の指定（既定は推測）</td></tr>
+</tbody></table></div>
+<p>埋め込み（<code>-c notionEmbed=true</code>）は既定で無効です。有料提供の開始には要りません。有効にするときは<a href="#ops-tuning">速さと費用の調整</a>の注意のとおり、先に確かめてください。</p>
+
+<p><strong>決済（Stripe のテスト環境）</strong></p>
+<p>アダプターの要求は、2026-12-22 にスクリプトから Stripe のテスト環境に向けて 1 回実行し、受け付けられることと応答が読めることを確かめました。<strong>デプロイした環境を通してではありません。</strong></p>
+<div class="table-wrap"><table>
+<thead><tr><th>確かめた（スクリプトから、2026-12-22）</th><th>まだ確かめていない</th></tr></thead>
+<tbody>
+<tr><td>顧客の作成、決済ページのセッションの作成、サブスクリプションの読み取りと解約、ポータルのセッションの作成、顧客の削除、無いものへの 404</td><td>決済ページでの支払い、Stripe 自身の署名の Webhook の配信、<code>checkout.session.completed</code>・<code>customer.subscription.updated</code>／<code>.deleted</code>・<code>invoice.payment_failed</code> が実際に送られる形（イベントは、アダプターが固定する API バージョンではなく、<strong>Stripe のアカウントの API バージョン</strong>で届きます）</td></tr>
+</tbody></table></div>
+<div class="table-wrap"><table>
+<thead><tr><th>操作</th><th>期待する結果</th><th>これで分かること</th></tr></thead>
+<tbody>
+<tr><th><code>curl -s -o /dev/null -w '%{http_code}\n' -X POST "$SITE_URL/webhooks/stripe" -d '{}'</code></th><td>400。ログに <code>billing webhook refused</code></td><td>署名の無い要求を断ること</td></tr>
+<tr><th>アカウント画面の「このプランにする」から、テストカード <code>4242 4242 4242 4242</code>（期限は未来、CVC は任意）で支払う</th><td>アカウント画面に戻り、数秒でプランが変わって「次回の更新日」が出る</td><td>決済ページでの支払いと戻り先</td></tr>
+<tr><th>Stripe の Webhook の画面で、配信を見る</th><td>支払いで <code>checkout.session.completed</code>・<code>customer.subscription.created</code>・<code>invoice.paid</code> が 200。下の操作で <code>.updated</code>・<code>.deleted</code>・<code>invoice.payment_failed</code> も 200。6 種類すべてがそろう</td><td>Stripe の署名が CloudFront と API Gateway を通っても合うこと。アカウントの API バージョンのイベントが読めること</td></tr>
+<tr><th>ポータル（「お支払いと契約の管理」）を開く</th><td>支払い方法・請求履歴・期間の終わりの解約があり、<strong>プランの切り替えが無い</strong></td><td>ポータルの設定</td></tr>
+<tr><th>ポータルで、期間の終わりに解約する</th><td>終了日の知らせが出て、プランは期間の終わりまで続く</td><td>解約の予約の反映（<code>.updated</code>）。期間の終わりに無料に戻ることを短時間で確かめる方法は<strong>未確認</strong></td></tr>
+<tr><th>Stripe のダッシュボードで、サブスクリプションを直ちに解約する</th><td>無料プランに戻る</td><td><code>.deleted</code> の反映</td></tr>
+<tr><th>申し込み直し、ポータルで支払い方法を <code>4000 0000 0000 0341</code>（登録はできて請求が失敗する）に替え、更新を起こす</th><td>「お支払いを確認できませんでした」が出て、プランは続く。再試行が尽きると <code>canceled</code> になり（<code>unpaid</code> で残らない）、無料に戻って申し込み直せる</td><td>支払い失敗の扱いと、再試行の設定。更新をすぐ起こす方法は<strong>未確認</strong>です（このシステムは顧客をテストクロックなしで作ります）</td></tr>
+<tr><th>申し込み前に決済ページを 2 つのタブで開き、両方で支払う</th><td>2 つ目はすぐ解約され、ログに <code>a subscription was paid for and cancelled at once: refund the payment at the payment provider</code>、アラーム <code>BillingRefundNeededAlarm</code> のメール。ダッシュボードで返金する</td><td>二重の支払いの扱いと、返金の知らせ</td></tr>
+<tr><th>有料のアカウントで、アカウントの削除を予約する</th><td>Stripe のサブスクリプションが直ちに解約される</td><td>削除で請求が止まること</td></tr>
+<tr><th>「今すぐ削除する」で消去する</th><td>Stripe の顧客が削除される</td><td>消去が Stripe まで届くこと</td></tr>
+<tr><th>制限つきキーのまま、上の全部を行う</th><td><code>the payment provider did not do what was asked</code> がログに出ない</td><td>キーの権限に過不足がない（不足側）こと</td></tr>
+</tbody></table></div>
+
+<h4 id="launch-3">段階 3：本番にする</h4>
+<div class="callout warn"><span class="label">テストの鍵で作ったアカウントに、本番の鍵を向けない</span><p>アカウントには Stripe の顧客 ID が保存され、テストの顧客は本番の鍵からは見えないため、そのアカウントは申し込めなくなります。本番は<strong>新しい環境（別の AWS アカウント）に、最初から本番の鍵で</strong>作ってください。同じ環境を切り替える場合は、切り替える<strong>前に</strong>、テストで作ったアカウントをすべて「今すぐ削除する」で消します。</p></div>
+<ol class="steps">
+<li><strong>法務ページと紹介ページを確定する</strong>：【要確認】を無くし、草案の帯と <code>noindex</code> を外し、紹介ページの「予定価格」「ベータ期間中は無料」を書き換えます（<a href="#billing">公開前の確認</a>の最後の項目）。</li>
+<li><strong>Stripe を本番モードで設定し直す</strong>：<a href="#billing">有料プランを始める</a>の 1〜5 を本番モードで行います（価格 ID、制限つきキー、Webhook と <code>whsec_…</code> はすべて本番のもの）。テストの設定は引き継がれない前提で、次の 2 つを必ず画面で確かめます。
+<ul>
+<li>カスタマーポータルの<strong>プランの切り替えは無効</strong>。</li>
+<li>すべての再試行が失敗したら、サブスクリプションを<strong>キャンセル</strong>する。</li>
+</ul></li>
+<li><strong>秘密を置いてから、デプロイする</strong>：SSM の <code>stripe-secret-key</code>・<code>stripe-webhook-secret</code> を本番の値にし（既にあれば <code>--overwrite</code>）、そのあとで<a href="#launch-1">段階 1 の手順 5</a> のコマンドを本番の値で実行します。まず <code>-c maxSignupsPerDay=1</code> にして、最初の 1 人（自分）だけを入れます（<code>0</code> は指定できません。自分より先に別の人が使うと、翌日まで待ちます）。</li>
+<li><strong>自分で最初の支払いをする</strong>：自分のカードでパーソナルを申し込み、プランが変わること、Webhook の配信が 200 であること、領収書が届くことを確かめます。そのあと Stripe のダッシュボードで<strong>返金</strong>し、サブスクリプションも<strong>解約</strong>します（返金と解約は別の操作です）。無料プランに戻ることを確かめます。</li>
+<li><strong>登録を開ける</strong>：同じコマンドで <code>maxSignupsPerDay</code> と <code>monthlyAiHoursCap</code> を決めた値にして再デプロイします（<a href="#ops-cost">費用の歯止め</a>）。そのあとで紹介ページの URL を公開します。Notion の公開インテグレーションの審査が要る場合は、通ってからです。</li>
+</ol>
+
+<h4 id="launch-4">段階 4：最初の 1 週間</h4>
+<div class="table-wrap"><table>
+<thead><tr><th>毎日見るもの</th><th>どこで</th></tr></thead>
+<tbody>
+<tr><th>アラームのメール</th><td><a href="#ops-alarms">知らせが届いたら</a>。返金の知らせは当日に対応する</td></tr>
+<tr><th>エラーのログ</th><td><a href="#ops-logs">ログの読み方</a>。決済のログは<a href="#billing">運用で知っておくこと</a></td></tr>
+<tr><th>Stripe の Webhook の配信</th><td>Stripe の画面で 400・503 が続いていないか</td></tr>
+<tr><th>件数（上限で止まった会議、プランを見た回数）</th><td><code>curl "$SITE_URL/api/admin/funnel" -H "Authorization: Bearer $ADMIN"</code>（<a href="#plan-interest">読み方</a>）</td></tr>
+<tr><th>お知らせの申し込みの一覧</th><td><code>GET /api/admin/plan-interest</code>（<a href="#plan-interest">扱い</a>）。決済の開始前に申し込んだ人へ、まだなら知らせる</td></tr>
+<tr><th>費用</th><td>予算アラートと Cost Explorer を<a href="cost.html#scenarios">試算</a>と比べる（<a href="cost.html#guardrail">予算の歯止め</a>。通知だけで、止まりません）</td></tr>
+<tr><th>困りごと</th><td><a href="#faq">FAQ</a></td></tr>
+</tbody></table></div>
+
+<h4 id="launch-rollback">戻し方</h4>
+<div class="table-wrap"><table>
+<thead><tr><th>やめること</th><th>手順と注意</th></tr></thead>
+<tbody>
+<tr><th>決済を無効にする</th><td><strong>先に</strong> Stripe ですべてのサブスクリプションを解約してから、価格の 3 つの <code>-c</code> を外して再デプロイします。解約しても、<strong>Stripe の顧客があるアカウントの消去は、無効のあいだ断られます</strong>（503 と <code>AccountEraseFailedAlarm</code>。<a href="#billing">決済を無効に戻す前に</a>）。削除の依頼に応えられなくなるので、長く無効にする用途には向きません。新しい申し込みだけを止める設定はありません。</td></tr>
+<tr><th>新規登録を締める</th><td><code>-c maxSignupsPerDay=1</code> で再デプロイします（1 日 1 人まで。完全には閉じられません）。既存の人と招待での参加は止まりません。</td></tr>
+<tr><th>サインイン全体を止める</th><td><code>-c notionOAuthClientId</code> を外して再デプロイすると、<code>/oauth/notion/*</code> が 404 になり、<strong>既存の人もサインインできなくなります</strong>。サインイン済みの画面と、アカウントの会議の処理がどうなるかは<strong>未確認</strong>です。</td></tr>
+<tr><th>費用を急いで止める</th><td><a href="#ops-cost">費用の歯止め</a>の緊急停止</td></tr>
+</tbody></table></div>
+
+<h3 id="notion-application">Notion の公開インテグレーションの申請（草案）<a class="anchor" href="#notion-application" aria-label="この見出しへのリンク">#</a></h3>
+<p>公開コネクションの登録と、審査を受ける場合の記入の下書きです。<strong>提出前です。</strong>Notion の申請画面の項目名・必須かどうか・文字数の上限・ロゴの仕様・審査の有無は、ネットワークに接続できない環境で書いたため<strong>未確認</strong>です。実際の画面に合わせて直してください。<code>https://&lt;サイト&gt;</code> は公開先の URL に置き換えます。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>項目（名前は未確認）</th><th>日本語の案</th><th>英語の案</th></tr></thead>
+<tbody>
+<tr><th>名前</th><td>Patto</td><td>Patto</td></tr>
+<tr><th>短い説明</th><td>何が決まったか、パッと見える。</td><td>See what was decided, at a glance.</td></tr>
+<tr><th>説明</th><td>Notion の AI ミーティングノートの文字起こしを、会議のあいだに、論点・選択肢・決定・アクションのボードにします。ボードへのリンクと会議の結果は、そのページに書き込みます。参加者の全員で直せて、決定を確定するのは人です。読むのは、登録したページの会議の文字起こしです。録音と文字起こしは Notion が行い、Patto は音声を扱いません。</td><td>Patto turns the transcript of a Notion AI Meeting Note into a live board of topics, options, decisions and action items while the meeting runs. It writes the board link and the meeting results back to the same page. Everyone can edit the board; only people confirm decisions. Patto reads the meeting transcripts of the pages you register. Notion does the recording and transcription; Patto does not handle audio.</td></tr>
+<tr><th>ウェブサイト</th><td colspan="2"><code>https://&lt;サイト&gt;/welcome.html</code></td></tr>
+<tr><th>プライバシーポリシー</th><td colspan="2"><code>https://&lt;サイト&gt;/privacy.html</code>（いまは草案。確定してから提出）</td></tr>
+<tr><th>利用規約</th><td colspan="2"><code>https://&lt;サイト&gt;/terms.html</code>（同上）</td></tr>
+<tr><th>サポートの連絡先</th><td>【運営者が決める】メールアドレスまたはフォーム。利用規約・特商法の表記と同じにする</td><td>[to be decided by the operator]</td></tr>
+<tr><th>事業者名・開発者名</th><td>【運営者が決める】</td><td>[to be decided by the operator]</td></tr>
+<tr><th>リダイレクト URI</th><td colspan="2"><code>https://&lt;サイト&gt;/oauth/notion/callback</code>（1 文字も違えない）</td></tr>
+<tr><th>ロゴ</th><td colspan="2">【運営者が用意する】大きさ・形式は未確認</td></tr>
+</tbody></table></div>
+<div class="callout unverified"><span class="label">提出の前に</span><p>説明の「会議のあいだに」は、Notion が録音中の文字起こしを API で返すことが前提です。まだ確かめていません（<a href="quality.html#gap-transcript">既知のギャップ 1</a>）。返らなかった場合は「会議の直後に」／「right after the meeting」に直します。</p></div>
+<p><strong>求める権限</strong>（<a href="#notion-oauth">手順 5</a> と同じ 3 つ。コメントの権限は使いません）：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>権限</th><th>理由（日本語）</th><th>理由（英語）</th></tr></thead>
+<tbody>
+<tr><th>コンテンツを読み取る</th><td>登録したページの AI ミーティングノートを見つけ、その文字起こしを読むため。ページが読めるかの確認と、アカウント画面に題名を出すためにも使います。</td><td>To find AI Meeting Notes on the pages the user registers and read their transcripts, to check that a page can be read, and to show its title on the account screen.</td></tr>
+<tr><th>コンテンツを挿入する</th><td>ボードへのリンクと、会議の結果の欄をページに書くため。</td><td>To add the board link and a meeting results section to the page.</td></tr>
+<tr><th>コンテンツを更新する</th><td>リンクを再発行したときに囲みを書き換え、結果の欄を書き直し、会議の削除で囲みを消すため。変えたり消したりするのは、本サービスが自分で書いたブロックだけです。</td><td>To rewrite the link block when the link is reissued, replace the results section and remove the link when a meeting is deleted. It only changes or deletes blocks it created itself.</td></tr>
+<tr><th>ユーザー情報（メールアドレスなし）</th><td>サインインした人を見分けるユーザー ID と、「だれとしてサインインしているか」を出す表示名のため。メールアドレスは受け取りません。</td><td>To recognise the signed-in person by user ID and show their display name. No email address is requested.</td></tr>
+</tbody></table></div>
+<ul>
+<li>ユーザー情報の権限の選び方と、表示名を受け取るのに要るかは<strong>未確認</strong>です（コードは、認可の応答の <code>owner.user</code> の <code>id</code> と <code>name</code> だけを使い、<code>name</code> が無くても動きます）。削除（<code>DELETE /v1/blocks/{id}</code>）がどの権限に当たるかも<strong>未確認</strong>です。</li>
+<li>使う API（<code>src/adapters/notion-http.ts</code>・<code>notion-oauth.ts</code>）：認可とトークンの交換（<code>/v1/oauth/authorize</code>・<code>/v1/oauth/token</code>）、ブロックの取得・子の一覧・追記・更新・削除、ページの取得。<code>POST /v1/blocks/meeting_notes/query</code> は自分のワークスペースの内部インテグレーションの巡回で使い、公開コネクションでは拒否されます。</li>
+<li>Webhook：<code>page.created</code>・<code>page.content_updated</code>。</li>
+</ul>
+<p><strong>データの扱いを聞かれたとき</strong>（<a href="security.html#privacy">セキュリティ</a>の内容の要約。提出前に、実際のデプロイの設定と一致することを確かめます）：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>日本語</th><th>英語</th></tr></thead>
+<tbody>
+<tr><td>文字起こしは、ボードを作るために AI の提供元（既定は Amazon Bedrock）に送ります。会議のデータは作成から 90 日で削除します（現在の設定）。Notion のトークンは AWS KMS で暗号化して保存します。サインインでメールアドレスは受け取りません。接続の解除とアカウントの削除は、アカウント画面から行えます。</td><td>Transcripts are sent to an AI provider (Amazon Bedrock by default) to build the board. Meeting data is deleted 90 days after creation (current setting). Notion tokens are stored encrypted with AWS KMS. No email address is received at sign-in. Users can disconnect Notion and delete their account from the account screen.</td></tr>
+</tbody></table></div>
 </section>
 
 <section class="card">
