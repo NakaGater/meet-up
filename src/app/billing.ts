@@ -284,9 +284,9 @@ export function createBilling(
   }
 
   /** The customer of the account: the one it has, or a new one (two first purchases at once end with one row). */
-  async function customerOf(orgId: string, row: BillingRow | undefined): Promise<string> {
+  async function customerOf(orgId: string, row: BillingRow | undefined, provider: BillingGateway): Promise<string> {
     if (row !== undefined) return row.customerId;
-    const customerId = await ask((provider) => provider.createCustomer(orgId));
+    const customerId = await ask((stripe) => stripe.createCustomer(orgId), provider);
     // What leads from the customer to the account first: a row never names a customer that leads nowhere.
     await system.set(BILLING_CUSTOMER_PREFIX + customerId, orgId);
     await system.forOrg(orgId).setIfAbsent(BILLING_KEY, JSON.stringify({ customerId, rev: 0 } satisfies BillingRow));
@@ -299,7 +299,8 @@ export function createBilling(
      * the address of the provider's payment page. `not_found` while billing is off; `invalid` for what is
      * no paid plan; `conflict` with SUBSCRIBED while the account has a subscription that is not over (it
      * is ended in the portal first) and, like every account write, while its deletion is scheduled;
-     * `rate_limited` beyond MAX_BILLING_PAGES_PER_DAY pages a day; `busy` when the provider cannot be asked.
+     * `rate_limited` beyond MAX_BILLING_PAGES_PER_DAY pages a day; `busy` when the provider cannot be asked
+     * (within BILLING_BUDGET_MS for all of it).
      * Nothing changes the plan here: only the provider's word that the subscription is paid does.
      */
     async startCheckout(caller: SessionCaller, plan: unknown): Promise<{ url: string }> {
@@ -308,8 +309,10 @@ export function createBilling(
       const row = await rowOf(orgId);
       if (row?.status !== undefined && !isOver(row.status)) throw new AppError('conflict', SUBSCRIBED);
       await count(orgId);
-      const customerId = await customerOf(orgId, row);
-      return page(await ask((provider) => provider.createCheckout({ customerId, accountId: orgId, plan, successUrl: site + CHECKOUT_SUCCESS_PATH, cancelUrl: site + CHECKOUT_CANCEL_PATH })));
+      // Both requests within one deadline, inside the time the function has.
+      const provider = (gateway as BillingGateway).within(BILLING_BUDGET_MS);
+      const customerId = await customerOf(orgId, row, provider);
+      return page(await ask((stripe) => stripe.createCheckout({ customerId, accountId: orgId, plan, successUrl: site + CHECKOUT_SUCCESS_PATH, cancelUrl: site + CHECKOUT_CANCEL_PATH }), provider));
     },
 
     /**

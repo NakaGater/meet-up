@@ -35,6 +35,10 @@ const me = async (w: World, person: Person) => (await w.app.me(person.read)).acc
 const planOf = async (w: World, person: Person) => (await me(w, person)).plan;
 const billingOf = async (w: World, person: Person) => (await w.app.me(person.read)).billing;
 const row = async (w: World, person: Person) => JSON.parse((await w.config.forOrg(person.orgId).get('billing')) as string) as Record<string, unknown>;
+/** What a test puts in the place of a request stays in its place under a deadline too. */
+const standIn = (w: World): void => {
+  w.stripeGateway.within = () => w.stripeGateway;
+};
 const apiCalls = (w: World): string[] => w.stripe.requests.map((request) => `${request.method} ${request.path}`);
 const errors = (w: World) => w.log.entries.filter((entry) => entry.level === 'error');
 const warned = (w: World) => w.log.entries.filter((entry) => entry.level === 'warn');
@@ -201,6 +205,7 @@ describe('the way to the payment page', () => {
     const a = await signIn(w, USER_A, TOKEN_A);
     // (A provider that would make a second customer for the second request.)
     let made = 0;
+    standIn(w);
     w.stripeGateway.createCustomer = async () => `cus_race${(made += 1)}`;
     const customers: string[] = [];
     w.stripeGateway.createCheckout = async (input) => (customers.push(input.customerId), 'https://stripe.test/checkout/x');
@@ -316,6 +321,7 @@ describe('the way to the payment page', () => {
   it('hands on no address but an https one or one of this site: anything else the provider answers is a failure', async () => {
     const w = on();
     const a = await signIn(w, USER_A, TOKEN_A);
+    standIn(w);
     for (const url of ['http://evil.example/pay', 'javascript:alert(1)', 'not an address', '//evil.example', 'ftp://stripe.test/x', `${SITE}.evil.example/`.replace('https', 'http')]) {
       w.stripeGateway.createCheckout = async () => url;
       w.stripeGateway.createPortal = async () => url;
@@ -331,6 +337,7 @@ describe('the way to the payment page', () => {
     // (A site served over plain http, the local one, may be sent to its own pages.)
     const local = setup({ publicBaseUrl: 'http://127.0.0.1:8787' }, { billing: true });
     const c = { write: { session: (await attemptSignIn(local, USER_A, TOKEN_A)).session, origin: 'http://127.0.0.1:8787', requestedWith: 'meetup' } };
+    standIn(local);
     local.stripeGateway.createCheckout = async () => 'http://127.0.0.1:8787/dev/stripe/checkout/cs_1';
     expect(await local.app.startCheckout(c.write, 'team')).toEqual({ url: 'http://127.0.0.1:8787/dev/stripe/checkout/cs_1' });
     local.stripeGateway.createCheckout = async () => 'http://127.0.0.1:9999/x';
@@ -340,6 +347,7 @@ describe('the way to the payment page', () => {
   it('a failure that is not the provider\'s is not dressed up as one', async () => {
     const w = on();
     const a = await signIn(w, USER_A, TOKEN_A);
+    standIn(w);
     w.stripeGateway.createCustomer = async () => {
       throw new TypeError('a bug');
     };
@@ -698,6 +706,36 @@ describe('the webhook: what Stripe says', () => {
     expect(late).toEqual([BILLING_BUDGET_MS]);
     expect(errors(w)).toEqual([{ level: 'error', message: expect.any(String), data: { status: 0, code: 'network' } }]);
     expect(await w.config.list('billing:event:evt_sim5')).toEqual([]);
+  });
+});
+
+describe('a purchase and the time the function has', () => {
+  it('the customer and the payment page of a first purchase are asked for within one deadline of ten seconds: when it passes the answer is "busy" and nothing was made', async () => {
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    const deadline = new AbortController();
+    const asked = deadlines(w, deadline.signal);
+    const starting = w.app.startCheckout(a.write, 'team');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    deadline.abort();
+    await expectAppError(starting, 'busy');
+    expect(asked).toEqual([BILLING_BUDGET_MS]);
+    expect(apiCalls(w)).toEqual([]);
+  });
+
+  it('so is the payment page of an account that has its customer already', async () => {
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    await w.app.startCheckout(a.write, 'team');
+    w.stripe.requests.length = 0;
+    const deadline = new AbortController();
+    const asked = deadlines(w, deadline.signal);
+    const starting = w.app.startCheckout(a.write, 'team');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    deadline.abort();
+    await expectAppError(starting, 'busy');
+    expect(asked).toEqual([BILLING_BUDGET_MS]);
+    expect(apiCalls(w)).toEqual([]);
   });
 });
 
