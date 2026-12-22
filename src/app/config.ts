@@ -576,6 +576,12 @@ export const RESERVED_NAME_REPLACEMENT = 'AI（参加者）';
  * for how long they are remembered (the provider sends an event again for up to three days).
  * BILLING_PAGES_PREFIX: counter per account and UTC day (`<prefix><YYYY-MM-DD>`) of the provider's pages
  * (payment page, portal) opened for it; it lives BILLING_PAGES_TTL_SECONDS. MAX_BILLING_PAGES_PER_DAY: how many.
+ * BILLING_BUDGET_MS: the ONE deadline of everything that is asked of the provider for one event of its
+ * webhook, and for one sweep's reconciliation: inside the 15 s the http function has (and the 30 s of the sweep).
+ * BILLING_OVERDUE_SECONDS: a subscription that gives a plan and whose paid period ended this long ago was
+ * neither renewed nor ended as far as its row says: the sweep asks the provider about it again.
+ * BILLING_RECONCILE_ROWS: how many accounts with a customer one sweep looks at (one read each), taking turns
+ * from BILLING_RECONCILE_CURSOR_KEY (system-wide: where the last sweep stopped).
  */
 export const BILLING_KEY = 'billing';
 export const BILLING_CUSTOMER_PREFIX = 'billing:customer:';
@@ -584,3 +590,7 @@ export const BILLING_EVENT_SECONDS = 7 * 24 * 3600;
 export const BILLING_PAGES_PREFIX = 'billing:pages:';
 export const BILLING_PAGES_TTL_SECONDS = 2 * 24 * 3600;
 export const MAX_BILLING_PAGES_PER_DAY = 20;
+export const BILLING_BUDGET_MS = 10_000;
+export const BILLING_OVERDUE_SECONDS = 24 * 3600;
+export const BILLING_RECONCILE_ROWS = 5;
+export const BILLING_RECONCILE_CURSOR_KEY = 'billing.reconcileCursor';

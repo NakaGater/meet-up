@@ -65,9 +65,9 @@ export interface BillingRow {
   cancelAtPeriodEnd?: boolean;
 }
 
-/** The row once the subscription is as `subscription` says. A price that is no plan leaves the plan as it was. */
+/** The row once the subscription is as `subscription` says. A price that is no plan gives the row none: the account is on the free plan while it lasts. */
 export function withSubscription(row: BillingRow, subscription: Subscription): BillingRow {
-  const plan = subscription.plan ?? row.plan;
+  const { plan } = subscription;
   return {
     customerId: row.customerId,
     rev: row.rev + 1,

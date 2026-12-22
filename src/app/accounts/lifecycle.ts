@@ -5,6 +5,7 @@
 import { hashKey } from '../../core/auth.js';
 import { stripInvisible } from '../../core/text.js';
 import type { Deps } from '../app.js';
+import { isOver } from '../../core/billing.js';
 import { DEFAULT_PLAN, usageDay } from '../../core/plans.js';
 import type { Accounts, BoardCount, Deletion, JoinRefusal, SignInFailure } from '../accounts.js';
 import {
@@ -116,6 +117,18 @@ export function createLifecycle(
     log.info('account deleted', { orgId });
   }
 
+  /** Erases account `orgId` whose deletion is due, or leaves it to the next sweep: one that cannot be erased now keeps nothing else waiting. */
+  async function eraseDue(orgId: string): Promise<void> {
+    try {
+      await erase(orgId);
+    } catch {
+      // Fourth review, N3: the mark of its deletion stands, so the next sweep comes back to it. (The
+      // account and nothing else: an error may name a person.)
+      // Stryker disable next-line StringLiteral: log text
+      log.error('erasing an account failed', { orgId });
+    }
+  }
+
   /**
    * Whether `userId` may make an account today (`AppConfig.maxSignupsPerDay`). The day counts people, not
    * accounts: a person takes a place once (the mark first, atomically, then the count), and whoever has
@@ -181,9 +194,11 @@ export function createLifecycle(
   async function kept(lead: string | undefined, orgId: string, userId: string): Promise<JoinRefusal | undefined> {
     if (lead === undefined || lead === orgId) return undefined;
     if (!(await isEmpty(lead, userId))) return 'account';
-    // What was paid for is not erased by the way: an account with a plan or added hours is not given up by joining.
+    // What was paid for is not erased by the way: an account with a plan or added hours is not given up by
+    // joining, and neither is one with a subscription that is not over (whatever it gives the account now).
     const { plan, extraSeconds } = await metering.planOf(lead);
-    return plan !== DEFAULT_PLAN || extraSeconds > 0 ? 'plan' : undefined;
+    const { status } = (await subscriptions.view(lead)) ?? {};
+    return plan !== DEFAULT_PLAN || extraSeconds > 0 || (status !== undefined && !isOver(status)) ? 'plan' : undefined;
   }
 
   /** A person joins with an invitation (see `Accounts.signIn`). Resolves with the account joined. */
@@ -221,7 +236,13 @@ export function createLifecycle(
       await space.delete(MEMBER_PREFIX + userId);
       return { refused: late };
     }
-    if (former !== undefined && former !== orgId) await erase(former);
+    if (former !== undefined && former !== orgId) {
+      // Its deletion is due from this moment: what cannot be erased now (the payment provider does not
+      // answer) is erased by the sweep, and the person has joined all the same.
+      const due = clock.now();
+      await system.set(ORG_DELETION_PREFIX + former, JSON.stringify({ scheduledAt: due, purgeAt: due } satisfies Deletion));
+      await eraseDue(former);
+    }
     // Stryker disable next-line StringLiteral: log text
     log.info('member joined the account', { orgId });
     return { orgId };
@@ -240,15 +261,7 @@ export function createLifecycle(
       const now = Date.parse(clock.now());
       for (const { key, value } of await system.list(ORG_DELETION_PREFIX)) {
         if (now < Date.parse((JSON.parse(value) as Deletion).purgeAt)) continue;
-        const orgId = key.slice(ORG_DELETION_PREFIX.length);
-        try {
-          await erase(orgId);
-        } catch {
-          // Fourth review, N3: one account that cannot be erased now keeps no other waiting; the next
-          // sweep comes back to it. (The account and nothing else: an error may name a person.)
-          // Stryker disable next-line StringLiteral: log text
-          log.error('erasing an account failed', { orgId });
-        }
+        await eraseDue(key.slice(ORG_DELETION_PREFIX.length));
       }
       return (await system.list(ORG_PURGE_PREFIX)).map(({ key }) => key.slice(ORG_PURGE_PREFIX.length));
     },
@@ -352,13 +365,20 @@ export function createLifecycle(
     async deleteAccount(caller) {
       const { orgId } = permit(await activeSession(caller, true), 'account.delete');
       const count = await countBoards(orgId);
-      // Nothing is charged for an account that is going: its subscription ends now, before anything else.
-      await subscriptions.end(orgId);
       const scheduledAt = clock.now();
       const deletion = { scheduledAt, purgeAt: new Date(Date.parse(scheduledAt) + DELETION_GRACE_SECONDS * 1000).toISOString() };
       // First what stops everything: from this write on nothing is detected for the account, nothing of it
       // is read from Notion and its AI is not called. Its pages stay claimed.
       await system.set(ORG_DELETION_PREFIX + orgId, JSON.stringify(deletion));
+      // Nothing is charged for an account that is going: its subscription ends now. After the mark, so that
+      // one that is paid for in this very moment is ended when the provider reports it. While it cannot be
+      // ended the account is not going: the mark is taken back, nothing else was changed, the owner asks again.
+      try {
+        await subscriptions.end(orgId);
+      } catch (error) {
+        await system.delete(ORG_DELETION_PREFIX + orgId);
+        throw error;
+      }
       for (const member of await memberIds(orgId)) await removeTokens(orgId, member);
       await dropInvites(orgId);
       await endSessions(orgId);

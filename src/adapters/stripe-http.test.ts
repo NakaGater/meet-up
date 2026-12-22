@@ -83,6 +83,33 @@ describe('every request', () => {
     expect(calls[0]?.signal?.aborted).toBe(false);
   });
 
+  it('shares ONE deadline with every other request of the gateway it was asked for "within" a time: together they take no longer', async () => {
+    const s = setup(() => Response.json(SUB));
+    const within = s.gateway.within(10_000);
+    expect(s.deadlines).toEqual([10_000]);
+    await within.subscription('sub_1');
+    await within.cancelSubscription('sub_1');
+    await within.createCustomer('org_a').catch(() => undefined);
+    // No deadline of its own for any of them: the one that was made when the time began.
+    expect(s.deadlines).toEqual([10_000]);
+    expect(s.calls.map((call) => call.init.signal)).toEqual([s.signal, s.signal, s.signal]);
+    expect(s.calls.map((call) => (call.init.headers as Record<string, string>).authorization)).toEqual([1, 2, 3].map(() => `Bearer ${KEY}`));
+    // The gateway itself goes on with a deadline per request.
+    await s.gateway.subscription('sub_1');
+    expect(s.deadlines).toEqual([10_000, STRIPE_DEADLINE_MS]);
+  });
+
+  it('"within" a time uses the built-in deadline when none is given: once the time is over, nothing more is asked', async () => {
+    const signals: AbortSignal[] = [];
+    const gateway = new HttpStripeGateway({ secretKey: KEY, webhookSecret: HOOK, prices: PRICES, fetch: (async (_url: string, init: RequestInit) => (signals.push(init.signal as AbortSignal), Response.json(SUB))) as typeof fetch });
+    const within = gateway.within(1);
+    await within.subscription('sub_1');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await within.subscription('sub_1');
+    expect(signals[1]).toBe(signals[0]);
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
   it('that writes is a form with an idempotency key', async () => {
     const s = setup(Response.json({ id: 'cus_1' }));
     await s.gateway.createCustomer('org_a');
@@ -133,16 +160,13 @@ describe('createCustomer', () => {
     expect(s.form()).toEqual({ 'metadata[account]': 'org_a' });
   });
 
-  it('asks with a key of the account: asked twice, Stripe makes one customer', async () => {
+  it('asks with a key of its own every time: an answer is never the one an earlier request for the account got (a failure, a customer that is gone since)', async () => {
     const a = setup(Response.json({ id: 'cus_1' }));
     await a.gateway.createCustomer('org_a');
     const again = setup(Response.json({ id: 'cus_1' }));
     await again.gateway.createCustomer('org_a');
-    const other = setup(Response.json({ id: 'cus_2' }));
-    await other.gateway.createCustomer('org_b');
-    expect(a.headers()['idempotency-key']).toBe('customer-org_a');
-    expect(again.headers()['idempotency-key']).toBe('customer-org_a');
-    expect(other.headers()['idempotency-key']).toBe('customer-org_b');
+    expect(a.headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+    expect(again.headers()['idempotency-key']).not.toBe(a.headers()['idempotency-key']);
   });
 
   it('fails as malformed when the answer names no customer id', async () => {

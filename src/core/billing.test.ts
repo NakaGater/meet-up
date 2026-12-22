@@ -43,11 +43,11 @@ describe('what is kept of a subscription', () => {
     expect(withSubscription(second, sub()).rev).toBe(3);
   });
 
-  it('keeps the plan it had when the price is not one of the plans (nothing is guessed)', () => {
-    const known = withSubscription(CUSTOMER, sub({ plan: 'personal' }));
-    expect(withSubscription(known, sub({ plan: undefined, status: 'past_due' }))).toMatchObject({ plan: 'personal', status: 'past_due', rev: 2 });
-    const never = withSubscription(CUSTOMER, sub({ plan: undefined }));
-    expect('plan' in never).toBe(false);
+  it('has no plan when the price is not one of the plans, whatever plan it had before (nothing is guessed, nothing is kept)', () => {
+    const known = withSubscription(CUSTOMER, sub({ plan: 'business' }));
+    const other = withSubscription(known, sub({ plan: undefined, status: 'past_due' }));
+    expect(other).toMatchObject({ status: 'past_due', rev: 2 });
+    expect('plan' in other).toBe(false);
   });
 });
 
@@ -62,8 +62,9 @@ describe('the plan an account has by its subscription', () => {
     }
   });
 
-  it('is the free one for a subscription whose price was never one of the plans', () => {
+  it('is the free one for a subscription whose price is not one of the plans, also when it was one before', () => {
     expect(planOfRow(withSubscription(CUSTOMER, sub({ plan: undefined })))).toBe('free');
+    expect(planOfRow(withSubscription(withSubscription(CUSTOMER, sub({ plan: 'business' })), sub({ plan: undefined })))).toBe('free');
   });
 });
 

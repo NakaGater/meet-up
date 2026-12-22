@@ -50,7 +50,7 @@ describe('the API', () => {
   it('keeps every request it got: the method, the path, the headers and the form', async () => {
     const s = setup();
     await s.gateway.createCustomer('org_a');
-    expect(s.sim.requests).toEqual([{ method: 'POST', path: '/v1/customers', headers: expect.objectContaining({ 'stripe-version': '2024-06-20', 'idempotency-key': 'customer-org_a' }), form: { 'metadata[account]': 'org_a' } }]);
+    expect(s.sim.requests).toEqual([{ method: 'POST', path: '/v1/customers', headers: expect.objectContaining({ 'stripe-version': '2024-06-20', 'idempotency-key': expect.stringMatching(/^[0-9a-f-]{36}$/) }), form: { 'metadata[account]': 'org_a' } }]);
   });
 
   it('refuses a POST without an idempotency key, and answers a key it saw before with the answer it gave then', async () => {
@@ -63,6 +63,17 @@ describe('the API', () => {
     expect(again.id).toBe(first.id);
     expect(other.id).not.toBe(first.id);
     expect(s.sim.customers.map((customer) => customer.id)).toEqual([first.id, other.id]);
+  });
+
+  it('makes a new customer every time the gateway asks for one: an account whose customer was deleted gets another, not the answer of before', async () => {
+    const s = setup();
+    const first = await s.gateway.createCustomer('org_a');
+    await s.gateway.deleteCustomer(first);
+    const second = await s.gateway.createCustomer('org_a');
+    expect(second).not.toBe(first);
+    expect(s.sim.customers).toEqual([{ id: first, account: 'org_a', deleted: true }, { id: second, account: 'org_a', deleted: false }]);
+    // It can be bought for.
+    expect(await s.gateway.createCheckout({ customerId: second, accountId: 'org_a', plan: 'team', ...URLS })).toContain('/checkout/');
   });
 
   it('answers 404 to what is no route of it, and does nothing', async () => {

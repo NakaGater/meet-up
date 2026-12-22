@@ -22,7 +22,7 @@ import { parseStripeEvent, parseStripeSubscription, stripeId, verifyStripeSignat
 export const STRIPE_API_URL = 'https://api.stripe.com';
 /** The API version every request names: answers keep this shape whatever the account's default becomes. */
 export const STRIPE_VERSION = '2024-06-20';
-/** Deadline of one request: well inside the 15 s the http function has for a request of its own. */
+/** Deadline of one request. (Requests that share a deadline: `within`.) */
 export const STRIPE_DEADLINE_MS = 8000;
 
 export interface StripeOptions {
@@ -37,11 +37,13 @@ export interface StripeOptions {
   apiUrl?: string;
   /** Makes the signal that aborts a request after `ms` milliseconds. Default: `AbortSignal.timeout`. */
   abortAfter?: (ms: number) => AbortSignal;
-  /** Makes the idempotency key of a request that has none of its own. Default: a random UUID. */
+  /** Makes the idempotency key of a request that writes. Default: a random UUID. */
   newKey?: () => string;
 }
 
 type Json = Record<string, unknown>;
+
+const defaultAbort = (ms: number): AbortSignal => AbortSignal.timeout(ms);
 
 /** A code as it may be carried on: a plain word. */
 const CODE = /^[a-z_]{1,64}$/;
@@ -50,11 +52,12 @@ export class HttpStripeGateway implements BillingGateway {
   constructor(private readonly options: StripeOptions) {}
 
   /**
-   * One request. `form` makes it a POST (with `key` as its idempotency key). Resolves with the status and
-   * the JSON of the answer; rejects when there was no answer, or none that is a JSON object.
+   * One request. `form` makes it a POST, with an idempotency key of its own: an answer is never the one
+   * of an earlier request. Resolves with the status and the JSON of the answer; rejects when there was no
+   * answer, or none that is a JSON object.
    */
-  private async call(method: 'GET' | 'POST' | 'DELETE', path: string, form?: Record<string, string>, key?: string): Promise<{ status: number; body: Json }> {
-    const { secretKey, apiUrl = STRIPE_API_URL, abortAfter = (ms) => AbortSignal.timeout(ms), newKey = randomUUID } = this.options;
+  private async call(method: 'GET' | 'POST' | 'DELETE', path: string, form?: Record<string, string>): Promise<{ status: number; body: Json }> {
+    const { secretKey, apiUrl = STRIPE_API_URL, abortAfter = defaultAbort, newKey = randomUUID } = this.options;
     let status: number;
     let body: unknown;
     try {
@@ -63,7 +66,7 @@ export class HttpStripeGateway implements BillingGateway {
         headers: {
           authorization: `Bearer ${secretKey}`,
           'stripe-version': STRIPE_VERSION,
-          ...(form === undefined ? {} : { 'content-type': 'application/x-www-form-urlencoded', 'idempotency-key': key ?? newKey() }),
+          ...(form === undefined ? {} : { 'content-type': 'application/x-www-form-urlencoded', 'idempotency-key': newKey() }),
         },
         ...(form === undefined ? {} : { body: new URLSearchParams(form).toString() }),
         // The key goes to the API and nowhere it may point to.
@@ -80,8 +83,8 @@ export class HttpStripeGateway implements BillingGateway {
   }
 
   /** The answer of a request that must succeed. */
-  private async done(method: 'GET' | 'POST' | 'DELETE', path: string, form?: Record<string, string>, key?: string): Promise<Json> {
-    const { status, body } = await this.call(method, path, form, key);
+  private async done(method: 'GET' | 'POST' | 'DELETE', path: string, form?: Record<string, string>): Promise<Json> {
+    const { status, body } = await this.call(method, path, form);
     if (status !== 200) throw refusal(status, body);
     return body;
   }
@@ -94,7 +97,7 @@ export class HttpStripeGateway implements BillingGateway {
   }
 
   async createCustomer(accountId: string): Promise<string> {
-    const id = stripeId('cus', (await this.done('POST', '/v1/customers', { 'metadata[account]': accountId }, `customer-${accountId}`)).id);
+    const id = stripeId('cus', (await this.done('POST', '/v1/customers', { 'metadata[account]': accountId })).id);
     if (id === undefined) throw new BillingError(200, 'malformed');
     return id;
   }
@@ -138,6 +141,11 @@ export class HttpStripeGateway implements BillingGateway {
     if (stripeId('cus', id) === undefined) throw new BillingError(0, 'invalid_id');
     const { status, body } = await this.call('DELETE', `/v1/customers/${id}`);
     if (status !== 200 && status !== 404) throw refusal(status, body);
+  }
+
+  within(ms: number): HttpStripeGateway {
+    const signal = (this.options.abortAfter ?? defaultAbort)(ms);
+    return new HttpStripeGateway({ ...this.options, abortAfter: () => signal });
   }
 
   verify(rawBody: string, signatureHeader: string | undefined, nowMs: number): boolean {

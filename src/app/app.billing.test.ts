@@ -8,9 +8,10 @@
 import { describe, expect, it } from 'vitest';
 import { SUBSCRIPTION_STATUSES } from '../core/billing.js';
 import { DELETION_SCHEDULED } from './accounts.js';
-import { BILLING_REFUSED, NO_CUSTOMER, SUBSCRIBED } from './billing.js';
-import { MAX_BILLING_PAGES_PER_DAY } from './config.js';
-import { ADMIN, SITE, TOKEN_A, TOKEN_B, USER_A, USER_B, attemptSignIn, deleteForGood, expectAppError, failure, inviteToken, joinAs, justBefore, keys, setup, signIn, twoPeople, writing } from './accounts.test.helper.js';
+import { HttpStripeGateway } from '../adapters/stripe-http.js';
+import { BILLING_REFUND, BILLING_REFUSED, NO_CUSTOMER, SUBSCRIBED } from './billing.js';
+import { BILLING_BUDGET_MS, BILLING_OVERDUE_SECONDS, BILLING_RECONCILE_ROWS, MAX_BILLING_PAGES_PER_DAY } from './config.js';
+import { ADMIN, SITE, TOKEN_A, TOKEN_B, USER_A, USER_B, attemptSignIn, deleteForGood, expectAppError, failure, inviteToken, joinAs, joinUrl, justBefore, keys, setup, signIn, twoPeople, userIdOf, writing } from './accounts.test.helper.js';
 import type { Person, World } from './accounts.test.helper.js';
 import type { StripeDelivery } from '../local/stripe-sim.js';
 
@@ -43,6 +44,31 @@ function signed(w: World, type: string, object: Record<string, unknown>, id = 'e
   return { body, signature: w.stripe.sign(body) };
 }
 const stripeSub = (w: World, id: string) => w.stripe.subscriptions.find((entry) => entry.id === id);
+/** The plan that is stored for an account (asked of the store: no session is needed, however long ago the person signed in). */
+const storedPlan = async (w: World, orgId: string) => (JSON.parse((await w.config.forOrg(orgId).get('plan')) as string) as { plan: string }).plan;
+/** The line that tells the operator to refund a payment, for account `orgId`: the account and nothing else. */
+const refundLine = (orgId: string) => ({ level: 'error', message: BILLING_REFUND, data: { orgId } });
+/**
+ * From now on every deadline the app asks the gateway for is noted (resolves to them), and whatever is
+ * asked about a subscription WITHOUT one fails. With `signal`, Stripe does not answer what is asked within
+ * a deadline: such a request ends when `signal` aborts (the deadline has passed), or never.
+ */
+function deadlines(w: World, signal?: AbortSignal): number[] {
+  const asked: number[] = [];
+  const within = w.stripeGateway.within.bind(w.stripeGateway);
+  const { secretKey, webhookSecret, prices } = w.stripe;
+  const silent = (() => new Promise((_resolve, reject) => (signal as AbortSignal).addEventListener('abort', () => reject(new Error('aborted'))))) as unknown as typeof fetch;
+  w.stripeGateway.within = (ms) => {
+    asked.push(ms);
+    return signal === undefined ? within(ms) : new HttpStripeGateway({ secretKey, webhookSecret, prices, fetch: silent, abortAfter: () => signal });
+  };
+  for (const method of ['subscription', 'cancelSubscription'] as const) {
+    w.stripeGateway[method] = async () => {
+      throw new Error('asked without a deadline');
+    };
+  }
+  return asked;
+}
 
 describe('while billing is off (no payment provider is configured)', () => {
   it('nothing of it is there: no way to a payment page, no portal, no webhook, and the account screen is told nothing of billing', async () => {
@@ -59,17 +85,70 @@ describe('while billing is off (no payment provider is configured)', () => {
     expect(await keys(w, a.orgId)).not.toContain('billing');
   });
 
-  it('an account is scheduled for deletion and erased as before, also one that has a customer from a time when billing was on', async () => {
+  it('an account is scheduled for deletion and erased as before', async () => {
+    const w = setup();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    await deleteForGood(w, a);
+    expect(await w.config.forOrg(a.orgId).get('member:' + USER_A)).toBeUndefined();
+    expect(errors(w)).toEqual([]);
+  });
+
+  it('an account that has a subscription from a time when billing was on is not scheduled for deletion: its subscription cannot be ended, the operator is told, and nothing was changed', async () => {
     const before = on();
     const a = await signIn(before, USER_A, TOKEN_A);
-    await subscribe(before, a);
+    const id = await subscribe(before, a);
     // The same stores, an app without the provider.
     const w = setup({}, { stores: () => before });
     const again = await signIn(w, USER_A, TOKEN_A);
     before.stripe.requests.length = 0;
-    await deleteForGood(w, again);
+    w.fromNowOn();
+    await expectAppError(w.app.deleteAccount(again.write), 'busy');
     expect(before.stripe.requests).toEqual([]);
+    expect(errors(w)).toEqual([{ level: 'error', message: expect.stringContaining('billing is off'), data: undefined }]);
+    expect((await w.app.me(again.read)).account.deletion).toBeUndefined();
+    expect(await w.config.list('deletion:org:')).toEqual([]);
+    // With billing on again it is.
+    await before.app.deleteAccount(again.write);
+    expect(stripeSub(before, id)?.status).toBe('canceled');
+  });
+
+  it('an account that has a customer from a time when billing was on is not erased, by its owner or by the sweep: the customer is still there, the operator is told, and the sweep comes back to it', async () => {
+    const before = on();
+    const a = await signIn(before, USER_A, TOKEN_A);
+    await before.app.startCheckout(a.write, 'team');
+    const w = setup({}, { stores: () => before });
+    const again = await signIn(w, USER_A, TOKEN_A);
+    // (Nothing to end: no subscription.)
+    await w.app.deleteAccount(again.write);
+    const back = await signIn(w, USER_A, TOKEN_A);
+    w.fromNowOn();
+    await expectAppError(w.app.deleteAccountNow(back.write), 'busy');
+    expect(errors(w)).toEqual([{ level: 'error', message: expect.stringContaining('billing is off'), data: undefined }]);
+    w.clock.advance(31 * 24 * 3600);
+    w.fromNowOn();
+    await w.app.sweep();
+    expect(errors(w)).toEqual([{ level: 'error', message: expect.stringContaining('billing is off'), data: undefined }, { level: 'error', message: 'erasing an account failed', data: { orgId: a.orgId } }]);
+    expect(await w.config.forOrg(a.orgId).get('member:' + USER_A)).toBeDefined();
+    expect(await row(w, a)).toStrictEqual({ customerId: 'cus_sim1', rev: 0 });
+    expect(before.stripe.customers).toEqual([{ id: 'cus_sim1', account: a.orgId, deleted: false }]);
+    // With billing on again the sweep erases it, customer and all.
+    await before.app.sweep();
+    expect(before.stripe.customers[0]?.deleted).toBe(true);
     expect(await w.config.forOrg(a.orgId).get('member:' + USER_A)).toBeUndefined();
+  });
+
+  it('the sweep asks about no subscription', async () => {
+    const before = on();
+    const a = await signIn(before, USER_A, TOKEN_A);
+    await subscribe(before, a);
+    const w = setup({}, { stores: () => before });
+    before.stripe.requests.length = 0;
+    w.clock.advance(40 * 24 * 3600);
+    const reads: string[] = [];
+    justBefore(w, undefined, 'list', 'billing:', async () => void reads.push('list'));
+    await w.app.sweep();
+    expect(before.stripe.requests).toEqual([]);
+    expect(reads).toEqual([]);
   });
 
   it('a board says nothing of paid plans being open', async () => {
@@ -174,7 +253,7 @@ describe('the way to the payment page', () => {
     expect(w.stripe.requests).toEqual([]);
   });
 
-  it('is refused while the account has a subscription that is not over (the portal is where it is changed), and open again once it is', async () => {
+  it('is refused while the account has a subscription that is not over (that one is ended first, in the portal), and open again once it is', async () => {
     for (const status of SUBSCRIPTION_STATUSES) {
       const w = on();
       const a = await signIn(w, USER_A, TOKEN_A);
@@ -504,16 +583,22 @@ describe('the webhook: what Stripe says', () => {
     expect(await billingOf(w, a)).toEqual({ status: 'active', currentPeriodEnd: NEXT_MONTH, cancelAtPeriodEnd: true });
   });
 
-  it('a price that is none of the three plans changes no plan, and the operator is told once per event (the state is kept up all the same)', async () => {
+  it('a price that is none of the three plans gives no paid plan while it lasts, whatever plan the subscription gave before, and the operator is told once per event (the state is kept up all the same)', async () => {
     const w = on();
     const a = await signIn(w, USER_A, TOKEN_A);
-    const id = await subscribe(w, a, 'team');
+    const id = await subscribe(w, a, 'personal');
     w.fromNowOn();
     w.stripe.change(id, { price: 'price_somethingElse', cancelAtPeriodEnd: true }, 'customer.subscription.updated');
     await deliverAll(w);
-    expect(await planOf(w, a)).toBe('team');
-    expect((await billingOf(w, a))?.cancelAtPeriodEnd).toBe(true);
+    expect(await planOf(w, a)).toBe('free');
+    expect('plan' in (await row(w, a))).toBe(false);
+    expect(await billingOf(w, a)).toEqual({ status: 'active', currentPeriodEnd: NEXT_MONTH, cancelAtPeriodEnd: true });
     expect(errors(w)).toEqual([{ level: 'error', message: expect.stringContaining('price'), data: { orgId: a.orgId } }]);
+    // A price of ours again gives its plan again.
+    w.stripe.change(id, { price: w.stripe.prices.team }, 'customer.subscription.updated');
+    await deliverAll(w);
+    expect(await planOf(w, a)).toBe('team');
+    expect(errors(w)).toHaveLength(1);
     // It ends like any other.
     w.stripe.change(id, { status: 'canceled' }, 'customer.subscription.deleted');
     await deliverAll(w);
@@ -552,12 +637,67 @@ describe('the webhook: what Stripe says', () => {
     expect(await planOf(w, a)).toBe('team');
   });
 
-  it('a subscription Stripe does not know is nobody\'s: acknowledged, nothing changed', async () => {
+  it('a subscription Stripe does not know, of a customer of an account here, changes nothing, and the operator is told (the key and the events are not of the same mode): no quiet warning', async () => {
     const w = on();
     const a = await signIn(w, USER_A, TOKEN_A);
     await w.app.startCheckout(a.write, 'team');
+    w.fromNowOn();
     await send(w, signed(w, 'customer.subscription.created', { id: 'sub_none', customer: 'cus_sim1' }));
     expect(await row(w, a)).toStrictEqual({ customerId: 'cus_sim1', rev: 0 });
+    expect(errors(w)).toEqual([{ level: 'error', message: expect.stringContaining('does not know'), data: { orgId: a.orgId } }]);
+    expect(warned(w)).toEqual([]);
+    // (Acknowledged: Stripe does not send it again and again.)
+    expect(await w.config.list('billing:event:')).toHaveLength(1);
+  });
+
+  it('an event whose handling stopped half-way without a failure (the function died while Stripe was asked) is acted on when Stripe sends it again', async () => {
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    const id = await subscribe(w, a, 'team');
+    w.stripe.change(id, { status: 'canceled' }, 'customer.subscription.deleted');
+    const [ended] = w.stripe.take() as [StripeDelivery];
+    // The first delivery never gets its answer from Stripe, and nothing ends it.
+    const within = w.stripeGateway.within;
+    deadlines(w, new AbortController().signal);
+    void send(w, ended);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await w.config.list('billing:event:evt_sim4')).toEqual([]);
+    w.stripeGateway.within = within;
+    delete (w.stripeGateway as Partial<typeof w.stripeGateway>).subscription;
+    await send(w, ended);
+    expect((await billingOf(w, a))?.status).toBe('canceled');
+    expect(await planOf(w, a)).toBe('free');
+    expect(await w.config.list('billing:event:evt_sim4')).toHaveLength(1);
+  });
+
+  it('everything one event asks of Stripe shares one deadline of ten seconds, inside the time the function has: when it passes, the answer is "busy" and the event is not taken for done', async () => {
+    expect(BILLING_BUDGET_MS).toBe(10_000);
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    // Two payment pages are paid: the event of the second one asks about both subscriptions and ends one (three requests).
+    await w.app.startCheckout(a.write, 'team');
+    await w.app.startCheckout(a.write, 'business');
+    w.stripe.pay('cs_sim1');
+    await deliverAll(w);
+    const second = w.stripe.pay('cs_sim2').id;
+    const [completed, created] = w.stripe.take() as [StripeDelivery, StripeDelivery];
+    const asked = deadlines(w);
+    w.stripe.requests.length = 0;
+    await send(w, completed);
+    expect(asked).toEqual([BILLING_BUDGET_MS]);
+    expect(apiCalls(w)).toEqual(['GET /v1/subscriptions/sub_sim2', 'GET /v1/subscriptions/sub_sim1', 'DELETE /v1/subscriptions/sub_sim2']);
+    expect(stripeSub(w, second)?.status).toBe('canceled');
+    // Stripe does not answer in time.
+    const deadline = new AbortController();
+    const late = deadlines(w, deadline.signal);
+    w.fromNowOn();
+    const sending = send(w, created);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    deadline.abort();
+    await expectAppError(sending, 'busy');
+    expect(late).toEqual([BILLING_BUDGET_MS]);
+    expect(errors(w)).toEqual([{ level: 'error', message: expect.any(String), data: { status: 0, code: 'network' } }]);
+    expect(await w.config.list('billing:event:evt_sim5')).toEqual([]);
   });
 });
 
@@ -654,7 +794,45 @@ describe('the webhook: one subscription per account', () => {
     expect(stripeSub(w, first)?.status).toBe('active');
     expect(await planOf(w, a)).toBe('team');
     expect((await row(w, a)).subscriptionId).toBe(first);
-    expect(errors(w)).toEqual([{ level: 'error', message: expect.stringContaining('refund'), data: { orgId: a.orgId } }]);
+    expect(errors(w)).toEqual([refundLine(a.orgId)]);
+    expect(BILLING_REFUND).toMatch(/^a subscription was paid for and cancelled at once: refund/);
+  });
+
+  it('a second subscription that is paid while the first one was never paid for takes its place: the unpaid one is ended, and nobody loses what they paid for', async () => {
+    for (const status of ['incomplete', 'unpaid', 'paused', 'trialing'] as const) {
+      const w = on();
+      const a = await signIn(w, USER_A, TOKEN_A);
+      await w.app.startCheckout(a.write, 'personal');
+      await w.app.startCheckout(a.write, 'business');
+      const first = w.stripe.pay('cs_sim1').id;
+      w.stripe.change(first, { status });
+      await deliverAll(w);
+      expect(await planOf(w, a)).toBe('free');
+      const second = w.stripe.pay('cs_sim2').id;
+      w.fromNowOn();
+      await deliverAll(w);
+      expect(stripeSub(w, first)?.status).toBe('canceled');
+      expect(stripeSub(w, second)?.status).toBe('active');
+      expect(await planOf(w, a)).toBe('business');
+      expect((await row(w, a)).subscriptionId).toBe(second);
+      expect(errors(w)).toEqual([]);
+    }
+  });
+
+  it('of two subscriptions of which neither gives a plan the account keeps the one it has', async () => {
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    await w.app.startCheckout(a.write, 'personal');
+    await w.app.startCheckout(a.write, 'business');
+    const first = w.stripe.pay('cs_sim1').id;
+    w.stripe.change(first, { status: 'incomplete' });
+    await deliverAll(w);
+    const second = w.stripe.pay('cs_sim2').id;
+    w.stripe.change(second, { status: 'incomplete' });
+    await deliverAll(w);
+    expect(stripeSub(w, first)?.status).toBe('incomplete');
+    expect(stripeSub(w, second)?.status).toBe('canceled');
+    expect((await row(w, a)).subscriptionId).toBe(first);
   });
 
   it('a new subscription takes the place of one that is over, also when Stripe has not said yet that it is', async () => {
@@ -799,9 +977,24 @@ describe('deleting the account', () => {
     const again = await signIn(w, USER_A, TOKEN_A);
     expect(await planOf(w, again)).toBe('free');
     expect((await billingOf(w, again))?.status).toBe('canceled');
-    // What Stripe then says of it changes nothing.
+    // What Stripe then says of it changes nothing. (The owner asked for this end: nothing is to be refunded.)
     await deliverAll(w);
     expect(await planOf(w, again)).toBe('free');
+    expect(errors(w)).toEqual([]);
+  });
+
+  it('the deletion is marked as scheduled before the subscription is ended: a payment page that is paid in that very moment is not left running', async () => {
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    const { url } = await w.app.startCheckout(a.write, 'team');
+    // (Scheduling the deletion looks at the account's subscription: right then the open page is paid, and Stripe says so.)
+    justBefore(w, a.orgId, 'get', 'billing', async () => {
+      w.stripe.pay(url);
+      await deliverAll(w);
+    });
+    await w.app.deleteAccount(a.write);
+    expect(w.stripe.subscriptions.map((entry) => entry.status)).toEqual(['canceled']);
+    expect(errors(w)).toEqual([refundLine(a.orgId)]);
   });
 
   it('cancelling the deletion does not bring the subscription back: the account goes on with the free plan, and can subscribe again', async () => {
@@ -827,7 +1020,10 @@ describe('deleting the account', () => {
     w.stripe.outage = 503;
     await expectAppError(w.app.deleteAccount(a.write), 'busy');
     expect((await w.app.me(a.read)).account.deletion).toBeUndefined();
+    expect(await w.config.list('deletion:org:')).toEqual([]);
     expect(await planOf(w, a)).toBe('team');
+    // (Still signed in, still connected: nothing of the deletion was done.)
+    expect((await w.app.me(a.read)).notion.connected).toBe(true);
     w.stripe.outage = undefined;
     await w.app.deleteAccount(a.write);
     expect(stripeSub(w, id)?.status).toBe('canceled');
@@ -847,20 +1043,52 @@ describe('deleting the account', () => {
     expect(apiCalls(w)).toEqual([]);
   });
 
-  it('a subscription that is paid for after the deletion was scheduled (a payment page that was still open) is cancelled when Stripe reports it', async () => {
+  it('a subscription that is paid for after the deletion was scheduled (a payment page that was still open) is cancelled when Stripe reports it, and the operator is told once to refund it', async () => {
     const w = on();
     const a = await signIn(w, USER_A, TOKEN_A);
     const { url } = await w.app.startCheckout(a.write, 'team');
     await w.app.deleteAccount(a.write);
     const { id } = w.stripe.pay(url);
+    w.fromNowOn();
     await deliverAll(w);
     expect(stripeSub(w, id)?.status).toBe('canceled');
+    expect(errors(w)).toEqual([refundLine(a.orgId)]);
     const again = await signIn(w, USER_A, TOKEN_A);
     expect(await planOf(w, again)).toBe('free');
     // (An account that is in use keeps what it pays for.)
     const b = await signIn(w, USER_B, TOKEN_B);
     const kept = await subscribe(w, b);
     expect(stripeSub(w, kept)?.status).toBe('active');
+  });
+
+  it('a subscription that begins after the deletion was scheduled and was not paid for is cancelled too: there is nothing to refund', async () => {
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    const { url } = await w.app.startCheckout(a.write, 'team');
+    await w.app.deleteAccount(a.write);
+    const { id } = w.stripe.pay(url);
+    w.stripe.change(id, { status: 'incomplete' });
+    await deliverAll(w);
+    expect(stripeSub(w, id)?.status).toBe('canceled');
+    expect(errors(w)).toEqual([]);
+  });
+
+  it('when Stripe cannot end the subscription that was paid for after the deletion was scheduled, nothing is said of a refund yet: Stripe sends the event again', async () => {
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    const { url } = await w.app.startCheckout(a.write, 'team');
+    await w.app.deleteAccount(a.write);
+    w.stripe.pay(url);
+    const [completed] = w.stripe.take() as [StripeDelivery];
+    const within = w.stripeGateway.within.bind(w.stripeGateway);
+    w.stripeGateway.within = (ms) => {
+      const provider = within(ms);
+      // (What the gateway answers when Stripe cannot be asked: a failure of its own kind.)
+      provider.cancelSubscription = () => w.stripeGateway.cancelSubscription('not an id');
+      return provider;
+    };
+    await expectAppError(send(w, completed), 'busy');
+    expect(errors(w).map((entry) => entry.message)).not.toContain(BILLING_REFUND);
   });
 
   it('erasing the account deletes the customer at Stripe, and what led from the customer to the account', async () => {
@@ -919,6 +1147,249 @@ describe('deleting the account', () => {
     await signIn(w, USER_B, TOKEN_B, { invite });
     expect(w.stripe.customers).toEqual([{ id: 'cus_sim1', account: b.orgId, deleted: true }]);
     expect(await w.config.list('billing:customer:')).toEqual([]);
+    expect(await w.config.list('deletion:org:')).toEqual([]);
+    expect(errors(w)).toEqual([]);
+    // Somebody who had no account gives up none: nothing is marked, nothing fails.
+    await joinAs(w, a, userIdOf(3), 'ntn_NEWCOMER');
+    expect(await w.config.list('deletion:org:')).toEqual([]);
+    expect(errors(w)).toEqual([]);
+  });
+
+  it('an account with a subscription that is not over is not given up by joining another one, also while that subscription gives it no plan; once it is over, it is', async () => {
+    const w = on();
+    const { a, b } = await twoPeople(w);
+    const id = await subscribe(w, b, 'team');
+    for (const status of ['incomplete', 'unpaid', 'paused', 'trialing'] as const) {
+      w.stripe.change(id, { status }, 'customer.subscription.updated');
+      await deliverAll(w);
+      expect(await planOf(w, b)).toBe('free');
+      expect(await attemptSignIn(w, USER_B, TOKEN_B, { invite: await inviteToken(w, a) })).toEqual({ redirectUrl: joinUrl('plan') });
+    }
+    expect(w.stripe.customers[0]?.deleted).toBe(false);
+    expect(stripeSub(w, id)?.status).toBe('trialing');
+    w.stripe.change(id, { status: 'canceled' }, 'customer.subscription.deleted');
+    await deliverAll(w);
+    await joinAs(w, a, USER_B, TOKEN_B);
+    expect(w.stripe.customers[0]?.deleted).toBe(true);
+  });
+
+  it('while Stripe cannot be reached, a person joins all the same: the account they gave up is due for deletion at once, and the sweep erases it and its customer when Stripe answers again', async () => {
+    const w = on();
+    const { a, b } = await twoPeople(w);
+    await w.app.startCheckout(b.write, 'team');
+    const invite = await inviteToken(w, a);
+    w.stripe.outage = 503;
+    w.fromNowOn();
+    const joined = await signIn(w, USER_B, TOKEN_B, { invite });
+    expect(joined.orgId).toBe(a.orgId);
+    const now = w.clock.now();
+    expect(await w.config.list('deletion:org:')).toEqual([{ key: `deletion:org:${b.orgId}`, value: JSON.stringify({ scheduledAt: now, purgeAt: now }) }]);
+    expect(errors(w)).toEqual([{ level: 'error', message: expect.any(String), data: { status: 503, code: 'api_error' } }, { level: 'error', message: 'erasing an account failed', data: { orgId: b.orgId } }]);
+    expect(w.stripe.customers[0]?.deleted).toBe(false);
+    w.stripe.outage = undefined;
+    await w.app.sweep();
+    expect(w.stripe.customers[0]?.deleted).toBe(true);
+    expect(await w.config.list('deletion:org:')).toEqual([]);
+    expect(await keys(w, b.orgId)).not.toContain('billing');
+  });
+
+  it('a payment page of an account that is paid in the very moment the account is given up by joining: the subscription ends with the customer, and the operator is told to refund it', async () => {
+    const w = on();
+    const { a, b } = await twoPeople(w);
+    const { url } = await w.app.startCheckout(b.write, 'team');
+    const invite = await inviteToken(w, a);
+    // (Joining looks at the billing of the account that is given up, finds no subscription, and comes to erase it: right before that the page is paid.)
+    justBefore(w, b.orgId, 'get', 'billing', async () =>
+      justBefore(w, b.orgId, 'get', 'billing', async () => {
+        w.stripe.pay(url);
+        await deliverAll(w);
+      }),
+    );
+    w.fromNowOn();
+    await signIn(w, USER_B, TOKEN_B, { invite });
+    expect(w.stripe.subscriptions.map((entry) => entry.status)).toEqual(['canceled']);
+    expect(errors(w)).toEqual([refundLine(b.orgId)]);
+  });
+
+  it('a payment page that is paid after joining found the account empty, before the account is marked as going: the subscription ends with the customer, and the operator is told to refund it', async () => {
+    const w = on();
+    const { a, b } = await twoPeople(w);
+    const { url } = await w.app.startCheckout(b.write, 'team');
+    const invite = await inviteToken(w, a);
+    justBefore(w, undefined, 'set', `deletion:org:${b.orgId}`, async () => {
+      w.stripe.pay(url);
+      await deliverAll(w);
+      expect(await storedPlan(w, b.orgId)).toBe('team');
+    });
+    w.fromNowOn();
+    await signIn(w, USER_B, TOKEN_B, { invite });
+    expect(w.stripe.subscriptions.map((entry) => entry.status)).toEqual(['canceled']);
+    expect(w.stripe.customers[0]?.deleted).toBe(true);
+    expect(errors(w)).toEqual([refundLine(b.orgId)]);
+  });
+
+  it('a payment that Stripe reports only after the account was given up or erased (its customer is gone here): the operator is told to refund it, by the event that completes the purchase and by no other', async () => {
+    const w = on();
+    const { a, b } = await twoPeople(w);
+    const { url } = await w.app.startCheckout(b.write, 'team');
+    w.stripe.pay(url);
+    await joinAs(w, a, USER_B, TOKEN_B);
+    expect(w.stripe.subscriptions.map((entry) => entry.status)).toEqual(['canceled']);
+    w.fromNowOn();
+    const asked = w.stripe.requests.length;
+    await deliverAll(w);
+    expect(errors(w)).toEqual([refundLine(b.orgId)]);
+    // (The other three: about the subscription, its invoice and its end. Nobody's.)
+    expect(warned(w)).toHaveLength(3);
+    expect(w.stripe.requests).toHaveLength(asked);
+    // Acted on once.
+    expect(await w.config.list('billing:event:')).toHaveLength(4);
+  });
+});
+
+describe('the sweep: what no event brought', () => {
+  const DAY = 24 * 3600;
+  /** `count` accounts, each with a paid subscription (customer `cus_sim<n>`, subscription `sub_sim<n>`). */
+  async function payers(w: World, count: number): Promise<Person[]> {
+    const people: Person[] = [];
+    for (let n = 1; n <= count; n += 1) {
+      const person = await signIn(w, userIdOf(n), `ntn_PAYER-${n}`);
+      await subscribe(w, person);
+      people.push(person);
+    }
+    return people;
+  }
+
+  it('a subscription that ended at Stripe without the event ever arriving: a day after the end of the paid period the sweep asks Stripe, and the account is back on the free plan', async () => {
+    expect(BILLING_OVERDUE_SECONDS).toBe(DAY);
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    const id = await subscribe(w, a, 'team');
+    w.stripe.change(id, { status: 'canceled' });
+    w.stripe.requests.length = 0;
+    // The paid period ends on NEXT_MONTH (31 days on); until a day after it, nothing is asked.
+    w.clock.advance(31 * DAY + BILLING_OVERDUE_SECONDS);
+    await w.app.sweep();
+    expect(apiCalls(w)).toEqual([]);
+    expect(await storedPlan(w, a.orgId)).toBe('team');
+    w.clock.advance(1);
+    const asked = deadlines(w);
+    await w.app.sweep();
+    expect(apiCalls(w)).toEqual([`GET /v1/subscriptions/${id}`]);
+    expect(asked).toEqual([BILLING_BUDGET_MS]);
+    expect(await row(w, a)).toMatchObject({ status: 'canceled', subscriptionId: id });
+    expect(await storedPlan(w, a.orgId)).toBe('free');
+    // Done: the next sweep asks nothing.
+    await w.app.sweep();
+    expect(apiCalls(w)).toHaveLength(1);
+    expect(errors(w)).toEqual([]);
+  });
+
+  it('a subscription that was renewed without the event ever arriving is brought up to date too, and so is a plan that is not the one the subscription gives', async () => {
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    const id = await subscribe(w, a, 'team');
+    w.stripe.change(id, { periodEnd: Date.parse('2026-03-01T00:00:00.000Z') / 1000 });
+    await w.config.forOrg(a.orgId).set('plan', JSON.stringify({ plan: 'free', extraSeconds: 0 }));
+    w.clock.advance(32 * DAY + 1);
+    await w.app.sweep();
+    expect(await row(w, a)).toMatchObject({ status: 'active', currentPeriodEnd: '2026-03-01T00:00:00.000Z' });
+    expect(await storedPlan(w, a.orgId)).toBe('team');
+    // Up to date: nothing more is asked until that period is over for a day.
+    w.stripe.requests.length = 0;
+    await w.app.sweep();
+    expect(apiCalls(w)).toEqual([]);
+  });
+
+  it('asks about no account whose subscription gives no plan, or that has none: an ended one, an unpaid one, a customer that never bought', async () => {
+    const w = on();
+    const [a, b, c] = (await payers(w, 2)).concat(await signIn(w, userIdOf(3), 'ntn_PAYER-3')) as [Person, Person, Person];
+    await w.app.startCheckout(c.write, 'team');
+    // (And what leads from a customer to an account that has no billing at all: a purchase that stopped half-way.)
+    await w.config.set('billing:customer:cus_lost', 'org_gone');
+    w.stripe.change('sub_sim1', { status: 'canceled' }, 'customer.subscription.deleted');
+    w.stripe.change('sub_sim2', { status: 'unpaid' }, 'customer.subscription.updated');
+    await deliverAll(w);
+    w.stripe.requests.length = 0;
+    w.clock.advance(400 * DAY);
+    await w.app.sweep();
+    expect(apiCalls(w)).toEqual([]);
+    expect([await row(w, a), await row(w, b)]).toMatchObject([{ status: 'canceled' }, { status: 'unpaid' }]);
+  });
+
+  it('looks at five accounts per sweep, taking turns from where the last sweep stopped: every account gets its turn, however many there are', async () => {
+    expect(BILLING_RECONCILE_ROWS).toBe(5);
+    const w = on();
+    const people = await payers(w, 7);
+    for (const subscription of w.stripe.subscriptions) w.stripe.change(subscription.id, { status: 'canceled' });
+    w.clock.advance(32 * DAY + 1);
+    const plans = () => Promise.all(people.map((person) => storedPlan(w, person.orgId)));
+    await w.app.sweep();
+    expect(await plans()).toEqual(['free', 'free', 'free', 'free', 'free', 'team', 'team']);
+    expect(await w.config.get('billing.reconcileCursor')).toBe('5');
+    // The second sweep: the last two, and on from the first.
+    w.stripe.change('sub_sim1', { status: 'active' });
+    await w.config.forOrg((people[0] as Person).orgId).set('billing', JSON.stringify({ ...(await row(w, people[0] as Person)), status: 'active' }));
+    w.stripe.change('sub_sim4', { status: 'active' });
+    await w.config.forOrg((people[3] as Person).orgId).set('billing', JSON.stringify({ ...(await row(w, people[3] as Person)), status: 'active' }));
+    w.stripe.requests.length = 0;
+    await w.app.sweep();
+    expect(apiCalls(w)).toEqual(['GET /v1/subscriptions/sub_sim6', 'GET /v1/subscriptions/sub_sim7', 'GET /v1/subscriptions/sub_sim1']);
+    expect(await plans()).toEqual(['team', 'free', 'free', 'free', 'free', 'free', 'free']);
+    expect(await w.config.get('billing.reconcileCursor')).toBe('3');
+    w.stripe.requests.length = 0;
+    await w.app.sweep();
+    expect(apiCalls(w)).toEqual(['GET /v1/subscriptions/sub_sim4', 'GET /v1/subscriptions/sub_sim1']);
+    expect(await w.config.get('billing.reconcileCursor')).toBe('1');
+  });
+
+  it('with fewer accounts than one sweep looks at, each is looked at once per sweep; with no customer at all nothing is kept', async () => {
+    const w = on();
+    await w.app.sweep();
+    expect(await w.config.get('billing.reconcileCursor')).toBeUndefined();
+    await payers(w, 2);
+    for (const subscription of w.stripe.subscriptions) w.stripe.change(subscription.id, { status: 'canceled' });
+    w.clock.advance(32 * DAY + 1);
+    w.stripe.requests.length = 0;
+    await w.app.sweep();
+    expect(apiCalls(w)).toEqual(['GET /v1/subscriptions/sub_sim1', 'GET /v1/subscriptions/sub_sim2']);
+    expect(await w.config.get('billing.reconcileCursor')).toBe('0');
+  });
+
+  it('an account that cannot be brought up to date now (Stripe does not answer) fails no sweep and keeps no other waiting: the operator is told which, and its next turn comes', async () => {
+    const w = on();
+    const [a, b] = (await payers(w, 2)) as [Person, Person];
+    for (const subscription of w.stripe.subscriptions) w.stripe.change(subscription.id, { status: 'canceled' });
+    w.clock.advance(32 * DAY + 1);
+    // Stripe answers nothing about the first one.
+    const within = w.stripeGateway.within.bind(w.stripeGateway);
+    w.stripeGateway.within = (ms) => {
+      const provider = within(ms);
+      const subscription = provider.subscription.bind(provider);
+      provider.subscription = (id) => (id === 'sub_sim1' ? w.stripeGateway.cancelSubscription('not an id') : subscription(id));
+      return provider;
+    };
+    w.fromNowOn();
+    await w.app.sweep();
+    expect(errors(w)).toEqual([{ level: 'error', message: expect.any(String), data: { status: 0, code: 'invalid_id' } }, { level: 'error', message: expect.stringContaining('asking again'), data: { orgId: a.orgId } }]);
+    expect([await storedPlan(w, a.orgId), await storedPlan(w, b.orgId)]).toEqual(['team', 'free']);
+    w.stripeGateway.within = within;
+    await w.app.sweep();
+    expect(await storedPlan(w, a.orgId)).toBe('free');
+  });
+
+  it('an account whose deletion is scheduled and whose subscription went on all the same (it could not be ended then) has it ended, and the operator is told to refund what was taken since', async () => {
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    const id = await subscribe(w, a, 'team');
+    // (The mark of the deletion, without its subscription having been ended: a function that died in between.)
+    await w.config.set(`deletion:org:${a.orgId}`, JSON.stringify({ scheduledAt: T0, purgeAt: '2027-01-01T00:00:00.000Z' }));
+    w.clock.advance(32 * DAY + 1);
+    w.fromNowOn();
+    await w.app.sweep();
+    expect(stripeSub(w, id)?.status).toBe('canceled');
+    expect(errors(w)).toEqual([refundLine(a.orgId)]);
+    expect(await storedPlan(w, a.orgId)).toBe('free');
   });
 });
 

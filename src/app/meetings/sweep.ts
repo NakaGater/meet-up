@@ -8,6 +8,7 @@ import type { Detection, MeetingSourceProvider, SourceRegistry, WatchedResourceK
 import { chainRecovery } from '../../core/transcript.js';
 import type { MeetingSource } from '../../core/types.js';
 import type { Accounts } from '../accounts.js';
+import type { Subscriptions } from '../billing.js';
 import type { CreatedMeeting } from '../app.js';
 import { ORG_PURGE_MEETINGS, SWEEP_PURGES, SWEEP_WATCH_ORGS, SWEEP_WATCH_READS, SWEEP_WATCH_READS_PER_ORG } from '../config.js';
 import type { Creation } from './creation.js';
@@ -17,7 +18,7 @@ import type { Metering } from '../metering.js';
 
 type Watching = Pick<Accounts, 'watchedPageIds' | 'releaseUnlistedClaims' | 'unreadablePages' | 'claimOf' | 'pageUnreadable' | 'pageRead' | 'purgeOrgs' | 'purged'>;
 
-export function createSweep(k: Kernel, sources: SourceRegistry, accounts: Watching, creation: Pick<Creation, 'ensureAll'>, metering: Pick<Metering, 'forgetMeeting'>) {
+export function createSweep(k: Kernel, sources: SourceRegistry, accounts: Watching, creation: Pick<Creation, 'ensureAll'>, metering: Pick<Metering, 'forgetMeeting'>, subscriptions: Pick<Subscriptions, 'reconcile'>) {
   const { deps, config, meetings, connections, scheduler, clock, log, ref, orgConfig, drop } = k;
   const { ensureAll } = creation;
 
@@ -161,6 +162,7 @@ export function createSweep(k: Kernel, sources: SourceRegistry, accounts: Watchi
       await recoverChains();
       await resumeDeletions();
       await purgeDeletedAccounts();
+      await subscriptions.reconcile();
       const created: CreatedMeeting[] = [];
       for (const provider of sources.all()) {
         // The accounts' watched resources before the default org's query: a failure there (it fails the sweep, as

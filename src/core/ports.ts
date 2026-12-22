@@ -575,7 +575,7 @@ export interface IdentityProvider {
  * else) when the provider did not do what was asked.
  */
 export interface BillingGateway {
-  /** Makes the customer of account `accountId` (which the customer is labelled with) and resolves with its id. Asked twice for one account within a day, it is the same customer. */
+  /** Makes a customer for account `accountId` (which the customer is labelled with) and resolves with its id. Asked twice, it makes two: the caller keeps one. */
   createCustomer(accountId: string): Promise<string>;
   /**
    * Begins the purchase of a subscription to `plan` for the customer, on a payment page of the provider:
@@ -590,6 +590,8 @@ export interface BillingGateway {
   cancelSubscription(id: string): Promise<Subscription>;
   /** Deletes the customer and what the provider holds of it (its subscriptions end with it). A customer that is gone already is fine. */
   deleteCustomer(id: string): Promise<void>;
+  /** The same provider, with ONE deadline for everything asked of what this returns: `ms` from now, all its requests together. After it, every request fails at once. */
+  within(ms: number): BillingGateway;
   /** Whether a webhook request (its body as it was sent, and its signature header) was signed by the provider, not long before or after `nowMs`. */
   verify(rawBody: string, signatureHeader: string | undefined, nowMs: number): boolean;
   /** What the body of a VERIFIED webhook request says that is acted on; undefined when it is nothing of the kind. Never throws. */

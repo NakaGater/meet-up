@@ -434,7 +434,7 @@ export function createApp(deps: Deps, config: AppConfig): App {
   return {
     ...notion.routes,
     ...slack.routes,
-    ...createSweep(k, sources, accounts, creation, metering),
+    ...createSweep(k, sources, accounts, creation, metering, subscriptions),
     ...createManual(k, pushTokens, creation, notion.provider, notion.pages),
     ...createTicks(k, sources, { usage, links, results, transcripts, metering, accounts }),
     ...createBoards(k, sources, results, subscriptions.enabled),
