@@ -429,8 +429,8 @@ npx cdk deploy -c notionOAuthClientId=&lt;クライアント ID&gt; -c monthlyAi
 <p>決済は既定で<strong>無効</strong>です。下の 5 つの設定がすべてそろったときだけ有効になり、一部だけではデプロイも起動も失敗します（<a href="spec.html#ac-bill">SPEC-BILL-01</a>、設計は <a href="architecture.html#adr-billing">ADR-26</a>、脅威は <a href="security.html#billing">セキュリティ</a>）。前提：Notion でサインインするアカウント（<a href="#notion-oauth">5.</a>）が有効であること。まず Stripe の<strong>テスト環境</strong>で最後まで通してから、本番の鍵で同じことをしてください。</p>
 <ol>
 <li><strong>商品と価格を 3 つ作る</strong>（Stripe のダッシュボード → 商品カタログ）。パーソナル 980 円、チーム 4,980 円、ビジネス 14,800 円。どれも<strong>継続・毎月・日本円・税込（<code>tax_behavior: inclusive</code>）</strong>の価格を 1 つずつ。それぞれの価格 ID（<code>price_…</code>）を控えます。金額は <code>src/core/plans.ts</code> と同じにします（画面はそちらを表示します）。</li>
-<li><strong>カスタマーポータルを設定する</strong>（設定 → Billing → カスタマーポータル）。有効にするもの：支払い方法の更新、請求履歴、<strong>サブスクリプションの変更（上の 3 つの商品のあいだだけ）</strong>、<strong>解約（期間の終わりに）</strong>。数量の変更と一時停止は無効のままにします。</li>
-<li><strong>再試行が尽きたときの扱い</strong>（設定 → Billing → サブスクリプションとメール）：「すべての再試行が失敗したらサブスクリプションをキャンセル」を選びます（「未払いにする」だと、アカウントは無料プランに戻りますが、新しく申し込めるのは管理画面で直したあとになります）。支払い失敗と領収書のメールは Stripe から送る設定にします（このシステムはメールを送りません）。</li>
+<li><strong>カスタマーポータルを設定する</strong>（設定 → Billing → カスタマーポータル）。有効にするもの：支払い方法の更新、請求履歴、<strong>解約（期間の終わりに）</strong>。<strong>「顧客がプランを切り替えられる」（サブスクリプションの更新）は、必ず無効のままにします</strong>：開始の時点では、プランの切り替えを提供しません（有効にすると、上のプランへの切り替えが、差額の支払いの成否と関係なくその場で反映されるおそれがあります。確かめていません）。プランを変えたいお客さまは、解約し、契約が終わってから申し込み直します（画面と規約にそう書いてあります）。数量の変更と一時停止も無効のままにします。</li>
+<li><strong>再試行が尽きたときの扱い</strong>（設定 → Billing → サブスクリプションとメール）：「すべての再試行が失敗したらサブスクリプションを<strong>キャンセル</strong>」を選びます。<strong>これは必須です</strong>：「未払いにする」「そのままにする」だと、サブスクリプションが終わらないまま残り、アカウントは無料プランに戻っても、新しい申し込みは断られ（409）、そのアカウントを手放して別のアカウントに参加することもできません。支払い失敗と領収書のメールは Stripe から送る設定にします（このシステムはメールを送りません）。</li>
 <li><strong>API キー</strong>：制限つきキーを作ります。書き込み：Customers、Checkout Sessions、Customer portal、Subscriptions。ほかは「なし」。</li>
 <li><strong>秘密を置いてデプロイする</strong>：
 <pre><code>aws ssm put-parameter --name /meet-up/stripe-secret-key --type SecureString --value 'rk_…'
@@ -443,18 +443,22 @@ npx cdk deploy … -c stripePricePersonal=price_… -c stripePriceTeam=price_…
 <p><strong>公開前の確認</strong>（テスト環境で）：</p>
 <ul>
 <li>アカウント画面の「プランと利用状況」に「月額（税込）」と「このプランにする」が出る。テストカードで支払うと、数秒でプランが変わり、「次回の更新日」が出る。</li>
-<li>「お支払いと契約の管理」からポータルが開き、プランの変更と解約の予約が画面に反映される（終了日の知らせ）。</li>
+<li>「お支払いと契約の管理」からポータルが開き、解約の予約が画面に反映される（終了日の知らせ）。<strong>ポータルに、プランを切り替える操作が出ていない</strong>。</li>
 <li>支払いに失敗するテストカードに替えて更新を進めると、「お支払いを確認できませんでした」が出て、プランは続く。解約されると無料プランに戻る。</li>
 <li>Stripe の Webhook の画面で、配信がすべて 200 になっている（400 が続くなら署名の秘密が違います。503 は Stripe が自動で送り直します）。</li>
 <li>アカウントの削除を予約すると、Stripe でサブスクリプションが解約されている。</li>
+<li>再試行をすべて失敗させると、サブスクリプションが <code>canceled</code> になり（<code>unpaid</code> で残らない）、アカウント画面で申し込み直せる。</li>
 <li>紹介ページ（<code>web/welcome.html</code>）の料金の欄の「予定価格」「ベータ期間中は無料」の文と、法務ページの草案（<a href="#legal-drafts">下</a>）を、有料の開始に合わせて書き換えた。お知らせを申し込んだ人（<a href="#plan-interest">一覧</a>）に知らせた。</li>
 </ul>
 <p><strong>運用で知っておくこと</strong>：</p>
 <ul>
-<li><strong>ログ</strong>（http 関数）：<code>billing webhook refused</code>（署名の合わない要求。続くなら秘密の食い違いか攻撃）、<code>a second subscription of an account was paid and cancelled: refund its payment at the payment provider</code>（<strong>要対応</strong>：Stripe でその支払いを返金する）、<code>a subscription has a price that is none of the plans</code>（Stripe 側で 3 つ以外の価格に変えられた。ポータルの設定を確認）、<code>the payment provider did not do what was asked</code>（Stripe の障害や鍵の権限不足。状態コードつき）。これらに専用のアラームはありません。</li>
+<li><strong>返金が要る知らせ</strong>（アラーム <code>BillingRefundNeededAlarm</code>、<a href="#ops-alarms">知らせが届いたら</a>）：ログの <code>a subscription was paid for and cancelled at once: refund the payment at the payment provider</code>（http・sweep 関数、<code>orgId</code> つき）は、<strong>支払いを受けたサブスクリプションを、このシステムがすぐ解約した</strong>ことを表します（同じアカウントの 2 つ目の支払い、削除の予約のあとの支払い、手放した・消去したアカウントへの支払い）。<strong>要対応</strong>：Stripe のダッシュボードで、メタデータの <code>account</code> がその <code>orgId</code> の顧客を探し、その支払いを返金します。自動では返金されません。</li>
+<li><strong>そのほかのログ</strong>（http 関数。専用のアラームはありません）：<code>billing webhook refused</code>（署名の合わない要求。続くなら秘密の食い違いか攻撃）、<code>a subscription has a price that is none of the plans</code>（Stripe 側で 3 つ以外の価格に変えられた。<strong>そのアカウントは、続くあいだ無料プラン</strong>になります。ダッシュボードで価格を戻すか、ポータルの設定を確認）、<code>the payment provider does not know a subscription of a customer of an account</code>（鍵と Webhook が、テストと本番・別のアカウントで食い違っている）、<code>the payment provider did not do what was asked</code>（Stripe の障害や鍵の権限不足、10 秒の期限切れ。状態コードつき）、<code>asking again about a subscription whose paid period is over failed</code>（sweep 関数。巡回の読み直しができなかった。次の順番でやり直します）、<code>an account has a customer at the payment provider, and billing is off</code>（下の「決済を無効に戻す前に」）。</li>
+<li><strong>届かなかった知らせは、巡回が直します</strong>：プランを与えているのに、支払い済みの期間の終わりから 1 日を過ぎたままのアカウントは、巡回（毎分、顧客のあるアカウントを 5 つずつ順番に）が Stripe から読み直します。届かなかった解約は、遅くとも「期間の終わり＋ 1 日＋一巡」で無料プランに戻ります。Webhook の配信が 400・503 のまま続いていないかは、Stripe の Webhook の画面で見てください。</li>
+<li><strong>契約はアカウントのもの</strong>です：だれが支払ったかは記録していません。支払ったオーナーが退出した・外されたあとも請求は続き、その人はもう管理画面を開けません（画面と規約で先に知らせています）。本人から解約や返金の申し出があったら、残っているオーナーに解約してもらうか、Stripe のダッシュボードで解約・返金します。</li>
 <li><strong>運用者がプランを手で変える</strong>（<code>PUT /api/admin/accounts/{id}/plan</code>）のは今までどおりできますが、サブスクリプションのあるアカウントでは、次の Stripe のイベント（更新・変更・支払い）でサブスクリプションのプランに戻ります。追加時間はそのまま残ります。</li>
-<li><strong>返金・個別の対応</strong>は Stripe のダッシュボードで行います。そこでの解約やプランの変更は、Webhook で反映されます。</li>
-<li><strong>決済を無効に戻す前に</strong>、Stripe ですべてのサブスクリプションを解約してください（無効のあいだは、アカウントの削除でも解約されません）。</li>
+<li><strong>返金・個別の対応</strong>は Stripe のダッシュボードで行います。そこでの解約は、Webhook で反映されます（ダッシュボードで 3 つの価格のあいだで変えたときも、次の知らせでそのプランになります）。</li>
+<li><strong>決済を無効に戻す前に</strong>、Stripe ですべてのサブスクリプションを解約してください。無効のあいだ、契約の続いているアカウントの削除の予約と、Stripe の顧客のあるアカウントの消去（今すぐ削除・30 日後の巡回・参加で手放す）は<strong>断られ</strong>（503）、<code>an account has a customer at the payment provider, and billing is off</code> と <code>erasing an account failed</code>（<code>AccountEraseFailedAlarm</code>）がログに出続けます。決済を有効に戻せば、次の巡回で消去されます。</li>
 <li><strong>手元で試す</strong>：<code>npm run dev</code> のサーバーは模擬の Stripe を持ちます。<code>curl -X POST localhost:8787/dev/billing -H 'content-type: application/json' -d '{"on":true}'</code> で有効にすると、「このプランにする」はその場で支払い済みになって戻ります（<a href="api.html#local-api">ローカルのエンドポイント</a>）。</li>
 </ul>
 
@@ -606,6 +610,7 @@ node extension/build.mjs</code></pre></li>
 <tr><th><code>FreeAiPoolExhaustedAlarm</code></th><td>無料プラン全体の今月の AI 時間（<code>monthlyAiHoursCap</code>）を使い切った。月が替わるまで、無料プランのアカウントの AI 要約が止まる（有料プランは動く）。月に 1 回だけ鳴る</td><td>想定内なら何もしない（有料への案内の好機）。続けたいときは <code>-c monthlyAiHoursCap=&lt;今より大きい時間&gt;</code>。上げた分だけ LLM の費用の上限も増える</td></tr>
 <tr><th><code>LiveBoardCapReachedAlarm</code></th><td>無料プランのアカウント全体の同時ライブボード数（<code>maxLiveAccountMeetings</code>、既定 100）に達し、新しい会議にボードが作られず待たされている。ログが 3 時間途切れると OK に戻る</td><td>待ちが続くなら <code>-c maxLiveAccountMeetings=&lt;今より大きい数&gt;</code>。上げる前に、1 つのアカウントが大量に占めていないか（ログの <code>orgId</code>）を確認</td></tr>
 <tr><th><code>AccountEraseFailedAlarm</code></th><td>アカウントの削除（消去）が 1 時間に 1 回以上失敗した。巡回（sweep）が毎分やり直すので、一時的なら自然に直る</td><td>次のメール（下）が来なければ急がない。sweep 関数のログで <code>erasing an account failed</code>、<code>removing the tokens of an erased account failed</code>、<code>removing what is left of a deleted account failed</code> を探す（<code>orgId</code> だけが出ます。人の情報は出ません）</td></tr>
+<tr><th><code>BillingRefundNeededAlarm</code></th><td>支払いを受けたサブスクリプションを、このシステムがすぐ解約した（同じアカウントの 2 つ目の支払い、削除の予約のあとの支払い、手放した・消去したアカウントへの支払い）。お客さまに請求が残っている。1 時間に 1 件で鳴る</td><td>http・sweep 関数のログで <code>a subscription was paid for and cancelled at once</code> を探し（<code>orgId</code> だけが出ます）、Stripe のダッシュボードで、メタデータの <code>account</code> がその <code>orgId</code> の顧客の支払いを返金する（<a href="#billing">有料プラン</a>）</td></tr>
 <tr><th><code>AccountEraseStillFailingAlarm</code></th><td>削除の失敗が 3 時間続けて起きている。お客さまの削除の依頼が果たせていない</td><td>sweep のログの失敗の直前の AWS のエラー（DynamoDB・KMS・SSM の権限や障害）を調べて直す。直れば次の巡回で自動的に消去される。削除を求めた人のデータが残り続けるので、早めに</td></tr>
 <tr><th><code>HttpThrottledAlarm</code></th><td>http 関数が同時実行の上限（<code>httpConcurrency</code>、既定 20）に達し、リクエストが断られている（5 分に 5 件以上が、15 分のうち 2 回）</td><td>利用が増えているなら <code>-c httpConcurrency=&lt;今より大きい数&gt;</code>（AWS アカウントの同時実行の枠の範囲で）。攻撃なら WAF のブロックを確認</td></tr>
 <tr><th><code>ApiServerErrorsAlarm</code></th><td>HTTP API が 5xx を返している（5 分に 10 件以上が 15 分のうち 2 回）。サーバー側の障害</td><td>http 関数のログの <code>level: error</code>、<code>HttpErrorsAlarm</code>、<code>DynamoThrottledAlarm</code> を合わせて確認</td></tr>
@@ -614,7 +619,7 @@ node extension/build.mjs</code></pre></li>
 </tbody></table></div>
 <p><strong>メールの宛先を設定する／確かめる</strong>：<code>cdk deploy -c alarmEmail=あなた@example.com</code>（メールアドレスはリポジトリには書きません。形が正しくない値は、デプロイの前に拒否されます）。デプロイ直後に AWS から<strong>確認のメール（件名は「AWS Notification - Subscription Confirmation」）</strong>が届くので、本文の「Confirm subscription」を押すまで、アラームのメールは届きません。確かめるには、SNS のコンソールで <code>AlarmTopic</code> の購読の状態が「確認済み」であること、そしてテスト送信（トピックの「メッセージを発行」）が届くことを見ます。<code>alarmEmail</code> を付けないデプロイでも、トピックとアラームは作られます（CloudWatch の画面で見られ、購読者がいないだけです）。</p>
 <p><strong>宛先を増やす・Slack にも送る</strong>：トピックは 1 つなので、SNS のコンソールで購読を足すだけです（メールをもう 1 つ追加する、または AWS Chatbot で Slack のチャンネルをこのトピックに結びつける）。コンソールで足した購読は、次のデプロイでも消えません（CDK が管理するのは <code>alarmEmail</code> の 1 件だけ）。</p>
-<p>費用：アラームと、ログの行を数える独自メトリクスで、<strong>月 3.10 米ドル（定価。それまで 1.00 米ドル）</strong>です。アカウントの常時無料枠（アラーム 10・メトリクス 10）の範囲では 0.60 米ドル（<a href="cost.html">試算</a>）。数えるのは、アプリのログの行の<strong>文章の頭</strong>です。その文章を直したときは、<code>infra/test</code> が失敗して知らせます（アラームが黙って効かなくなるのを防ぎます）。WAF のブロックの急増は、通知が増えすぎるので、あえて独立のアラームにしていません（<code>ApiClientErrorsAlarm</code> と WAF のメトリクスで見られます）。</p>
+<p>費用：アラームと、ログの行を数える独自メトリクスで、<strong>月 3.50 米ドル（定価。それまで 1.00 米ドル）</strong>です。アカウントの常時無料枠（アラーム 10・メトリクス 10）の範囲では 0.70 米ドル（<a href="cost.html">試算</a>）。数えるのは、アプリのログの行の<strong>文章の頭</strong>です。その文章を直したときは、<code>infra/test</code> が失敗して知らせます（アラームが黙って効かなくなるのを防ぎます）。WAF のブロックの急増は、通知が増えすぎるので、あえて独立のアラームにしていません（<code>ApiClientErrorsAlarm</code> と WAF のメトリクスで見られます）。</p>
 
 <h3 id="ops-logs">ログの読み方<a class="anchor" href="#ops-logs" aria-label="この見出しへのリンク">#</a></h3>
 <p>各 Lambda のロググループ（<code>MeetUpStack-HttpLogs…</code>、<code>…TickLogs…</code> など。2 週間保持）に、1 行 1 件の JSON が出ます。鍵・トークン・Webhook のパス・会議の内容は出ません（<a href="security.html#logging">ログに残るもの</a>）。</p>
