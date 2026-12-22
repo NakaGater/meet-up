@@ -9,9 +9,12 @@
  * The secret key, the signing secret and the text of Stripe's answers never leave this file: a failure is
  * a `BillingError` that carries a status and a short code.
  *
- * UNVERIFIED: nobody has run this against the real Stripe. It follows the documented API of version
- * STRIPE_VERSION: `POST /v1/customers`, `POST /v1/checkout/sessions`, `POST /v1/billing_portal/sessions`,
- * `GET` / `DELETE /v1/subscriptions/{id}`, `DELETE /v1/customers/{id}`, errors as `{ error: { type, code } }`.
+ * Run once against Stripe's test mode (2026-12-22): every request below was accepted and its answer read
+ * (`POST /v1/customers`, `POST /v1/checkout/sessions`, `POST /v1/billing_portal/sessions`, `GET` /
+ * `DELETE /v1/subscriptions/{id}`, `DELETE /v1/customers/{id}`, 404 for what is unknown or gone).
+ * STILL UNVERIFIED: a payment made on the hosted page, a delivery to the webhook with Stripe's own
+ * signature, and the events `checkout.session.completed`, `customer.subscription.updated` / `.deleted`
+ * and `invoice.payment_failed` as Stripe sends them (events come in the account's API version, not STRIPE_VERSION).
  */
 import { randomUUID } from 'node:crypto';
 import { BillingError } from '../core/billing.js';
