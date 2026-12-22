@@ -41,7 +41,7 @@ Feature: 有料プランの申し込み（Stripe）
     And 利用者Aの画面に「に終了し、そのあとは無料プランに戻ります。」と表示される
     And 利用者Aのアカウントのプランは「team」である
 
-  @A19 @SPEC-BILL-09 @SPEC-BILL-10 @SPEC-BILL-15
+  @A19 @SPEC-BILL-09 @SPEC-BILL-15
   Scenario: 支払いに失敗しても、再試行の間はプランが続く。契約が終わると、無料プランに戻る
     Given 有料プランの決済が有効になっている
     And 顧客のNotionワークスペースに、利用者Aと利用者Bがいる
@@ -95,7 +95,7 @@ Feature: 有料プランの申し込み（Stripe）
     Then その通知は、理由を明かさずに断られる
     And 利用者Aのアカウントのプランは「personal」である
 
-  @A22 @SPEC-BILL-11 @SPEC-BILL-12
+  @A22 @SPEC-BILL-11
   Scenario: アカウントの削除を予約すると、契約は解約される。削除を取り消しても、契約は戻らない
     Given 有料プランの決済が有効になっている
     And 顧客のNotionワークスペースに、利用者Aと利用者Bがいる

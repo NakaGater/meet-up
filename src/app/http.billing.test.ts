@@ -103,7 +103,7 @@ describe('POST /api/account/billing-portal', () => {
 });
 
 describe('GET /api/me', () => {
-  it('says the state of the account\'s billing while billing is on, and no id of anything at the provider', async () => {
+  it('says the state of the billing of the account while billing is on, and no id of anything at the provider', async () => {
     const w = world();
     const a = await owner(w);
     expect((json(await w.as(a, 'GET', '/api/me')) as Record<string, unknown>).billing).toEqual({});

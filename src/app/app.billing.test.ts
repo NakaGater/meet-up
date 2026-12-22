@@ -284,7 +284,7 @@ describe('the portal', () => {
     expect(w.stripe.requests).toEqual([]);
   });
 
-  it('opens for the customer of the caller\'s own account, never another one', async () => {
+  it('opens for the customer of the account of the caller, never another one', async () => {
     const w = on();
     const { a, b } = await twoPeople(w);
     await subscribe(w, a);
@@ -742,7 +742,7 @@ describe('the operator\'s own setting of a plan', () => {
     expect(await billingOf(w, a)).toStrictEqual({});
   });
 
-  it('holds until the next event of the account\'s subscription: with a subscription, the subscription decides the plan', async () => {
+  it('holds until the next event of the subscription of the account: with a subscription, the subscription decides the plan', async () => {
     const w = on();
     const a = await signIn(w, USER_A, TOKEN_A);
     const id = await subscribe(w, a, 'personal');

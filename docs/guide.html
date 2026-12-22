@@ -19,7 +19,7 @@
 <div class="layout">
 <details class="toc" open>
 <summary>このページの目次</summary>
-<nav aria-label="このページの目次"><ol><li><a href="#start">はじめに：この手引きの使い方</a></li><li><a href="#local">手元で 3 分で試す</a><ol><li><a href="#local-manual">自分で操作してみる</a></li><li><a href="#local-slack">Slack のハドルとして試す</a></li></ol></li><li><a href="#participant">参加者向け：ボードを使う</a><ol><li><a href="#views">3 つの見方</a></li><li><a href="#topbar">画面上部の部品</a></li><li><a href="#editing">カードを直す・足す・消す</a></li><li><a href="#decisions-ui">決定を確認する・差し戻す</a></li><li><a href="#summary-edit">要約と「次に決めるべきこと」</a></li><li><a href="#catchup">途中から参加したとき：「ここまでの要点」</a></li><li><a href="#replay">議論の流れをさかのぼる（タイムライン）</a></li><li><a href="#share">共有と持ち出し</a></li><li><a href="#shortcuts">ショートカット</a></li></ol></li><li><a href="#operator">運用者向け：デプロイから運用まで</a><ol><li><a href="#deploy">1. AWS への初回デプロイ</a></li><li><a href="#notion">2. Notion の設定</a></li><li><a href="#smoke">3. 動作確認（最初の 1 回）</a></li><li><a href="#slack-setup">4. Slack の設定（任意・未検証）</a></li><li><a href="#slack-use">Slack のハドルでの使い方</a></li><li><a href="#notion-oauth">5. Notion でサインインするアカウントを使えるようにする（任意・公開コネクション）</a></li><li><a href="#team">チームで使う：メンバー、読み取り担当の引き継ぎ、アカウントの削除</a></li><li><a href="#usage-limit">プランと利用量の上限（アカウント）</a></li><li><a href="#plan-interest">上限から有料プランの案内へ：申し込みの一覧と、件数を見る（運用者）</a></li><li><a href="#manual">手動でボードを作る（管理者）</a></li><li><a href="#landing-page">紹介ページ（最初に見る 1 ページ）</a></li><li><a href="#legal-drafts">公開前の法務ページ（草案）</a></li></ol></li><li><a href="#developer">開発者向け：機能はシナリオから始める</a><ol><li><a href="#steps">ステップの語彙</a></li></ol></li><li><a href="#extension">Chrome 拡張（任意・実験的）</a></li><li><a href="#ops">運用</a><ol><li><a href="#ops-monitor">見るべきもの（監視とアラーム）</a></li><li><a href="#ops-alarms">知らせが届いたら</a></li><li><a href="#ops-logs">ログの読み方</a></li><li><a href="#ops-dlq">tick が止まった会議（DLQ）</a></li><li><a href="#ops-tuning">速さと費用の調整</a></li><li><a href="#ops-claims">ページの専有を運用者が外す</a></li><li><a href="#ops-cost">費用の歯止め</a></li><li><a href="#ops-keys">キーの更新</a></li><li><a href="#ops-data">データの保存、履歴の消去、会議の削除</a></li><li><a href="#faq">困ったとき（FAQ・トラブルシューティング）</a></li><li><a href="#uninstall">撤去</a></li></ol></li></ol></nav>
+<nav aria-label="このページの目次"><ol><li><a href="#start">はじめに：この手引きの使い方</a></li><li><a href="#local">手元で 3 分で試す</a><ol><li><a href="#local-manual">自分で操作してみる</a></li><li><a href="#local-slack">Slack のハドルとして試す</a></li></ol></li><li><a href="#participant">参加者向け：ボードを使う</a><ol><li><a href="#views">3 つの見方</a></li><li><a href="#topbar">画面上部の部品</a></li><li><a href="#editing">カードを直す・足す・消す</a></li><li><a href="#decisions-ui">決定を確認する・差し戻す</a></li><li><a href="#summary-edit">要約と「次に決めるべきこと」</a></li><li><a href="#catchup">途中から参加したとき：「ここまでの要点」</a></li><li><a href="#replay">議論の流れをさかのぼる（タイムライン）</a></li><li><a href="#share">共有と持ち出し</a></li><li><a href="#shortcuts">ショートカット</a></li></ol></li><li><a href="#operator">運用者向け：デプロイから運用まで</a><ol><li><a href="#deploy">1. AWS への初回デプロイ</a></li><li><a href="#notion">2. Notion の設定</a></li><li><a href="#smoke">3. 動作確認（最初の 1 回）</a></li><li><a href="#slack-setup">4. Slack の設定（任意・未検証）</a></li><li><a href="#slack-use">Slack のハドルでの使い方</a></li><li><a href="#notion-oauth">5. Notion でサインインするアカウントを使えるようにする（任意・公開コネクション）</a></li><li><a href="#team">チームで使う：メンバー、読み取り担当の引き継ぎ、アカウントの削除</a></li><li><a href="#usage-limit">プランと利用量の上限（アカウント）</a></li><li><a href="#billing">有料プラン（Stripe）を始める（運用者・任意・本物の Stripe では未検証）</a></li><li><a href="#plan-interest">上限から有料プランの案内へ：申し込みの一覧と、件数を見る（運用者）</a></li><li><a href="#manual">手動でボードを作る（管理者）</a></li><li><a href="#landing-page">紹介ページ（最初に見る 1 ページ）</a></li><li><a href="#legal-drafts">公開前の法務ページ（草案）</a></li></ol></li><li><a href="#developer">開発者向け：機能はシナリオから始める</a><ol><li><a href="#steps">ステップの語彙</a></li></ol></li><li><a href="#extension">Chrome 拡張（任意・実験的）</a></li><li><a href="#ops">運用</a><ol><li><a href="#ops-monitor">見るべきもの（監視とアラーム）</a></li><li><a href="#ops-alarms">知らせが届いたら</a></li><li><a href="#ops-logs">ログの読み方</a></li><li><a href="#ops-dlq">tick が止まった会議（DLQ）</a></li><li><a href="#ops-tuning">速さと費用の調整</a></li><li><a href="#ops-claims">ページの専有を運用者が外す</a></li><li><a href="#ops-cost">費用の歯止め</a></li><li><a href="#ops-keys">キーの更新</a></li><li><a href="#ops-data">データの保存、履歴の消去、会議の削除</a></li><li><a href="#faq">困ったとき（FAQ・トラブルシューティング）</a></li><li><a href="#uninstall">撤去</a></li></ol></li></ol></nav>
 </details>
 <main id="main">
 <nav class="breadcrumbs" aria-label="パンくずリスト"><ol><li><a href="index.html">meet-up ドキュメント</a></li><li aria-current="page">利用の手引き</li></ol></nav>
@@ -425,8 +425,41 @@ npx cdk deploy -c notionOAuthClientId=&lt;クライアント ID&gt; -c monthlyAi
   -d '{"plan":"personal"}'            # 追加時間を付けるなら {"plan":"personal","extraHours":5}</code></pre>
 <p><code>extraHours</code> は毎月足される時間で、省略すると 0 に戻ります。変更は次の AI の呼び出しから効きます（<a href="api.html#ep-plan">API</a>）。<strong>公開コネクションを有効にするデプロイでは、無料プラン全体の枠と新規登録のブレーキが必須です</strong>（<a href="#ops-cost">費用の歯止め</a>の <code>monthlyAiHoursCap</code>・<code>maxSignupsPerDay</code>）：無料プランのアカウントはだれでも作れるので、アカウントごとの上限だけでは、アカウントをたくさん作る悪用を止められません。無料プランは、同時に動く会議ボードも 2 つまでです。</p>
 
+<h3 id="billing">有料プラン（Stripe）を始める（運用者・任意・本物の Stripe では未検証）<a class="anchor" href="#billing" aria-label="この見出しへのリンク">#</a></h3>
+<p>決済は既定で<strong>無効</strong>です。下の 5 つの設定がすべてそろったときだけ有効になり、一部だけではデプロイも起動も失敗します（<a href="spec.html#ac-bill">SPEC-BILL-01</a>、設計は <a href="architecture.html#adr-billing">ADR-26</a>、脅威は <a href="security.html#billing">セキュリティ</a>）。前提：Notion でサインインするアカウント（<a href="#notion-oauth">5.</a>）が有効であること。まず Stripe の<strong>テスト環境</strong>で最後まで通してから、本番の鍵で同じことをしてください。</p>
+<ol>
+<li><strong>商品と価格を 3 つ作る</strong>（Stripe のダッシュボード → 商品カタログ）。パーソナル 980 円、チーム 4,980 円、ビジネス 14,800 円。どれも<strong>継続・毎月・日本円・税込（<code>tax_behavior: inclusive</code>）</strong>の価格を 1 つずつ。それぞれの価格 ID（<code>price_…</code>）を控えます。金額は <code>src/core/plans.ts</code> と同じにします（画面はそちらを表示します）。</li>
+<li><strong>カスタマーポータルを設定する</strong>（設定 → Billing → カスタマーポータル）。有効にするもの：支払い方法の更新、請求履歴、<strong>サブスクリプションの変更（上の 3 つの商品のあいだだけ）</strong>、<strong>解約（期間の終わりに）</strong>。数量の変更と一時停止は無効のままにします。</li>
+<li><strong>再試行が尽きたときの扱い</strong>（設定 → Billing → サブスクリプションとメール）：「すべての再試行が失敗したらサブスクリプションをキャンセル」を選びます（「未払いにする」だと、アカウントは無料プランに戻りますが、新しく申し込めるのは管理画面で直したあとになります）。支払い失敗と領収書のメールは Stripe から送る設定にします（このシステムはメールを送りません）。</li>
+<li><strong>API キー</strong>：制限つきキーを作ります。書き込み：Customers、Checkout Sessions、Customer portal、Subscriptions。ほかは「なし」。</li>
+<li><strong>秘密を置いてデプロイする</strong>：
+<pre><code>aws ssm put-parameter --name /meet-up/stripe-secret-key --type SecureString --value 'rk_…'
+# 署名の秘密は次の手順で分かるので、まず仮の値で作り、あとで上書きします
+aws ssm put-parameter --name /meet-up/stripe-webhook-secret --type SecureString --value 'whsec_…'
+
+npx cdk deploy … -c stripePricePersonal=price_… -c stripePriceTeam=price_… -c stripePriceBusiness=price_…</code></pre></li>
+<li><strong>Webhook のエンドポイントを作る</strong>（開発者 → Webhook）。URL は <code>https://&lt;サイト&gt;/webhooks/stripe</code>、イベントは<strong>次の 6 つだけ</strong>：<code>checkout.session.completed</code>、<code>customer.subscription.created</code>、<code>customer.subscription.updated</code>、<code>customer.subscription.deleted</code>、<code>invoice.paid</code>、<code>invoice.payment_failed</code>。表示された署名シークレット（<code>whsec_…</code>）で SSM の値を上書きします（<code>--overwrite</code>）。関数は秘密を起動時に読むので、上書きのあとは再デプロイするか、関数を更新して読み直させてください。</li>
+</ol>
+<p><strong>公開前の確認</strong>（テスト環境で）：</p>
+<ul>
+<li>アカウント画面の「プランと利用状況」に「月額（税込）」と「このプランにする」が出る。テストカードで支払うと、数秒でプランが変わり、「次回の更新日」が出る。</li>
+<li>「お支払いと契約の管理」からポータルが開き、プランの変更と解約の予約が画面に反映される（終了日の知らせ）。</li>
+<li>支払いに失敗するテストカードに替えて更新を進めると、「お支払いを確認できませんでした」が出て、プランは続く。解約されると無料プランに戻る。</li>
+<li>Stripe の Webhook の画面で、配信がすべて 200 になっている（400 が続くなら署名の秘密が違います。503 は Stripe が自動で送り直します）。</li>
+<li>アカウントの削除を予約すると、Stripe でサブスクリプションが解約されている。</li>
+<li>紹介ページ（<code>web/welcome.html</code>）の料金の欄の「予定価格」「ベータ期間中は無料」の文と、法務ページの草案（<a href="#legal-drafts">下</a>）を、有料の開始に合わせて書き換えた。お知らせを申し込んだ人（<a href="#plan-interest">一覧</a>）に知らせた。</li>
+</ul>
+<p><strong>運用で知っておくこと</strong>：</p>
+<ul>
+<li><strong>ログ</strong>（http 関数）：<code>billing webhook refused</code>（署名の合わない要求。続くなら秘密の食い違いか攻撃）、<code>a second subscription of an account was paid and cancelled: refund its payment at the payment provider</code>（<strong>要対応</strong>：Stripe でその支払いを返金する）、<code>a subscription has a price that is none of the plans</code>（Stripe 側で 3 つ以外の価格に変えられた。ポータルの設定を確認）、<code>the payment provider did not do what was asked</code>（Stripe の障害や鍵の権限不足。状態コードつき）。これらに専用のアラームはありません。</li>
+<li><strong>運用者がプランを手で変える</strong>（<code>PUT /api/admin/accounts/{id}/plan</code>）のは今までどおりできますが、サブスクリプションのあるアカウントでは、次の Stripe のイベント（更新・変更・支払い）でサブスクリプションのプランに戻ります。追加時間はそのまま残ります。</li>
+<li><strong>返金・個別の対応</strong>は Stripe のダッシュボードで行います。そこでの解約やプランの変更は、Webhook で反映されます。</li>
+<li><strong>決済を無効に戻す前に</strong>、Stripe ですべてのサブスクリプションを解約してください（無効のあいだは、アカウントの削除でも解約されません）。</li>
+<li><strong>手元で試す</strong>：<code>npm run dev</code> のサーバーは模擬の Stripe を持ちます。<code>curl -X POST localhost:8787/dev/billing -H 'content-type: application/json' -d '{"on":true}'</code> で有効にすると、「このプランにする」はその場で支払い済みになって戻ります（<a href="api.html#local-api">ローカルのエンドポイント</a>）。</li>
+</ul>
+
 <h3 id="plan-interest">上限から有料プランの案内へ：申し込みの一覧と、件数を見る（運用者）<a class="anchor" href="#plan-interest" aria-label="この見出しへのリンク">#</a></h3>
-<p>決済はまだ無いので、上限に達した人にできる案内は「有料プランが始まったら知らせる」だけです。<strong>お知らせを送る仕組みはありません</strong>：始めるときに、運用者が下の一覧を読み、自分の手段で送ります（設計は <a href="architecture.html#adr-interest">ADR-25</a>、預かるデータは <a href="security.html#conversion">セキュリティ</a>）。</p>
+<p>決済が無効なあいだ（既定。始め方は<a href="#billing">上</a>）、上限に達した人にできる案内は「有料プランが始まったら知らせる」だけです。<strong>お知らせを送る仕組みはありません</strong>：始めるときに、運用者が下の一覧を読み、自分の手段で送ります（設計は <a href="architecture.html#adr-interest">ADR-25</a>、預かるデータは <a href="security.html#conversion">セキュリティ</a>）。</p>
 <pre><code># 申し込みの一覧（メールアドレスがそのまま返ります。画面や端末の履歴の扱いに注意）
 curl "$API/api/admin/plan-interest" -H "authorization: Bearer $ADMIN_KEY"
 # 続きがあれば応答に next が付きます： ...?cursor=&lt;next&gt;
@@ -496,7 +529,7 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 </tbody></table></div>
 <p>運営者が決める、または弁護士が確認する事項は、各ページの中に <code>【要確認: …】</code> の形で見える状態で残してあります（<code>grep -c 【要確認 web/*.html</code> で数えられます）。これらをすべて埋めるか消すまで、草案の帯は外さないでください。主な項目：</p>
 <ul>
-<li><strong>運営者が決める</strong>：サービス名（現在の仮称は <code>web/src/ui/brand.json</code>。ページはビルドのときにこの名前に置き換わるので、改名はそのファイルだけ）、販売事業者（個人事業主か法人か・名称・住所・代表者・電話・問い合わせ先）、価格と税込・税別、Personal の超過の扱い、超過料金の単位、支払方法・支払時期・更新、解約・返金の方針、決済の開始時期（決済は未実装で、現在プランは運営者が設定します）、会議データの保存期間の確定値（現在は 90 日）、バックアップの保持の確認、実際のデプロイのリージョンと、本番で Bedrock か Anthropic の API のどちらを使うか、広告や自社の学習に使わない約束を書いてよいか、問い合わせ・削除請求の窓口と本人確認の方法、機密性の高い会議の利用の制限、通知の方法（メールアドレスは、有料プランの開始のお知らせを申し込んだ人の分しか保存しておらず、その目的にしか使えないため）、有料プランの開始のお知らせの送信元・送り方・配信停止の案内、Slack を提供するか。</li>
+<li><strong>運営者が決める</strong>：サービス名（現在の仮称は <code>web/src/ui/brand.json</code>。ページはビルドのときにこの名前に置き換わるので、改名はそのファイルだけ）、販売事業者（個人事業主か法人か・名称・住所・代表者・電話・問い合わせ先）、価格と税込・税別、Personal の超過の扱い、超過料金の単位、支払方法・支払時期・更新、解約・返金の方針、決済の開始時期（決済は既定で無効で、そのあいだプランは運営者が設定します。始め方は<a href="#billing">有料プラン（Stripe）を始める</a>）、適格請求書を発行しないこと（登録番号が無い）、会議データの保存期間の確定値（現在は 90 日）、バックアップの保持の確認、実際のデプロイのリージョンと、本番で Bedrock か Anthropic の API のどちらを使うか、広告や自社の学習に使わない約束を書いてよいか、問い合わせ・削除請求の窓口と本人確認の方法、機密性の高い会議の利用の制限、通知の方法（メールアドレスは、有料プランの開始のお知らせを申し込んだ人の分しか保存しておらず、その目的にしか使えないため）、有料プランの開始のお知らせの送信元・送り方・配信停止の案内、Slack を提供するか。</li>
 <li><strong>弁護士が確認する</strong>：個人情報保護法第 28 条の国外移転の文言（AWS・Anthropic・Notion・Stripe は米国の事業者）、委託か第三者提供かの整理、要配慮個人情報が含まれ得ることの扱い、AI の提供元（Bedrock・Anthropic の API）の規約で入力が学習に使われないことの確認（リポジトリの文書には記載がありません）、安全管理措置と漏えい時の報告の記載、開示等の請求の手続、同意の取り方（定型約款の要件）、責任の制限と消費者契約法、専属的合意管轄裁判所、電気通信事業法の届出・通信の秘密の要否、特定商取引法の表記が必要か・住所等の非公開の扱い、解約・返金の表記、AI の提供元の規約に照らした禁止事項、出力の権利の帰属、商標の調査、外部送信規律（今後アクセス解析を入れる場合）。</li>
 </ul>
 <p>決める前に、<code>web/privacy.html</code> の表（保存する情報・外部の事業者・Cookie）が、その時点のコードと設定に合っているかを、変更のたびに確かめてください。</p>
