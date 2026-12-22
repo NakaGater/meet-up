@@ -13,7 +13,7 @@ The main stack, `MeetUpStack`, fully serverless and pay-per-use, plus (by defaul
 | WebSocket API | `$connect`, `$disconnect`, `$default` -> `ws`; stage `prod`; throttled; access logs (30 days) |
 | EventBridge rule | `rate(1 minute)` -> `sweep`: detects meetings a webhook missed and repairs dead tick chains (`-c sweepEnabled=false`, `-c sweepRateMinutes=5`) |
 | S3 + CloudFront | private bucket (OAC); **one origin for everything**: `/api/*`, `/webhooks/*` -> HTTP API, `/ws` -> WebSocket API, the rest -> S3; security headers on every behaviour; `PriceClass_200` |
-| CloudWatch alarms | 15 alarms into one SNS topic (always created): DLQ not empty, errors of each Lambda, refused admin requests, 4xx burst; operator events from the app log (sign-up limit reached, free AI pool used up, free live-board cap reached, account erase failing / still failing); http throttles, API 5xx, DynamoDB throttles. Mail to you with `-c alarmEmail=you@example.com`; descriptions are Japanese (what happened, what to do) |
+| CloudWatch alarms | 16 alarms into one SNS topic (always created): DLQ not empty, errors of each Lambda, refused admin requests, 4xx burst; operator events from the app log (sign-up limit reached, free AI pool used up, free live-board cap reached, account erase failing / still failing, a payment to refund by hand); http throttles, API 5xx, DynamoDB throttles. Mail to you with `-c alarmEmail=you@example.com`; descriptions are Japanese (what happened, what to do) |
 | AWS Budgets | monthly cost budget, only with `-c budgetEmail=you@example.com` and/or `-c alarmEmail=…` (`-c budgetUsd=25`); it also notifies the alarm topic |
 | AWS WAF (**on by default**) | second stack `MeetUpWafStack` in us-east-1: per-IP rate limits per class of path + two AWS managed rule groups; **12 USD/month** + 0.60 USD per million requests; `-c wafEnabled=false` to opt out |
 
@@ -459,5 +459,5 @@ is about twice as large ($0.041 -> $0.082 per meeting; estimate from `docs/ux.ht
 (1 message/s per participant during 10% of the meeting, relayed to the others) adds about $0.03 per meeting
 with 8 participants and grows with the square of the audience (`-c presenceEnabled=false` removes it); replay
 events double the write units of a commit and triple the stored size; WebSocket frames now leave through
-CloudFront; point-in-time recovery adds $0.228 per GB-month of table; 16 alarm metrics (15 alarms) + 5 custom metrics add $3.10 per
-month at list price (they were 7 + 1 = $1.00; with an account's always-free 10 alarms + 10 metrics: $0.60, was $0). Not in the model: a custom domain.
+CloudFront; point-in-time recovery adds $0.228 per GB-month of table; 17 alarm metrics (16 alarms) + 6 custom metrics add $3.50 per
+month at list price (they were 7 + 1 = $1.00; with an account's always-free 10 alarms + 10 metrics: $0.70, was $0). Not in the model: a custom domain.

@@ -843,8 +843,8 @@ describe('MeetUpStack (default configuration)', () => {
       });
     });
 
-    it('creates fifteen alarms; the topic exists without an e-mail address, every alarm notifies it, and nobody is subscribed', () => {
-      expect(Object.keys(alarms())).toHaveLength(15);
+    it('creates sixteen alarms; the topic exists without an e-mail address, every alarm notifies it, and nobody is subscribed', () => {
+      expect(Object.keys(alarms())).toHaveLength(16);
       template.resourceCountIs('AWS::SNS::Topic', 1);
       template.resourceCountIs('AWS::SNS::Subscription', 0);
       const topicId = Object.keys(template.findResources('AWS::SNS::Topic'))[0]!;
@@ -896,9 +896,22 @@ describe('MeetUpStack (default configuration)', () => {
         expect(persistent).toMatchObject({ MetricName: 'AccountEraseFailed', Period: 3600, EvaluationPeriods: 3, DatapointsToAlarm: 3, Threshold: 1, TreatMissingData: 'notBreaching' });
       });
 
-      it('creates exactly the four operator metrics and one more (admin refused), so the custom-metric cost in docs/cost-model.json is true', () => {
+      it('BillingRefundNeeded: a payment that was taken for a subscription the system cancelled at once, every time (1 of 1), with what the operator does about it', () => {
+        expect(filtersOf('BillingRefundNeeded')).toHaveLength(3);
+        for (const f of filtersOf('BillingRefundNeeded')) {
+          expect(f.Properties.FilterPattern).toBe('{ $.message = "a subscription was paid for and cancelled at once*" }');
+          expect(f.Properties.MetricTransformations).toEqual([{ MetricNamespace: 'MeetUp', MetricName: 'BillingRefundNeeded', MetricValue: '1' }]);
+        }
+        expect(new Set(filtersOf('BillingRefundNeeded').map((f) => JSON.stringify(f.Properties.LogGroupName))).size).toBe(3);
+        const props = alarm('BillingRefundNeededAlarm').Properties;
+        expect(props).toMatchObject({ Namespace: 'MeetUp', MetricName: 'BillingRefundNeeded', Statistic: 'Sum', Period: 3600, EvaluationPeriods: 1, Threshold: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', TreatMissingData: 'notBreaching' });
+        expect(props.AlarmDescription).toContain('返金');
+        expect(props.AlarmDescription).toContain('orgId');
+      });
+
+      it('creates exactly the five operator metrics and one more (admin refused), so the custom-metric cost in docs/cost-model.json is true', () => {
         const names = new Set(filters().map((f) => f.Properties.MetricTransformations[0].MetricName));
-        expect([...names].sort()).toEqual(['AccountEraseFailed', 'AdminRequestsRefused', 'FreeAiPoolExhausted', 'LiveBoardCapReached', 'SignupLimitReached']);
+        expect([...names].sort()).toEqual(['AccountEraseFailed', 'AdminRequestsRefused', 'BillingRefundNeeded', 'FreeAiPoolExhausted', 'LiveBoardCapReached', 'SignupLimitReached']);
         expect(OPERATOR_LOG_FUNCTIONS).toEqual(['http', 'tick', 'sweep']);
       });
 
@@ -1123,7 +1136,7 @@ describe('MeetUpStack configuration flags', () => {
     template.hasResourceProperties('AWS::SNS::Subscription', { Protocol: 'email', Endpoint: 'ops@example.com' });
     const topicId = Object.keys(template.findResources('AWS::SNS::Topic'))[0]!;
     const alarms = Object.values(template.findResources('AWS::CloudWatch::Alarm') as Record<string, Resource>);
-    expect(alarms).toHaveLength(15);
+    expect(alarms).toHaveLength(16);
     for (const { Properties } of alarms) expect(Properties.AlarmActions).toEqual([{ Ref: topicId }]);
     const policy = Object.values(template.findResources('AWS::SNS::TopicPolicy') as Record<string, Resource>)[0]!;
     expect(JSON.stringify(policy.Properties.PolicyDocument)).toContain('"aws:SecureTransport":"false"');

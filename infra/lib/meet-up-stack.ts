@@ -58,6 +58,7 @@ export const OPERATOR_LOG_LINES = {
     prefixes: ['erasing an account failed', 'removing the tokens of an erased account failed'],
   },
   eraseLeftoverFailed: { source: 'src/app/meetings/sweep.ts', prefixes: ['removing what is left of a deleted account failed'] },
+  billingRefund: { source: 'src/app/billing.ts', prefixes: ['a subscription was paid for and cancelled at once'] },
 } as const;
 /** The functions whose logs are searched for those lines (the websocket function writes none of them). */
 export const OPERATOR_LOG_FUNCTIONS = ['http', 'tick', 'sweep'] as const;
@@ -860,7 +861,7 @@ export class MeetUpStack extends Stack {
     );
 
     // Events that need the operator's decision, counted from the application's log lines. One metric per event
-    // (4 custom metrics in all), fed by a filter on each of the functions that may write the line. No default value:
+    // (5 custom metrics in all), fed by a filter on each of the functions that may write the line. No default value:
     // the metric only has data when the line was written, so a quiet hour is "missing" (not breaching), not a 0 that
     // would bill and store a datapoint every minute.
     const operatorMetric = (metricName: string, lines: { prefixes: readonly string[] }[]): cloudwatch.Metric => {
@@ -910,6 +911,12 @@ export class MeetUpStack extends Stack {
         '直したら次の巡回で自動的に消去されます。管理 API（GET /api/admin/…）でそのアカウントの状態も確認できます。',
       eraseFailed,
       { evaluationPeriods: 3, datapointsToAlarm: 3 },
+    );
+    alarm(
+      'BillingRefundNeededAlarm',
+      '【要対応】支払いを受けたサブスクリプションを、このシステムがすぐに解約しました（同じアカウントの 2 つ目の申し込み、削除を予約したあとの支払い、削除・参加で手放したアカウントへの支払い）。お客さまには請求が残っています。' +
+        'http / sweep 関数のログで "a subscription was paid for and cancelled at once" を探し（orgId 付き）、決済サービスのダッシュボードで、その顧客（metadata の account が orgId）の支払いを返金してください。自動では返金されません。',
+      operatorMetric('BillingRefundNeeded', [OPERATOR_LOG_LINES.billingRefund]),
     );
 
     // Platform health. Thresholds are counts over 5 minutes and need 2 of 3 periods to breach, so a single burst does not mail.
