@@ -65,12 +65,50 @@ describe('the API', () => {
     expect(s.sim.customers.map((customer) => customer.id)).toEqual([first.id, other.id]);
   });
 
-  it('answers 404 to what is no route of it', async () => {
+  it('answers 404 to what is no route of it, and does nothing', async () => {
     const s = setup();
-    for (const [method, path] of [['GET', '/v1/customers'], ['GET', '/v1/charges/ch_1'], ['PUT', '/v1/subscriptions/sub_sim1'], ['POST', '/v1/subscriptions/sub_sim1'], ['GET', '/v2/subscriptions/sub_sim1']] as const) {
+    const { customerId } = await subscribed(s);
+    s.sim.take();
+    const paths = [
+      ['GET', '/v1/customers'],
+      ['GET', `/v1/customers/${customerId}`],
+      ['GET', '/v1/charges/ch_1'],
+      ['PUT', '/v1/subscriptions/sub_sim1'],
+      ['POST', '/v1/subscriptions/sub_sim1'],
+      ['GET', '/v2/subscriptions/sub_sim1'],
+      ['GET', '/x/v1/subscriptions/sub_sim1'],
+      ['GET', '/v1/subscriptions/sub_sim1/items'],
+      ['DELETE', '/v1/subscriptions/sub_sim1/items'],
+      ['DELETE', `/v1/customers/${customerId}/sources`],
+      ['GET', '/v1/checkout/sessions'],
+      ['DELETE', '/v1/subscriptions'],
+    ] as const;
+    for (const [method, path] of paths) {
       const response = await s.sim.fetch(`https://api.stripe.com${path}`, { method, headers: { authorization: `Bearer ${s.sim.secretKey}`, 'idempotency-key': path } });
-      expect(response.status).toBe(404);
+      expect([method, path, response.status, await response.json()]).toEqual([method, path, 404, { error: { type: 'invalid_request_error', code: 'resource_missing' } }]);
     }
+    expect(s.sim.customers[0]).toMatchObject({ deleted: false });
+    expect(s.sim.subscriptions[0]).toMatchObject({ status: 'active' });
+    expect(s.sim.take()).toEqual([]);
+  });
+
+  it('answers in the shapes of Stripe: the object made, or an error with a type and a code', async () => {
+    const s = setup();
+    const ask = async (method: string, path: string, body?: string, key = 'sk'): Promise<unknown[]> => {
+      const authorization = `Bearer ${key === 'sk' ? s.sim.secretKey : key}`;
+      const response = await s.sim.fetch(`https://api.stripe.com${path}`, { method, headers: { authorization, ...(body === undefined ? {} : { 'idempotency-key': `${path} ${body}` }) }, body });
+      return [response.status, await response.json()];
+    };
+    const error = (code: string) => ({ error: { type: 'invalid_request_error', code } });
+    expect(await ask('GET', '/v1/subscriptions/sub_sim1', undefined, 'sk_other')).toEqual([401, error('api_key_invalid')]);
+    expect(await ask('POST', '/v1/customers')).toEqual([400, error('idempotency_key_missing')]);
+    expect(await ask('POST', '/v1/customers', 'metadata[account]=org_a')).toEqual([200, { id: 'cus_sim1', object: 'customer', metadata: { account: 'org_a' } }]);
+    const session = `customer=cus_sim1&client_reference_id=org_a&line_items[0][price]=${s.sim.prices.team}&success_url=https://a.example/&cancel_url=https://b.example/`;
+    expect(await ask('POST', '/v1/checkout/sessions', `mode=payment&${session}`)).toEqual([400, error('parameter_invalid')]);
+    expect(await ask('POST', '/v1/checkout/sessions', `mode=subscription&${session}`)).toEqual([200, { id: 'cs_sim1', object: 'checkout.session', url: 'https://stripe.test/checkout/cs_sim1' }]);
+    expect(await ask('POST', '/v1/billing_portal/sessions', 'customer=cus_sim1&return_url=https://a.example/')).toEqual([200, { id: 'bps_sim1', object: 'billing_portal.session', url: 'https://stripe.test/portal/bps_sim1' }]);
+    expect(await ask('POST', '/v1/billing_portal/sessions', 'customer=cus_none')).toEqual([400, error('resource_missing')]);
+    expect(await ask('DELETE', '/v1/customers/cus_sim1')).toEqual([200, { id: 'cus_sim1', object: 'customer', deleted: true }]);
   });
 
   it('answers every request with the status of an outage while one is set', async () => {
@@ -94,6 +132,10 @@ describe('customers', () => {
   it('are deleted with their subscriptions, which end at once (and Stripe says so); a customer that is gone is 404', async () => {
     const s = setup();
     const { customerId, subscriptionId } = await subscribed(s);
+    s.sim.take();
+    // (A subscription of the customer that had ended before is not ended, or spoken of, again.)
+    const earlier = s.sim.pay(await s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'personal', ...URLS }));
+    await s.gateway.cancelSubscription(earlier.id);
     s.sim.take();
     await s.gateway.deleteCustomer(customerId);
     expect(s.sim.customers[0]).toMatchObject({ deleted: true });
@@ -241,7 +283,13 @@ describe('an event', () => {
     const s = setup();
     const { customerId } = await subscribed(s, 'org_a', 'personal');
     const [completed, created] = s.sim.take().map((delivery) => JSON.parse(delivery.body) as Record<string, unknown>);
-    expect(completed).toMatchObject({ object: 'event', data: { object: { id: 'cs_sim1', object: 'checkout.session', mode: 'subscription', customer: customerId, subscription: 'sub_sim1', client_reference_id: 'org_a' } } });
-    expect(created).toMatchObject({ data: { object: { id: 'sub_sim1', customer: customerId, status: 'active', cancel_at_period_end: false, items: { data: [{ price: { id: 'price_simPersonal' } }] }, metadata: { account: 'org_a' } } } });
+    expect(completed).toMatchObject({ object: 'event', data: { object: { id: 'cs_sim1', object: 'checkout.session', mode: 'subscription', status: 'complete', customer: customerId, subscription: 'sub_sim1', client_reference_id: 'org_a' } } });
+    expect(created).toMatchObject({ data: { object: { id: 'sub_sim1', customer: customerId, status: 'active', cancel_at_period_end: false, items: { object: 'list', data: [{ id: 'si_sub_sim1', price: { id: 'price_simPersonal' } }] }, metadata: { account: 'org_a' } } } });
+    // An event of an invoice is about the invoice, which has an id of its own and names the customer and the subscription.
+    s.sim.change('sub_sim1', {}, 'invoice.paid', 'invoice.payment_failed');
+    expect(s.sim.take().map((delivery) => (JSON.parse(delivery.body) as { data: unknown }).data)).toEqual([
+      { object: { id: 'in_sim4', object: 'invoice', customer: customerId, subscription: 'sub_sim1' } },
+      { object: { id: 'in_sim5', object: 'invoice', customer: customerId, subscription: 'sub_sim1' } },
+    ]);
   });
 });

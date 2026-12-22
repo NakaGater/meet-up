@@ -383,21 +383,22 @@ export function canManageBilling(me: Me): boolean {
 
 /** The day the subscription is renewed, or ends instead, while it gives its plan. */
 export function billingFacts(billing: Billing | undefined): Array<{ term: string; text: string }> {
-  const day = dayLabel(billing?.currentPeriodEnd ?? '');
-  if (billing?.status === undefined || !entitles(billing.status) || day === '') return [];
-  return [{ term: billing.cancelAtPeriodEnd === true ? '契約の終了日' : '次回の更新日', text: `${day}（日本時間）` }];
+  const { status, currentPeriodEnd, cancelAtPeriodEnd } = billing ?? {};
+  const day = dayLabel(String(currentPeriodEnd));
+  if (!entitles(status) || day === '') return [];
+  return [{ term: cancelAtPeriodEnd === true ? '契約の終了日' : '次回の更新日', text: `${day}（日本時間）` }];
 }
 
 /** What an owner is told of a subscription that needs a look (undefined: nothing). Quiet: a state and what to do, never an alarm. */
 export function billingNotice(billing: Billing | undefined): { tone: 'info' | 'warning'; text: string } | undefined {
-  const status = billing?.status;
+  const { status, currentPeriodEnd, cancelAtPeriodEnd } = billing ?? {};
   if (status === undefined || isOver(status)) return undefined;
   if (status === 'past_due') {
     return { tone: 'warning', text: `お支払いを確認できませんでした。「${MANAGE_BILLING}」から、お支払い方法をご確認ください。再度のお支払いを試みている間は、いまのプランをそのままお使いいただけます。` };
   }
   if (!entitles(status)) return { tone: 'warning', text: `お支払いが完了していないため、有料プランは有効になっていません。「${MANAGE_BILLING}」からご確認ください。` };
-  if (billing?.cancelAtPeriodEnd !== true) return undefined;
-  return { tone: 'info', text: `いまのプランは ${dayLabel(billing.currentPeriodEnd as string)}（日本時間）に終了し、そのあとは無料プランに戻ります。続ける場合は、「${MANAGE_BILLING}」から解約を取り消せます。` };
+  if (cancelAtPeriodEnd !== true) return undefined;
+  return { tone: 'info', text: `いまのプランは ${dayLabel(currentPeriodEnd as string)}（日本時間）に終了し、そのあとは無料プランに戻ります。続ける場合は、「${MANAGE_BILLING}」から解約を取り消せます。` };
 }
 
 export const CHECKOUT_DONE = 'お申し込みを受け付けました。お支払いの確認が済むと、プランが切り替わります（数秒かかることがあります。切り替わらないときは、画面を読み込み直してください）。';

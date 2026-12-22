@@ -137,16 +137,17 @@ export class StripeSimulator {
   }
 
   private route(method: string, path: string, form: Record<string, string>): Answer {
-    const [, version, kind, ...rest] = path.split('/');
-    const call = `${method} ${version === 'v1' ? [kind, ...rest.slice(0, -1)].join('/') : ''}`;
-    const id = rest.at(-1) as string;
-    if (`${method} ${path}` === 'POST /v1/customers') return this.createCustomer(form);
-    if (`${method} ${path}` === 'POST /v1/checkout/sessions') return this.createSession(form);
-    if (`${method} ${path}` === 'POST /v1/billing_portal/sessions') return this.createPortal(form);
-    if (call === 'GET subscriptions') return this.found(id);
-    if (call === 'DELETE subscriptions') return this.cancel(id);
-    if (call === 'DELETE customers') return this.deleteCustomer(id);
-    return NOT_FOUND;
+    // The three that make something are addressed whole; the three about one thing by its kind and id.
+    const { kind, id } = /^\/v1\/(?<kind>subscriptions|customers)\/(?<id>[^/]+)$/.exec(path)?.groups ?? {};
+    const calls: Record<string, (() => Answer) | undefined> = {
+      'POST /v1/customers': () => this.createCustomer(form),
+      'POST /v1/checkout/sessions': () => this.createSession(form),
+      'POST /v1/billing_portal/sessions': () => this.createPortal(form),
+      'GET subscriptions': () => this.found(id as string),
+      'DELETE subscriptions': () => this.cancel(id as string),
+      'DELETE customers': () => this.deleteCustomer(id as string),
+    };
+    return (calls[`${method} ${kind ?? path}`] ?? (() => NOT_FOUND))();
   }
 
   private customer(id: string | undefined): SimCustomer | undefined {

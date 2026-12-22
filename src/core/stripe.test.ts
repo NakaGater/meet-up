@@ -162,6 +162,9 @@ describe('a subscription as the API returns it', () => {
   it('reads the end of the period from the item where the API version keeps it there', () => {
     const moved = stripeSub({ current_period_end: undefined, items: { data: [{ price: { id: 'price_team' }, current_period_end: PERIOD_END + 86_400 }] } });
     expect(parseStripeSubscription(moved, PRICES)).toMatchObject({ plan: 'team', currentPeriodEnd: '2026-02-02T00:00:00.000Z' });
+    // Any whole second from the first one of 1970 to the last one with ten digits is a time.
+    const endAt = (seconds: number) => parseStripeSubscription(stripeSub({ current_period_end: seconds }), PRICES)?.currentPeriodEnd;
+    expect([endAt(0), endAt(9_999_999_999), endAt(10_000_000_000)]).toEqual(['1970-01-01T00:00:00.000Z', '2286-11-20T17:46:39.000Z', undefined]);
     // The subscription's own comes first where both are there.
     expect(parseStripeSubscription(stripeSub({ items: { data: [{ price: { id: 'price_team' }, current_period_end: 1 }] } }), PRICES)?.currentPeriodEnd).toBe('2026-02-01T00:00:00.000Z');
   });

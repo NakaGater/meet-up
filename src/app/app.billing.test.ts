@@ -389,6 +389,17 @@ describe('the webhook: what Stripe says', () => {
     }
   });
 
+  it('news of an invoice before any subscription of the account was named asks nothing of Stripe, and is no event to warn about', async () => {
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    await w.app.startCheckout(a.write, 'team');
+    const asked = w.stripe.requests.length;
+    await send(w, signed(w, 'invoice.paid', { customer: 'cus_sim1' }));
+    expect(w.stripe.requests).toHaveLength(asked);
+    expect([warned(w), errors(w)]).toEqual([[], []]);
+    expect(await billingOf(w, a)).toStrictEqual({});
+  });
+
   it('an event is acted on once: Stripe\'s second delivery of it asks nothing and changes nothing', async () => {
     const w = on();
     const a = await signIn(w, USER_A, TOKEN_A);
@@ -724,6 +735,19 @@ describe('the webhook: events that arrive at the same moment', () => {
     w.stripe.change(id, { cancelAtPeriodEnd: true }, 'customer.subscription.updated');
     const [event] = w.stripe.take() as [StripeDelivery];
     justBefore(w, a.orgId, 'replace', 'billing', () => deleteForGood(w, a));
+    await send(w, event);
+    expect(await keys(w, a.orgId)).not.toContain('billing');
+    expect(await keys(w, a.orgId)).not.toContain('plan');
+  });
+
+  it('an account that is erased after the state was stored, before its plan is written, gets no plan back either', async () => {
+    const w = on();
+    const a = await signIn(w, USER_A, TOKEN_A);
+    const id = await subscribe(w, a, 'team');
+    w.stripe.change(id, { cancelAtPeriodEnd: true }, 'customer.subscription.updated');
+    const [event] = w.stripe.take() as [StripeDelivery];
+    // (The row is read once more after it was stored, to write the plan it gives: the account goes right before that.)
+    justBefore(w, a.orgId, 'replace', 'billing', async () => justBefore(w, a.orgId, 'get', 'billing', () => deleteForGood(w, a)));
     await send(w, event);
     expect(await keys(w, a.orgId)).not.toContain('billing');
     expect(await keys(w, a.orgId)).not.toContain('plan');

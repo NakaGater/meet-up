@@ -715,7 +715,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
         if (plan !== undefined && !isPaidPlan(plan)) throw new DevError('plan must be a paid plan');
         if (cancelAtPeriodEnd !== undefined && typeof cancelAtPeriodEnd !== 'boolean') throw new DevError('cancelAtPeriodEnd must be true or false');
         const event = field(body, 'event') ?? 'customer.subscription.updated';
-        const id = field(body, 'id') ?? stripeSim.subscriptions.at(-1)?.id ?? '';
+        const id = field(body, 'id') ?? String(stripeSim.subscriptions.map((entry) => entry.id).at(-1));
         stripeSim.change(id, { ...(status === undefined ? {} : { status }), ...(plan === undefined ? {} : { price: stripeSim.prices[plan] }), ...(cancelAtPeriodEnd === undefined ? {} : { cancelAtPeriodEnd }) }, event);
         return { id, delivered: await deliverStripeEvents() };
       },

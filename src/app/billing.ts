@@ -97,13 +97,14 @@ export function createSubscriptions(deps: Pick<Deps, 'billing' | 'config' | 'log
    */
   async function sync(orgId: string, customerId: string, named: string | undefined, end: boolean): Promise<void> {
     const space = system.forOrg(orgId);
+    // Stryker disable next-line BooleanLiteral: equivalent, every way out of the loop below that reaches its use assigns it first
     let unknownPrice = false;
     for (;;) {
       const stored = await space.get(BILLING_KEY);
       const row = stored === undefined ? undefined : (JSON.parse(stored) as BillingRow);
-      const id = named ?? row?.subscriptionId;
       // The customer is not (any more) the account's: the event is nobody's.
-      if (stored === undefined || row?.customerId !== customerId) return ignored();
+      if (row?.customerId !== customerId) return ignored();
+      const id = named ?? row.subscriptionId;
       // (News of an invoice before anything named the subscription: there is none to ask about yet.)
       if (id === undefined) return;
       let subscription = await ask((provider) => provider.subscription(id));
@@ -125,7 +126,7 @@ export function createSubscriptions(deps: Pick<Deps, 'billing' | 'config' | 'log
         subscription = await ask((provider) => provider.cancelSubscription(id));
       }
       unknownPrice = subscription.plan === undefined;
-      if (await space.replace(BILLING_KEY, stored, JSON.stringify(withSubscription(row, subscription)))) break;
+      if (await space.replace(BILLING_KEY, stored as string, JSON.stringify(withSubscription(row, subscription)))) break;
     }
     // Stryker disable next-line StringLiteral: log text
     if (unknownPrice) log.error('a subscription has a price that is none of the plans: the plan of the account was left as it is', { orgId });

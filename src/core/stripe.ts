@@ -75,7 +75,8 @@ export function parseStripeEvent(body: unknown): BillingEvent | undefined {
   if (eventId === undefined || customerId === undefined || !STRIPE_EVENT_TYPES.some((known) => known === type)) return undefined;
   const event: BillingEvent = { id: eventId, customerId };
   const completed = type === 'checkout.session.completed';
-  const subscriptionId = stripeId('sub', completed ? object.subscription : String(type).startsWith('customer.subscription.') ? object.id : undefined);
+  // (The object of an invoice event is the invoice: its id is no subscription id, and is left out as such.)
+  const subscriptionId = stripeId('sub', completed ? object.subscription : object.id);
   if (subscriptionId !== undefined) event.subscriptionId = subscriptionId;
   if (completed && isOrgId(object.client_reference_id)) event.accountId = object.client_reference_id;
   return event;
@@ -99,8 +100,7 @@ export function parseStripeSubscription(body: unknown, prices: Record<PaidPlan, 
   const { id, customer, status, cancel_at_period_end: cancelAtPeriodEnd, current_period_end: periodEnd, items } = record(body);
   const subscriptionId = stripeId('sub', id);
   const customerId = stripeId('cus', customer);
-  const listed = record(items).data;
-  const [item, ...others] = Array.isArray(listed) ? (listed as unknown[]) : [];
+  const [item, ...others] = [record(items).data].flat() as unknown[];
   const currentPeriodEnd = isoOfSeconds(periodEnd ?? record(item).current_period_end);
   if (subscriptionId === undefined || customerId === undefined || !isSubscriptionStatus(status) || typeof cancelAtPeriodEnd !== 'boolean' || currentPeriodEnd === undefined) return undefined;
   const priceId = others.length === 0 ? record(record(item).price).id : undefined;

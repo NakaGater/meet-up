@@ -26,7 +26,7 @@ export function isSubscriptionStatus(value: unknown): value is SubscriptionStatu
  * Whether a subscription in this state gives its plan: while it is paid (`active`), and while a payment
  * failed and the provider is trying again (`past_due`). In every other state the account is on the free plan.
  */
-export function entitles(status: SubscriptionStatus): boolean {
+export function entitles(status: SubscriptionStatus | undefined): boolean {
   return status === 'active' || status === 'past_due';
 }
 
@@ -81,7 +81,7 @@ export function withSubscription(row: BillingRow, subscription: Subscription): B
 
 /** The plan the account has by its subscription. */
 export function planOfRow(row: BillingRow): PlanId {
-  return row.status !== undefined && entitles(row.status) && row.plan !== undefined ? row.plan : DEFAULT_PLAN;
+  return entitles(row.status) && row.plan !== undefined ? row.plan : DEFAULT_PLAN;
 }
 
 /** What a member of the account is shown of its billing: no id of anything. */

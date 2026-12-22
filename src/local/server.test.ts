@@ -2020,9 +2020,18 @@ describe('local server: the public Notion connection against the simulated Notio
       await on(server);
       const cookie = await signIn(server, WS_A);
       const page = await checkout(server, cookie, 'business');
+      // Only the page itself, asked for the way a browser opens it, pays: nothing next to it, under it or around it.
+      const id = page.split('/').at(-1) as string;
+      for (const [method, path] of [['POST', page], ['GET', `${page}/more`], ['GET', `/dev/x${page}`], ['GET', `/dev/stripe/portal/${id}`], ['GET', '/dev/stripe/checkout/cs_sim9']] as const) {
+        const answer = await send(server, method, path);
+        expect([method, path, answer.status]).toEqual([method, path, 404]);
+      }
+      expect((await send(server, 'GET', '/dev/stripe/checkout/cs_sim9')).json).toEqual({ error: 'not_found' });
+      expect(server.world.stripe.subscriptions).toEqual([]);
       expect((await me(server, cookie)).account.plan).toBe('free');
       const paid = await send(server, 'GET', page);
       expect(paid.status).toBe(302);
+      expect(paid.text).toBe('');
       expect(paid.headers.location).toBe(`${server.url}/account.html?checkout=success#plan`);
       expect(paid.headers['cache-control']).toBe('no-store');
       expect(await me(server, cookie)).toMatchObject({ account: { plan: 'business' }, billing: { status: 'active', cancelAtPeriodEnd: false } });
@@ -2055,6 +2064,8 @@ describe('local server: the public Notion connection against the simulated Notio
       const back = await send(server, 'GET', '/dev/stripe/portal/bps_sim1');
       expect([back.status, back.headers.location, back.headers['cache-control']]).toEqual([302, `${server.url}/account.html#plan`, 'no-store']);
       expect((await send(server, 'GET', '/dev/stripe/portal/bps_sim2')).status).toBe(404);
+      // The id of a portal page is no payment page.
+      expect((await send(server, 'GET', '/dev/stripe/checkout/bps_sim1')).status).toBe(404);
       expect((await send(server, 'GET', '/dev/stripe/nothing/bps_sim1')).status).toBe(404);
     });
 
@@ -2062,6 +2073,8 @@ describe('local server: the public Notion connection against the simulated Notio
       const { server, cookie } = await subscribed('team');
       expect(await change(server, { status: 'past_due', event: 'invoice.payment_failed' })).toMatchObject({ status: 200, json: { id: 'sub_sim1', delivered: [200] } });
       expect(await me(server, cookie)).toMatchObject({ account: { plan: 'team' }, billing: { status: 'past_due' } });
+      // What is not named stays as it was.
+      expect(server.world.stripe.subscriptions[0]).toMatchObject({ price: 'price_simTeam', cancelAtPeriodEnd: false });
       await change(server, { status: 'active', plan: 'business' });
       expect(await me(server, cookie)).toMatchObject({ account: { plan: 'business' }, billing: { status: 'active', cancelAtPeriodEnd: false } });
       await change(server, { id: 'sub_sim1', cancelAtPeriodEnd: true });
@@ -2079,6 +2092,11 @@ describe('local server: the public Notion connection against the simulated Notio
       for (const body of [{ status: 'nonsense' }, { plan: 'free' }, { plan: 'gold' }, { cancelAtPeriodEnd: 'yes' }, { status: 3 }, { event: 5 }]) {
         expect([body, (await change(server, body)).status]).toEqual([body, 400]);
       }
+      const said = async (body: unknown): Promise<unknown> => (await change(server, body)).json;
+      expect(await said({ status: 'nonsense' })).toEqual({ error: 'status must be a subscription status' });
+      expect(await said({ plan: 'free' })).toEqual({ error: 'plan must be a paid plan' });
+      expect(await said({ cancelAtPeriodEnd: 'yes' })).toEqual({ error: 'cancelAtPeriodEnd must be true or false' });
+      expect((await call(server, 'POST', '/dev/billing', { on: 'yes' })).json).toEqual({ error: 'on must be true or false' });
       expect((await change(server, { id: 'sub_sim7', status: 'past_due' })).status).toBe(404);
       expect((await me(server, cookie)).billing).toMatchObject({ status: 'active' });
     });

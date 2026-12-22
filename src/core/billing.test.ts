@@ -1,6 +1,6 @@
 /** Paid subscriptions, the rules (pure): which state of a subscription gives the paid plan, what is kept of it, what a person is shown. */
 import { describe, expect, it } from 'vitest';
-import { PAID_PLANS, SUBSCRIPTION_STATUSES, billingView, entitles, isOver, isPaidPlan, isSubscriptionStatus, planOfRow, withSubscription } from './billing.js';
+import { BillingError, PAID_PLANS, SUBSCRIPTION_STATUSES, billingView, entitles, isOver, isPaidPlan, isSubscriptionStatus, planOfRow, withSubscription } from './billing.js';
 import type { BillingRow, Subscription } from './billing.js';
 
 const END = '2026-02-01T00:00:00.000Z';
@@ -64,6 +64,13 @@ describe('the plan an account has by its subscription', () => {
 
   it('is the free one for a subscription whose price was never one of the plans', () => {
     expect(planOfRow(withSubscription(CUSTOMER, sub({ plan: undefined })))).toBe('free');
+  });
+});
+
+describe('a failure of the payment provider', () => {
+  it('says the status and the code, and nothing else', () => {
+    const error = new BillingError(503, 'api_error');
+    expect([error.name, error.message, error.status, error.code]).toEqual(['BillingError', 'payment provider: 503 api_error', 503, 'api_error']);
   });
 });
 
