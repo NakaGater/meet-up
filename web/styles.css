@@ -901,6 +901,8 @@ body.demo-page #demo { height: 100%; }
 .acct-plans tbody th { font-weight: var(--fw-bold); white-space: nowrap; } .acct-plans td:nth-child(2) { white-space: nowrap; }
 /* A narrow screen: the names may wrap and the cells sit closer, so that what a plan allows keeps most of the line. */
 @media (max-width: 720px) { .acct-plans tbody th { white-space: normal; min-width: 5.5em; } .acct-plans th, .acct-plans td { padding-right: var(--sp-8); } .acct-plans td:last-child { padding-right: 0; } }
+/* With a button per plan (where plans are sold) a phone has four columns to fit: the price may wrap, and the button's words go on two lines in a column wide enough for them. */
+@media (max-width: 720px) { .acct-plans:has(td .btn) td:nth-child(2) { white-space: normal; } .acct-plans:has(td .btn) td:last-child { min-width: 6.5em; } .acct-plans td .btn { white-space: normal; text-align: left; padding: var(--sp-4) var(--sp-8); } }
 .acct-now { display: block; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--c-text-secondary); }
 .acct-plans + p, .acct-scroll + p { margin-top: var(--sp-8); }
 .acct-interest { margin-top: var(--sp-16); padding-top: var(--sp-4); border-top: 1px solid var(--c-border); }
