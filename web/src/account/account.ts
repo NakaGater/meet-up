@@ -121,7 +121,7 @@ export function failureText(action: Action, status: number, code?: string): stri
   if (action === 'revoke' && status === 404) return 'この招待リンクはすでに無効です。';
   if (action === 'join' && (status === 404 || status === 400)) return INVITE_UNUSABLE;
   if (action === 'interest' && status === 400) return EMAIL_INVALID;
-  if (action === 'checkout' && status === 409) return `すでに契約中のプランがあります。画面を読み込み直してから、「${MANAGE_BILLING}」でプランを変更してください。`;
+  if (action === 'checkout' && status === 409) return `すでに契約中のプランがあります。画面を読み込み直してください。${PLAN_CHANGE_NOTE}`;
   if ((action === 'checkout' || action === 'portal') && status === 503) return `${BY_ACTION[action]}決済サービスに接続できませんでした。${TRY_LATER}`;
   if (status === 403) return `${BY_ACTION[action]}この操作ができるのは、アカウントのオーナーだけです。`;
   if (status === 503) return `${BY_ACTION[action]}Notion かサーバーが混み合っています。${TRY_LATER}`;
@@ -367,13 +367,22 @@ export function rotateNotice({ rotated, pending }: { rotated: number; pending: n
 /** What an owner is told after a member was removed: the links are not renewed by themselves. */
 export const REMOVED_NOTICE = '外した人は、これまでに見た会議ボードのリンクを知っています。その人に見せたくない場合は、下の「すべての会議ボードのリンクを新しくする」を実行してください。';
 
-/** The button that leads to the payment service's own screen (plan change, card, invoices, cancellation). */
+/** The button that leads to the payment service's own screen (card, invoices, cancellation). */
 export const MANAGE_BILLING = 'お支払いと契約の管理';
+/** How a plan is changed: there is no switching of a running subscription, here or at the payment service. */
+export const PLAN_CHANGE_NOTE = `プランを変えるときは、「${MANAGE_BILLING}」でいまの契約を解約し、契約が終了してから、新しいプランをお申し込みください。`;
+/** What is said before somebody leaves the account or is removed from it, while it has a subscription: that goes on, whoever paid for it. */
+export const SUBSCRIPTION_STAYS = `このアカウントには有料プランの契約があります。契約はアカウントのもので、申し込んだ人がアカウントを離れても続き、支払いに使ったカードへの請求も続きます。請求を止めるときは、オーナーが「${MANAGE_BILLING}」から解約してください。`;
+
+/** Whether the account has a subscription that is not over. */
+export function subscribed(me: Me): boolean {
+  const { status } = me.billing ?? {};
+  return status !== undefined && !isOver(status);
+}
 
 /** Whether the person can buy a plan here: an owner, where payments are taken, of an account without a subscription that is not over. */
 export function canSubscribe(me: Me): boolean {
-  const { billing } = me;
-  return me.role === 'owner' && billing !== undefined && (billing.status === undefined || isOver(billing.status));
+  return me.role === 'owner' && me.billing !== undefined && !subscribed(me);
 }
 
 /** Whether the person can go to the payment service's screen: an owner of an account that has, or had, a subscription. */

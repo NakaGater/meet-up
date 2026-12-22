@@ -8,7 +8,7 @@
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { formatDateTime } from '../time.js';
-import { DELETE_WORD, MEMBER_LIMIT, REMOVED_NOTICE, authorizeHref, boardsLabel, dayLabel, failureText, isDeleteWord, roleLabel, rotateNotice } from './account.js';
+import { DELETE_WORD, MEMBER_LIMIT, REMOVED_NOTICE, SUBSCRIPTION_STAYS, authorizeHref, boardsLabel, dayLabel, failureText, isDeleteWord, roleLabel, rotateNotice, subscribed } from './account.js';
 import type { BoardCount, Me, Role } from './account.js';
 import type { AccountClient, Invite, Member, Result } from './client.js';
 import { Confirm, Problem, useBusy, useOnce } from './parts.js';
@@ -219,6 +219,7 @@ export function MembersSection({ client, me, members, onMembers, copy, onOut, re
                     onConfirm={() => void run(async () => take('removeMember', await client.removeMember(member.id), onMembers, () => REMOVED_NOTICE))}
                   >
                     <p class="muted">外すと、その人はすぐにサインアウトされ、Notion との接続も削除されます。その人が読み取り担当だったページは登録されたまま残りますが、ほかのメンバーが担当を引き継ぐまで読み取られません（14 日で登録が外れます）。</p>
+                    {subscribed(me) && <p class="muted">{SUBSCRIPTION_STAYS}</p>}
                   </Confirm>
                 )}
               </div>
@@ -290,6 +291,7 @@ export function MembersSection({ client, me, members, onMembers, copy, onOut, re
       {members !== undefined && members.length > 1 && (
         <Confirm label="このアカウントから退出する" question="このアカウントから退出しますか？" confirmLabel="退出する" busy={busy} onConfirm={() => void leave()}>
           <p class="muted">退出すると、すぐにサインアウトされ、Notion との接続も削除されます。あなたが読み取り担当のページは、ほかのメンバーが引き継ぐまで読み取られません。退出後にサインインすると、あなた用の新しいアカウントができます。</p>
+          {subscribed(me) && <p class="muted">{SUBSCRIPTION_STAYS}</p>}
         </Confirm>
       )}
       {problem !== undefined && <Problem text={problem} />}

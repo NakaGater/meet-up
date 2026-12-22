@@ -9,7 +9,7 @@ import { Fragment } from 'preact';
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { PLAN_PRICE_NOTE } from '../../../src/core/plans.js';
-import { EMAIL_INVALID, INTEREST_CONSENT, MANAGE_BILLING, PAID_PLANS, authorizeHref, billingFacts, billingNotice, canManageBilling, canSubscribe, failureText, planLabel, planRows, usageFacts, usageMeters, usageNotice, usageWarningNotice } from './account.js';
+import { EMAIL_INVALID, INTEREST_CONSENT, MANAGE_BILLING, PAID_PLANS, PLAN_CHANGE_NOTE, authorizeHref, billingFacts, billingNotice, canManageBilling, canSubscribe, failureText, planLabel, planRows, usageFacts, usageMeters, usageNotice, usageWarningNotice } from './account.js';
 import type { Me } from './account.js';
 import type { AccountClient, Result } from './client.js';
 import { Problem, useBusy, useOnce } from './parts.js';
@@ -153,7 +153,7 @@ export function PlanSection({ client, me, onMe, refused, reveal, origin, go, che
       </p>
       {canManageBilling(me) && (
         <>
-          <p class="muted">プランの変更・カードの変更・領収書の確認・解約は、決済サービス（Stripe）の画面で行えます。</p>
+          <p class="muted">カードの変更・領収書の確認・解約は、決済サービス（Stripe）の画面で行えます。{PLAN_CHANGE_NOTE}</p>
           <p>
             <Button disabled={busy} onClick={() => void leaveFor('portal', () => client.billingPortal())}>
               {MANAGE_BILLING}
@@ -161,7 +161,7 @@ export function PlanSection({ client, me, onMe, refused, reveal, origin, go, che
           </p>
         </>
       )}
-      {selling && !owner && <p class="muted">プランの申し込み・変更・解約は、アカウントのオーナーが行えます。</p>}
+      {selling && !owner && <p class="muted">プランの申し込み・解約は、アカウントのオーナーが行えます。</p>}
       {problem !== undefined && <Problem text={problem} />}
       <Interest client={client} me={me} onMe={onMe} refused={refused} open={!selling} />
     </Card>

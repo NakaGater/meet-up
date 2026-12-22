@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DELETE_WORD, INVITE_LIMIT, MEETING_LIMIT_NOTICE, MEMBER_LIMIT, PAGE_LIMIT, SESSION_OVER_NOTICE, TIME_LIMIT_NOTICE, durationLabel, authorizeHref, boardsLabel, dayLabel, failureText, inviteFrom, isDeleteWord, joinNotice, notionHref, roleLabel, scheduledNotice, planLabel, resetLabel, rotateNotice, stateLabel, usageFacts, usageNotice, viewAfterMe, EMAIL_INVALID, INTEREST_CONSENT, PAID_PLANS, planRows, usageMeters, usageWarningNotice, yen, billingFacts, billingNotice, canManageBilling, canSubscribe, checkoutNotice, CHECKOUT_DONE, CHECKOUT_CANCELLED } from './account.js';
+import { DELETE_WORD, INVITE_LIMIT, MEETING_LIMIT_NOTICE, MEMBER_LIMIT, PAGE_LIMIT, SESSION_OVER_NOTICE, TIME_LIMIT_NOTICE, durationLabel, authorizeHref, boardsLabel, dayLabel, failureText, inviteFrom, isDeleteWord, joinNotice, notionHref, roleLabel, scheduledNotice, planLabel, resetLabel, rotateNotice, stateLabel, usageFacts, usageNotice, viewAfterMe, EMAIL_INVALID, INTEREST_CONSENT, PAID_PLANS, planRows, usageMeters, usageWarningNotice, yen, billingFacts, billingNotice, canManageBilling, canSubscribe, subscribed, checkoutNotice, CHECKOUT_DONE, CHECKOUT_CANCELLED } from './account.js';
 import type { Billing, Me } from './account.js';
 import type { Action } from './account.js';
 
@@ -372,6 +372,13 @@ describe('paying for a plan', () => {
     expect(canSubscribe(me(undefined))).toBe(false);
   });
 
+  it('an account has a subscription while one is not over, whoever looks at it; where no payments are taken it has none', () => {
+    for (const status of ['active', 'past_due', 'incomplete', 'trialing', 'unpaid', 'paused'] as const) expect(subscribed(me({ ...active, status }, 'member'))).toBe(true);
+    for (const status of ['canceled', 'incomplete_expired'] as const) expect(subscribed(me({ ...active, status }))).toBe(false);
+    expect(subscribed(me({}))).toBe(false);
+    expect(subscribed(me(undefined))).toBe(false);
+  });
+
   it('the payment is managed by an owner of an account that has, or had, a subscription', () => {
     expect(canManageBilling(me(active))).toBe(true);
     expect(canManageBilling(me({ ...active, status: 'canceled' }))).toBe(true);
@@ -430,7 +437,7 @@ describe('paying for a plan', () => {
   });
 
   it('a refusal of the payment page or the portal is said in words of its own', () => {
-    expect(failureText('checkout', 409, 'conflict')).toBe('すでに契約中のプランがあります。画面を読み込み直してから、「お支払いと契約の管理」でプランを変更してください。');
+    expect(failureText('checkout', 409, 'conflict')).toBe('すでに契約中のプランがあります。画面を読み込み直してください。プランを変えるときは、「お支払いと契約の管理」でいまの契約を解約し、契約が終了してから、新しいプランをお申し込みください。');
     expect(failureText('checkout', 503)).toBe('お申し込みの手続きを始められませんでした。決済サービスに接続できませんでした。しばらくしてから、もう一度お試しください。');
     expect(failureText('portal', 503)).toBe('お支払いの管理画面を開けませんでした。決済サービスに接続できませんでした。しばらくしてから、もう一度お試しください。');
     expect(failureText('portal', 409)).toBe('お支払いの管理画面を開けませんでした。しばらくしてから、もう一度お試しください。');

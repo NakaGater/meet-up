@@ -377,7 +377,9 @@ describe('signed in: paying for a plan (where payments are taken)', () => {
     expect(facts()).toEqual(['現在のプラン', 'チームプラン', '次回の更新日', '2026年2月15日（日本時間）']);
     expect(inPlan().queryByRole('button', { name: /このプランにする/ })).toBeNull();
     expect(within(inPlan().getByRole('table')).getAllByRole('columnheader')).toHaveLength(3);
-    expect(inPlan().getByText('プランの変更・カードの変更・領収書の確認・解約は、決済サービス（Stripe）の画面で行えます。')).toBeTruthy();
+    // Nothing promises a change of plan at the payment service: how a plan is changed is said instead.
+    expect(inPlan().getByText('カードの変更・領収書の確認・解約は、決済サービス（Stripe）の画面で行えます。プランを変えるときは、「お支払いと契約の管理」でいまの契約を解約し、契約が終了してから、新しいプランをお申し込みください。')).toBeTruthy();
+    expect(inPlan().queryByText(/プランの変更/)).toBeNull();
     expect(statuses()).toEqual([]);
     await h.user.click(button(MANAGE));
     await settle();
@@ -418,7 +420,7 @@ describe('signed in: paying for a plan (where payments are taken)', () => {
     await openWith({}, withBilling({ ...ACTIVE, status: 'past_due' }, { role: 'member', plan: 'team' }));
     expect(inPlan().queryByRole('button', { name: /このプランにする/ })).toBeNull();
     expect(inPlan().queryByRole('button', { name: MANAGE })).toBeNull();
-    expect(inPlan().getByText('プランの申し込み・変更・解約は、アカウントのオーナーが行えます。')).toBeTruthy();
+    expect(inPlan().getByText('プランの申し込み・解約は、アカウントのオーナーが行えます。')).toBeTruthy();
     // The owner's business stays the owner's: no notice about the payment.
     expect(statuses()).toEqual([]);
     expect(within(inPlan().getByRole('table')).getAllByRole('columnheader')).toHaveLength(3);
@@ -1141,11 +1143,27 @@ describe('the members of the account', () => {
     expect(ask.textContent).toContain('すぐにサインアウトされ');
     expect(ask.textContent).toContain('ほかのメンバーが担当を引き継ぐまで読み取られません');
     expect(ask.textContent).toContain('14 日');
+    // (No subscription: nothing is said of one.)
+    expect(ask.textContent).not.toContain('契約');
     expect(h.calls.some((call) => call.startsWith('removeMember'))).toBe(false);
     await h.user.click(within(ask).getByRole('button', { name: 'アカウントから外す' }));
     expect(h.calls).toContain('removeMember u2');
     expect(within(card()).getAllByRole('listitem')).toHaveLength(1);
     expect(within(card()).queryByRole('button', { name: 'このアカウントから退出する' })).toBeNull();
+  });
+  it('while the account has a subscription, whoever removes a member or leaves is told first that it goes on, and who can end it', async () => {
+    const billing = { status: 'past_due', currentPeriodEnd: '2026-02-15T03:00:00.000Z', cancelAtPeriodEnd: false } as const;
+    const stays = 'このアカウントには有料プランの契約があります。契約はアカウントのもので、申し込んだ人がアカウントを離れても続き、支払いに使ったカードへの請求も続きます。請求を止めるときは、オーナーが「お支払いと契約の管理」から解約してください。';
+    const h = await open(fake({ me: { ok: true, data: { ...ME, billing } }, members: TEAM }));
+    await h.user.click(within(within(card()).getAllByRole('listitem')[1] as HTMLElement).getByRole('button', { name: '外す' }));
+    expect(within(screen.getByRole('group', { name: '佐藤 次郎 をアカウントから外しますか？' })).getByText(stays)).toBeTruthy();
+    await h.user.click(button('このアカウントから退出する'));
+    expect(within(screen.getByRole('group', { name: 'このアカウントから退出しますか？' })).getByText(stays)).toBeTruthy();
+    cleanup();
+    // One that is over is nobody's business any more.
+    const over = await open(fake({ me: { ok: true, data: { ...ME, billing: { ...billing, status: 'canceled' } } }, members: TEAM }));
+    await over.user.click(button('このアカウントから退出する'));
+    expect(screen.getByRole('group', { name: 'このアカウントから退出しますか？' }).textContent).not.toContain('契約');
   });
   it('says so when removing failed, and cannot remove twice while it is on its way', async () => {
     const h = await open(fake({ members: TEAM }));
@@ -1221,6 +1239,7 @@ describe('the members of the account', () => {
     const ask = screen.getByRole('group', { name: 'このアカウントから退出しますか？' });
     expect(ask.textContent).toContain('ほかのメンバーが引き継ぐまで読み取られません');
     expect(ask.textContent).toContain('新しいアカウント');
+    expect(ask.textContent).not.toContain('契約');
     expect(h.calls).not.toContain('leave');
     h.hold('leave');
     await h.user.click(within(ask).getByRole('button', { name: '退出する' }));
