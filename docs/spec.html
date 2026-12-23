@@ -165,7 +165,7 @@
 <tr><th><code>missing_due</code></th><td>期限が決まっていません</td><td>期限が空の未完了アクション</td></tr>
 <tr><th><code>reconsider</code></th><td>再検討の提案</td><td>論点に <code>reconsider</code> の文がある</td></tr>
 </tbody></table></div>
-<p><strong>Markdown の書き出し</strong>は、見出し（会議名）、要約、そして「決定事項／未決事項／アクション／前提・リスク／パーキングロット」の節を、議題ごとに出します。空の節は省略し、解決済みの未決・賛否の根拠・付箋・線は出しません。ユーザーのテキストは 1 行にまとめ、Markdown の記号をすべてエスケープするので、内容が構造・HTML・リンクを足すことはありません。</p>
+<p><strong>Markdown の書き出し</strong>は、見出し（会議名）、要約、そして「決定事項／未決事項／アクション／前提・リスク／パーキングロット」の節を、議題ごとに出します。空の節は省略し、解決済みの未決・賛否の根拠・付箋・線は出しません。ユーザーのテキストは 1 行にまとめ、Markdown の記号をすべてエスケープするので、内容が構造・HTML・リンクを足すことはありません。見出しと固定の語は、コピーする人の画面の言語（日本語か英語）です（<a href="#ac-lang">SPEC-LANG-06</a>）。</p>
 
 <h3 id="replay">議論の流れの再生（リプレイ）<a class="anchor" href="#replay" aria-label="この見出しへのリンク">#</a></h3>
 <p>表示される変更（コミット）は、ボードの変更記録（イベント）を 1 件ずつ保存します。イベントを先頭から畳み込むと、その時点のボードが復元できます。タイムラインのつまみを動かすと過去の時点を表示し、再生中は<strong>編集できません</strong>。保存の範囲には次の限界があります。</p>
@@ -310,7 +310,7 @@
 <div class="table-wrap"><table>
 <thead><tr><th>ID</th><th>ルール</th></tr></thead>
 <tbody>
-<tr><th class="min"><span class="id">BR-44</span></th><td><strong>欄の中身</strong>：見出し（目印）、欄の扱いの注意書き、最終サマリー、<strong>決定事項</strong>（論点 → 選んだ選択肢。仮決定は「（仮決定）」、理由があれば「（理由：…）」）、<strong>未決事項</strong>（発散中・収束中・持ち越しの論点と、残っている選択肢。未解決の未決事項）、<strong>アクション</strong>（Notion の ToDo ブロック。「内容（担当：x、期限：y）」。完了ならチェック済み）、ボードの場所の案内。言葉は画面と Markdown の書き出しと同じです。削除したカードと、その下のカードは書きません。</td></tr>
+<tr><th class="min"><span class="id">BR-44</span></th><td><strong>欄の中身</strong>：見出し（目印）、欄の扱いの注意書き、最終サマリー、<strong>決定事項</strong>（論点 → 選んだ選択肢。仮決定は「（仮決定）」、理由があれば「（理由：…）」）、<strong>未決事項</strong>（発散中・収束中・持ち越しの論点と、残っている選択肢。未解決の未決事項）、<strong>アクション</strong>（Notion の ToDo ブロック。「内容（担当：x、期限：y）」。完了ならチェック済み）、ボードの場所の案内。言葉は画面と Markdown の書き出しと同じです（ここに引いた言葉は日本語の会議のもの。英語の会議では「📋 Meeting results (meet-up)」「Decisions」「Open questions」「Action items」などの英語になります：<a href="#ac-lang">SPEC-LANG-07</a>）。削除したカードと、その下のカードは書きません。</td></tr>
 <tr><th><span class="id">BR-45</span></th><td><strong>書くのは自分のブロックだけ、消すのも自分のブロックだけ。</strong>書いたブロックの ID を会議に記録し（<code>resultBlockIds</code>）、書き直すときは<strong>その ID のブロックだけ</strong>を消してから、新しい欄を 1 回の追記で書きます。ページのほかのブロックには触れません。終了が 2 回届いても、tick が再配信されても、欄は 1 つです。</td></tr>
 <tr><th><span class="id">BR-46</span></th><td><strong>終了後にボードを変えたら、欄も書き直す。</strong>終了後の最初の変更（決定の見直し、アクションの追加、サマリーの編集など。カードの移動とスタンプは除く）から 30 秒後に tick が動き、そのあいだの変更をまとめて書きます。書いている最中にボードが変わったら、次の tick がもう一度書きます。</td></tr>
 <tr><th><span class="id">BR-47</span></th><td><strong>書けなくても、会議の終了は失敗しない。</strong>書けなかった欄は「未払い」として会議に残り（<code>resultsPendingSince</code>）、tick が 15 秒ごとに、未払いになってから 1 時間まで書き直しを試みます。ログには会議 ID・組織 ID・エラーの種類だけを出します（内容は出しません）。</td></tr>
@@ -914,7 +914,7 @@
 <div class="tests"><code>src/app/app.interest.test.ts</code><ul><li><code class="wrap">keeps it in the token store of the account (encrypted at rest there), bound to the person: nowhere else is the address</code></li><li><code class="wrap">is taken back when the person was taken out of the account while it was stored</code></li><li><code class="wrap">a member who is removed: their address is gone, the others stay</code></li><li><code class="wrap">a member who leaves: the same</code></li><li><code class="wrap">an account whose deletion is scheduled: every address of it is gone at once, and none can be registered meanwhile</code></li><li><code class="wrap">an account that is erased: nothing of the address is left anywhere</code></li><li><code class="wrap">a row that lost its address some other way is not listed, and is cleared by the listing</code></li></ul></div>
 <div class="tests"><code>src/adapters/org-tokens.test.ts</code><ul><li><code class="wrap">keeps the address a person left for the plan announcement like a token: ciphertext only, bound to the org, the user and its own kind, gone with the org</code></li></ul></div>
 <div class="tests"><code>features/account/usage-limit.feature</code><ul><li><code class="wrap">アカウントの削除を予約すると、お知らせのために保存したメールアドレスも消える</code></li></ul></div></td></tr>
-<tr><th><span class="id">SPEC-CONV-08</span></th><td><strong>Notion の結果の欄</strong>：上限で AI が止まった会議の結果の欄は、見出しのすぐ下に<strong>1 行だけ</strong>「今月の利用上限に達したため、AI による整理は途中で止まりました。プランを見る」を書く（最後の「プランを見る」がリンクで、<code>/api/go/plans?from=notion</code> を通る。会議ごとに 1 つ）。この会議の 60 分で止まったときはその旨の文。無料プラン全体の枠で止まったときは、だれのせいにもしない文で、<strong>リンクは付けない</strong>。ブロックの数は増えない（欄の説明の 2 つの段落を 1 つにまとめる）。止まっていない会議には何も足さない。</td><td>
+<tr><th><span class="id">SPEC-CONV-08</span></th><td><strong>Notion の結果の欄</strong>：上限で AI が止まった会議の結果の欄は、見出しのすぐ下に<strong>1 行だけ</strong>「今月の利用上限に達したため、AI による整理は途中で止まりました。プランを見る」を書く（最後の「プランを見る」がリンクで、<code>/api/go/plans?from=notion</code> を通る。会議ごとに 1 つ）。この会議の 60 分で止まったときはその旨の文。無料プラン全体の枠で止まったときは、だれのせいにもしない文で、<strong>リンクは付けない</strong>。ブロックの数は増えない（欄の説明の 2 つの段落を 1 つにまとめる）。止まっていない会議には何も足さない。ここに引いた文は日本語の会議のもので、英語の会議では行とリンク（See plans）も英語です（<a href="#ac-lang">SPEC-LANG-07</a>）。</td><td>
 <div class="tests"><code>src/core/results.test.ts</code><ul><li><code class="wrap">says so in ONE line right under the heading, whose last words are the link to the plans</code></li><li><code class="wrap">blames nobody and links nowhere when the free plan as a whole was used up</code></li><li><code class="wrap">has no link where no address of the plans is given</code></li><li><code class="wrap">is not one block longer for it: the two notes about the section share a paragraph, and the rest is the same</code></li><li><code class="wrap">a meeting that was not stopped says nothing of it, whatever cause or address is named</code></li></ul></div>
 <div class="tests"><code>src/core/notion.test.ts</code><ul><li><code class="wrap">ends a paragraph in its link, when it has one: the words after the text lead to the address</code></li></ul></div>
 <div class="tests"><code>features/account/usage-limit.feature</code><ul><li><code class="wrap">上限で止まったボードは、まず続けられることを伝え、「プランを見る」は料金の欄に行き着く。Notionの結果の欄にも、その1行がリンクつきで書かれる</code></li></ul></div></td></tr>
@@ -1120,6 +1120,24 @@
 <div class="tests"><code>web/src/i18n/board.en.test.tsx</code><ul><li><code class="wrap">keeps the words of the meeting as they were said</code></li><li><code class="wrap">adds a sticky note that says Note</code></li><li><code class="wrap">gives a new sticky note the word of the language, and selects either word so typing replaces it (%s)</code></li></ul></div></td></tr>
 <tr><th class="min"><span class="id">SPEC-LANG-05</span></th><td>言語を切り替えられるのはボードの画面だけ（第 1 段階）。紹介ページのデモ、アカウント画面、静的ページは日本語のまま。</td><td>
 <div class="tests"><code>web/src/i18n/board.en.test.tsx</code><ul><li><code class="wrap">is neither offered nor written on the page where the host does not say what the person reads</code></li></ul></div></td></tr>
+<tr><th class="min"><span class="id">SPEC-LANG-06</span></th><td>「Markdown をコピー」の書き出しの見出しと固定の語は、コピーする人の画面の言語にする（日本語の出力は変えない）。会議名、要約、カードの文言は翻訳しない。</td><td>
+<div class="tests"><code>features/board/language.feature</code><ul><li><code class="wrap">英語で見ている人が「Markdown をコピー」すると、見出しは英語になる</code></li></ul></div>
+<div class="tests"><code>web/src/i18n/board.en.test.tsx</code><ul><li><code class="wrap">copies, and says so</code></li></ul></div>
+<div class="tests"><code>src/core/view.test.ts</code><ul><li><code class="wrap">writes its fixed words in English and leaves the words of the meeting as they are</code></li></ul></div></td></tr>
+<tr><th class="min"><span class="id">SPEC-LANG-07</span></th><td>Notion のページに書く文章（リンクの囲みと結果の欄）は、ページを開く全員が読むので、見る人ではなく<strong>会議の言語</strong>にする。判定は文字の種類だけ：ひらがな・カタカナ・漢字が 1 文字でもあれば日本語、なければ英語、文章が空なら日本語。判定に使う文章は書き込みのたびに決め直す：<ul>
+<li><strong>結果の欄</strong>（書き直しを含む）：サマリーと、ボードに見えているカードの文言。カードもサマリーも無いボードは日本語。利用上限の行と「プランを見る」のリンクも同じ言語。</li>
+<li><strong>リンクの囲みを最初に書くとき</strong>：まだ何も話されていないので、会議名（会議ノートの題名）。題名が空なら日本語。</li>
+<li><strong>囲みを書き直すとき</strong>（鍵の再発行、書けなかったリンクの後始末）：サマリーとカードの文言。どちらも無ければ会議名。</li>
+</ul>言語が変わりうるのは、ボードに言葉が増えて判定が変わったあとの書き直しだけです（例：題名の無いページの英語の会議では、最初の囲みは日本語で、結果の欄は英語。再発行した囲みも英語になる）。日本語の文字が 1 つでもあれば日本語なので、交互に切り替わることは、日本語を含むカードと要約をすべて消さない限りありません。</td><td>
+<div class="tests"><code>src/core/language.test.ts</code><ul><li><code class="wrap">is Japanese for a text with any kana or kanji (%s)</code></li><li><code class="wrap">is English for any other text (%s)</code></li><li><code class="wrap">is Japanese when there is no text (%j)</code></li><li><code class="wrap">is the summary and the words of the cards</code></li><li><code class="wrap">leaves out the cards the board does not show</code></li><li><code class="wrap">is empty while the board has no words</code></li></ul></div>
+<div class="tests"><code>src/core/results.test.ts</code><ul><li><code class="wrap">writes its own words in English, and the words of the board as they are</code></li><li><code class="wrap">says in English that there is no summary and no entry, and how many more entries there are</code></li><li><code class="wrap">says in English why the AI was stopped (%s), with the way to the plans where there is one</code></li></ul></div>
+<div class="tests"><code>src/core/notion.test.ts</code><ul><li><code class="wrap">says it in English when the meeting is in English</code></li></ul></div>
+<div class="tests"><code>src/app/app.test.ts</code><ul><li><code class="wrap">rewrites the callout in the language of what the board says by then, or else of the title</code></li></ul></div>
+<div class="tests"><code>src/adapters/notion-http.test.ts</code><ul><li><code class="wrap">posts and rewrites the callout in the language it is asked for</code></li></ul></div>
+<div class="tests"><code>src/local/memory.test.ts</code><ul><li><code class="wrap">records the language of a board link only where it is English</code></li></ul></div>
+<div class="tests"><code>src/local/only-pages.test.ts</code><ul><li><code class="wrap">pass the language of the board link through</code></li></ul></div></td></tr>
+<tr><th class="min"><span class="id">SPEC-LANG-08</span></th><td>ボードのページは、JavaScript が無いときの案内を日本語と英語の順に併記する。</td><td>
+<div class="tests"><code>web/src/i18n/noscript.test.ts</code><ul><li><code class="wrap">says in Japanese, then in English, that it needs JavaScript</code></li></ul></div></td></tr>
 </tbody></table></div>
 </section>
 

@@ -422,6 +422,7 @@ curl "$API/api/admin/funnel?month=2026-12" -H "authorization: Bearer $ADMIN_KEY"
 </tbody></table></div>
 <p>書き込むブロックは、📋 アイコンつきの青いコールアウト 1 個で、文面は「ライブ議事ボード（このリンクを知っている人は閲覧・編集できます）: &lt;会議のリンク&gt;」です（リンクつき）。ブロックの ID は会議に記録され、鍵の再発行では <code>PATCH /v1/blocks/{id}</code> で書き換え、会議の削除では <code>DELETE /v1/blocks/{id}</code> で消します（どちらも失敗しても続行。<strong>実機では未検証</strong>）。</p>
 <p><strong>埋め込み</strong>（<code>notionEmbed=true</code> のときだけ。<a href="architecture.html#adr-embed">ADR-18</a>）：コールアウトの直後に <code>{"object":"block","type":"embed","embed":{"url":"&lt;会議のリンク&gt;"}}</code> を書きます。ID はコールアウトと一緒に記録し、再発行では <code>PATCH /v1/blocks/{id}</code> に <code>{"embed":{"url":"…"}}</code> を送って書き換えます。</p>
+<p>コールアウトと結果の欄の固定の文は、会議の言語（日本語か英語）で書きます（<a href="spec.html#ac-lang">SPEC-LANG-07</a>）。ここに引いた文は日本語の会議のもので、英語の会議のコールアウトは「Live meeting board (anyone with this link can view and edit it): &lt;会議のリンク&gt;」です。</p>
 <p><strong>結果の欄</strong>（<a href="spec.html#rules-results">BR-44〜51</a>）のブロックは 4 種類だけです：<code>heading_2</code>（目印「📋 会議の結果（meet-up）」）と <code>heading_3</code>（決定事項・未決事項・アクション）、<code>paragraph</code>、<code>bulleted_list_item</code>、<code>to_do</code>（<code>checked</code> つき）。どれも <code>rich_text</code> は <code>[{"type":"text","text":{"content":"…"}}]</code> の 1 要素で、リンクも装飾も付けません（本文は 2,000 文字まで）。作られたブロックの ID は、追記の応答の <code>results[].id</code> から取り、会議の <code>resultBlockIds</code> に記録します。</p>
 
 <h3 id="notion-block">読み取るブロックの形<a class="anchor" href="#notion-block" aria-label="この見出しへのリンク">#</a></h3>
