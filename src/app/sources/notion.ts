@@ -3,6 +3,7 @@
  * application ask), and the routes that are Notion's own: its webhook and the set-up of its subscriptions.
  */
 import { hashKey, safeEqual } from '../../core/auth.js';
+import { boardText, languageOf } from '../../core/language.js';
 import { parseWebhook, verifySignature } from '../../core/notion.js';
 import { DEFAULT_ORG_ID } from '../../core/org.js';
 import { PLANS } from '../../core/plans.js';
@@ -97,14 +98,17 @@ export function createNotionSource({ k, creation, accounts, metering, publicConn
       // A full-page meeting note is its own page: the link goes into it. Otherwise next to
       // the block, falling back to the top level of the page when the parent is unknown.
       const linkParentId = blockId === pageId ? blockId : block.parentId || pageId;
-      return (await (await notionOf(orgId, userId)).postBoardLink(linkParentId, blockId, url, config.notionEmbedEnabled)).slice(0, MAX_CALLOUT_BLOCKS);
+      // Nothing is said yet: the words are in the language of the meeting's title.
+      return (await (await notionOf(orgId, userId)).postBoardLink(linkParentId, blockId, url, config.notionEmbedEnabled, languageOf(block.title))).slice(0, MAX_CALLOUT_BLOCKS);
     },
     // Notion refuses an OAuth connection this workspace-wide query: only the deployment's own workspace is asked.
     poll: async () => (await notionOf(DEFAULT_ORG_ID, NO_USER)).listRecentMeetingBlocks(SWEEP_LIMIT),
     resources: pages,
     fetchTranscript: async (meeting) => (await notionOfMeeting(meeting)).fetchTranscript(meeting.source.blockId),
     async writeLink(meeting, url) {
-      await (await notionOfMeeting(meeting)).updateBoardLink(meeting.calloutBlockIds, url, config.notionEmbedEnabled);
+      // The language of what the board says by now; of the title, as when the link was posted, while it says nothing.
+      const language = languageOf(boardText(meeting.summary, await meetings.listItems(meeting.id)) || meeting.title);
+      await (await notionOfMeeting(meeting)).updateBoardLink(meeting.calloutBlockIds, url, config.notionEmbedEnabled, language);
       return meeting.calloutBlockIds;
     },
     removeLink: async (meeting) => (await notionOfMeeting(meeting)).removeBoardLink(meeting.calloutBlockIds),

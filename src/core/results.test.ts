@@ -225,9 +225,9 @@ describe('resultsBlocks', () => {
   it('shows a full list whole, and of a longer one the first entries and how many more there are', () => {
     const actions = (count: number): BoardItem[] =>
       Array.from({ length: count }, (_, index) => card({ id: `i${index + 1}`, kind: 'action_item', text: `A${index + 1}`, status: 'todo' }));
-    const full = listOf(resultsBlocks({ summary: '' }, actions(RESULT_LIST_MAX)), 'アクション');
+    const full = listOf(resultsBlocks({ summary: 'まとめ' }, actions(RESULT_LIST_MAX)), 'アクション');
     expect(full.map((block) => block.text)).toEqual(Array.from({ length: RESULT_LIST_MAX }, (_, index) => `A${index + 1}`));
-    const longer = listOf(resultsBlocks({ summary: '' }, actions(RESULT_LIST_MAX + 2)), 'アクション');
+    const longer = listOf(resultsBlocks({ summary: 'まとめ' }, actions(RESULT_LIST_MAX + 2)), 'アクション');
     expect(longer).toHaveLength(RESULT_LIST_MAX + 1);
     expect(longer.slice(0, RESULT_LIST_MAX).map((block) => block.text)).toEqual(full.map((block) => block.text));
     expect(longer.at(-1)).toEqual(paragraph('…ほか 2 件（ボードを参照）'));
@@ -264,5 +264,61 @@ describe('resultsBlocks', () => {
     ]);
     for (const block of blocks) expect(Object.keys(block).sort()).toEqual(block.type === 'heading' ? ['level', 'text', 'type'] : block.type === 'todo' ? ['checked', 'text', 'type'] : ['text', 'type']);
     expect(blocks[2]).toEqual(paragraph(hostile));
+  });
+});
+
+describe('resultsBlocks of a meeting held in English', () => {
+  const items = [
+    card({ id: 'i1', kind: 'issue', text: 'When to ship', status: 'tentative', rationale: 'It is safer', chosen: ['i2', 'i3'] }),
+    card({ id: 'i2', kind: 'option', parentId: 'i1', text: 'Friday', status: 'open' }),
+    card({ id: 'i3', kind: 'option', parentId: 'i1', text: 'In stages', status: 'open' }),
+    card({ id: 'i4', kind: 'issue', text: 'Which channel', status: 'diverging' }),
+    card({ id: 'i5', kind: 'option', parentId: 'i4', text: 'Email', status: 'open' }),
+    card({ id: 'i6', kind: 'option', parentId: 'i4', text: 'Push', status: 'open' }),
+    card({ id: 'i7', kind: 'issue', text: 'Who writes it', status: 'converging' }),
+    card({ id: 'i8', kind: 'issue', text: 'Budget', status: 'deferred' }),
+    card({ id: 'i9', kind: 'open_question', text: 'Price?', status: 'open', owner: 'Ann', due: 'Friday' }),
+    card({ id: 'i10', kind: 'action_item', text: 'Send the quote', status: 'done', owner: 'Sam' }),
+  ];
+
+  it('writes its own words in English, and the words of the board as they are', () => {
+    expect(resultsBlocks({ summary: 'We ship in stages.' }, items)).toEqual([
+      { type: 'heading', level: 2, text: '📋 Meeting results (meet-up)' },
+      paragraph('This section was written automatically from the live meeting board. It is rewritten when the board changes after the meeting, so edits made here are not kept.'),
+      paragraph('We ship in stages.'),
+      heading('Decisions'),
+      bullet('When to ship → Friday, In stages (tentative) (reason: It is safer)'),
+      heading('Open questions'),
+      bullet('Which channel (diverging) Options: Email / Push'),
+      bullet('Who writes it (converging)'),
+      bullet('Budget (deferred)'),
+      bullet('Price? (owner: Ann, due: Friday)'),
+      heading('Action items'),
+      { type: 'todo', text: 'Send the quote (owner: Sam)', checked: true },
+      paragraph('Open the whole board with the “Live meeting board” link on this page (while the board still exists).'),
+    ]);
+  });
+
+  it('says in English that there is no summary and no entry, and how many more entries there are', () => {
+    const many = Array.from({ length: RESULT_LIST_MAX + 2 }, (_, index) => card({ id: `i${index + 1}`, kind: 'action_item', text: `A${index + 1}`, status: 'todo' }));
+    const blocks = resultsBlocks({ summary: '' }, many);
+    expect(blocks[2]).toEqual(paragraph('(No summary)'));
+    expect(listOf(blocks, 'Decisions')).toEqual([paragraph('None')]);
+    expect(listOf(blocks, 'Action items').at(-1)).toEqual(paragraph('…and 2 more (see the board)'));
+  });
+
+  it.each([
+    ['month', 'The AI stopped partway because this month’s usage limit was reached. '],
+    ['meeting_time', 'The AI stopped partway because this meeting reached the free plan’s limit of 60 minutes of AI time. '],
+    ['system', 'The AI stopped partway because the free plan as a whole had reached its usage limit. '],
+  ] as const)('says in English why the AI was stopped (%s), with the way to the plans where there is one', (usageStop, text) => {
+    const url = 'https://meet.example/api/go/plans?from=notion';
+    const [, stopped, notice] = resultsBlocks({ summary: 'Done.', usageLimited: true, usageStop }, [], url);
+    expect(stopped).toEqual(usageStop === 'system' ? paragraph(text) : { type: 'paragraph', text, link: { text: 'See plans', url } });
+    expect(notice).toEqual(
+      paragraph(
+        'This section was written automatically from the live meeting board. It is rewritten when the board changes after the meeting, so edits made here are not kept. Open the whole board with the “Live meeting board” link on this page (while the board still exists).',
+      ),
+    );
   });
 });

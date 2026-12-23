@@ -2,6 +2,7 @@
  * In-memory implementations of every port in src/core/ports.ts.
  * Used by unit tests, the local dev server and the offline E2E environment.
  */
+import type { Language } from '../core/language.js';
 import type {
   Broadcaster,
   Clock,
@@ -346,11 +347,13 @@ export interface PageBlock {
 
 /** One recorded write to the workspace. */
 export type NotionCall =
-  /** `embed` is present (true) only on a call that asked for the embedded board. */
-  | { method: 'postBoardLink'; parentId: string; blockId: string; url: string; embed?: true }
-  | { method: 'updateBoardLink'; calloutBlockIds: string[]; url: string; embed?: true }
+  /** `embed` is present (true) only on a call that asked for the embedded board, `language` only on one in English. */
+  | { method: 'postBoardLink'; parentId: string; blockId: string; url: string; embed?: true; language?: 'en' }
+  | { method: 'updateBoardLink'; calloutBlockIds: string[]; url: string; embed?: true; language?: 'en' }
   | { method: 'removeBoardLink'; calloutBlockIds: string[] }
   | { method: 'writeResults'; pageId: string; previousBlockIds: string[]; blocks: NoteBlock[] };
+
+const inEnglish = (language: Language | undefined): { language?: 'en' } => (language === 'en' ? { language } : {});
 
 /** Scriptable Notion workspace: pages holding meeting-notes blocks with live transcripts. */
 export class FakeNotion implements NotionGateway {
@@ -461,13 +464,13 @@ export class FakeNotion implements NotionGateway {
     };
   }
 
-  async postBoardLink(parentId: string, blockId: string, url: string, embed = false): Promise<string[]> {
+  async postBoardLink(parentId: string, blockId: string, url: string, embed = false, language?: Language): Promise<string[]> {
     this.failIfScripted('postBoardLink');
     if (parentId === '') throw new Error('cannot post a board link without a parent');
     this.calloutCount += 1;
     const calloutBlockIds = [`callout-${this.calloutCount}`, ...(embed ? [`embed-${this.calloutCount}`] : [])];
     const asked = embed ? { embed } : {};
-    this.calls.push({ method: 'postBoardLink', parentId, blockId, url, ...asked });
+    this.calls.push({ method: 'postBoardLink', parentId, blockId, url, ...asked, ...inEnglish(language) });
     this.boardLinks.push({ pageId: this.blocks.get(blockId)?.block.pageId ?? '', parentId, blockId, url, calloutBlockIds, ...asked });
     return [...calloutBlockIds];
   }
@@ -476,9 +479,9 @@ export class FakeNotion implements NotionGateway {
    * Rewrites the callouts whose first block is among the given ids; unknown ids are ignored. Like the
    * real gateway it adds no block: an embed block stays only where there is one and `embed` is asked for.
    */
-  async updateBoardLink(calloutBlockIds: string[], url: string, embed = false): Promise<void> {
+  async updateBoardLink(calloutBlockIds: string[], url: string, embed = false, language?: Language): Promise<void> {
     this.failIfScripted('updateBoardLink');
-    this.calls.push({ method: 'updateBoardLink', calloutBlockIds: [...calloutBlockIds], url, ...(embed ? { embed } : {}) });
+    this.calls.push({ method: 'updateBoardLink', calloutBlockIds: [...calloutBlockIds], url, ...(embed ? { embed } : {}), ...inEnglish(language) });
     for (const link of this.boardLinks) {
       if (!calloutBlockIds.includes(link.calloutBlockIds[0] as string)) continue;
       link.url = url;

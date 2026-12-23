@@ -614,6 +614,15 @@ describe('FakeNotion', () => {
     expect(await notion.postBoardLink('p1', 'b1', 'again')).toEqual(['callout-3']);
   });
 
+  it('records the language of a board link only where it is English', async () => {
+    const notion = new FakeNotion();
+    await notion.postBoardLink('p1', 'b1', 'u1', false, 'en');
+    await notion.updateBoardLink(['callout-1'], 'u2', false, 'en');
+    await notion.updateBoardLink(['callout-1'], 'u3', false, 'ja');
+    expect(notion.calls.map((call) => (call as { language?: string }).language)).toEqual(['en', 'en', undefined]);
+    expect(notion.calls.at(-1)).not.toHaveProperty('language');
+  });
+
   it('rewrites the link of the callouts it is given, and only of those', async () => {
     const notion = new FakeNotion();
     await notion.postBoardLink('p1', 'b1', 'old-1');

@@ -3,6 +3,7 @@
  * these interfaces; adapters in src/adapters (AWS / Notion / Claude) and
  * src/local (in-memory) implement them.
  */
+import type { Language } from './language.js';
 import type { BillingEvent, PaidPlan, Subscription } from './billing.js';
 import type {
   AiResult,
@@ -168,14 +169,15 @@ export interface NotionGateway {
    * board: appended to the children of `parentId`, right after block `blockId`. When
    * `parentId === blockId` (full-page meeting note) it is appended to the page itself.
    * With `embed`, an embed block showing the board inside the page follows the link.
+   * `language`: that of the words before the link (Japanese when not said).
    * Rejects when `parentId` is ''. Returns the ids of the blocks it created.
    */
-  postBoardLink(parentId: string, blockId: string, url: string, embed?: boolean): Promise<string[]>;
+  postBoardLink(parentId: string, blockId: string, url: string, embed?: boolean, language?: Language): Promise<string[]>;
   /**
    * Rewrites a previously posted callout to carry a new link (after key rotation), in place: with `embed`
    * a posted embed block is rewritten too, without it a posted embed block is removed. No block is added.
    */
-  updateBoardLink(calloutBlockIds: string[], url: string, embed?: boolean): Promise<void>;
+  updateBoardLink(calloutBlockIds: string[], url: string, embed?: boolean, language?: Language): Promise<void>;
   /** Removes a previously posted callout (after meeting deletion). Missing blocks are ignored. */
   removeBoardLink(calloutBlockIds: string[]): Promise<void>;
   /**

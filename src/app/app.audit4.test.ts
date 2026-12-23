@@ -138,8 +138,8 @@ const connect = (w: World, meetingId: string, connectionId: string): Promise<voi
   w.connections.addConnection({ connectionId, meetingId, peer: `peer-${connectionId}`, name: 'Ann' });
 
 /** A live meeting detected from a Notion page; the initial tick is taken off the queue. */
-async function notionMeeting(w: World): Promise<{ id: string; key: string }> {
-  w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk', title: 'Weekly sync' });
+async function notionMeeting(w: World, title = 'Weekly sync'): Promise<{ id: string; key: string }> {
+  w.notion.addMeetingBlock({ pageId: PAGE, blockId: 'blk', title });
   const [created] = await w.app.detectPage(PAGE);
   w.scheduler.drain();
   if (!created) throw new Error('expected a meeting');
@@ -554,7 +554,7 @@ describe('S3: rotating the key never leaves the huddle thread with a dead link f
 
   it('settles the Notion callout the same way: no waiting in the rotation, a link with a new key from the tick', async () => {
     const w = setup();
-    const m = await notionMeeting(w);
+    const m = await notionMeeting(w, '週次定例');
     w.notion.failures.updateBoardLink = new Error('rate limited');
     const rotated = keyOf((await w.app.rotateKeys(m.id, m.key)).url);
     expect(await stored(w, m.id)).toMatchObject({ linkPendingSince: T0, rotatedAt: T0 });

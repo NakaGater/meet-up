@@ -474,6 +474,16 @@ describe('boardLinkBlocks', () => {
     ]);
   });
 
+  it('says it in English when the meeting is in English', () => {
+    const url = 'https://example.com/#/m/abc/key';
+    const [callout] = boardLinkBlocks(url, false, 'en') as Array<{ callout: { rich_text: unknown[] } }>;
+    expect(callout?.callout.rich_text).toEqual([
+      { type: 'text', text: { content: 'Live meeting board (anyone with this link can view and edit it): ' } },
+      { type: 'text', text: { content: url, link: { url } } },
+    ]);
+    expect(boardLinkBlocks(url, false, 'ja')).toEqual(boardLinkBlocks(url));
+  });
+
   it('adds an embed block with the same link when the board is to be shown inside the page', () => {
     const url = 'https://example.com/#/m/abc/key';
     const [callout, ...rest] = boardLinkBlocks(url, true);

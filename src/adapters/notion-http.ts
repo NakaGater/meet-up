@@ -1,3 +1,4 @@
+import type { Language } from '../core/language.js';
 import { boardLinkBlocks, noteBlocks, parseMeetingBlock, parseTranscriptBlocks } from '../core/notion.js';
 import { MAX_NOTE_BLOCKS, type NoteBlock } from '../core/results.js';
 import type { NotionGateway } from '../core/ports.js';
@@ -148,11 +149,11 @@ export class HttpNotionGateway implements NotionGateway {
   }
 
   /** Rejects (before any request) when `blockId` or `parentId` is not a Notion id. */
-  async postBoardLink(parentId: string, blockId: string, url: string, embed = false): Promise<string[]> {
+  async postBoardLink(parentId: string, blockId: string, url: string, embed = false, language?: Language): Promise<string[]> {
     const block = requireNotionId(blockId);
     if (parentId === '') throw new Error(`Cannot post the board link: the parent of block ${block} is unknown`);
     const parent = requireNotionId(parentId);
-    const children = boardLinkBlocks(url, embed);
+    const children = boardLinkBlocks(url, embed, language);
     // A full-page meeting note is its own parent: there is no sibling to place the link after.
     const position = { type: 'after_block', after_block: { id: block } };
     const out = await this.request('PATCH', blockPath(parent, '/children'), parent === block ? { children } : { children, position });
@@ -169,8 +170,8 @@ export class HttpNotionGateway implements NotionGateway {
    * the http function when a key is rotated, which must not be held by whoever provokes the limit. The
    * call rejects instead, and the caller settles the link later.
    */
-  async updateBoardLink(calloutBlockIds: string[], url: string, embed = false): Promise<void> {
-    const blocks = boardLinkBlocks(url, embed);
+  async updateBoardLink(calloutBlockIds: string[], url: string, embed = false, language?: Language): Promise<void> {
+    const blocks = boardLinkBlocks(url, embed, language);
     for (const [index, raw] of calloutBlockIds.entries()) {
       const id = canonicalNotionId(raw);
       if (id === undefined) continue;

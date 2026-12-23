@@ -177,6 +177,17 @@ describe('pageTitle', () => {
 });
 
 describe('the other methods', () => {
+  it('pass the language of the board link through', async () => {
+    const { gateway, calls } = inner();
+    const wrapped = onlyPages(gateway, [LISTED]);
+    await wrapped.postBoardLink('parent', 'blk', 'http://u', false, 'en');
+    await wrapped.updateBoardLink(['c1'], 'http://v', false, 'en');
+    expect(calls).toEqual([
+      { method: 'post', args: ['parent', 'blk', 'http://u', false, 'en'] },
+      { method: 'update', args: [['c1'], 'http://v', false, 'en'] },
+    ]);
+  });
+
   it('pass through with the same arguments and results', async () => {
     const { gateway, calls } = inner();
     const wrapped = onlyPages(gateway, [LISTED]);

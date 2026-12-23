@@ -3,7 +3,8 @@
  * written back into the meeting's page when the meeting ends, so that decisions and actions live where
  * the meeting note lives and stay there when the board is gone.
  *
- * Layout (the words are those of the board and of its Markdown export, see view.ts):
+ * Layout (the words are those of the board and of its Markdown export, see view.ts; shown here in Japanese,
+ * an English meeting has them in English):
  *   heading   📋 会議の結果（meet-up）            <- the marker people recognise the section by
  *   paragraph only when the AI was stopped at a usage limit: ONE line saying so, ending in the link to the
  *             plans (no link when the operator's shared pool was the cause: nothing the customer can change)
@@ -27,9 +28,10 @@
  *    cannot write a working link at the end of a meeting; and the one link on the page (the callout next
  *    to the meeting block) is the one that is rewritten when the key is rotated and removed with the board.
  */
+import { boardText, languageOf, type Language } from './language.js';
 import type { StopReason } from './plans.js';
 import type { BoardItem, Meeting } from './types.js';
-import { buildView, decisions, isHidden, optionState } from './view.js';
+import { buildView, decisions, isHidden, MARKDOWN_WORDS, optionState } from './view.js';
 
 /** A block of a note, as neutral as the board: the adapter of a workspace turns it into its own blocks. */
 export type NoteBlock =
@@ -46,30 +48,82 @@ export const MAX_NOTE_BLOCKS = 100;
 /** Most entries of one list of the section; what is beyond is counted in one more line. */
 export const RESULT_LIST_MAX = 30;
 
+/** The words of the section that are its own; the rest are those of the Markdown export (view.ts). */
+interface ResultsWords {
+  heading: string;
+  notice: string;
+  noSummary: string;
+  none: string;
+  board: string;
+  /** The notice and where the board is, as one paragraph. */
+  noticeAndBoard: string;
+  /** What the line of a stopped meeting says, by the cause where it is not the account's month (the usual one). */
+  stopped: string;
+  stoppedBy: Partial<Record<StopReason, string>>;
+  plansLink: string;
+  more: (count: number) => string;
+  /** A decision's reason, and the options still on the table, after the text of their issue. */
+  reason: (why: string) => string;
+  options: (options: string) => string;
+}
+
 export const RESULTS_HEADING = '📋 会議の結果（meet-up）';
 export const RESULTS_NOTICE =
   'ライブ議事ボードの内容から自動で書き込まれた欄です。会議の終了後にボードを変更すると書き直されるため、この欄を直接編集しても残りません。';
 export const RESULTS_NO_SUMMARY = '（サマリーはありません）';
 export const RESULTS_NONE = 'なし';
 export const RESULTS_BOARD = 'ボード全体は、このページの「ライブ議事ボード」のリンクから開けます（ボードが残っている間）。';
-
-/** What the line of a stopped meeting says, by the cause where it is not the account's month (the usual one). */
 export const RESULTS_STOPPED = '今月の利用上限に達したため、AI による整理は途中で止まりました。';
-const RESULTS_STOPPED_BY: Partial<Record<StopReason, string>> = {
-  meeting_time: 'この会議の AI 利用時間が無料プランの上限（60 分）に達したため、AI による整理は途中で止まりました。',
-  system: '無料プラン全体の利用が上限に達していたため、AI による整理は途中で止まりました。',
-};
 export const RESULTS_PLANS_LINK = 'プランを見る';
 
-/** The one line of a meeting whose AI was stopped at a limit. `plansUrl` '' = no link. */
-function stoppedLine(cause: StopReason | undefined, plansUrl: string): NoteBlock {
-  // (A cause that is not known, or has no words of its own, reads as the account's month.)
-  const text = RESULTS_STOPPED_BY[cause as StopReason] ?? RESULTS_STOPPED;
-  // The shared pool is not the customer's to change: no way forward is offered for it.
-  return cause === 'system' || plansUrl === '' ? { type: 'paragraph', text } : { type: 'paragraph', text, link: { text: RESULTS_PLANS_LINK, url: plansUrl } };
-}
+const NOTICE_EN = 'This section was written automatically from the live meeting board. It is rewritten when the board changes after the meeting, so edits made here are not kept.';
+const BOARD_EN = 'Open the whole board with the “Live meeting board” link on this page (while the board still exists).';
 
-const ISSUE_STATE: Partial<Record<BoardItem['status'], string>> = { diverging: '発散中', converging: '収束中', deferred: '持ち越し' };
+const WORDS: Record<Language, ResultsWords> = {
+  ja: {
+    heading: RESULTS_HEADING,
+    notice: RESULTS_NOTICE,
+    noSummary: RESULTS_NO_SUMMARY,
+    none: RESULTS_NONE,
+    board: RESULTS_BOARD,
+    noticeAndBoard: `${RESULTS_NOTICE}${RESULTS_BOARD}`,
+    stopped: RESULTS_STOPPED,
+    stoppedBy: {
+      meeting_time: 'この会議の AI 利用時間が無料プランの上限（60 分）に達したため、AI による整理は途中で止まりました。',
+      system: '無料プラン全体の利用が上限に達していたため、AI による整理は途中で止まりました。',
+    },
+    plansLink: RESULTS_PLANS_LINK,
+    more: (count) => `…ほか ${count} 件（ボードを参照）`,
+    reason: (why) => `（理由：${why}）`,
+    options: (options) => ` 選択肢：${options}`,
+  },
+  en: {
+    heading: '📋 Meeting results (meet-up)',
+    notice: NOTICE_EN,
+    noSummary: '(No summary)',
+    none: 'None',
+    board: BOARD_EN,
+    noticeAndBoard: `${NOTICE_EN} ${BOARD_EN}`,
+    // (The stopped lines end in a space: the link to the plans follows them.)
+    stopped: 'The AI stopped partway because this month’s usage limit was reached. ',
+    stoppedBy: {
+      meeting_time: 'The AI stopped partway because this meeting reached the free plan’s limit of 60 minutes of AI time. ',
+      system: 'The AI stopped partway because the free plan as a whole had reached its usage limit. ',
+    },
+    plansLink: 'See plans',
+    more: (count) => `…and ${count} more (see the board)`,
+    reason: (why) => ` (reason: ${why})`,
+    options: (options) => ` Options: ${options}`,
+  },
+};
+
+/** The one line of a meeting whose AI was stopped at a limit. `plansUrl` '' = no link. */
+function stoppedLine(words: ResultsWords, cause: StopReason | undefined, plansUrl: string): NoteBlock {
+  // (A cause that is not known, or has no words of its own, reads as the account's month.)
+  const text = words.stoppedBy[cause as StopReason] ?? words.stopped;
+  // The shared pool is not the customer's to change: no way forward is offered for it.
+  return cause === 'system' || plansUrl === '' ? { type: 'paragraph', text } : { type: 'paragraph', text, link: { text: words.plansLink, url: plansUrl } };
+}
 
 /** One line of at most NOTE_TEXT_MAX characters; a longer one is cut (never inside a surrogate pair) and ends with `…`. */
 export function noteText(text: string): string {
@@ -79,46 +133,45 @@ export function noteText(text: string): string {
   return `${/[\uD800-\uDBFF]$/.test(kept) ? kept.slice(0, -1) : kept}…`;
 }
 
-/** 「（担当：x、期限：y）」 with only the parts that are set. */
-function meta(item: BoardItem): string {
-  const parts = [item.owner && `担当：${item.owner}`, item.due && `期限：${item.due}`].filter(Boolean);
-  return parts.length > 0 ? `（${parts.join('、')}）` : '';
-}
-
 /** A heading and its list: the first RESULT_LIST_MAX entries, then how many more there are; `なし` for none. */
-function section<B extends NoteBlock>(title: string, entries: B[]): NoteBlock[] {
+function section<B extends NoteBlock>(words: ResultsWords, title: string, entries: B[]): NoteBlock[] {
   const more = entries.length - RESULT_LIST_MAX;
   return [
     { type: 'heading', level: 3, text: title },
     ...entries.slice(0, RESULT_LIST_MAX),
-    ...(entries.length === 0 ? [{ type: 'paragraph' as const, text: RESULTS_NONE }] : []),
-    ...(more > 0 ? [{ type: 'paragraph' as const, text: `…ほか ${more} 件（ボードを参照）` }] : []),
+    ...(entries.length === 0 ? [{ type: 'paragraph' as const, text: words.none }] : []),
+    ...(more > 0 ? [{ type: 'paragraph' as const, text: words.more(more) }] : []),
   ];
 }
 
 /**
- * The results section of `meeting` with the cards `items` (all stored items, tombstones included).
+ * The results section of `meeting` with the cards `items` (all stored items, tombstones included), in the
+ * language of what the board says (language.ts: Japanese for a board without words).
  * `plansUrl`: where the line of a stopped meeting leads ('' = nowhere).
  */
 export function resultsBlocks(meeting: Pick<Meeting, 'summary'> & Partial<Pick<Meeting, 'usageLimited' | 'usageStop'>>, items: BoardItem[], plansUrl = ''): NoteBlock[] {
+  const language = languageOf(boardText(meeting.summary, items));
+  const words = WORDS[language];
+  const shared = MARKDOWN_WORDS[language];
   const view = buildView(items);
   const cards = [...view.byId.values()].filter((item) => !isHidden(item, view.byId)).sort((a, b) => a.order - b.order);
   const optionsOf = (issue: BoardItem): BoardItem[] => cards.filter((item) => item.kind === 'option' && item.parentId === issue.id);
   const bullet = (text: string): NoteBlock => ({ type: 'bullet', text: noteText(text) });
+  const meta = (item: BoardItem): string => shared.meta(item.owner, item.due);
 
   const decided = decisions(view).map((issue) => {
     const chosen = optionsOf(issue).filter((option) => optionState(option, issue) === 'chosen');
-    const what = chosen.map((option) => option.text).join('、') || issue.detail;
-    const tentative = issue.status === 'tentative' ? '（仮決定）' : '';
-    return bullet(`${issue.text}${what && ` → ${what}`}${tentative}${issue.rationale && `（理由：${issue.rationale}）`}`);
+    const what = chosen.map((option) => option.text).join(shared.and) || issue.detail;
+    const tentative = issue.status === 'tentative' ? shared.tentative : '';
+    return bullet(`${issue.text}${what && ` → ${what}`}${tentative}${issue.rationale && words.reason(issue.rationale)}`);
   });
 
   const open = cards.flatMap((item) => {
     if (item.kind === 'open_question') return item.status === 'open' ? [bullet(`${item.text}${meta(item)}`)] : [];
-    const state = item.kind === 'issue' ? ISSUE_STATE[item.status] : undefined;
+    const state = item.kind === 'issue' ? shared.state[item.status] : undefined;
     if (!state) return [];
     const options = optionsOf(item).filter((option) => option.status === 'open').map((option) => option.text);
-    return [bullet(`${item.text}（${state}）${options.length > 0 ? ` 選択肢：${options.join(' / ')}` : ''}`)];
+    return [bullet(`${item.text}${state}${options.length > 0 ? words.options(options.join(' / ')) : ''}`)];
   });
 
   const actions = cards
@@ -126,12 +179,12 @@ export function resultsBlocks(meeting: Pick<Meeting, 'summary'> & Partial<Pick<M
     .map((item): NoteBlock => ({ type: 'todo', text: noteText(`${item.text}${meta(item)}`), checked: item.status === 'done' }));
 
   return [
-    { type: 'heading', level: 2, text: RESULTS_HEADING },
-    ...(meeting.usageLimited ? [stoppedLine(meeting.usageStop, plansUrl), { type: 'paragraph' as const, text: `${RESULTS_NOTICE}${RESULTS_BOARD}` }] : [{ type: 'paragraph' as const, text: RESULTS_NOTICE }]),
-    { type: 'paragraph', text: noteText(meeting.summary) || RESULTS_NO_SUMMARY },
-    ...section('決定事項', decided),
-    ...section('未決事項', open),
-    ...section('アクション', actions),
-    ...(meeting.usageLimited ? [] : [{ type: 'paragraph' as const, text: RESULTS_BOARD }]),
+    { type: 'heading', level: 2, text: words.heading },
+    ...(meeting.usageLimited ? [stoppedLine(words, meeting.usageStop, plansUrl), { type: 'paragraph' as const, text: words.noticeAndBoard }] : [{ type: 'paragraph' as const, text: words.notice }]),
+    { type: 'paragraph', text: noteText(meeting.summary) || words.noSummary },
+    ...section(words, shared.section.decided, decided),
+    ...section(words, shared.section.open, open),
+    ...section(words, shared.section.action, actions),
+    ...(meeting.usageLimited ? [] : [{ type: 'paragraph' as const, text: words.board }]),
   ];
 }

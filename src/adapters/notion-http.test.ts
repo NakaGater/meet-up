@@ -589,6 +589,18 @@ describe('HttpNotionGateway.postBoardLink', () => {
     expect(api.childrenOf(PAGE)).toEqual([id('first'), ...created]);
   });
 
+  it('posts and rewrites the callout in the language it is asked for', async () => {
+    const { api, gateway } = setup();
+    api.add(PAGE, meetingBlock('b1'));
+    const [posted] = await gateway.postBoardLink(PAGE, id('b1'), LINK, false, 'en');
+    const words = (): string => JSON.stringify(api.block(posted as string));
+    expect(words()).toContain('Live meeting board (anyone with this link');
+    await gateway.updateBoardLink([posted as string], LINK, false, 'ja');
+    expect(words()).toContain('ライブ議事ボード');
+    await gateway.updateBoardLink([posted as string], LINK, false, 'en');
+    expect(words()).toContain('Live meeting board (anyone with this link');
+  });
+
   it('refuses to post a link when the parent is unknown, without a request', async () => {
     const { api, gateway } = setup();
     await expect(gateway.postBoardLink('', id('b1'), LINK)).rejects.toThrow(/parent/);

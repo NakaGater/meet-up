@@ -3371,10 +3371,29 @@ describe('rotateKeys (SEC-2)', () => {
 
   it('rewrites the Notion callout with the new link', async () => {
     const w = setup();
-    const m = await notionMeeting(w);
+    const m = await notionMeeting(w, '週次定例');
     const { url } = await w.app.rotateKeys(m.id, m.key);
     expect(w.notion.calls.at(-1)).toEqual({ method: 'updateBoardLink', calloutBlockIds: ['callout-1'], url });
     expect(w.notion.boardLinks.map((link) => link.url)).toEqual([url]);
+  });
+
+  it('rewrites the callout in the language of what the board says by then, or else of the title', async () => {
+    const w = setup();
+    const m = await notionMeeting(w, '');
+    expect(w.notion.calls[0]).not.toHaveProperty('language');
+    await w.app.rotateKeys(m.id, m.key);
+    expect(w.notion.calls.at(-1)).not.toHaveProperty('language');
+
+    const titled = setup();
+    const english = await notionMeeting(titled);
+    expect(titled.notion.calls[0]).toMatchObject({ method: 'postBoardLink', language: 'en' });
+    const { url } = await titled.app.rotateKeys(english.id, english.key);
+    expect(titled.notion.calls.at(-1)).toMatchObject({ method: 'updateBoardLink', language: 'en' });
+    await titled.app.applyOp(english.id, url.slice(url.lastIndexOf('/') + 1), 'Ann', { op: 'add', kind: 'note', text: '出荷日' });
+    titled.clock.advance(60);
+    await titled.app.rotateKeys(english.id, url.slice(url.lastIndexOf('/') + 1));
+    expect(titled.notion.calls.at(-1)).toMatchObject({ method: 'updateBoardLink' });
+    expect(titled.notion.calls.at(-1)).not.toHaveProperty('language');
   });
 
   it('still rotates when Notion cannot be reached or a socket cannot be closed', async () => {

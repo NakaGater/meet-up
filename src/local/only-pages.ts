@@ -42,8 +42,8 @@ export function onlyPages(gateway: NotionGateway, pageIds: string[]): NotionGate
     },
     findMeetingBlocks: async (pageId, blockIds) => (isAllowed(pageId) ? (await gateway.findMeetingBlocks(pageId, blockIds)).filter((block) => isAllowed(block.pageId)) : []),
     fetchTranscript: (blockId) => gateway.fetchTranscript(blockId),
-    postBoardLink: (parentId, blockId, url, embed) => gateway.postBoardLink(parentId, blockId, url, embed),
-    updateBoardLink: (ids, url, embed) => gateway.updateBoardLink(ids, url, embed),
+    postBoardLink: (...args) => gateway.postBoardLink(...args),
+    updateBoardLink: (...args) => gateway.updateBoardLink(...args),
     removeBoardLink: (ids) => gateway.removeBoardLink(ids),
     // A page outside the list is not there for this run, whatever the connection could read.
     canReadPage: async (pageId) => isAllowed(pageId) && gateway.canReadPage(pageId),

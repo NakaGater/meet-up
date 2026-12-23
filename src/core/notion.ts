@@ -4,6 +4,7 @@
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { OrgNotConnectedError } from './org.js';
+import type { Language } from './language.js';
 import type { NoteBlock } from './results.js';
 import type { DetectedMeetingBlock, SourceTranscript } from './types.js';
 
@@ -199,12 +200,19 @@ export function parseNotionPageId(urlOrId: string): string | undefined {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
+/** What stands before the link to the board, in the callout of the page. */
+const BOARD_LINK_LABEL: Record<Language, string> = {
+  ja: 'ライブ議事ボード（このリンクを知っている人は閲覧・編集できます）: ',
+  en: 'Live meeting board (anyone with this link can view and edit it): ',
+};
+
 /**
  * Notion block(s) to append to the page: one callout "📋 ライブ議事ボード" carrying the single
  * board link (whoever has it can read and edit the board) and, with `embed`, an embed block that shows
  * the board inside the page (same link; the board answers a frame of Notion only when it is deployed to).
+ * `language`: that of the meeting (language.ts).
  */
-export function boardLinkBlocks(url: string, embed = false): unknown[] {
+export function boardLinkBlocks(url: string, embed = false, language: Language = 'ja'): unknown[] {
   const callout = {
     object: 'block',
     type: 'callout',
@@ -212,7 +220,7 @@ export function boardLinkBlocks(url: string, embed = false): unknown[] {
       icon: { type: 'emoji', emoji: '📋' },
       color: 'blue_background',
       rich_text: [
-        { type: 'text', text: { content: 'ライブ議事ボード（このリンクを知っている人は閲覧・編集できます）: ' } },
+        { type: 'text', text: { content: BOARD_LINK_LABEL[language] } },
         { type: 'text', text: { content: url, link: { url } } },
       ],
     },
