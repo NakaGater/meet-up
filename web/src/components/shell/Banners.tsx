@@ -5,15 +5,14 @@ import type { Ctx } from '../ctx.js';
 import { Button } from '../../ui/Button.js';
 import { Banner } from '../../ui/Banner.js';
 import { Link } from '../../ui/Link.js';
-import { PLANS_LINK, plansHref, stopNotice, warningText } from '../../usage.js';
-
-const BUDGET = 'AI による自動更新は、利用上限に達したため止まっています。手作業での編集は続けられます。';
+import { plansHref, stopNotice, warningText } from '../../usage.js';
+import { t } from '../../i18n/lang.js';
 
 /** 「プランを見る」, in a tab of its own: the meeting goes on in this one. */
 function PlansLink({ href }: { href: string }): JSX.Element {
   return (
     <Link href={href} external>
-      {PLANS_LINK}
+      {t().usage.plansLink}
     </Link>
   );
 }
@@ -27,8 +26,7 @@ function StopNotice({ cause, paidPlans, plansUrl }: { cause: BoardSnapshot['meet
   return (
     <div class="banner-body">
       <p>
-        {what}
-        {still}
+        {t().usage.sentences(what, still)}
       </p>
       <p class="banner-next">
         {offer} <PlansLink href={plansUrl} />
@@ -36,8 +34,6 @@ function StopNotice({ cause, paidPlans, plansUrl }: { cause: BoardSnapshot['meet
     </div>
   );
 }
-
-const ENDED = { live: '', ended: 'この会議は終了しました。AI による更新は止まっています。' } as const;
 
 /** Standing notices under the top bar: a limit that is near, replaying the past, AI paused, meeting over. Empty ones take no space. */
 export function Banners({ ctx, plansUrl = plansHref('', 'board') }: { ctx: Ctx; /** Where 「プランを見る」 leads. */ plansUrl?: string }): JSX.Element {
@@ -57,34 +53,34 @@ export function Banners({ ctx, plansUrl = plansHref('', 'board') }: { ctx: Ctx; 
           </span>
           <PlansLink href={plansUrl} />
           <Button variant="ghost" size="sm" onClick={() => setClosed(warning)}>
-            閉じる
+            {t().common.close}
           </Button>
         </Banner>
       )}
       {access === 'retrying' && (
-        <Banner tone="info">再接続しています…</Banner>
+        <Banner tone="info">{t().common.reconnecting}</Banner>
       )}
       {access === 'denied' && (
         <Banner tone="warning" role="alert">
-          アクセスできませんでした。通信状況とリンクを確認してください。
+          {t().banner.denied}
           <Button onClick={() => void store.refresh()}>
-            もう一度試す
+            {t().common.retry}
           </Button>
         </Banner>
       )}
       {model.replaying && (
         <Banner tone="inverse">
-          過去の時点を表示中
+          {t().banner.replaying}
           <Button onClick={() => store.replayTo(null)}>
-            ライブに戻る
+            {t().common.backToLive}
           </Button>
         </Banner>
       )}
       <Banner tone="warning">
-        {live.aiPaused === 'budget' && BUDGET}
+        {live.aiPaused === 'budget' && t().banner.budget}
         {live.aiPaused === 'plan' && <StopNotice cause={live.stopCause} paidPlans={board.paidPlans === true} plansUrl={plansUrl} />}
       </Banner>
-      <Banner tone="info">{ENDED[live.status]}</Banner>
+      <Banner tone="info">{live.status === 'ended' && t().banner.ended}</Banner>
     </>
   );
 }

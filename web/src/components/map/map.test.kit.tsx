@@ -11,6 +11,7 @@ import type { Viewport } from '../../map/viewport.js';
 import { viewOf } from '../../model.js';
 import type { MapEnv } from './env.js';
 import { MapView } from './MapView.js';
+import { t } from '../../i18n/lang.js';
 
 /**
  * (Ids have the server format `i<n>`: topics i10x, issues i20x, options i30x, pros i40x, con i501, fact i601, note i701, links i80x.)
@@ -163,7 +164,7 @@ export interface MapOptions extends BoardOptions {
 export async function showMap(items: BoardItem[], options: MapOptions = {}): Promise<MapHarness> {
   const env = options.env ?? fakeEnv();
   const harness = await renderBoard((ctx) => <MapView ctx={ctx} env={env} />, makeSnapshot(items, options.meeting), options);
-  const region = screen.getByRole('region', { name: 'マップ' });
+  const region = screen.getByRole('region', { name: t().map.name });
   const camera = (): Viewport => placeOf(worldOf(region));
   const client = (world: Point): { clientX: number; clientY: number } => {
     const vp = camera();

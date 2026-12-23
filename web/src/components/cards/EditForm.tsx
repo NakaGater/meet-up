@@ -5,10 +5,11 @@ import { useMount } from '../../hooks.js';
 import { MAX_DETAIL, MAX_PLANNED_MINUTES, MAX_SHORT, MAX_TEXT } from '../../../../src/core/board.js';
 import type { BoardItem, EditableField } from '../../../../src/core/types.js';
 import { FIELD_LABEL, KIND_LABEL, OPTION_MODE_LABEL, STATUS_LABELS } from '../../labels.js';
-import { changedFields, draftOf, EDIT_FIELDS, fieldValue, NOTE_PLACEHOLDER, toggleId, type Draft } from './edit.js';
+import { changedFields, draftOf, EDIT_FIELDS, fieldValue, isNotePlaceholder, toggleId, type Draft } from './edit.js';
 import type { ItemProps } from './parts.js';
 import { Button } from '../../ui/Button.js';
 import { Checkbox, Input, Select, TextArea } from '../../ui/Field.js';
+import { t } from '../../i18n/lang.js';
 
 const LONG: Partial<Record<EditableField, number>> = { text: MAX_TEXT, detail: MAX_DETAIL, rationale: MAX_DETAIL, rejectedReason: MAX_TEXT };
 
@@ -25,7 +26,7 @@ export function EditForm({ item: live, ctx }: ItemProps): JSX.Element {
   // The editor opens on the card's words; a note that still says its placeholder has it selected, so typing replaces it.
   useMount(() => {
     (text.current as HTMLTextAreaElement).focus();
-    if (item.kind === 'note' && item.text === NOTE_PLACEHOLDER) (text.current as HTMLTextAreaElement).select();
+    if (item.kind === 'note' && isNotePlaceholder(item.text)) (text.current as HTMLTextAreaElement).select();
   });
   const set = (field: EditableField, value: string): void => setDraft((current) => ({ ...current, [field]: value }));
   const options = (model.node(item.id)?.children ?? []).filter((child) => child.item.kind === 'option').map((child) => child.item);
@@ -68,7 +69,7 @@ export function EditForm({ item: live, ctx }: ItemProps): JSX.Element {
     if (field === 'optionMode') {
       return (
         <Select id={id} value={value} onChange={onInput}>
-          <option value="">未設定</option>
+          <option value="">{t().edit.unset}</option>
           <option value="xor">{OPTION_MODE_LABEL.xor}</option>
           <option value="any">{OPTION_MODE_LABEL.any}</option>
         </Select>
@@ -81,7 +82,7 @@ export function EditForm({ item: live, ctx }: ItemProps): JSX.Element {
   };
 
   return (
-    <form class="editform" aria-label={`${KIND_LABEL[item.kind]}を編集`} onSubmit={(event) => void save(event)} onKeyDown={(event) => event.key === 'Escape' && store.stopEdit()}>
+    <form class="editform" aria-label={t().edit.formLabel(KIND_LABEL[item.kind])} onSubmit={(event) => void save(event)} onKeyDown={(event) => event.key === 'Escape' && store.stopEdit()}>
       {EDIT_FIELDS[item.kind].map((field) =>
         field === 'chosen' ? (
           <fieldset class="ef">
@@ -114,10 +115,10 @@ export function EditForm({ item: live, ctx }: ItemProps): JSX.Element {
       {newer && <Conflict current={newer} draft={draft} onAdopt={() => adopt(newer)} />}
       <div class="efb">
         <Button variant="primary" type="submit" disabled={busy}>
-          保存
+          {t().common.save}
         </Button>
         <Button onClick={() => store.stopEdit()}>
-          キャンセル
+          {t().common.cancel}
         </Button>
       </div>
     </form>
@@ -129,16 +130,16 @@ function Conflict({ current, draft, onAdopt }: { current: BoardItem; draft: Draf
   const differing = EDIT_FIELDS[current.kind].filter((field) => draft[field] !== fieldValue(current, field));
   const mine = differing.length > 0;
   return (
-    <div class="ef" role="group" aria-label="他の参加者の変更">
-      <p class="hint">{mine ? '他の参加者が先に保存した内容です。保存すると、あなたの入力で上書きされます。' : '他の参加者の変更を取り込みました。'}</p>
+    <div class="ef" role="group" aria-label={t().common.otherChange}>
+      <p class="hint">{mine ? t().edit.overwrite : t().edit.merged}</p>
       {differing.map((field) => (
         <p class="hint">
-          {FIELD_LABEL[field]}：{fieldValue(current, field)}
+          {t().edit.fieldValue(FIELD_LABEL[field], fieldValue(current, field))}
         </p>
       ))}
       {mine && (
         <Button onClick={onAdopt}>
-          最新の内容を取り込む
+          {t().common.adoptLatest}
         </Button>
       )}
     </div>

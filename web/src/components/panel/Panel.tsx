@@ -11,6 +11,7 @@ import { NudgeList } from './NudgeList.js';
 import { IconButton } from '../../ui/IconButton.js';
 import { Button } from '../../ui/Button.js';
 import { TabList, TabPanel } from '../../ui/Tabs.js';
+import { t } from '../../i18n/lang.js';
 
 /** 要確認: everything the AI wants a human to look at, plus facilitation hints. */
 export function Inbox({ ctx, ui }: ViewProps): JSX.Element {
@@ -19,15 +20,13 @@ export function Inbox({ ctx, ui }: ViewProps): JSX.Element {
     return (
       <div class="pempty">
         {CheckIcon}
-        <b>確認待ちはありません</b>
-        <p>AI が「決定らしい」と判断したものや、聞き取りに自信がないものがここに届きます。</p>
+        <b>{t().panel.emptyTitle}</b>
+        <p>{t().panel.emptyText}</p>
       </div>
     );
   }
   return <NudgeList nudges={nudges} ctx={ctx} ui={ui} />;
 }
-
-const LOAD_NOTE = { idle: '', loading: '読み込み中…', error: '文字起こしを読み込めませんでした。「更新」でもう一度お試しください。', ready: '' } as const;
 
 /** The utterances, once loaded: the ones behind the selected cards are highlighted and scrolled into view. */
 function Segments({ ctx }: Pick<ViewProps, 'ctx'>): JSX.Element {
@@ -39,15 +38,15 @@ function Segments({ ctx }: Pick<ViewProps, 'ctx'>): JSX.Element {
   useKeepAtEnd(list, '.pbody', segments.length);
   return (
     <>
-      <p class="tl-note">{segments.length === 0 ? 'まだ発話がありません。' : null}</p>
+      <p class="tl-note">{segments.length === 0 ? t().panel.silent : null}</p>
       <ol class="tr" ref={list}>
         {segments.map((segment) => (
           <li key={segment.seq}>
             <button type="button" data-id={segment.sourceId} aria-current={evidence.has(segment.sourceId)} onClick={() => store.select(cardsCiting(model, segment.sourceId))}>
               <Avatar name={segment.speaker} />
               <span>
-                <b>{segment.speaker || '話者不明'}</b>
-                {cited.has(segment.sourceId) && <i class="used" title="この発話から作られたカードがあります" />}
+                <b>{segment.speaker || t().card.unknownSpeaker}</b>
+                {cited.has(segment.sourceId) && <i class="used" title={t().panel.cited} />}
                 {segment.text}
               </span>
             </button>
@@ -66,13 +65,14 @@ export function Transcript({ ctx }: ViewProps): JSX.Element {
   return (
     <>
       <p class="plead">
-        発話を選ぶと、そこから作られたカードが選択されます。カードの時刻ボタンからは、根拠の発話に移動できます。新しい発話は自動で追加されます。
+        {t().panel.intro}
         <Button onClick={() => void store.loadTranscript()}>
-          更新
+          {t().panel.refresh}
         </Button>
       </p>
       <p class="tl-note" role="status">
-        {LOAD_NOTE[status]}
+        {status === 'loading' && t().common.loading}
+        {status === 'error' && t().panel.transcriptError}
       </p>
       {status === 'ready' && <Segments ctx={ctx} />}
     </>
@@ -86,14 +86,14 @@ export function Panel({ ctx, ui, panel }: ViewProps & { panel: Exclude<PanelName
   const { store } = ctx;
   const Body = BODY[panel];
   return (
-    <aside class="panel" aria-label="サイドパネル">
+    <aside class="panel" aria-label={t().panel.label}>
       <TabList
         idPrefix="panel"
         tabs={TABS.map((name) => ({ id: name, label: PANEL_LABEL[name] }))}
         selected={panel}
         onSelect={(name) => store.setPanel(name)}
         after={
-          <IconButton label="パネルを閉じる" title="パネルを閉じる" onClick={() => store.setPanel('')}>
+          <IconButton label={t().panel.close} title={t().panel.close} onClick={() => store.setPanel('')}>
             {XIcon}
           </IconButton>
         }

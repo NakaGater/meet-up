@@ -1,6 +1,7 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { Button } from './Button.js';
 import { Stack } from './Stack.js';
+import { t } from '../i18n/lang.js';
 
 export interface ConfirmGroupProps {
   /** Names the group for assistive technology (usually the question). */
@@ -22,7 +23,7 @@ export interface ConfirmGroupProps {
 }
 
 /** The second step of a two-step action: the question, then "do it" or "never mind". */
-export function ConfirmGroup({ label, confirmLabel, cancelLabel = 'やめる', confirmVariant = 'danger-solid', framed = false, busy = false, disabled = false, onConfirm, onCancel, children }: ConfirmGroupProps): JSX.Element {
+export function ConfirmGroup({ label, confirmLabel, cancelLabel = t().common.never, confirmVariant = 'danger-solid', framed = false, busy = false, disabled = false, onConfirm, onCancel, children }: ConfirmGroupProps): JSX.Element {
   return (
     <div role="group" aria-label={label} class="ui-confirm" data-framed={framed || undefined}>
       {children}

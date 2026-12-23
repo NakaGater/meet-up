@@ -2,6 +2,7 @@
 import type { JSX } from 'preact';
 import type { ViewProps } from '../ctx.js';
 import { digest, isEmpty, type DigestEntry } from './digest.js';
+import { t } from '../../i18n/lang.js';
 
 function Section({ title, entries, ui }: { title: string; entries: DigestEntry[]; ui: ViewProps['ui'] }): JSX.Element | null {
   if (entries.length === 0) return null;
@@ -14,7 +15,7 @@ function Section({ title, entries, ui }: { title: string; entries: DigestEntry[]
       <ul>
         {entries.map((entry) => (
           <li key={entry.id}>
-            <button type="button" title="このカードへ移動" onClick={() => ui.jump(entry.id)}>
+            <button type="button" title={t().common.jump} onClick={() => ui.jump(entry.id)}>
               <b>{entry.text}</b>
               <span>{entry.note}</span>
             </button>
@@ -31,32 +32,32 @@ export function CatchUp({ ctx, ui }: ViewProps): JSX.Element {
   if (isEmpty(value)) {
     return (
       <div class="pempty">
-        <b>まだ要点はありません</b>
-        <p>議論が進むと、ここに決まったことや残っている宿題がまとまります。</p>
+        <b>{t().catchup.emptyTitle}</b>
+        <p>{t().catchup.emptyText}</p>
       </div>
     );
   }
   return (
     <div class="catchup">
       {value.topic && (
-        <section class="cu" aria-label="いまの議題">
-          <h3>いまの議題</h3>
+        <section class="cu" aria-label={t().catchup.topic}>
+          <h3>{t().catchup.topic}</h3>
           <p>{value.topic}</p>
         </section>
       )}
       {value.summary && (
-        <section class="cu" aria-label="全体の要約">
-          <h3>全体の要約</h3>
+        <section class="cu" aria-label={t().common.summary}>
+          <h3>{t().common.summary}</h3>
           <p class="gist">{value.summary}</p>
         </section>
       )}
-      <Section title="決定したこと" entries={value.decided} ui={ui} />
-      <Section title="仮決定" entries={value.tentative} ui={ui} />
-      <Section title="未決の問い" entries={value.questions} ui={ui} />
-      <Section title="アクション" entries={value.actions} ui={ui} />
+      <Section title={t().catchup.decided} entries={value.decided} ui={ui} />
+      <Section title={t().catchup.tentative} entries={value.tentative} ui={ui} />
+      <Section title={t().catchup.questions} entries={value.questions} ui={ui} />
+      <Section title={t().catchup.actions} entries={value.actions} ui={ui} />
       {value.nextUp && (
-        <section class="cu" aria-label="次に決めるべきこと">
-          <h3>次に決めるべきこと</h3>
+        <section class="cu" aria-label={t().common.nextUp}>
+          <h3>{t().common.nextUp}</h3>
           <p>{value.nextUp}</p>
         </section>
       )}

@@ -13,6 +13,8 @@ export interface Env {
   timers: Timers;
   storage: StorageLike;
   clipboard: { writeText(text: string): Promise<void> };
+  /** The languages the person reads, most wanted first. Absent: the page is in Japanese and offers no switch. */
+  languages?: () => readonly string[];
   /** `hash` is read and assigned; assigning navigates (and `onHashChange` listeners hear about it). */
   location: { hash: string; href: string };
   /** Local clock in ms. */

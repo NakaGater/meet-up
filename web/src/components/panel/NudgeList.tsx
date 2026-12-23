@@ -8,6 +8,7 @@ import { ConfirmChip } from '../cards/parts.js';
 import type { ViewProps } from '../ctx.js';
 import { XIcon } from '../icons.js';
 import { IconButton } from '../../ui/IconButton.js';
+import { t } from '../../i18n/lang.js';
 
 const ORDER = Object.keys(NUDGE_LABEL) as NudgeKind[];
 /** Hints answered with the one-click check. */
@@ -21,11 +22,11 @@ function Entry({ nudge, ctx, ui }: ViewProps & { nudge: Nudge }): JSX.Element {
       <div class="pk">
         {KIND_LABEL[item.kind]}
         <span class="tm">{clockAt(model.meeting.createdAt, nudge.since)}</span>
-        <IconButton label="このお知らせを閉じる" title="このお知らせを閉じる（自分の画面だけ）" onClick={() => store.dismissNudge(nudge.id)}>
+        <IconButton label={t().panel.dismiss} title={t().panel.dismissTitle} onClick={() => store.dismissNudge(nudge.id)}>
           {XIcon}
         </IconButton>
       </div>
-      <button type="button" class="pgo" title="このカードへ移動" onClick={() => ui.jump(item.id)}>
+      <button type="button" class="pgo" title={t().common.jump} onClick={() => ui.jump(item.id)}>
         {item.text}
       </button>
       <p class="pwhy">{nudge.kind === 'confirm_decision' ? decisionText(model, item) : item.reconsider}</p>

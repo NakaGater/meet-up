@@ -16,8 +16,7 @@ import { CheckIcon, SparkIcon } from '../icons.js';
 import { C } from './cls.js';
 import type { MapEnv } from './env.js';
 import { Measured, type Report } from './Measured.js';
-
-export const UNASSIGNED_LABEL = '未分類';
+import { t } from '../../i18n/lang.js';
 
 /** CSS box of a world rectangle. */
 export function boxStyle(rect: Rect): { transform: string; width: string; height: string } {
@@ -32,7 +31,7 @@ export function Plate({ item, ctx }: { item: BoardItem; ctx: Ctx }): JSX.Element
   const options = (ctx.model.node(item.id) as TreeNode).children.filter((child) => child.item.kind === 'option').length;
   return (
     <div class={C.plate}>
-      <div role="group" aria-label="論点の要約">
+      <div role="group" aria-label={t().map.plate}>
         <span class={C.status} data-status={item.status}>
           {statusLabel('issue', item.status)}
         </span>
@@ -43,7 +42,7 @@ export function Plate({ item, ctx }: { item: BoardItem; ctx: Ctx }): JSX.Element
             {decisionText(ctx.model, item)}
           </span>
         ) : (
-          <span class={C.outcome}>選択肢 {options} 件を検討中</span>
+          <span class={C.outcome}>{t().map.considering(options)}</span>
         )}
       </div>
     </div>
@@ -69,15 +68,15 @@ export function Frames({ ctx, layout, env, lod, dropId, reportHeader, reportFoot
       {layout.frames.map((frame) => {
         const item = byId.get(frame.id);
         return (
-          <div key={frame.id} class={C.topic} role="group" aria-label={`議題：${item?.text ?? UNASSIGNED_LABEL}`} data-status={item?.status} data-drop={frame.id === dropId} style={boxStyle(frame)}>
-            <div class={C.topicHead}>{item ? <TopicHeader item={item} ctx={ctx} onSelect={(event) => onSelect(item.id, event)} /> : <h2 class={C.title}>{UNASSIGNED_LABEL}</h2>}</div>
+          <div key={frame.id} class={C.topic} role="group" aria-label={t().map.topicFrame(item?.text ?? t().map.unassigned)} data-status={item?.status} data-drop={frame.id === dropId} style={boxStyle(frame)}>
+            <div class={C.topicHead}>{item ? <TopicHeader item={item} ctx={ctx} onSelect={(event) => onSelect(item.id, event)} /> : <h2 class={C.title}>{t().map.unassigned}</h2>}</div>
           </div>
         );
       })}
       {layout.issues.map((issue) => {
         const item = byId.get(issue.id) as BoardItem;
         return (
-          <div key={issue.id} class={C.issue} role="group" aria-label={`論点：${item.text}`} data-status={item.status} data-drop={issue.id === dropId} data-bracket={issue.bracket !== null} style={boxStyle(issue)}>
+          <div key={issue.id} class={C.issue} role="group" aria-label={t().map.issueFrame(item.text)} data-status={item.status} data-drop={issue.id === dropId} data-bracket={issue.bracket !== null} style={boxStyle(issue)}>
             <Measured env={env} id={issue.id} report={reportHeader} class={C.issueHead}>
               <IssueHeader item={item} ctx={ctx} onSelect={(event) => onSelect(item.id, event)} />
             </Measured>

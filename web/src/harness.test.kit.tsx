@@ -5,7 +5,7 @@
 import { act, cleanup, render } from '@testing-library/preact';
 import userEvent from '@testing-library/user-event';
 import type { JSX } from 'preact';
-import { afterAll, afterEach } from 'vitest';
+import { afterAll, afterEach, expect } from 'vitest';
 import type { BoardSnapshot } from '../../src/core/types.js';
 import { createApi } from './api.js';
 import { App } from './components/App.js';
@@ -14,6 +14,7 @@ import type { Env } from './env.js';
 import { createFakeBackend, FakeTimers, makeSnapshot, type FakeBackend } from './fakeBackend.kit.js';
 import { connectRealtime } from './realtime.js';
 import { createStore, type Store } from './store.js';
+import { language } from './i18n/lang.js';
 
 export * from './fakeBackend.kit.js';
 
@@ -28,10 +29,27 @@ afterEach(() => {
   cleanup();
   revealed.length = 0;
   delete document.documentElement.dataset.theme;
+  // Tests read the board in Japanese unless they say otherwise (a test that switched must not leak into the next).
+  language.set('ja');
 });
 
 // Preact schedules effects with a 35 ms fallback timer; let the last one fire before jsdom is torn down.
 afterAll(() => new Promise<void>((resolve) => void setTimeout(resolve, 50)));
+
+/** Kana, kanji and full-width punctuation. */
+const JAPANESE = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+
+/**
+ * Nothing on the page reads Japanese: its text and every name, tooltip, placeholder and value text. `content`
+ * is what the test itself put there as words of the meeting (never translated); the language switch names
+ * Japanese in Japanese.
+ */
+export function expectNoJapanese(container: Element = document.body, content: readonly string[] = []): void {
+  const read = [container, ...container.querySelectorAll('*')].flatMap((element) => ['aria-label', 'title', 'placeholder', 'aria-valuetext', 'alt'].map((name) => element.getAttribute(name) ?? ''));
+  const words = ['日本語', ...content].reduce((rest, known) => rest.replaceAll(known, ''), [container.textContent ?? '', ...read].join('\n'));
+  const left = words.split('\n').filter((line) => JAPANESE.test(line));
+  expect(left).toEqual([]);
+}
 
 export const settle = (): Promise<void> =>
   act(async () => {
@@ -150,6 +168,8 @@ export interface AppOptions {
   stored?: Record<string, string>;
   /** Runs before the app is rendered. */
   prepare?: (backend: FakeBackend) => void;
+  /** The browser's languages; absent = the page is not told any (Japanese, no switch). */
+  languages?: string[];
   /** Where the API is (default '': this site). */
   apiBaseUrl?: string;
   /** The map view to inject (default: a stub that shows the title). */
@@ -219,6 +239,7 @@ export async function renderApp(snapshot: BoardSnapshot = makeSnapshot(), option
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
+      ...(options.languages ? { languages: () => options.languages as string[] } : {}),
       prefersDark: () => options.dark === true,
       isPhone: () => options.phone === true,
     },

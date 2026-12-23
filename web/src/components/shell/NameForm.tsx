@@ -4,6 +4,7 @@ import { cleanName, MAX_NAME } from '../../prefs.js';
 import { Button } from '../../ui/Button.js';
 import { TextField } from '../../ui/Field.js';
 import { Stack } from '../../ui/Stack.js';
+import { t } from '../../i18n/lang.js';
 
 export interface NameFormProps {
   /** Accessible name of the form. */
@@ -22,8 +23,8 @@ export function NameForm({ title, initial, submitLabel, onSubmit }: NameFormProp
   };
   return (
     <form aria-label={title} onSubmit={submit}>
-      <TextField id="display-name" label="表示名" autocomplete="nickname" maxLength={MAX_NAME} value={value} onInput={(event) => setValue((event.target as HTMLInputElement).value)} />
-      <p>ほかの参加者に、アバターや編集者名として表示されます。</p>
+      <TextField id="display-name" label={t().app.nameLabel} autocomplete="nickname" maxLength={MAX_NAME} value={value} onInput={(event) => setValue((event.target as HTMLInputElement).value)} />
+      <p>{t().app.nameNote}</p>
       <div class="row">
         <Button variant="primary" type="submit" disabled={cleanName(value) === ''}>
           {submitLabel}

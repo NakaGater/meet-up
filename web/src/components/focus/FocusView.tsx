@@ -21,6 +21,7 @@ import { tally } from '../outline/groups.js';
 import { NudgeList } from '../panel/NudgeList.js';
 import { activeTopic, focusIssue, liveIssue, nudgesWithin, topicOf } from './focus.js';
 import { Button } from '../../ui/Button.js';
+import { t } from '../../i18n/lang.js';
 
 const SIDES = ['pro', 'con'] as const satisfies readonly ItemKind[];
 
@@ -39,7 +40,7 @@ function Rows({ nodes, ctx }: { nodes: TreeNode[]; ctx: Ctx }): JSX.Element {
 function Option({ node, ctx, onClose }: { node: TreeNode; ctx: Ctx; onClose: () => void }): JSX.Element {
   const { item } = node;
   return (
-    <section class="fopt" data-standing={standing(ctx.model, item)} data-confidence={item.confidence} aria-label={`選択肢 ${ctx.model.letterOf(item.id)}`}>
+    <section class="fopt" data-standing={standing(ctx.model, item)} data-confidence={item.confidence} aria-label={t().focus.option(ctx.model.letterOf(item.id))}>
       <Card item={item} ctx={ctx} layout="row" editHint />
       {SIDES.map((side) => {
         const list = node.children.filter((child) => child.item.kind === side);
@@ -51,12 +52,12 @@ function Option({ node, ctx, onClose }: { node: TreeNode; ctx: Ctx; onClose: () 
               <span>{list.length}</span>
             </h3>
             <Rows nodes={list} ctx={ctx} />
-            <p class="none">{list.length === 0 ? 'まだ出ていません' : null}</p>
+            <p class="none">{list.length === 0 ? t().focus.noneYet : null}</p>
           </div>
         );
       })}
       <Rows nodes={node.children.filter((child) => !SIDES.includes(child.item.kind as 'pro'))} ctx={ctx} />
-      <AddForm ctx={ctx} parentId={item.id} kinds={SIDES} label={`「${item.text}」に追加`} onClose={onClose} />
+      <AddForm ctx={ctx} parentId={item.id} kinds={SIDES} label={t().edit.addTo(item.text)} onClose={onClose} />
     </section>
   );
 }
@@ -64,7 +65,7 @@ function Option({ node, ctx, onClose }: { node: TreeNode; ctx: Ctx; onClose: () 
 function IssuePane({ issue, ctx, onClose }: { issue: BoardItem; ctx: Ctx; onClose: () => void }): JSX.Element {
   const children = (ctx.model.node(issue.id) as TreeNode).children;
   return (
-    <section class="fissue" aria-label={`論点 ${ctx.model.numberOf(issue.id)}`}>
+    <section class="fissue" aria-label={t().issue.numbered(ctx.model.numberOf(issue.id))}>
       <IssueHeader item={issue} ctx={ctx} />
       <DecisionFooter item={issue} ctx={ctx} />
       <div class="fopts">
@@ -75,7 +76,7 @@ function IssuePane({ issue, ctx, onClose }: { issue: BoardItem; ctx: Ctx; onClos
           ))}
       </div>
       <Rows nodes={children.filter((child) => child.item.kind !== 'option')} ctx={ctx} />
-      <AddForm ctx={ctx} parentId={issue.id} kinds={CHILD_KINDS.issue as readonly ItemKind[]} label={`「${issue.text}」に追加`} onClose={onClose} />
+      <AddForm ctx={ctx} parentId={issue.id} kinds={CHILD_KINDS.issue as readonly ItemKind[]} label={t().edit.addTo(issue.text)} onClose={onClose} />
     </section>
   );
 }
@@ -94,67 +95,67 @@ export function FocusView({ ctx, ui }: ViewProps): JSX.Element {
   return (
     <div class="focus">
       <div class="fmain" ref={main} tabIndex={-1}>
-        <nav class="ftabs" aria-label="論点の切り替え">
+        <nav class="ftabs" aria-label={t().focus.issues}>
           {visibleCards(model.view)
             .filter((item) => item.kind === 'issue')
             .map((item) => (
               <button type="button" key={item.id} title={item.text} aria-current={item === issue} onClick={() => store.pinFocus(item.id)}>
                 <span class="st" data-status={item.status} />
-                論点 {model.numberOf(item.id)}
-                <em>{item === live ? 'いま' : ''}</em>
+                {t().issue.numbered(model.numberOf(item.id))}
+                <em>{item === live ? t().focus.now : ''}</em>
               </button>
             ))}
-          <Button variant="ghost" title="固定を外し、いま議論中の論点を自動で表示します" aria-pressed={pin === ''} onClick={() => store.pinFocus('')}>
+          <Button variant="ghost" title={t().focus.followTitle} aria-pressed={pin === ''} onClick={() => store.pinFocus('')}>
             {PinIcon}
-            議論を自動で追う
+            {t().focus.follow}
           </Button>
         </nav>
         {topic && (
           <p class="feye">
-            議題 {model.numberOf(topic.id)} ・ {topic.text}
+            {t().topic.line(model.numberOf(topic.id), topic.text)}
           </p>
         )}
-        {issue ? <IssuePane issue={issue} ctx={ctx} onClose={refocus} /> : <p class="fempty">まだ論点が出ていません。話し始めると、ここに「いま決めようとしていること」が出ます。</p>}
+        {issue ? <IssuePane issue={issue} ctx={ctx} onClose={refocus} /> : <p class="fempty">{t().focus.empty}</p>}
       </div>
-      <aside class="frail" aria-label="進行の補助">
+      <aside class="frail" aria-label={t().focus.rail}>
         <Summary ctx={ctx} />
         {topic && (
-          <section aria-label="議題の時間">
+          <section aria-label={t().focus.topicTime}>
             <h3>
               {ClockIcon}
-              議題の時間
+              {t().focus.topicTime}
             </h3>
             <TopicTime item={topic} ctx={ctx} />
-            {topic.plannedMinutes > 0 && <progress class="fbar" aria-label="予定時間に対する経過" value={topicSeconds(topic, model.now)} max={topic.plannedMinutes * 60} />}
+            {topic.plannedMinutes > 0 && <progress class="fbar" aria-label={t().focus.progress} value={topicSeconds(topic, model.now)} max={topic.plannedMinutes * 60} />}
           </section>
         )}
         {model.meeting.nextUp && (
-          <section class="fnext" aria-label="次に決めるべきこと">
+          <section class="fnext" aria-label={t().common.nextUp}>
             <h3>
               {ArrowIcon}
-              次に決めるべきこと
+              {t().common.nextUp}
             </h3>
             <p>{model.meeting.nextUp}</p>
           </section>
         )}
         {hints.length > 0 && (
-          <section aria-label="確認待ちと進行のヒント">
+          <section aria-label={t().focus.hints}>
             <h3>
               {InboxIcon}
-              確認待ちと進行のヒント
+              {t().focus.hints}
             </h3>
             <NudgeList nudges={hints} ctx={ctx} ui={ui} />
           </section>
         )}
-        <ul class="fcount" aria-label="ここまでの集計">
+        <ul class="fcount" aria-label={t().focus.tally}>
           <li>
-            <b>{counts.decided}</b>決定
+            <b>{counts.decided}</b>{t().focus.decided}
           </li>
           <li>
-            <b>{counts.open + counts.tentative}</b>未決
+            <b>{counts.open + counts.tentative}</b>{t().focus.open}
           </li>
           <li>
-            <b>{counts.actions}</b>アクション
+            <b>{counts.actions}</b>{t().focus.actions(counts.actions)}
           </li>
         </ul>
       </aside>

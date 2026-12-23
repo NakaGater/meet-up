@@ -4,14 +4,13 @@
  * why, and the confirm chip) below; the view places the options and arguments in between.
  */
 import type { JSX } from 'preact';
-import { KIND_LABEL, OPTION_MODE_LABEL, statusLabel } from '../../labels.js';
+import { OPTION_MODE_LABEL, statusLabel } from '../../labels.js';
 import { decisionText } from '../../model.js';
 import { BoltIcon, CheckIcon, SparkIcon } from '../icons.js';
 import { EditForm } from './EditForm.js';
 import { Avatar, Badges, CardToolbar, ConfirmChip, Evidence, type ItemProps } from './parts.js';
 import { Button } from '../../ui/Button.js';
-
-const MODE_CHIP = { xor: OPTION_MODE_LABEL.xor, any: OPTION_MODE_LABEL.any, '': '' } as const;
+import { t } from '../../i18n/lang.js';
 
 export interface IssueHeaderProps extends ItemProps {
   /** Replaces the default click behaviour (select only this issue). */
@@ -32,7 +31,7 @@ export function IssueHeader({ item, ctx, onSelect }: IssueHeaderProps): JSX.Elem
     <header
       class="ih"
       role="group"
-      aria-label={`論点の見出し：${item.text}`}
+      aria-label={t().issue.header(item.text)}
       data-id={item.id}
       data-selected={model.selection.has(item.id)}
       tabIndex={0}
@@ -42,17 +41,17 @@ export function IssueHeader({ item, ctx, onSelect }: IssueHeaderProps): JSX.Elem
     >
       <div class="ih1">
         <span class="ino">
-          {KIND_LABEL.issue} {model.numberOf(item.id)}
+          {t().issue.numbered(model.numberOf(item.id))}
         </span>
         <span class="st" data-status={item.status}>
           {statusLabel('issue', item.status)}
         </span>
         <span class="relc" data-mode={item.optionMode}>
-          {MODE_CHIP[item.optionMode]}
+          {item.optionMode && OPTION_MODE_LABEL[item.optionMode]}
         </span>
         {item.axis && (
           <span class="axis">
-            {BoltIcon}対立軸：{item.axis}
+            {BoltIcon}{t().issue.axis(item.axis)}
           </span>
         )}
         <Badges item={item} ctx={ctx} />
@@ -61,10 +60,10 @@ export function IssueHeader({ item, ctx, onSelect }: IssueHeaderProps): JSX.Elem
       <h3 class="iq">{item.text}</h3>
       {item.reconsider && (
         <p class="recon" role="note">
-          <b>再検討の提案：</b>
+          <b>{t().issue.reconsider}</b>
           {item.reconsider}
           <Button disabled={model.replaying} onClick={() => void store.execute({ op: 'dismiss_reconsider', id: item.id, baseVersion: item.version })}>
-            提案を閉じる
+            {t().issue.dismissReconsider}
           </Button>
         </p>
       )}
@@ -73,7 +72,6 @@ export function IssueHeader({ item, ctx, onSelect }: IssueHeaderProps): JSX.Elem
   );
 }
 
-const DECISION = { decided: '決定', tentative: '仮決定' } as const;
 // Stryker disable next-line ObjectLiteral: decorative, aria-hidden icons — the word next to them carries the meaning.
 const DECISION_ICON = { decided: CheckIcon, tentative: SparkIcon } as const;
 
@@ -85,21 +83,21 @@ export function DecisionFooter({ item, ctx }: ItemProps): JSX.Element | null {
       <div class="dl">
         <span class="dk">
           {DECISION_ICON[item.status]}
-          {DECISION[item.status]}
+          {t().issue[item.status]}
         </span>
         <b>{decisionText(ctx.model, item)}</b>
         {item.confirmedBy && (
           <span class="by">
             <Avatar name={item.confirmedBy} />
-            {item.confirmedBy}が確定
+            {t().issue.confirmedBy(item.confirmedBy)}
           </span>
         )}
       </div>
-      {item.rationale && <p class="dr">理由：{item.rationale}</p>}
+      {item.rationale && <p class="dr">{t().issue.rationale(item.rationale)}</p>}
       {item.status === 'tentative' && <ConfirmChip item={item} ctx={ctx} />}
       {item.status === 'decided' && (
-        <Button class="reopen" title="決定を取り消して、議論中（収束中）に戻します" disabled={ctx.model.replaying} onClick={() => void ctx.store.execute({ op: 'update', id: item.id, baseVersion: item.version, fields: { status: 'converging' } })}>
-          決定を見直す
+        <Button class="reopen" title={t().issue.reopenTitle} disabled={ctx.model.replaying} onClick={() => void ctx.store.execute({ op: 'update', id: item.id, baseVersion: item.version, fields: { status: 'converging' } })}>
+          {t().issue.reopen}
         </Button>
       )}
     </div>

@@ -5,6 +5,7 @@
 import { isHidden } from '../../../../src/core/view.js';
 import type { BoardItem, BoardSnapshot } from '../../../../src/core/types.js';
 import { viewOf, visibleCards } from '../../model.js';
+import { t } from '../../i18n/lang.js';
 
 export interface DigestEntry {
   id: string;
@@ -31,12 +32,12 @@ function decisionNote(issue: BoardItem, byId: Map<string, BoardItem>): string {
     .map((id) => byId.get(id))
     .filter((option): option is BoardItem => option !== undefined && option.kind === 'option' && !isHidden(option, byId))
     .map((option) => option.text);
-  return chosen.join('、') || issue.detail;
+  return t().list(chosen) || issue.detail;
 }
 
 /** 「担当：x ・ 期限：y」 with only the parts that are set. */
 function who(item: BoardItem): string {
-  return [item.owner && `担当：${item.owner}`, item.due && `期限：${item.due}`].filter(Boolean).join(' ・ ');
+  return [item.owner && t().catchup.owner(item.owner), item.due && t().catchup.due(item.due)].filter((part): part is string => part !== '').join(t().catchup.separator);
 }
 
 /** Of several topics marked active, the one that became active last (ties: the later on the board). */

@@ -3,6 +3,7 @@ import { buildModel, type BoardModel } from '../model.js';
 import type { Theme } from '../prefs.js';
 import type { ViewName } from '../route.js';
 import type { Store } from '../store.js';
+import type { Lang } from '../i18n/lang.js';
 
 /** What every board component needs: the store (to act), the model (to read) and the clock (for timers). */
 export interface Ctx {
@@ -26,6 +27,8 @@ export type DialogName = 'share' | 'help' | 'name' | '';
 
 /** What the shell offers the views and panels beyond the store: navigation, clipboard, page-level UI state. */
 export interface Ui {
+  /** The page's language and how to change it; absent where the host offers no choice. */
+  language?: { current: Lang; choose(next: Lang): void } | undefined;
   view: ViewName;
   setView(view: ViewName): void;
   theme: Theme;

@@ -4,6 +4,7 @@ import { useMount } from '../hooks.js';
 import { XIcon } from './icons.js';
 import { IconButton } from './IconButton.js';
 import { cycleFocus } from './focus.js';
+import { t } from '../i18n/lang.js';
 
 export interface DialogProps {
   title: string;
@@ -31,7 +32,7 @@ export function Dialog({ title, onClose, children }: DialogProps): JSX.Element {
       <div class="dialog" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={box} onKeyDown={onKeyDown}>
         <h2>
           {title}
-          <IconButton label="閉じる" onClick={onClose}>
+          <IconButton label={t().common.close} onClick={onClose}>
             {XIcon}
           </IconButton>
         </h2>

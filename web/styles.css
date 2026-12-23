@@ -92,6 +92,8 @@ button.tm { padding: var(--sp-2) var(--sp-4); border-radius: var(--r-6); } butto
 .vsw button:hover { color: var(--c-text); }
 .vsw button[aria-current="page"] { background: var(--c-surface); color: var(--c-text); box-shadow: var(--shadow-1); }
 .tl-right { display: flex; align-items: center; gap: var(--sp-4); justify-content: flex-end; min-width: 0; }
+/* English labels are wider than half the bar: the right side takes what it needs and the view switch moves over, never under it. */
+@media (min-width: 721px) { html:lang(en) .top { grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); } }
 .avatars { display: flex; align-items: center; margin-right: var(--sp-8); } .avatars li { display: flex; margin-left: calc(var(--sp-6) * -1); } .avatars li:first-child { margin-left: 0; }
 .tbtn { display: inline-flex; align-items: center; gap: var(--sp-6); height: 32px; padding: 0 var(--sp-12); border-radius: var(--r-8); font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--c-text-secondary); position: relative; flex: none; }
 .tbtn:hover, .tbtn[aria-pressed="true"], .tbtn[aria-expanded="true"] { background: var(--c-canvas); color: var(--c-text); }
@@ -225,9 +227,10 @@ button.tm { padding: var(--sp-2) var(--sp-4); border-radius: var(--r-6); } butto
 kbd { font: var(--fw-semibold) var(--fs-2xs) var(--font-sans); padding: var(--sp-2) var(--sp-6); border-radius: var(--r-6); border: 1px solid var(--c-border-strong); border-bottom-width: 2px; background: var(--c-surface); }
 .menuwrap { position: relative; display: flex; }
 .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: var(--z-menu); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-16); box-shadow: var(--shadow-3); padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-2); min-width: 220px; animation: popin var(--dur-fast) var(--ease-pop) both; }
-.menu button[role="menuitem"] { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-8) var(--sp-12); border-radius: var(--r-8); text-align: left; font-size: var(--fs-sm); font-weight: var(--fw-semibold); white-space: nowrap; }
-.menu button[role="menuitem"]:hover:not(:disabled), .menu button[role="menuitem"]:focus-visible { background: var(--c-canvas); }
+.menu button:is([role="menuitem"], [role="menuitemradio"]) { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-8) var(--sp-12); border-radius: var(--r-8); text-align: left; font-size: var(--fs-sm); font-weight: var(--fw-semibold); white-space: nowrap; }
+.menu button:is([role="menuitem"], [role="menuitemradio"]):hover:not(:disabled), .menu button:is([role="menuitem"], [role="menuitemradio"]):focus-visible { background: var(--c-canvas); }
 .menu hr { border: 0; border-top: 1px solid var(--c-border); margin: var(--sp-6) 0; width: 100%; }
+.mcheck { display: inline-flex; width: 1em; }
 .menu .confirm { padding: var(--sp-8) var(--sp-12); font-size: var(--fs-sm); display: grid; gap: var(--sp-8); } .menu .confirm .row { margin: 0; }
 .toasts { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); z-index: var(--z-toast); display: flex; flex-direction: column; gap: var(--sp-8); align-items: center; max-width: calc(100vw - 24px); pointer-events: none; }
 .toast { background: var(--c-text); color: var(--c-bg); padding: var(--sp-8) var(--sp-16); border-radius: var(--r-10); font-size: var(--fs-sm); font-weight: var(--fw-semibold); box-shadow: var(--shadow-3); display: flex; gap: var(--sp-16); align-items: center; pointer-events: auto; animation: popin var(--dur-base) both; }
@@ -537,7 +540,7 @@ button.tick:hover, button.tick:focus-visible { transform: rotate(45deg) scale(1.
 .map-tools button, .map-zoom button { min-width: 34px; height: 34px; border-radius: var(--r-8); display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-6); color: var(--c-text-secondary); font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
 .map-tools button:hover:not(:disabled), .map-zoom button:hover { background: var(--c-canvas); color: var(--c-text); }
 .map-tools button[aria-pressed="true"] { background: color-mix(in srgb, var(--c-focus) 14%, var(--c-surface-raised)); color: var(--c-focus); }
-.map-tools button[aria-label="選択"] .ic { fill: currentColor; stroke-width: 1; }
+.map-tools button[data-tool="select"] .ic { fill: currentColor; stroke-width: 1; }
 .map-sep { height: 1px; background: var(--c-border); margin: var(--sp-4) var(--sp-4); }
 .map-zoom { left: 12px; bottom: 12px; display: flex; padding: var(--sp-4); } .map-percent { min-width: 52px; font-variant-numeric: tabular-nums; }
 .map-follow { right: 12px; top: 12px; height: 34px; padding: 0 var(--sp-12); display: flex; align-items: center; gap: var(--sp-6); font-size: var(--fs-sm); font-weight: var(--fw-bold); color: var(--c-text-secondary); border-radius: var(--r-pill); cursor: pointer; }

@@ -2,6 +2,7 @@
 import { timeline, type TimelineTick } from '../../../../src/core/replay.js';
 import type { BoardEvent, BoardSnapshot } from '../../../../src/core/types.js';
 import { formatDateTime } from '../../time.js';
+import { t } from '../../i18n/lang.js';
 
 export interface TopicSegment {
   topicId: string;
@@ -66,7 +67,7 @@ export function historyNotes(meeting: Pick<BoardSnapshot['meeting'], 'historyTru
   const cleared = meeting.historyClearedAt ?? '';
   const when = formatDateTime(cleared);
   return [
-    ...(cleared === '' ? [] : [when === '' ? '履歴は消去されました' : `履歴は ${when} に消去されました`]),
-    ...(meeting.historyTruncated ? ['履歴は上限に達したため以降は記録されていません'] : []),
+    ...(cleared === '' ? [] : [when === '' ? t().timeline.cleared : t().timeline.clearedAt(when)]),
+    ...(meeting.historyTruncated ? [t().timeline.truncated] : []),
   ];
 }

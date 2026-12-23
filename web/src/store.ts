@@ -16,6 +16,7 @@ import { createPresenceStore, type PresenceStore } from './presence.js';
 import type { OneShotTimers, Realtime, RealtimeHandlers } from './realtime.js';
 import { createReorder, REORDER_MS } from './reorder.js';
 import { initialState, isReplay, lastEventRevision, lastSeq, reduce, type Action, type AppState, type Notice, type PanelName } from './state.js';
+import { localized } from './i18n/lang.js';
 
 export interface Timers extends OneShotTimers {
   setInterval(fn: () => void, ms: number): unknown;
@@ -109,29 +110,16 @@ export const TRANSCRIPT_MIN_MS = 10000;
 /** ... and at least this often, for stretches in which people talk but the board does not change. */
 export const TRANSCRIPT_POLL_MS = 30000;
 
-export const TEXT = {
-  readonly: '過去の時点を表示中です。ライブに戻ると編集できます',
-  conflict: '他の参加者が先に更新しました。最新の内容を確認して、もう一度操作してください',
-  failed: '保存できませんでした。通信状況を確認して、もう一度お試しください',
-  not_found: 'この項目は見つかりません。削除された可能性があります',
-  rejected: 'この操作は受け付けられませんでした',
-  board_full: 'ボードが上限に達しました。不要なカードを削除してから、もう一度お試しください',
-  busy: '操作が集中しています。少し待ってから、もう一度お試しください',
-  duplicate: '同じ内容がすでにあります',
-  undone: '元に戻しました',
-  redone: 'やり直しました',
-  full: '参加者が上限に達したため、自動更新なしで表示しています（1 分ごとに更新されます）',
-  unlive: 'リアルタイム接続できないため、自動更新なしで表示しています（1 分ごとに更新されます）',
-} as const;
+export const TEXT = localized((m) => m.toast);
 
 /** The server stayed rate limited (429) or busy (503) through every attempt. */
 const BUSY = [429, 503];
 
 /** The message for a refusal the user can do something about (anything else reads 「受け付けられませんでした」). */
-const REFUSAL = new Map<string, string>([
-  ['not_found', TEXT.not_found],
-  ['duplicate', TEXT.duplicate],
-  ['full', TEXT.board_full],
+const REFUSAL = new Map<string, 'not_found' | 'duplicate' | 'board_full'>([
+  ['not_found', 'not_found'],
+  ['duplicate', 'duplicate'],
+  ['full', 'board_full'],
 ]);
 
 /** Statuses that mean "this link no longer opens a meeting". 401/403 do not: a proxy or firewall can answer them for a moment. */
@@ -600,7 +588,7 @@ export function createStore(deps: StoreDeps): Store {
         notify(TEXT.conflict, 'alert');
         return { status: 'conflict', current: outcome.current };
       }
-      notify(REFUSAL.get(outcome.reason) ?? TEXT.rejected, 'alert');
+      notify(TEXT[REFUSAL.get(outcome.reason) ?? 'rejected'], 'alert');
       return { status: 'rejected', reason: outcome.reason };
     } catch (error) {
       notify(error instanceof ApiError && BUSY.includes(error.status) ? TEXT.busy : TEXT.failed, 'alert');

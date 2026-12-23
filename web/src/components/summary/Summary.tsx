@@ -12,6 +12,7 @@ import { TEXT } from '../../store.js';
 import { EditIcon, LockIcon } from '../icons.js';
 import { Button } from '../../ui/Button.js';
 import { TextArea } from '../../ui/Field.js';
+import { t } from '../../i18n/lang.js';
 
 /** The form: opens on the current words, focused; saving locks the summary against the AI. */
 function Editor({ ctx, onDone }: { ctx: Ctx; onDone: () => void }): JSX.Element {
@@ -39,27 +40,27 @@ function Editor({ ctx, onDone }: { ctx: Ctx; onDone: () => void }): JSX.Element 
     if (result.status === 'ok') onDone();
   };
   return (
-    <form class="editform" aria-label="要約の編集" onSubmit={(event) => void save(event)} onKeyDown={(event) => event.key === 'Escape' && onDone()}>
-      <TextArea aria-label="要約" ref={field} rows={5} maxLength={MAX_DETAIL} value={text} onInput={(event) => setText((event.target as HTMLTextAreaElement).value)} />
+    <form class="editform" aria-label={t().summary.form} onSubmit={(event) => void save(event)} onKeyDown={(event) => event.key === 'Escape' && onDone()}>
+      <TextArea aria-label={t().summary.label} ref={field} rows={5} maxLength={MAX_DETAIL} value={text} onInput={(event) => setText((event.target as HTMLTextAreaElement).value)} />
       {newer !== undefined && (
-        <div class="ef" role="group" aria-label="他の参加者の変更">
-          <p class="hint">他の参加者が先に保存した要約です。保存すると、あなたの入力で上書きされます。</p>
+        <div class="ef" role="group" aria-label={t().common.otherChange}>
+          <p class="hint">{t().summary.overwrite}</p>
           <p class="hint">{newer}</p>
           <Button onClick={() => {
               setText(newer);
               setNewer(undefined);
             }}>
-            最新の内容を取り込む
+            {t().common.adoptLatest}
           </Button>
         </div>
       )}
-      <p class="hint">保存すると、AI はこの要約を書き換えなくなります。</p>
+      <p class="hint">{t().summary.lockWarning}</p>
       <div class="row">
         <Button variant="primary" type="submit" disabled={saving || text.trim() === ''}>
-          保存
+          {t().common.save}
         </Button>
         <Button onClick={onDone}>
-          キャンセル
+          {t().common.cancel}
         </Button>
       </div>
     </form>
@@ -74,29 +75,29 @@ export function Summary({ ctx }: { ctx: Ctx }): JSX.Element {
   useRestoreFocus(editing && !model.replaying, () => opener.current);
   if (editing && !model.replaying) {
     return (
-      <div class="summary" role="group" aria-label="全体の要約">
+      <div class="summary" role="group" aria-label={t().common.summary}>
         <Editor ctx={ctx} onDone={() => setEditing(false)} />
       </div>
     );
   }
   return (
-    <div class="summary" role="group" aria-label="全体の要約">
+    <div class="summary" role="group" aria-label={t().common.summary}>
       <p class="gist">{summary}</p>
       {summaryLocked && (
         <p class="slock">
           {LockIcon}
-          <span>人が編集した要約です。AI は書き換えません</span>
+          <span>{t().summary.locked}</span>
         </p>
       )}
       {!model.replaying && (
         <div class="row">
           <Button variant="ghost" ref={opener} onClick={() => setEditing(true)}>
             {EditIcon}
-            要約を編集
+            {t().summary.edit}
           </Button>
           {summaryLocked && (
-            <Button variant="ghost" title="要約の更新を AI に任せます" onClick={() => void store.execute({ op: 'unlock_summary' })}>
-              AI に任せる
+            <Button variant="ghost" title={t().summary.unlockTitle} onClick={() => void store.execute({ op: 'unlock_summary' })}>
+              {t().summary.unlock}
             </Button>
           )}
         </div>

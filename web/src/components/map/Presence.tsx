@@ -7,6 +7,7 @@ import type { Peer, PresenceStore } from '../../presence.js';
 import { rectOf } from './camera.js';
 import { C } from './cls.js';
 import { boxStyle } from './Frames.js';
+import { t } from '../../i18n/lang.js';
 
 export interface PresenceProps {
   peers: readonly Peer[];
@@ -25,7 +26,7 @@ export function Presence({ peers, layout, k }: PresenceProps): JSX.Element {
           <Fragment key={peer.peer}>
             {rect && (
               <div class={C.peer} style={{ ...boxStyle(rect), '--h': hue }}>
-                <span>{peer.name}が選択中</span>
+                <span>{t().map.selecting(peer.name)}</span>
               </div>
             )}
             {peer.cursor && (

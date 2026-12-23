@@ -3,6 +3,7 @@ import type { Notice } from '../../state.js';
 import type { Ctx } from '../ctx.js';
 import { XIcon } from '../icons.js';
 import { IconButton } from '../../ui/IconButton.js';
+import { t } from '../../i18n/lang.js';
 
 function Lane({ ctx, role, tone }: { ctx: Ctx; role: 'status' | 'alert'; tone: Notice['tone'] }): JSX.Element {
   const { store } = ctx;
@@ -20,10 +21,10 @@ function Lane({ ctx, role, tone }: { ctx: Ctx; role: 'status' | 'alert'; tone: N
             <span>{notice.text}</span>
             {notice.undo && (
               <button type="button" onClick={() => undo(notice.id)}>
-                元に戻す
+                {t().common.undo}
               </button>
             )}
-            <IconButton label="お知らせを閉じる" onClick={() => store.closeNotice(notice.id)}>
+            <IconButton label={t().toast.close} onClick={() => store.closeNotice(notice.id)}>
               {XIcon}
             </IconButton>
           </div>

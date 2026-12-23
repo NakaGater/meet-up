@@ -8,6 +8,7 @@ import type { Ctx } from '../ctx.js';
 import { CheckIcon, LockIcon, PinIcon, QuestionIcon, QuoteIcon, SparkIcon, ThumbIcon, WarnIcon, XIcon } from '../icons.js';
 import { Badge } from '../../ui/Badge.js';
 import { Button } from '../../ui/Button.js';
+import { t } from '../../i18n/lang.js';
 
 export interface ItemProps {
   item: BoardItem;
@@ -17,39 +18,37 @@ export interface ItemProps {
 /** Initial of a participant on their own colour; `?` on a dashed circle when the name is unknown. */
 export function Avatar({ name }: { name: string }): JSX.Element {
   return (
-    <span class="av" data-name={name} title={name || '話者不明'} style={{ '--h': hueOf(name) }}>
+    <span class="av" data-name={name} title={name || t().card.unknownSpeaker} style={{ '--h': hueOf(name) }}>
       {initialOf(name)}
     </span>
   );
 }
 
-const CONFIDENCE_BADGE = { low: '要確認', high: '' } as const;
-
 /** 要確認 (AI unsure) / 確認済み / 未回答 / 編集済み (locked) / 位置固定 (pinned). */
 export function Badges({ item, ctx }: ItemProps): JSX.Element {
   return (
     <span class="badges">
-      <Badge tone="warning">{CONFIDENCE_BADGE[item.confidence]}</Badge>
+      <Badge tone="warning">{item.confidence === 'low' && t().card.needsCheck}</Badge>
       {item.confirmedBy && (
-        <Badge tone="success" title={`${item.confirmedBy}が確認`}>
-          {CheckIcon}確認済み
+        <Badge tone="success" title={t().card.confirmedBy(item.confirmedBy)}>
+          {CheckIcon}{t().card.confirmed}
         </Badge>
       )}
       {ctx.model.unanswered.has(item.id) && (
-        <Badge tone="danger" title="この懸念にまだ誰も応えていません">
-          未回答
+        <Badge tone="danger" title={t().card.unansweredTitle}>
+          {t().card.unanswered}
         </Badge>
       )}
       {item.lockedFields.length > 0 && (
-        <Badge tone="neutral" title="手動で編集済み（AI は上書きしません）">
+        <Badge tone="neutral" title={t().card.editedTitle}>
           {LockIcon}
-          <span class="sr">編集済み</span>
+          <span class="sr">{t().card.edited}</span>
         </Badge>
       )}
       {item.pos && (
-        <Badge tone="neutral" title="位置を固定中（自動配置の対象外）">
+        <Badge tone="neutral" title={t().card.pinnedTitle}>
           {PinIcon}
-          <span class="sr">位置固定</span>
+          <span class="sr">{t().card.pinned}</span>
         </Badge>
       )}
     </span>
@@ -79,7 +78,7 @@ export function Stamps({ item, ctx }: ItemProps): JSX.Element {
               data-stamp={stamp}
               aria-pressed={mine}
               aria-label={`${STAMP_LABEL[stamp]} ${names.length}`}
-              title={names.join('、')}
+              title={t().list(names)}
               disabled={model.replaying}
               onClick={() => void store.execute({ op: 'react', id: item.id, stamp, on: !mine })}
             >
@@ -93,28 +92,21 @@ export function Stamps({ item, ctx }: ItemProps): JSX.Element {
   );
 }
 
-const ORIGIN_NOTE = { human: '手書き', ai: '' } as const;
-
 /**
  * When the card came up (meeting clock). For a card with evidence it is a button that opens the transcript
  * at the utterances it was derived from; human-made cards say so instead.
  */
 export function Evidence({ item, ctx }: ItemProps): JSX.Element {
   const { model, store } = ctx;
-  const when = ORIGIN_NOTE[item.origin] || clockAt(model.meeting.createdAt, item.createdAt);
+  const when = item.origin === 'human' ? t().card.handwritten : clockAt(model.meeting.createdAt, item.createdAt);
   if (item.evidence.length === 0) return <span class="tm">{when}</span>;
   return (
-    <button type="button" class="tm" aria-label={`根拠の発話を見る（${when}）`} title="根拠の発話を見る" onClick={() => store.showEvidence(item.id)}>
+    <button type="button" class="tm" aria-label={t().card.evidenceAt(when)} title={t().card.evidence} onClick={() => store.showEvidence(item.id)}>
       {QuoteIcon}
       {when}
     </button>
   );
 }
-
-const CHIP = {
-  decision: { group: '決定の確認', question: 'これは決定で合っていますか？', yes: '確定', no: 'まだ' },
-  content: { group: '内容の確認', question: 'この内容で合っていますか？', yes: '合っている', no: '違う' },
-} as const;
 
 /**
  * The one-click check: a tentative issue becomes a decision (確定) or goes back to converging (まだ); any
@@ -123,7 +115,7 @@ const CHIP = {
  */
 export function ConfirmChip({ item, ctx }: ItemProps): JSX.Element {
   const { model, store } = ctx;
-  const words = item.kind === 'issue' ? CHIP.decision : CHIP.content;
+  const words = item.kind === 'issue' ? t().card.checkDecision : t().card.checkContent;
   const answer = (op: 'confirm' | 'reject') => () => void store.execute({ op, id: item.id, baseVersion: item.version });
   return (
     <div class="chip-q" role="group" aria-label={words.group}>
@@ -150,22 +142,22 @@ export function CardToolbar({ item, ctx }: ItemProps): JSX.Element | null {
   const { model, store } = ctx;
   if (!model.selection.has(item.id) || model.replaying) return null;
   return (
-    <div class="cardbar" role="toolbar" aria-label="カードの操作">
+    <div class="cardbar" role="toolbar" aria-label={t().card.toolbar}>
       <Button onClick={() => store.startEdit(item.id)}>
-        編集
+        {t().common.edit}
       </Button>
       {item.lockedFields.length > 0 && (
-        <Button title="手動で編集した欄を、AI が更新できる状態に戻します" onClick={() => void store.execute({ op: 'unlock', id: item.id, baseVersion: item.version, fields: item.lockedFields })}>
-          AIに戻す
+        <Button title={t().card.unlockTitle} onClick={() => void store.execute({ op: 'unlock', id: item.id, baseVersion: item.version, fields: item.lockedFields })}>
+          {t().card.unlock}
         </Button>
       )}
       {item.pos && (
         <Button onClick={() => void store.execute({ op: 'unpin', id: item.id })}>
-          自動配置に戻す
+          {t().common.autoPlace}
         </Button>
       )}
       <Button variant="danger" onClick={() => void store.execute({ op: 'delete', id: item.id, baseVersion: item.version })}>
-        削除
+        {t().common.delete}
       </Button>
     </div>
   );

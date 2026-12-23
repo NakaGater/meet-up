@@ -2,7 +2,25 @@ import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { MenuButton, MenuItem, MenuSeparator } from '../../ui/Menu.js';
 import type { ViewProps } from '../ctx.js';
-import { CopyIcon, DotsIcon, RedoIcon, UndoIcon, UserIcon } from '../icons.js';
+import { CheckIcon, CopyIcon, DotsIcon, RedoIcon, UndoIcon, UserIcon } from '../icons.js';
+import { LANGUAGES, t } from '../../i18n/lang.js';
+
+type LanguageProps = NonNullable<ViewProps['ui']['language']> & { pick(action: () => void): () => void };
+
+/** 日本語 / English, each named in itself; the one in use is checked. */
+function LanguageItems({ current, choose, pick }: LanguageProps): JSX.Element {
+  return (
+    <>
+      <MenuSeparator />
+      {LANGUAGES.map(([lang, name]) => (
+        <MenuItem key={lang} lang={lang} checked={lang === current} onClick={pick(() => choose(lang))}>
+          <span class="mcheck">{lang === current && CheckIcon}</span>
+          {name}
+        </MenuItem>
+      ))}
+    </>
+  );
+}
 
 /**
  * The ⋯ menu: undo / redo, Markdown copy, rename, end the meeting (asked twice, inline). Opens with the
@@ -15,8 +33,8 @@ export function MoreMenu({ ctx, ui }: ViewProps): JSX.Element {
   const [mode, setMode] = useState<'closed' | 'open' | 'confirm'>('closed');
   return (
     <MenuButton
-      label="その他の操作"
-      menuLabel={mode === 'confirm' ? '会議の終了の確認' : 'その他の操作'}
+      label={t().menu.label}
+      menuLabel={mode === 'confirm' ? t().menu.endConfirmLabel : t().menu.label}
       icon={DotsIcon}
       open={mode !== 'closed'}
       onOpenChange={(open) => setMode(open ? 'open' : 'closed')}
@@ -28,37 +46,38 @@ export function MoreMenu({ ctx, ui }: ViewProps): JSX.Element {
         };
         const end = async (): Promise<void> => {
           close();
-          if (await store.endMeeting()) store.notify('会議を終了しました。まもなく AI の更新が止まります');
+          if (await store.endMeeting()) store.notify(t().menu.endedNotice);
         };
         return mode === 'open' ? (
           <>
             <MenuItem disabled={!state.canUndo} onClick={pick(() => void store.undo())}>
               {UndoIcon}
-              元に戻す
+              {t().common.undo}
             </MenuItem>
             <MenuItem disabled={!state.canRedo} onClick={pick(() => void store.redo())}>
               {RedoIcon}
-              やり直す
+              {t().common.redo}
             </MenuItem>
             <MenuSeparator />
             <MenuItem onClick={pick(ui.copyMarkdown)}>
               {CopyIcon}
-              Markdown をコピー
+              {t().common.copyMarkdown}
             </MenuItem>
             <MenuItem onClick={pick(() => ui.openDialog('name'))}>
               {UserIcon}
-              表示名の変更
+              {t().common.rename}
             </MenuItem>
             <MenuSeparator />
             <MenuItem disabled={model.meeting.status === 'ended'} onClick={() => setMode('confirm')}>
-              会議を終了
+              {t().menu.end}
             </MenuItem>
+            {ui.language && <LanguageItems {...ui.language} pick={pick} />}
           </>
         ) : (
           <>
-            <p class="confirm">会議を終了すると、AI による更新が止まります。終了しますか？</p>
-            <MenuItem onClick={() => void end()}>終了する</MenuItem>
-            <MenuItem onClick={close}>キャンセル</MenuItem>
+            <p class="confirm">{t().menu.endQuestion}</p>
+            <MenuItem onClick={() => void end()}>{t().menu.endYes}</MenuItem>
+            <MenuItem onClick={close}>{t().common.cancel}</MenuItem>
           </>
         );
       }}

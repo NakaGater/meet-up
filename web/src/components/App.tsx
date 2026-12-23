@@ -27,7 +27,7 @@ import { NameForm } from './shell/NameForm.js';
 import { Toasts } from './shell/Toasts.js';
 import { TopBar } from './shell/TopBar.js';
 import { Timeline } from './timeline/Timeline.js';
-import { BOARD_NAME } from '../ui/brand.js';
+import { language, resolveLang, storedLang, storeLang, t } from '../i18n/lang.js';
 import { Button } from '../ui/Button.js';
 
 type MapComponent = (props: MapViewProps) => JSX.Element;
@@ -38,21 +38,13 @@ export interface AppProps {
   MapView: MapComponent;
 }
 
+type Words = { title: string; text: string };
+
 /** What is shown instead of the board, per phase ('ready' shows the board). */
-const PROBLEM: Record<Phase, { title: string; text: string } | undefined> = {
-  ready: undefined,
-  loading: { title: '読み込み中…', text: '' },
-  notfound: { title: '会議が見つかりません', text: 'リンクが正しいか確認してください。リンクが再発行された場合は、新しいリンクを主催者から受け取ってください。' },
-  error: { title: '読み込めませんでした', text: '通信状況を確認して、もう一度お試しください。' },
-  deleted: { title: '会議データを削除しました', text: 'ボード・文字起こし・履歴はすべて消去されました。このページは閉じてかまいません。' },
-};
+const problemOf = (phase: Phase): Words | undefined => (t().app.problem as Partial<Record<Phase, Words>>)[phase];
 
 /** Shown instead of the board while the key is refused: first a quiet retry, then an error with a way to try again (never the "not found" screen: the refusal may be temporary). */
-const ACCESS: Record<Access, { title: string; text: string } | undefined> = {
-  ok: undefined,
-  retrying: { title: '再接続しています…', text: '' },
-  denied: { title: 'アクセスできませんでした', text: '通信状況とリンクを確認して、もう一度お試しください。何度か試しても開けない場合は、新しいリンクを主催者から受け取ってください。' },
-};
+const accessOf = (access: Access): Words | undefined => (t().app.access as Partial<Record<Access, Words>>)[access];
 
 const DIALOG = { share: ShareDialog, help: HelpDialog, name: NameDialog } as const;
 
@@ -82,11 +74,19 @@ function Shell({ env, MapView, route, prefs, store, ctx }: SessionProps & { stor
   const copy = (text: string, done: string): void => {
     env.clipboard.writeText(text).then(
       () => store.notify(done),
-      () => store.notify('コピーできませんでした。お使いのブラウザーの設定を確認してください', 'alert'),
+      () => store.notify(t().app.copyFailed, 'alert'),
     );
   };
   const link = `${env.location.href.split('#')[0]}${formatRoute({ meetingId: route.meetingId, key: route.key })}`;
   const ui: Ui = {
+    // Offered where the host says which languages the person reads (the board's page does; the demo does not).
+    language: env.languages && {
+      current: language.getState(),
+      choose(next) {
+        storeLang(env.storage, next);
+        language.set(next);
+      },
+    },
     view,
     setView(next) {
       prefs.setView(next);
@@ -109,9 +109,9 @@ function Shell({ env, MapView, route, prefs, store, ctx }: SessionProps & { stor
       store.select([id]);
       if (view === 'focus' && issue) store.pinFocus(issue.id);
     },
-    copyMarkdown: () => copy(toMarkdown(model.meeting, model.view), 'Markdown をコピーしました'),
+    copyMarkdown: () => copy(toMarkdown(model.meeting, model.view), t().app.markdownCopied),
     link,
-    copyLink: () => copy(link, 'リンクをコピーしました'),
+    copyLink: () => copy(link, t().app.linkCopied),
     navigate(hash) {
       env.location.hash = hash;
     },
@@ -146,7 +146,7 @@ function Shell({ env, MapView, route, prefs, store, ctx }: SessionProps & { stor
   return (
     <div class="app">
       <button type="button" class="skip" onClick={() => (main.current as HTMLElement).focus()}>
-        ボードの内容へ移動
+        {t().app.skip}
       </button>
       <TopBar ctx={ctx} ui={ui} />
       <Banners ctx={ctx} plansUrl={plansHref(env.config.apiBaseUrl, 'board')} />
@@ -191,8 +191,8 @@ function Session(props: SessionProps & { name: string }): JSX.Element {
   });
   const state = useStoreState(store);
   const ctx = useCtx(store, { now: env.now, timers: env.timers });
-  const refused = state.board ? undefined : ACCESS[state.access];
-  const problem = state.phase === 'loading' && refused ? refused : PROBLEM[state.phase];
+  const refused = state.board ? undefined : accessOf(state.access);
+  const problem = state.phase === 'loading' && refused ? refused : problemOf(state.phase);
   if (problem) {
     return (
       <main class="state">
@@ -200,7 +200,7 @@ function Session(props: SessionProps & { name: string }): JSX.Element {
         <p>{problem.text}</p>
         {(state.phase === 'error' || state.access === 'denied') && (
           <Button variant="primary" onClick={() => void store.refresh()}>
-            もう一度試す
+            {t().common.retry}
           </Button>
         )}
       </main>
@@ -224,8 +224,8 @@ function Meeting(props: AppProps & { route: Route }): JSX.Element {
   if (name === '') {
     return (
       <main class="state">
-        <h1>{BOARD_NAME}に参加</h1>
-        <NameForm title="表示名の入力" initial="" submitLabel="参加する" onSubmit={join} />
+        <h1>{t().app.join}</h1>
+        <NameForm title={t().app.nameFormTitle} initial="" submitLabel={t().app.joinSubmit} onSubmit={join} />
       </main>
     );
   }
@@ -234,15 +234,24 @@ function Meeting(props: AppProps & { route: Route }): JSX.Element {
 
 export function App({ env, MapView }: AppProps): JSX.Element {
   const [hash, setHash] = useState(env.location.hash);
+  // The language is settled before the first words are drawn.
+  useState(() => language.set(resolveLang(storedLang(env.storage), env.languages?.() ?? [])));
+  const lang = useStoreState(language);
+  // A host that does not offer a language (the demo inside the landing page) keeps its own page's language and title.
+  useEffect(() => {
+    if (!env.languages) return;
+    document.documentElement.lang = lang;
+    document.title = t().app.title;
+  }, [lang]);
   useMount(() => env.onHashChange(() => setHash(env.location.hash)));
   const route = parseRoute(hash);
   if (!route) {
     return (
       <main class="state">
-        <h1>会議のリンクが正しくありません</h1>
-        <p>主催者から受け取ったリンクを、もう一度そのまま開いてください。</p>
+        <h1>{t().app.badLinkTitle}</h1>
+        <p>{t().app.badLinkText}</p>
         <p>
-          <a {...WELCOME_PAGE}>サービスの紹介を見る</a>
+          <a {...WELCOME_PAGE}>{t().app.about}</a>
         </p>
       </main>
     );

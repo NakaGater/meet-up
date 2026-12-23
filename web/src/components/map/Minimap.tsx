@@ -8,6 +8,7 @@ import { minimapModel, minimapPointToWorld } from '../../map/minimap.js';
 import { visibleRect, type Viewport } from '../../map/viewport.js';
 import { C } from './cls.js';
 import type { MapEnv } from './env.js';
+import { t } from '../../i18n/lang.js';
 
 /** Drawing area of the minimap (CSS px). */
 export const MINI: Size = { w: 196, h: 100 };
@@ -31,7 +32,7 @@ export function Minimap({ view, layout, vp, size, env, onNavigate }: MinimapProp
     onNavigate(minimapPointToWorld(model, { x: event.clientX - origin.x, y: event.clientY - origin.y }));
   };
   return (
-    <div class={C.mini} role="group" aria-label="ミニマップ" title="ミニマップ：クリックやドラッグで移動">
+    <div class={C.mini} role="group" aria-label={t().map.minimap} title={t().map.minimapTitle}>
       <svg
         width={MINI.w}
         height={MINI.h}

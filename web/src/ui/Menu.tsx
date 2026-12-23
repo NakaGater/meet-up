@@ -68,12 +68,15 @@ export function MenuButton({ label, menuLabel = label, icon, open, onOpenChange,
   );
 }
 
-export type MenuItemProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'role' | 'type'>;
+export type MenuItemProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'role' | 'type' | 'checked'> & {
+  /** Given for an entry that is one choice of several: whether it is the one in use. */
+  checked?: boolean;
+};
 
 /** One entry of a menu. */
-export function MenuItem({ children, ...rest }: MenuItemProps): JSX.Element {
+export function MenuItem({ children, checked, ...rest }: MenuItemProps): JSX.Element {
   return (
-    <button {...rest} type="button" role="menuitem">
+    <button {...rest} type="button" role={checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={checked}>
       {children}
     </button>
   );

@@ -2,11 +2,12 @@ import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { MAX_TEXT } from '../../../../src/core/board.js';
 import type { ItemKind } from '../../../../src/core/types.js';
-import { KIND_LABEL } from '../../labels.js';
+import { FIELD_LABEL, KIND_LABEL } from '../../labels.js';
 import type { Ctx } from '../ctx.js';
 import { PlusIcon } from '../icons.js';
 import { Button } from '../../ui/Button.js';
 import { Input, Select } from '../../ui/Field.js';
+import { t } from '../../i18n/lang.js';
 
 /** What can be added under a card of each kind (one rule for the outline, the map and the focus). */
 export const CHILD_KINDS: Partial<Record<ItemKind, readonly ItemKind[]>> = {
@@ -40,7 +41,7 @@ export function AddForm({ ctx, parentId, kinds, label, onClose }: AddFormProps):
     return (
       <Button variant="ghost" class="addbar" aria-label={label} onClick={() => setOpen(true)}>
         {PlusIcon}
-        追加
+        {t().common.add}
       </Button>
     );
   }
@@ -58,19 +59,19 @@ export function AddForm({ ctx, parentId, kinds, label, onClose }: AddFormProps):
   };
   return (
     <form class="addform" aria-label={label} onSubmit={(event) => void submit(event)} onKeyDown={(event) => event.key === 'Escape' && close()}>
-      <Select aria-label="種類" value={kind} onChange={(event) => setKind((event.target as HTMLSelectElement).value as ItemKind)}>
+      <Select aria-label={t().edit.kind} value={kind} onChange={(event) => setKind((event.target as HTMLSelectElement).value as ItemKind)}>
         {kinds.map((option) => (
           <option key={option} value={option}>
             {KIND_LABEL[option]}
           </option>
         ))}
       </Select>
-      <Input type="text" aria-label="内容" ref={input} maxLength={MAX_TEXT} value={text} onInput={(event) => setText((event.target as HTMLInputElement).value)} />
+      <Input type="text" aria-label={FIELD_LABEL.text} ref={input} maxLength={MAX_TEXT} value={text} onInput={(event) => setText((event.target as HTMLInputElement).value)} />
       <Button variant="primary" type="submit" disabled={text.trim() === ''}>
-        追加
+        {t().common.add}
       </Button>
       <Button onClick={close}>
-        キャンセル
+        {t().common.cancel}
       </Button>
     </form>
   );

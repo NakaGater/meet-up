@@ -22,6 +22,7 @@ void loadConfig((url) => fetch(url), location).then((config) => {
         storage: { getItem: (key) => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value) },
         clipboard: { writeText: async (text) => navigator.clipboard.writeText(text) },
         location,
+        languages: () => navigator.languages,
         now: () => Date.now(),
         frame: frameScheduler(window, window),
         onHashChange: (listener) => {

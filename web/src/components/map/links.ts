@@ -1,15 +1,12 @@
 /** Relations between cards as the map words them, and which ones can still be added between two cards (pure). */
 import type { BoardItem, LinkType } from '../../../../src/core/types.js';
 import type { BoardView } from '../../../../src/core/view.js';
+import { localized } from '../../i18n/lang.js';
+
+const ORDER: readonly LinkType[] = ['opposes', 'supports', 'blocks', 'leads', 'answers'];
 
 /** In the order offered: [type, name, what it means]. */
-export const LINK_TYPES: ReadonlyArray<readonly [LinkType, string, string]> = [
-  ['opposes', '対立', '意見がぶつかっている'],
-  ['supports', '支持', '根拠として支えている'],
-  ['blocks', 'ブロック', 'これが決まらないと進めない'],
-  ['leads', '派生', 'ここから生まれた・影響した'],
-  ['answers', '応答', 'この懸念・質問に答えている'],
-];
+export const LINK_TYPES: ReadonlyArray<readonly [LinkType, string, string]> = localized((m) => ORDER.map((type) => [type, m.relation[type].name, m.relation[type].meaning] as const));
 
 export function linkLabel(type: LinkType | ''): string {
   return LINK_TYPES.find(([candidate]) => candidate === type)?.[1] ?? '';

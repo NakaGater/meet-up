@@ -16,6 +16,7 @@ import { ActionIcon, ClockIcon, EditIcon, FactIcon, IssueIcon, LinkIcon, MinusIc
 import { EditForm } from './EditForm.js';
 import { Avatar, Badges, CardToolbar, ConfirmChip, Evidence, Stamps, type ItemProps } from './parts.js';
 import { Checkbox } from '../../ui/Field.js';
+import { t } from '../../i18n/lang.js';
 
 // Stryker disable next-line ObjectLiteral: decorative, aria-hidden icons — the kind is always given in words next to them.
 export const KIND_ICON: Record<ItemKind, JSX.Element> = {
@@ -32,8 +33,6 @@ export const KIND_ICON: Record<ItemKind, JSX.Element> = {
   note: NoteIcon,
   link: LinkIcon,
 };
-
-const SEAL = { chosen: '決定', tentative: '仮決定', rejected: '不採用', withdrawn: '撤回', open: '' } as const;
 
 export interface CardProps {
   item: BoardItem;
@@ -61,12 +60,12 @@ function Task({ item, ctx, toggle }: ItemProps & { toggle: NonNullable<(typeof D
       <span class="meta">
         {UserIcon}
         {item.owner}
-        <em>{item.owner ? null : '担当未定'}</em>
+        <em>{item.owner ? null : t().card.noOwner}</em>
       </span>
       <span class="meta">
         {ClockIcon}
         {item.due}
-        <em>{item.due ? null : '期限なし'}</em>
+        <em>{item.due ? null : t().card.noDue}</em>
       </span>
     </>
   );
@@ -88,7 +87,7 @@ export function Card({ item, ctx, layout, onSelect, editHint }: CardProps): JSX.
       data-status={item.status}
       data-standing={standing(model, item)}
       data-selected={model.selection.has(item.id)}
-      aria-label={`${KIND_LABEL[item.kind]}：${item.text}`}
+      aria-label={t().card.label(KIND_LABEL[item.kind], item.text)}
       tabIndex={0}
       onClick={onSelect ?? select}
       onDblClick={() => store.startEdit(item.id)}
@@ -103,13 +102,13 @@ export function Card({ item, ctx, layout, onSelect, editHint }: CardProps): JSX.
             <span class="letter">{model.letterOf(item.id)}</span>
             <span class="kl">{KIND_LABEL[item.kind]}</span>
             <span class="seal" data-standing={standing(model, item)}>
-              {SEAL[standing(model, item)]}
+              {t().card.seal[standing(model, item)]}
             </span>
             <Badges item={item} ctx={ctx} />
           </header>
           <p class="tx">{item.text}</p>
           <p class="sub">{item.detail}</p>
-          {item.rejectedReason && <p class="why">理由：{item.rejectedReason}</p>}
+          {item.rejectedReason && <p class="why">{t().card.reason(item.rejectedReason)}</p>}
           {check && <ConfirmChip item={item} ctx={ctx} />}
           <footer class="cf">
             {toggle && <Task item={item} ctx={ctx} toggle={toggle} />}
@@ -127,8 +126,8 @@ export function Card({ item, ctx, layout, onSelect, editHint }: CardProps): JSX.
             <button
               type="button"
               class="edithint"
-              aria-label={`「${item.text}」を編集`}
-              title="編集"
+              aria-label={t().card.editQuoted(item.text)}
+              title={t().common.edit}
               onClick={(event) => {
                 event.stopPropagation();
                 store.startEdit(item.id);

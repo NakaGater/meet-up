@@ -2,19 +2,28 @@
 import type { ItemKind } from '../../../../src/core/types.js';
 import type { BoardView, TreeNode } from '../../../../src/core/view.js';
 import { visibleCards } from '../../model.js';
+import { t } from '../../i18n/lang.js';
 
 type SectionKey = 'decided' | 'issue' | 'open' | 'action' | 'premise' | 'parking' | 'note';
 
 /** Sections in reading order: what was decided first, then what is still moving, then the take-aways. */
-export const SECTIONS: ReadonlyArray<{ key: SectionKey; label: string; tone: string }> = [
-  { key: 'decided', label: '決定', tone: 'decision' },
-  { key: 'issue', label: '論点', tone: 'issue' },
-  { key: 'open', label: '未決', tone: 'open_question' },
-  { key: 'action', label: 'アクション', tone: 'action_item' },
-  { key: 'premise', label: '前提・リスク', tone: 'fact' },
-  { key: 'parking', label: 'パーキングロット', tone: 'parking' },
-  { key: 'note', label: 'メモ', tone: 'note' },
+const ORDER: ReadonlyArray<readonly [SectionKey, string]> = [
+  ['decided', 'decision'],
+  ['issue', 'issue'],
+  ['open', 'open_question'],
+  ['action', 'action_item'],
+  ['premise', 'fact'],
+  ['parking', 'parking'],
+  ['note', 'note'],
 ];
+/** The sections, each with its heading in the page's language. */
+export const SECTIONS: ReadonlyArray<{ key: SectionKey; label: string; tone: string }> = ORDER.map(([key, tone]) => ({
+  key,
+  get label() {
+    return t().outline.section[key];
+  },
+  tone,
+}));
 
 const SECTION_OF: Record<ItemKind, SectionKey> = {
   issue: 'issue',

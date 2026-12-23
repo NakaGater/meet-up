@@ -12,8 +12,7 @@ import type { Ctx, ViewProps } from '../ctx.js';
 import { TimelineIcon } from '../icons.js';
 import { buildTimeline, cursorAtIndex, historyNotes, indexAtTime, indexOfCursor, momentAt, percent } from './model.js';
 import { Button } from '../../ui/Button.js';
-
-const NOTE = { idle: '', loading: '履歴を読み込み中…', error: '履歴を読み込めませんでした。', ready: 'まだ記録がありません。' } as const;
+import { t } from '../../i18n/lang.js';
 
 /** Slider keys: how many changes to move (Home / End: to the first one / back to live). */
 const STEP = new Map([
@@ -31,7 +30,8 @@ function Track({ ctx }: { ctx: Ctx }): JSX.Element {
   const { store, clock } = ctx;
   const state = store.getState();
   const { events } = state;
-  if (events.length === 0) return <p class="tl-note">{NOTE[state.eventsStatus]}</p>;
+  const notes: Partial<Record<typeof state.eventsStatus, string>> = { loading: t().timeline.loading, error: t().timeline.error, ready: t().timeline.none };
+  if (events.length === 0) return <p class="tl-note">{notes[state.eventsStatus]}</p>;
   const { meeting } = state.board as BoardSnapshot;
   const axis = buildTimeline(events, meeting.createdAt, meeting.endedAt || new Date(clock.now()).toISOString());
   const index = indexOfCursor(events, state.replayAt);
@@ -56,11 +56,11 @@ function Track({ ctx }: { ctx: Ctx }): JSX.Element {
         class="tl-track"
         role="slider"
         tabIndex={0}
-        aria-label="会議の時間。動かすと、その時点のボードを表示します"
+        aria-label={t().timeline.slider}
         aria-valuemin={0}
         aria-valuemax={events.length - 1}
         aria-valuenow={index}
-        aria-valuetext={`${clockOf(shown)}${state.replayAt === null ? '（ライブ）' : ''}`}
+        aria-valuetext={state.replayAt === null ? t().timeline.live(clockOf(shown)) : clockOf(shown)}
         onKeyDown={onKeyDown}
         onPointerDown={(event) => {
           // Mouse, finger and pen alike: the track keeps receiving the pointer while it is dragged outside it.
@@ -75,7 +75,7 @@ function Track({ ctx }: { ctx: Ctx }): JSX.Element {
             <div
               class="seg"
               key={segment.from}
-              title={`${segment.title}（${clockOf(segment.from)}〜${clockOf(segment.to)}）`}
+              title={t().timeline.segment(segment.title, clockOf(segment.from), clockOf(segment.to))}
               style={{ left: `${at(segment.from)}%`, width: `${at(segment.to) - at(segment.from)}%` }}
             >
               <span>{segment.title}</span>
@@ -89,8 +89,8 @@ function Track({ ctx }: { ctx: Ctx }): JSX.Element {
             key={position}
             data-kind={mark.kind}
             style={{ left: `${at(Date.parse(mark.at))}%` }}
-            aria-label={`${clockOf(Date.parse(mark.at))} ${TICK_LABEL[mark.kind]}：${mark.text}`}
-            title={`${clockOf(Date.parse(mark.at))} ${TICK_LABEL[mark.kind]}：${mark.text}`}
+            aria-label={t().timeline.mark(clockOf(Date.parse(mark.at)), TICK_LABEL[mark.kind], mark.text)}
+            title={t().timeline.mark(clockOf(Date.parse(mark.at)), TICK_LABEL[mark.kind], mark.text)}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={() => go(indexOfCursor(events, mark.revision))}
           />
@@ -111,14 +111,14 @@ export function Timeline({ ctx, ui }: ViewProps): JSX.Element {
     if (ui.timelineOpen) void store.loadEvents();
   }, [ui.timelineOpen]);
   return (
-    <footer class="tl" aria-label="タイムライン" data-open={ui.timelineOpen} data-replay={model.replaying}>
-      <Button variant="ghost" title="議論の流れをさかのぼる" aria-expanded={ui.timelineOpen} onClick={ui.toggleTimeline}>
+    <footer class="tl" aria-label={t().timeline.name} data-open={ui.timelineOpen} data-replay={model.replaying}>
+      <Button variant="ghost" title={t().timeline.openTitle} aria-expanded={ui.timelineOpen} onClick={ui.toggleTimeline}>
         {TimelineIcon}
-        タイムライン
+        {t().timeline.name}
       </Button>
       {ui.timelineOpen && <Track ctx={ctx} />}
       {ui.timelineOpen && notes.length > 0 && (
-        <ul class="tl-notes" aria-label="履歴についての注記">
+        <ul class="tl-notes" aria-label={t().timeline.notes}>
           {notes.map((note) => (
             <li class="tl-note" key={note}>
               {note}
@@ -127,8 +127,8 @@ export function Timeline({ ctx, ui }: ViewProps): JSX.Element {
         </ul>
       )}
       {model.replaying && (
-        <Button class="livebtn" title="最新の状態に戻る" onClick={() => store.replayTo(null)}>
-          ライブに戻る
+        <Button class="livebtn" title={t().timeline.latestTitle} onClick={() => store.replayTo(null)}>
+          {t().common.backToLive}
         </Button>
       )}
     </footer>

@@ -6,6 +6,7 @@ import { deriveNudges, type Nudge } from '../../src/core/nudges.js';
 import type { BoardItem, BoardSnapshot } from '../../src/core/types.js';
 import { buildView, optionState, type BoardView, type TreeNode } from '../../src/core/view.js';
 import { isReplay, replayEvent, shownBoard, type AppState } from './state.js';
+import { t } from './i18n/lang.js';
 
 export interface BoardModel {
   meeting: BoardSnapshot['meeting'];
@@ -107,7 +108,7 @@ export function standing(model: BoardModel, option: BoardItem): 'chosen' | 'tent
 /** What was decided on an issue, in words: the chosen options, or the issue's own detail when it has none. */
 export function decisionText(model: BoardModel, issue: BoardItem): string {
   const chosen = (model.node(issue.id)?.children ?? []).filter((child) => issue.chosen.includes(child.item.id)).map((child) => child.item.text);
-  return chosen.join('、') || issue.detail;
+  return t().list(chosen) || issue.detail;
 }
 
 /** A stable hue (0–359) for a participant's avatar, derived from the name. */

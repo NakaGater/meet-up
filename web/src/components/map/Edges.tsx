@@ -13,6 +13,7 @@ import type { Point, Rect } from '../../map/layout.js';
 import { cached, forgetExcept, type Cached } from './cache.js';
 import { C } from './cls.js';
 import { LINK_TYPES, linkLabel, linkSentence } from './links.js';
+import { t } from '../../i18n/lang.js';
 
 /** The arrowhead of a relation type is a marker in `<defs>`; web/styles.css puts it on the line (`.map-edge[data-type]`). */
 export const arrowId = (type: string): string => `map-arrow-${type}`;
@@ -61,7 +62,7 @@ function EdgeView({ edge, name, sentence, emphasised, pressed, onPick }: EdgeVie
       class={C.edge}
       role="button"
       tabindex={0}
-      aria-label={`${name}：${sentence}`}
+      aria-label={t().map.edge(name, sentence)}
       aria-pressed={pressed}
       data-type={edge.linkType}
       data-arc={edge.crossTopic}
@@ -80,7 +81,7 @@ function EdgeView({ edge, name, sentence, emphasised, pressed, onPick }: EdgeVie
           <path class={C.line} d={edge.d} />
           <g transform={`translate(${edge.labelPoint.x},${edge.labelPoint.y})`}>
             {edge.linkType === 'opposes' && !emphasised ? (
-              <g class={C.bolt} role="img" aria-label="対立の印">
+              <g class={C.bolt} role="img" aria-label={t().map.opposeMark}>
                 <circle r="11" />
                 <path d="M1,-7 L-4,1 H0 L-1,7 L4,-1 H0z" />
               </g>
@@ -139,8 +140,8 @@ export function Edges({ view, routes, brackets, selection, picked, rubber, marqu
         </g>
       ))}
       {lines}
-      {rubber && <line class={C.rubber} role="img" aria-label="接続中の線" x1={rubber[0].x} y1={rubber[0].y} x2={rubber[1].x} y2={rubber[1].y} />}
-      {marquee && <rect class={C.marquee} role="img" aria-label="選択範囲" x={marquee.x} y={marquee.y} width={marquee.w} height={marquee.h} />}
+      {rubber && <line class={C.rubber} role="img" aria-label={t().map.rubber} x1={rubber[0].x} y1={rubber[0].y} x2={rubber[1].x} y2={rubber[1].y} />}
+      {marquee && <rect class={C.marquee} role="img" aria-label={t().map.marquee} x={marquee.x} y={marquee.y} width={marquee.w} height={marquee.h} />}
     </svg>
   );
 }

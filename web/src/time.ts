@@ -1,6 +1,7 @@
 /** Time formatting for the board (pure). */
 import type { BoardItem } from '../../src/core/types.js';
 import { elapsedSeconds } from '../../src/core/view.js';
+import { t } from './i18n/lang.js';
 
 /** `m:ss` (minutes are not capped at 59); anything negative or not a number is `0:00`. */
 export function formatClock(totalSeconds: number): string {
@@ -13,20 +14,18 @@ export function clockAt(startIso: string, atIso: string): string {
   return formatClock(elapsedSeconds(startIso, atIso));
 }
 
-const WEEKDAYS = '日月火水木金土';
-
-/** `11月5日（木）` in the device's time zone; '' when the time is unparsable. */
+/** `11月5日（木）` / `Thu, Nov 5` in the device's time zone; '' when the time is unparsable. */
 export function formatDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return `${date.getMonth() + 1}月${date.getDate()}日（${WEEKDAYS.charAt(date.getDay())}）`;
+  return t().date(date);
 }
 
-/** `11月5日（木）9:05` in the device's time zone; '' when the time is unparsable. */
+/** `11月5日（木） 9:05` / `Thu, Nov 5, 9:05 AM` in the device's time zone; '' when the time is unparsable. */
 export function formatDateTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return `${formatDate(iso)} ${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return t().dateTime(date);
 }
 
 /** Seconds a topic has been active so far, including the running stretch. */

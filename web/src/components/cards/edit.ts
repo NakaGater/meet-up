@@ -1,8 +1,13 @@
 /** The inline editor's pure part: which fields a kind offers, the draft, and what changed. */
 import type { BoardItem, EditableField, FieldChanges, ItemKind } from '../../../../src/core/types.js';
+import { en } from '../../i18n/en.js';
+import { ja } from '../../i18n/ja.js';
 
-/** The text a sticky note is created with; its editor opens with it selected, so typing replaces it. */
-export const NOTE_PLACEHOLDER = 'メモ';
+/**
+ * Whether a note still says the words it was created with, in whichever language that was (its editor then
+ * opens with them selected, so typing replaces them).
+ */
+export const isNotePlaceholder = (text: string): boolean => text === ja.edit.note || text === en.edit.note;
 
 const BASIC: EditableField[] = ['text', 'detail'];
 const ARGUMENT: EditableField[] = ['text', 'detail', 'speaker'];

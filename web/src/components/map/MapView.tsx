@@ -17,12 +17,11 @@ import { routeEdges, xorBrackets, type RouteMemo } from '../../map/edges.js';
 import { CARD_W, centerOf, intersects, layoutBoard, type Point, type Rect, type Size } from '../../map/layout.js';
 import { marquee, navigate, press, rectFromPoints, selectAll, type Direction } from '../../map/selection.js';
 import { applyWheel, centerOn, fit, IDENTITY, levelOfDetail, panBy, pinchMove, pinchStart, screenToWorld, worldToScreen, zoomStep, zoomTo, type Pinch, type Viewport } from '../../map/viewport.js';
-import { NOTE_PLACEHOLDER } from '../cards/edit.js';
 import { Card } from '../cards/Card.js';
 import type { MapViewProps } from '../ctx.js';
 import { cached, type Cached } from './cache.js';
 import { barAnchor, changedCards, followCamera, gridStyle, liveCamera, movedCount, movedOnly, nearbyRect, placeCards, popAnchor, rectOf, revealCamera, wheelInput, worldTransform } from './camera.js';
-import { CONNECT_TARGET_HINT, EdgeInfo, FollowToggle, Legend, RelationPicker, SelectionBar, TOOL_HINT, Tools, ZoomControls, type Tool } from './Chrome.js';
+import { EdgeInfo, FollowToggle, Legend, RelationPicker, SelectionBar, TOOL_HINT, Tools, ZoomControls, type Tool } from './Chrome.js';
 import { C } from './cls.js';
 import { BracketLabels, Edges } from './Edges.js';
 import { browserEnv, type MapEnv } from './env.js';
@@ -32,6 +31,7 @@ import { Measured, type Report } from './Measured.js';
 import { Minimap } from './Minimap.js';
 import { containerAt, dropParent, withoutCards } from './parents.js';
 import { LivePresence } from './Presence.js';
+import { language, t } from '../../i18n/lang.js';
 
 /** A press becomes a drag after this many px. */
 export const DRAG_THRESHOLD = 4;
@@ -42,8 +42,7 @@ export const NUDGE = 16;
 export const GLIDING_MAX = 12;
 /** How long a card that was just added or changed by someone else stays highlighted. */
 export const PULSE_MS = 2400;
-/** A new sticky note starts with this text (the editor opens on it) and hangs this far below the pointer's top. */
-export const NOTE_TEXT = NOTE_PLACEHOLDER;
+/** A new sticky note hangs this far below the pointer's top. */
 export const NOTE_GRIP = 28;
 
 export interface MapProps extends MapViewProps {
@@ -146,6 +145,8 @@ const translate = (p: Point): string => `translate(${p.x}px,${p.y}px)`;
 export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
   const { model, store, clock } = ctx;
   const { view, selection } = model;
+  // Part of what every kept piece of the canvas was drawn from: a change of language draws them again.
+  const lang = language.getState();
   const editable = !model.replaying;
   const root = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
@@ -346,7 +347,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     setTool('select');
     const parentId = containerAt(view, withoutCards(layout, layout.cards.keys()), at);
     const pos = { x: Math.round(at.x - CARD_W / 2), y: Math.round(at.y - NOTE_GRIP) };
-    void store.execute({ op: 'add', kind: 'note', text: NOTE_TEXT, parentId, pos }).then((result) => {
+    void store.execute({ op: 'add', kind: 'note', text: t().edit.note, parentId, pos }).then((result) => {
       const { item } = result as { item?: BoardItem };
       if (!item) return;
       select([item.id]);
@@ -610,7 +611,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
     const offered = source === '' ? undefined : source === id || availableLinkTypes(view, source, id).length > 0;
     const state = [dragged?.has(id) === true, live.pulses.get(id), live.drop === id, offered] as const;
     // The content of a card does not depend on where it is: moving a card (or the cards a pin reflows) only updates the box.
-    const body = cached(live.bodies, id, [item, view.byId.get(current.parentId), selection.has(id), Object.is(model.editing, id), editable, model.letterOf(id), model.me, model.meeting.createdAt, low.has(id), model.unanswered.has(id)], () => (
+    const body = cached(live.bodies, id, [item, view.byId.get(current.parentId), selection.has(id), Object.is(model.editing, id), editable, model.letterOf(id), model.me, model.meeting.createdAt, low.has(id), model.unanswered.has(id), lang], () => (
       <Card item={item} ctx={ctx} onSelect={NOOP} />
     ));
     // A card far off screen stays where it was drawn until it comes near (nobody can see it move).
@@ -623,7 +624,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
   });
   const frames = useMemo(
     () => <Frames ctx={ctx} layout={layout} env={env} lod={lod} dropId={live.drop} reportHeader={reports.header} reportFooter={reports.footer} onSelect={(id, event) => select([...press(selection, id, event.shiftKey)])} />,
-    [model, layout, lod, live.drop],
+    [model, layout, lod, live.drop, lang],
   );
   const sourceRect = rectOf(shown, source);
   const rubber = sourceRect && live.rubber && !picker ? ([centerOf(sourceRect), live.rubber] as const) : undefined;
@@ -633,13 +634,13 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
   };
   const edges = useMemo(
     () => <Edges view={view} routes={routes} brackets={brackets} selection={selection} picked={live.edge} rubber={rubber} marquee={live.band} onPick={pickEdge} />,
-    [model, routes, brackets, live.edge, live.rubber, live.picker, live.band],
+    [model, routes, brackets, live.edge, live.rubber, live.picker, live.band, lang],
   );
-  const labels = useMemo(() => <BracketLabels brackets={brackets} />, [brackets]);
+  const labels = useMemo(() => <BracketLabels brackets={brackets} />, [brackets, lang]);
   const chosen = [...selection].map((id) => view.byId.get(id)).filter((item) => item !== undefined && rectOf(shown, item.id) !== undefined) as BoardItem[];
   const bar = dragged || model.editing !== '' || picker ? undefined : barAnchor(vp, shown, selection, size);
   const route = routes.find((candidate) => candidate.id === live.edge);
-  const hint = source === '' ? TOOL_HINT[tool] : CONNECT_TARGET_HINT;
+  const hint = source === '' ? TOOL_HINT[tool] : t().map.connectTarget;
   const state = store.getState();
 
   return (
@@ -647,7 +648,7 @@ export function MapView({ ctx, env = browserEnv() }: MapProps): JSX.Element {
       ref={root}
       class={C.root}
       role="region"
-      aria-label="マップ"
+      aria-label={t().map.name}
       tabIndex={0}
       data-lod={lod}
       data-tool={tool}

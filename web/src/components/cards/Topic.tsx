@@ -6,8 +6,7 @@ import { formatClock, isOverTime, topicSeconds } from '../../time.js';
 import { ClockIcon } from '../icons.js';
 import { EditForm } from './EditForm.js';
 import { CardToolbar, type ItemProps } from './parts.js';
-
-const BOX = (minutes: number): string => (minutes > 0 ? ` / 予定 ${minutes} 分` : '');
+import { t } from '../../i18n/lang.js';
 
 /** `7:40 / 予定 8 分`, ticking while the topic is active; marked when over the time-box. */
 export function TopicTime({ item, ctx }: ItemProps): JSX.Element {
@@ -17,8 +16,8 @@ export function TopicTime({ item, ctx }: ItemProps): JSX.Element {
     <span class="ttime" data-over={isOverTime(item, now)}>
       {ClockIcon}
       {formatClock(topicSeconds(item, now))}
-      {BOX(item.plannedMinutes)}
-      <span class="sr">{isOverTime(item, now) ? '（超過）' : ''}</span>
+      {item.plannedMinutes > 0 && t().topic.planned(item.plannedMinutes)}
+      <span class="sr">{isOverTime(item, now) ? t().topic.over : ''}</span>
     </span>
   );
 }
@@ -41,7 +40,7 @@ export function TopicHeader({ item, ctx, onSelect }: TopicHeaderProps): JSX.Elem
     <header
       class="th"
       role="group"
-      aria-label={`議題の見出し：${item.text}`}
+      aria-label={t().topic.header(item.text)}
       data-id={item.id}
       data-selected={model.selection.has(item.id)}
       tabIndex={0}
