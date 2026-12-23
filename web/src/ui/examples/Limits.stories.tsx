@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/preact-vite';
 import type { JSX } from 'preact';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { StopReason, UsageWarning } from '../../../../src/core/plans.js';
 import { PlanSection } from '../../account/Plan.js';
 import { CHECKOUT_CANCELLED, CHECKOUT_DONE, failureText } from '../../account/account.js';
@@ -8,6 +8,7 @@ import type { Me } from '../../account/account.js';
 import type { AccountClient } from '../../account/client.js';
 import type { Ctx } from '../../components/ctx.js';
 import { Banners } from '../../components/shell/Banners.js';
+import { language } from '../../i18n/lang.js';
 
 /**
  * What a person sees of the limits of a plan: the quiet warning before one, the notice at one (by its cause),
@@ -47,7 +48,7 @@ function Section({ me: first, status = 0, checkout }: { me: Me; status?: number;
   } as unknown as AccountClient;
   return (
     <div class="acct" style={{ margin: 0 }}>
-      <PlanSection client={client} me={me} onMe={setMe} reveal={false} origin={undefined} go={() => undefined} checkout={checkout} refused={(action, result) => failureText(action, result.status, result.code)} />
+      <PlanSection client={client} me={me} onMe={setMe} reveal={false} origin={undefined} go={() => undefined} checkout={checkout} refused={(action, result) => () => failureText(action, result.status, result.code)} />
     </div>
   );
 }
@@ -83,3 +84,13 @@ export const BillingPastDue: Story = { name: '決済あり：お支払いを確�
 export const BillingEnding: Story = { name: '決済あり：期間の終わりに解約', render: () => <Section me={{ ...TEAM, billing: { status: 'active', currentPeriodEnd: RENEWS, cancelAtPeriodEnd: true } }} /> };
 export const BillingEnded: Story = { name: '決済あり：解約後', render: () => <Section me={{ ...FREE, billing: { status: 'canceled', currentPeriodEnd: RENEWS, cancelAtPeriodEnd: false } }} /> };
 export const BillingMember: Story = { name: '決済あり：メンバーが見る', render: () => <Section me={{ ...TEAM, role: 'member', billing: { status: 'active', currentPeriodEnd: RENEWS, cancelAtPeriodEnd: false } }} /> };
+
+/** The plan section in English (the page's language is put back when the story is left). */
+function InEnglish({ me }: { me: Me }): JSX.Element {
+  useState(() => language.set('en'));
+  useEffect(() => () => language.set('ja'), []);
+  return <Section me={me} />;
+}
+export const EnglishFree: Story = { name: 'English: free plan', render: () => <InEnglish me={{ ...FREE, billing: {} }} /> };
+export const EnglishActive: Story = { name: 'English: subscribed', render: () => <InEnglish me={{ ...TEAM, billing: { status: 'active', currentPeriodEnd: RENEWS, cancelAtPeriodEnd: false } }} /> };
+export const EnglishPastDue: Story = { name: 'English: payment not confirmed', render: () => <InEnglish me={{ ...TEAM, billing: { status: 'past_due', currentPeriodEnd: RENEWS, cancelAtPeriodEnd: false } }} /> };

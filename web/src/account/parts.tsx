@@ -40,7 +40,17 @@ export function Problem({ text }: { text: string }): JSX.Element {
   );
 }
 
-export type Refused = (action: Action, result: Result<unknown> & { ok: false }) => string | undefined;
+/** Words that follow the page's language: not the words themselves but the way to say them, asked at every render. */
+export type Say = () => string;
+
+/** The words of a message that stays on the screen (a failure, what was done): none, or said anew in the page's language. */
+export function useSaid(): [string | undefined, (say?: Say | undefined) => void] {
+  // (Held in an object: a bare function would be taken for an update of the state.)
+  const [said, setSaid] = useState<{ say: Say }>();
+  return [said?.say(), (say) => setSaid(say && { say })];
+}
+
+export type Refused = (action: Action, result: Result<unknown> & { ok: false }) => Say | undefined;
 
 /** Two-step button: the first press asks, the second does it. `explain` is what the person is told before. */
 export function Confirm({ label, question, confirmLabel, busy, onConfirm, onAsk, disabled = false, children }: { label: string; question: string; confirmLabel: string; busy: boolean; onConfirm(): void; /** The first press. */ onAsk?(): void; disabled?: boolean; children?: ComponentChildren }): JSX.Element {

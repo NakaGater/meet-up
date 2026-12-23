@@ -6,6 +6,8 @@ import { entitles, isOver } from '../../../src/core/billing.js';
 import type { BillingView } from '../../../src/core/billing.js';
 import { PLANS, PLAN_IDS, PLAN_PRICES_YEN } from '../../../src/core/plans.js';
 import type { UsageWarning } from '../../../src/core/plans.js';
+import { ja } from '../i18n/ja.js';
+import { t } from '../i18n/lang.js';
 import { PRODUCT_NAME } from '../ui/brand.js';
 import { warningText } from '../usage.js';
 import type { Result } from './client.js';
@@ -18,12 +20,12 @@ export function notionHref(url: unknown): string | undefined {
   return typeof url === 'string' && NOTION_URL.test(url) ? url : undefined;
 }
 
-/** The word a person types to delete the account (a fixed word, so that a stray click cannot do it). */
-export const DELETE_WORD = '削除';
+/** The word a person types to delete the account (a fixed word of the page's language, so that a stray click cannot do it). */
+export const DELETE_WORD = ja.account.deleteWord;
 
-/** Typed with the spaces around it that a keyboard or an input method may add. */
+/** Typed with the spaces around it, or the capital first letter, that a keyboard or an input method may add. */
 export function isDeleteWord(typed: string): boolean {
-  return typed.trim() === DELETE_WORD;
+  return typed.trim().toLowerCase() === t().account.deleteWord;
 }
 
 /** The number of pages an account may watch (the server's limit; the server decides, this is for the words). */
@@ -60,75 +62,43 @@ export type Action =
 export const MEMBER_LIMIT = 50;
 export const INVITE_LIMIT = 20;
 
-const TRY_LATER = 'しばらくしてから、もう一度お試しください。';
-
-const BY_ACTION: Record<Action, string> = {
-  load: '読み込めませんでした。',
-  add: 'ページを登録できませんでした。',
-  remove: '登録を外せませんでした。',
-  meetings: '会議の一覧を読み込めませんでした。',
-  signOut: 'サインアウトできませんでした。',
-  disconnect: 'Notion との接続を外せませんでした。',
-  deleteAccount: 'アカウントを削除できませんでした。',
-  reader: '読み取り担当を変更できませんでした。',
-  members: 'メンバーの一覧を読み込めませんでした。',
-  role: '役割を変更できませんでした。',
-  removeMember: 'メンバーを外せませんでした。',
-  leave: 'アカウントから退出できませんでした。',
-  invite: '招待リンクを作れませんでした。',
-  revoke: '招待リンクを取り消せませんでした。',
-  join: '参加の手続きを始められませんでした。',
-  cancel: '削除を取り消せませんでした。',
-  rotate: '会議ボードのリンクを更新できませんでした。',
-  interest: 'お知らせの登録ができませんでした。',
-  withdraw: 'お知らせの登録を取り消せませんでした。',
-  checkout: 'お申し込みの手続きを始められませんでした。',
-  portal: 'お支払いの管理画面を開けませんでした。',
-};
-
-/** What the e-mail field says when the server did not take the address. */
-export const EMAIL_INVALID = 'メールアドレスの形式を確認してください（例：name@example.com）。';
-const OWNER_NEEDED = 'アカウントにはオーナーが 1 人以上必要です。先にほかのメンバーをオーナーにしてください（1 人だけのアカウントは、アカウントの削除をご利用ください）。';
-const INVITE_UNUSABLE = 'この招待リンクは使えません（使用済み・期限切れ・取り消し済みのいずれかです）。招待した人に、新しいリンクを依頼してください。';
-
 /**
  * The words for a refusal. `status` is the HTTP status (0: no usable answer, e.g. no connection) and `code`
  * the `error` the server named, which tells the two 409 apart. A 401 is not worded here: it ends the session
  * on the screen (`viewAfter`).
  */
 export function failureText(action: Action, status: number, code?: string): string {
+  const { failed, refusal } = t().account;
+  /** What was asked for could not be done, then why. */
+  const why = (reason: string): string => t().usage.sentences(failed[action], reason);
+  const later = (reason: string): string => why(t().usage.sentences(reason, refusal.later));
   if (action === 'add') {
-    if (status === 400) return 'Notion のページの URL かページ ID を入力してください。';
-    if (status === 404) {
-      return `このページは、いまの Notion 接続では読み取れませんでした。Notion でそのページを開き、「共有」から ${PRODUCT_NAME} の接続を招待してから、もう一度お試しください。`;
-    }
-    if (status === 409) {
-      return code === 'full'
-        ? `登録できるページは ${PAGE_LIMIT} 件までです。使わないページの登録を外してから、もう一度お試しください。`
-        : 'このページは登録できません。';
-    }
+    if (status === 400) return refusal.pageAddress;
+    if (status === 404) return refusal.pageUnreadable(PRODUCT_NAME);
+    if (status === 409) return code === 'full' ? refusal.pagesFull(PAGE_LIMIT) : refusal.pageRefused;
   }
-  if (action === 'remove' && status === 404) return 'このページはすでに登録されていません。';
+  if (action === 'remove' && status === 404) return refusal.pageGone;
   if (action === 'reader') {
-    if (status === 409) {
-      return `その人の Notion 接続では、このページを読み取れません。その人が Notion でこのページを開ける状態で、ページの「共有」から ${PRODUCT_NAME} の接続を招待してから、もう一度お試しください。`;
-    }
-    if (status === 404) return 'ページまたはメンバーが見つかりません。画面を読み込み直してください。';
+    if (status === 409) return refusal.readerUnreadable(PRODUCT_NAME);
+    if (status === 404) return refusal.readerGone;
   }
-  if ((action === 'role' || action === 'leave' || action === 'removeMember') && status === 409) return OWNER_NEEDED;
-  if ((action === 'role' || action === 'removeMember') && status === 404) return 'このメンバーはすでにアカウントにいません。';
-  if (action === 'invite' && status === 409) return `有効な招待リンクは ${INVITE_LIMIT} 件までです。使わないリンクを取り消してから、もう一度お試しください。`;
-  if (action === 'revoke' && status === 404) return 'この招待リンクはすでに無効です。';
-  if (action === 'join' && (status === 404 || status === 400)) return INVITE_UNUSABLE;
-  if (action === 'interest' && status === 400) return EMAIL_INVALID;
-  if (action === 'checkout' && status === 409) return `すでに契約中のプランがあります。画面を読み込み直してください。${PLAN_CHANGE_NOTE}`;
-  if ((action === 'checkout' || action === 'portal') && status === 503) return `${BY_ACTION[action]}決済サービスに接続できませんでした。${TRY_LATER}`;
-  if (status === 403) return `${BY_ACTION[action]}この操作ができるのは、アカウントのオーナーだけです。`;
-  if (status === 503) return `${BY_ACTION[action]}Notion かサーバーが混み合っています。${TRY_LATER}`;
-  if (status === 429) return `${BY_ACTION[action]}操作が続いたため受け付けられませんでした。${TRY_LATER}`;
-  if (status === 0) return `${BY_ACTION[action]}通信状況を確認して、もう一度お試しください。`;
-  return `${BY_ACTION[action]}${TRY_LATER}`;
+  if ((action === 'role' || action === 'leave' || action === 'removeMember') && status === 409) return refusal.ownerNeeded;
+  if ((action === 'role' || action === 'removeMember') && status === 404) return refusal.memberGone;
+  if (action === 'invite' && status === 409) return refusal.invitesFull(INVITE_LIMIT);
+  if (action === 'revoke' && status === 404) return refusal.inviteGone;
+  if (action === 'join' && (status === 404 || status === 400)) return t().account.invited.unusable;
+  if (action === 'interest' && status === 400) return t().account.interest.invalid;
+  if (action === 'checkout' && status === 409) return t().account.billing.hasPlan(planChangeNote());
+  if ((action === 'checkout' || action === 'portal') && status === 503) return later(refusal.paymentDown);
+  if (status === 403) return why(refusal.ownerOnly);
+  if (status === 503) return later(refusal.busy);
+  if (status === 429) return later(refusal.tooMany);
+  if (status === 0) return why(refusal.offline);
+  return why(refusal.later);
 }
+
+/** What the e-mail field says when the server did not take the address. */
+export const EMAIL_INVALID = ja.account.interest.invalid;
 
 /** What the account used of its plan this month (the server sends only the limits the plan has). */
 export interface Usage {
@@ -180,12 +150,12 @@ export type Billing = BillingView;
 
 /** `オーナー` / `メンバー`. */
 export function roleLabel(role: Role): string {
-  return role === 'owner' ? 'オーナー' : 'メンバー';
+  return t().account.role[role];
 }
 
 /** `12 件`, or `1000 件以上` when there are more than were counted. */
 export function boardsLabel(count: BoardCount): string {
-  return `${count.boards} 件${count.more ? '以上' : ''}`;
+  return t().account.boards(count.boards, count.more);
 }
 
 /** The fragment of an invite link: `#join=` and a token as the server makes them. */
@@ -196,22 +166,18 @@ export function inviteFrom(hash: string): string | undefined {
   return INVITE_LINK.exec(hash)?.[1];
 }
 
-/** What the person is told after a sign-in that began with an invite link, by the outcome the server named. */
-const JOIN_NOTICES = new Map([
-  ['joined', 'チームのアカウントに参加しました。'],
-  ['invite', INVITE_UNUSABLE],
-  [
-    'account',
-    'すでにお持ちのアカウントに、登録したページ・会議・ほかのメンバーのいずれかがあるため、参加できませんでした。データがアカウントをまたいで移されることはありません。先にそのアカウントでサインインし、アカウントを削除してから、もう一度招待リンクを開いてください。',
-  ],
-  ['plan', 'すでにお持ちのアカウントに有料プランまたは追加の利用時間があるため、参加できませんでした。参加するとそのアカウントは消去されます。先に運用者に連絡して、プランを解約してください。'],
-  ['full', `参加先のアカウントは、メンバー数の上限（${MEMBER_LIMIT} 人）に達しています。`],
-]);
-
 /** The notice for the outcome in the address a join ends on (`?join=<outcome>`); undefined for any other address. */
 export function joinNotice(search: string): string | undefined {
+  const words = t().account.invited;
+  const notices = new Map([
+    ['joined', words.joined],
+    ['invite', words.unusable],
+    ['account', words.hasData],
+    ['plan', words.hasPlan],
+    ['full', words.full(MEMBER_LIMIT)],
+  ]);
   // (No outcome reads as the word "null", which is none of them.)
-  return JOIN_NOTICES.get(String(new URLSearchParams(search).get('join')));
+  return notices.get(String(new URLSearchParams(search).get('join')));
 }
 
 /**
@@ -229,16 +195,15 @@ export function authorizeHref(url: string, origin: string | undefined): string |
   return parsed.protocol === 'https:' || (parsed.protocol === 'http:' && parsed.origin === origin) ? parsed.href : undefined;
 }
 
-/** `2026年1月31日`: a day in Japan; '' for a time that cannot be read. */
+/** `2026年1月31日` / `Jan 31, 2026`: a day in Japan; '' for a time that cannot be read. */
 export function dayLabel(iso: string): string {
   const at = new Date(Date.parse(iso) + JAPAN_OFFSET_MS);
-  if (Number.isNaN(at.getTime())) return '';
-  return `${at.getUTCFullYear()}年${at.getUTCMonth() + 1}月${at.getUTCDate()}日`;
+  return Number.isNaN(at.getTime()) ? '' : t().jstDay(at);
 }
 
 /** What the person is told once the deletion is scheduled. */
 export function scheduledNotice(deletion: BoardCount & { purgeAt: string }): string {
-  return `アカウントの削除を予約しました。${dayLabel(deletion.purgeAt)}（日本時間）に、会議ボード ${boardsLabel(deletion)} を含むすべてが削除されます。それまでは、オーナーがサインインすれば取り消せます。`;
+  return t().account.leaving.scheduled(dayLabel(deletion.purgeAt), boardsLabel(deletion));
 }
 
 /** What the whole screen shows. */
@@ -260,72 +225,67 @@ export function viewAfterMe(result: Result<Me>): View {
 }
 
 /** What a 401 on any other request says: the session is over, and the screen goes back to the signed-out view. */
-export const SESSION_OVER_NOTICE = 'サインインの有効期限が切れました。もう一度サインインしてください。';
-
-const PLAN_LABELS = new Map([
-  ['free', '無料プラン'],
-  ['personal', 'パーソナルプラン'],
-  ['team', 'チームプラン'],
-  ['business', 'ビジネスプラン'],
-]);
+export const SESSION_OVER_NOTICE = ja.account.sessionOver;
 
 /** The plan as a person reads it (a plan this screen does not know yet by its own name). */
 export function planLabel(plan: string): string {
-  return PLAN_LABELS.get(plan) ?? plan;
+  return new Map(Object.entries(t().account.planName)).get(plan) ?? plan;
 }
 
 /** A time used or allowed: `45分`, `10時間`, `1時間20分` (whole minutes; what is under a minute is not shown). */
 export function durationLabel(seconds: number): string {
+  const words = t().account.usage;
   const minutes = Math.floor(seconds / 60);
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  if (hours === 0) return `${rest}分`;
-  return rest === 0 ? `${hours}時間` : `${hours}時間${rest}分`;
+  if (hours === 0) return words.minutes(rest);
+  return rest === 0 ? words.hours(hours) : words.hoursMinutes(hours, rest);
 }
 
 /** Usage is counted by the calendar month in Japan: the day the next month begins there, whatever zone the device is in. */
 const JAPAN_OFFSET_MS = 9 * 3600 * 1000;
 
-/** `2月1日`: the day (in Japan) on which the counts start again; '' for a time that cannot be read. */
+/** `2月1日` / `Feb 1`: the day (in Japan) on which the counts start again; '' for a time that cannot be read. */
 export function resetLabel(periodEnd: string): string {
   const at = new Date(Date.parse(periodEnd) + JAPAN_OFFSET_MS);
-  if (Number.isNaN(at.getTime())) return '';
-  return `${at.getUTCMonth() + 1}月${at.getUTCDate()}日`;
+  return Number.isNaN(at.getTime()) ? '' : t().jstMonthDay(at);
 }
 
 /** The lines of the usage of this month: what was used, of what limit where the plan has one, and when it starts again. */
 export function usageFacts(usage: Usage): Array<{ term: string; text: string }> {
+  const words = t().account;
   const facts: Array<{ term: string; text: string }> = [];
-  if (usage.meetingsLimit !== undefined) facts.push({ term: '今月の会議', text: `${usage.meetingsUsed ?? 0} / ${usage.meetingsLimit} 回` });
+  if (usage.meetingsLimit !== undefined) facts.push({ term: words.usage.meetings, text: words.usage.meetingsOf(usage.meetingsUsed ?? 0, usage.meetingsLimit) });
   const used = durationLabel(usage.usedSeconds);
-  facts.push({ term: '今月の AI 利用時間', text: usage.limitSeconds === undefined ? used : `${used} / ${durationLabel(usage.limitSeconds)}` });
+  facts.push({ term: words.usage.time, text: usage.limitSeconds === undefined ? used : `${used} / ${durationLabel(usage.limitSeconds)}` });
   const reset = resetLabel(usage.periodEnd);
-  if (reset !== '') facts.push({ term: '次のリセット', text: `${reset}（日本時間）` });
+  if (reset !== '') facts.push({ term: words.usage.reset, text: words.deleting.japanTime(reset) });
   return facts;
 }
 
-export const TIME_LIMIT_NOTICE = '今月の利用上限に達しました。次のリセットまで、AI による整理は行われません（ボードの作成と手作業での編集は続けられます）。';
-export const MEETING_LIMIT_NOTICE = '今月の会議数の上限に達しました。次のリセットまで、新しい会議にもボードは作られますが、AI による整理は行われません。';
+export const TIME_LIMIT_NOTICE = ja.account.usage.timeLimit;
+export const MEETING_LIMIT_NOTICE = ja.account.usage.meetingLimit;
 
 /** What the person is told when a limit of the month is reached ('' while none is). */
 export function usageNotice(usage: Usage): string {
   // (A limit the plan does not have is never reached.)
-  if (usage.usedSeconds >= (usage.limitSeconds ?? Infinity)) return TIME_LIMIT_NOTICE;
-  if ((usage.meetingsUsed ?? 0) >= (usage.meetingsLimit ?? Infinity)) return MEETING_LIMIT_NOTICE;
+  if (usage.usedSeconds >= (usage.limitSeconds ?? Infinity)) return t().account.usage.timeLimit;
+  if ((usage.meetingsUsed ?? 0) >= (usage.meetingsLimit ?? Infinity)) return t().account.usage.meetingLimit;
   return '';
 }
 
 /** What the person is told shortly before a limit ('' = nothing; nothing either where the limit itself is what is said). */
 export function usageWarningNotice(usage: Usage): string {
   const text = usageNotice(usage) === '' ? warningText(usage.warning) : '';
-  return text === '' ? '' : `${text}。`;
+  return text === '' ? '' : t().account.usage.sentence(text);
 }
 
 /** The bars of the usage of this month: one for each count that has a limit, under the term of its line (`usageFacts`). */
 export function usageMeters(usage: Usage): Array<{ term: string; value: number; max: number }> {
+  const words = t().account.usage;
   const meters: Array<{ term: string; value: number; max: number }> = [];
-  if (usage.meetingsLimit !== undefined) meters.push({ term: '今月の会議', value: Math.min(usage.meetingsUsed ?? 0, usage.meetingsLimit), max: usage.meetingsLimit });
-  if (usage.limitSeconds !== undefined) meters.push({ term: '今月の AI 利用時間', value: Math.min(usage.usedSeconds, usage.limitSeconds), max: usage.limitSeconds });
+  if (usage.meetingsLimit !== undefined) meters.push({ term: words.meetings, value: Math.min(usage.meetingsUsed ?? 0, usage.meetingsLimit), max: usage.meetingsLimit });
+  if (usage.limitSeconds !== undefined) meters.push({ term: words.time, value: Math.min(usage.usedSeconds, usage.limitSeconds), max: usage.limitSeconds });
   return meters;
 }
 
@@ -339,40 +299,39 @@ export function yen(amount: number): string {
 
 /** The plan table, from the one place that says what a plan allows and is planned to cost (core/plans.ts). */
 export function planRows(current: string): Array<{ id: string; name: string; price: string; allows: string; current: boolean }> {
+  const words = t().account.plan;
   return PLAN_IDS.map((id) => {
     const { monthlyMeetings, meetingSeconds, monthlySeconds } = PLANS[id];
-    const allows = monthlySeconds === undefined ? `AI が整理する会議は月 ${monthlyMeetings} 件まで（1 件あたり ${(meetingSeconds as number) / 60} 分まで）` : `AI の利用時間 月 ${monthlySeconds / 3600} 時間`;
-    return { id, name: planLabel(id), price: `${yen(PLAN_PRICES_YEN[id])} / 月`, allows, current: id === current };
+    const allows = monthlySeconds === undefined ? words.meetingsAllowed(monthlyMeetings as number, (meetingSeconds as number) / 60) : words.hoursAllowed(monthlySeconds / 3600);
+    return { id, name: planLabel(id), price: words.perMonth(yen(PLAN_PRICES_YEN[id])), allows, current: id === current };
   });
 }
 
 /** What the person consents to when they leave an address. */
-export const INTEREST_CONSENT = '入力したメールアドレスは、有料プランの開始をお知らせするためだけに保存します。いつでも取り消せます。';
+export const INTEREST_CONSENT = ja.account.interest.consent;
 
 /** The state of a meeting as a person reads it. */
 export function stateLabel(state: string): string {
-  if (state === 'live') return '進行中';
-  if (state === 'ended') return '終了';
-  return state;
+  return new Map(Object.entries(t().account.meetingState)).get(state) ?? state;
 }
 
 /** What an owner is told after the links of all boards were renewed. */
 export function rotateNotice({ rotated, pending }: { rotated: number; pending: number }): string {
+  const words = t().account.rotate;
   // (Every board has its new key, also one whose new link is not in its page yet: the old links open nothing.)
-  const done = `${rotated + pending} 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。`;
-  if (pending === 0) return done;
-  return `${done}このうち ${pending} 件は、新しいリンクをまだ Notion のページに書けていません（ページに読み取り担当がいないか、Notion に書き込めなかったためです）。読み取り担当を決めると、新しいリンクが書き込まれます。終了した会議で 1 時間たっても書き込まれないときは、もう一度実行してください。`;
+  const done = words.done(rotated + pending);
+  return pending === 0 ? done : words.pending(done, pending);
 }
 
-/** What an owner is told after a member was removed: the links are not renewed by themselves. */
-export const REMOVED_NOTICE = '外した人は、これまでに見た会議ボードのリンクを知っています。その人に見せたくない場合は、下の「すべての会議ボードのリンクを新しくする」を実行してください。';
-
-/** The button that leads to the payment service's own screen (card, invoices, cancellation). */
-export const MANAGE_BILLING = 'お支払いと契約の管理';
 /** How a plan is changed: there is no switching of a running subscription, here or at the payment service. */
-export const PLAN_CHANGE_NOTE = `プランを変えるときは、「${MANAGE_BILLING}」でいまの契約を解約し、契約が終了してから、新しいプランをお申し込みください。`;
+export function planChangeNote(): string {
+  return t().account.plan.change(t().account.plan.manage);
+}
+
 /** What is said before somebody leaves the account or is removed from it, while it has a subscription: that goes on, whoever paid for it. */
-export const SUBSCRIPTION_STAYS = `このアカウントには有料プランの契約があります。契約はアカウントのもので、申し込んだ人がアカウントを離れても続き、支払いに使ったカードへの請求も続きます。請求を止めるときは、オーナーが「${MANAGE_BILLING}」から解約してください。`;
+export function subscriptionStays(): string {
+  return t().account.plan.stays(t().account.plan.manage);
+}
 
 /** Whether the account has a subscription that is not over. */
 export function subscribed(me: Me): boolean {
@@ -395,29 +354,31 @@ export function billingFacts(billing: Billing | undefined): Array<{ term: string
   const { status, currentPeriodEnd, cancelAtPeriodEnd } = billing ?? {};
   const day = dayLabel(String(currentPeriodEnd));
   if (!entitles(status) || day === '') return [];
-  return [{ term: cancelAtPeriodEnd === true ? '契約の終了日' : '次回の更新日', text: `${day}（日本時間）` }];
+  const words = t().account;
+  return [{ term: cancelAtPeriodEnd === true ? words.billing.ends : words.billing.renews, text: words.deleting.japanTime(day) }];
 }
 
 /** What an owner is told of a subscription that needs a look (undefined: nothing). Quiet: a state and what to do, never an alarm. */
 export function billingNotice(billing: Billing | undefined): { tone: 'info' | 'warning'; text: string } | undefined {
   const { status, currentPeriodEnd, cancelAtPeriodEnd } = billing ?? {};
   if (status === undefined || isOver(status)) return undefined;
-  if (status === 'past_due') {
-    return { tone: 'warning', text: `お支払いを確認できませんでした。「${MANAGE_BILLING}」から、お支払い方法をご確認ください。再度のお支払いを試みている間は、いまのプランをそのままお使いいただけます。` };
-  }
-  if (!entitles(status)) return { tone: 'warning', text: `お支払いが完了していないため、有料プランは有効になっていません。「${MANAGE_BILLING}」からご確認ください。` };
+  const words = t().account.billing;
+  const manage = t().account.plan.manage;
+  if (status === 'past_due') return { tone: 'warning', text: words.pastDue(manage) };
+  if (!entitles(status)) return { tone: 'warning', text: words.incomplete(manage) };
   if (cancelAtPeriodEnd !== true) return undefined;
-  return { tone: 'info', text: `いまのプランは ${dayLabel(currentPeriodEnd as string)}（日本時間）に終了し、そのあとは無料プランに戻ります。続ける場合は、「${MANAGE_BILLING}」から解約を取り消せます。` };
+  return { tone: 'info', text: words.ending(dayLabel(currentPeriodEnd as string), manage) };
 }
 
-export const CHECKOUT_DONE = 'お申し込みを受け付けました。お支払いの確認が済むと、プランが切り替わります（数秒かかることがあります。切り替わらないときは、画面を読み込み直してください）。';
-export const CHECKOUT_CANCELLED = 'お申し込みは完了していません。料金は発生していません。';
-const CHECKOUT_NOTICES = new Map([
-  ['success', CHECKOUT_DONE],
-  ['cancelled', CHECKOUT_CANCELLED],
-]);
+export const CHECKOUT_DONE = ja.account.billing.checkoutDone;
+export const CHECKOUT_CANCELLED = ja.account.billing.checkoutCancelled;
 
 /** The notice for the outcome in the address the payment page sends the browser back to (`?checkout=<outcome>`); undefined for any other address. */
 export function checkoutNotice(search: string): string | undefined {
-  return CHECKOUT_NOTICES.get(String(new URLSearchParams(search).get('checkout')));
+  const words = t().account.billing;
+  const notices = new Map([
+    ['success', words.checkoutDone],
+    ['cancelled', words.checkoutCancelled],
+  ]);
+  return notices.get(String(new URLSearchParams(search).get('checkout')));
 }

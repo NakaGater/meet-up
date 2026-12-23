@@ -1103,7 +1103,7 @@
 <div class="tests"><code>src/local/server.test.ts</code><ul><li><code class="wrap">names exactly the allowed origins as frame ancestors, drops X-Frame-Options and keeps every other header</code></li><li><code class="wrap">lets only the pages and assets of the board be framed, and only by the allowed origins</code></li><li><code class="wrap">never lets anything be framed by default</code></li><li><code class="wrap">refuses %j, which is not exactly an origin</code></li></ul></div></td></tr>
 </tbody></table></div>
 <h3 id="ac-lang">画面の言語（SPEC-LANG）<a class="anchor" href="#ac-lang" aria-label="この見出しへのリンク">#</a></h3>
-<p>設計の理由と、まだ日本語のまま残るものは <a href="architecture.html#adr-language">ADR-27</a> にあります。E2E は <code>features/board/language.feature</code> です。</p>
+<p>設計の理由と、まだ日本語のまま残るものは <a href="architecture.html#adr-language">ADR-27</a> にあります。E2E は <code>features/board/language.feature</code> と <code>features/account/language.feature</code> です。</p>
 <div class="table-wrap"><table class="trace">
 <thead><tr><th>ID</th><th>受け入れ基準</th><th>証明するテスト</th></tr></thead>
 <tbody>
@@ -1118,7 +1118,7 @@
 <div class="tests"><code>web/src/i18n/en.test.ts</code><ul><li><code class="wrap">counts one and many</code></li><li><code class="wrap">writes dates and times in the device time zone</code></li></ul></div></td></tr>
 <tr><th class="min"><span class="id">SPEC-LANG-04</span></th><td>会議から来る文章（カード、要約、会議名、発言、名前）は翻訳しない。新しい付箋の仮の文言は画面の言語で、どちらの言語の仮の文言も、編集を開くと選択された状態になる。</td><td>
 <div class="tests"><code>web/src/i18n/board.en.test.tsx</code><ul><li><code class="wrap">keeps the words of the meeting as they were said</code></li><li><code class="wrap">adds a sticky note that says Note</code></li><li><code class="wrap">gives a new sticky note the word of the language, and selects either word so typing replaces it (%s)</code></li></ul></div></td></tr>
-<tr><th class="min"><span class="id">SPEC-LANG-05</span></th><td>言語を切り替えられるのはボードの画面だけ（第 1 段階）。紹介ページのデモ、アカウント画面、静的ページは日本語のまま。</td><td>
+<tr><th class="min"><span class="id">SPEC-LANG-05</span></th><td>言語を切り替えられるのはボードの画面（SPEC-LANG-02）とアカウント画面（SPEC-LANG-10）だけ。紹介ページのデモと静的ページは日本語のまま。</td><td>
 <div class="tests"><code>web/src/i18n/board.en.test.tsx</code><ul><li><code class="wrap">is neither offered nor written on the page where the host does not say what the person reads</code></li></ul></div></td></tr>
 <tr><th class="min"><span class="id">SPEC-LANG-06</span></th><td>「Markdown をコピー」の書き出しの見出しと固定の語は、コピーする人の画面の言語にする（日本語の出力は変えない）。会議名、要約、カードの文言は翻訳しない。</td><td>
 <div class="tests"><code>features/board/language.feature</code><ul><li><code class="wrap">英語で見ている人が「Markdown をコピー」すると、見出しは英語になる</code></li></ul></div>
@@ -1138,6 +1138,14 @@
 <div class="tests"><code>src/local/only-pages.test.ts</code><ul><li><code class="wrap">pass the language of the board link through</code></li></ul></div></td></tr>
 <tr><th class="min"><span class="id">SPEC-LANG-08</span></th><td>ボードのページは、JavaScript が無いときの案内を日本語と英語の順に併記する。</td><td>
 <div class="tests"><code>web/src/i18n/noscript.test.ts</code><ul><li><code class="wrap">says in Japanese, then in English, that it needs JavaScript</code></li></ul></div></td></tr>
+<tr><th class="min"><span class="id">SPEC-LANG-09</span></th><td>ボードの上部の帯は、どちらの言語でも、表示の切り替えが題名や右側の操作に重ならない。右側の操作が帯の半分より広いときは右側が必要な幅を取り、題名が省略され、表示の切り替えが左に寄る。</td><td>
+<div class="tests"><code>features/board/accessibility.feature</code><ul><li><code class="wrap">幅1100の画面でも、上部の表示の切り替えは、どちらの言語でも題名と右側の操作に重ならない</code></li></ul></div></td></tr>
+<tr><th class="min"><span class="id">SPEC-LANG-10</span></th><td>アカウント画面もボードと同じ決め方（本人の選択 → ブラウザーの言語 → 日本語）で日本語か英語にする。ページの下の「言語」の欄で切り替えられ、選んだ言語はボードと共通で、その端末に保存し、サーバーには送らない。<code>&lt;html lang&gt;</code> とタイトルも合わせ、切り替えると表示中のメッセージ（失敗、完了の知らせ）も言い直す。JavaScript が無いときの案内は日英併記。</td><td>
+<div class="tests"><code>features/account/language.feature</code><ul><li><code class="wrap">ブラウザーの言語が英語ならアカウント画面は英語で表示され、日本語に切り替えると再読み込み後も日本語のままになる</code></li></ul></div>
+<div class="tests"><code>web/src/account/AccountPage.en.test.tsx</code><ul><li><code class="wrap">explains signing in, marks the page as English and offers the switch</code></li><li><code class="wrap">is in Japanese, with the switch, for a browser that asks for Japanese</code></li><li><code class="wrap">takes the stored choice over the browser, and keeps a new one</code></li><li><code class="wrap">rewords what is already said on the screen when the language is switched</code></li><li><code class="wrap">offers no switch and leaves the page as it is where the host does not say what the person reads</code></li></ul></div>
+<div class="tests"><code>web/src/i18n/noscript.test.ts</code><ul><li><code class="wrap">says it in both languages too</code></li></ul></div></td></tr>
+<tr><th class="min"><span class="id">SPEC-LANG-11</span></th><td>アカウント画面の英語では、サインイン、接続、登録したページ、会議、チーム（招待、役割、外す・退出の確認と契約が続く注意）、プランと利用状況、支払いの各状態、お知らせの登録、削除の予約に日本語を残さない。金額は円のままで同じ数字の書き方（¥980 / month、tax included）、日付と時間は英語の書き方、数は単数・複数を合わせる。削除の確認の語は、英語では delete（大文字小文字は問わない）。日本語のページへのリンクには (Japanese) と添える。</td><td>
+<div class="tests"><code>web/src/account/AccountPage.en.test.tsx</code><ul><li><code class="wrap">lists the pages with their readers, and words handing over and removing one</code></li><li><code class="wrap">lists the meetings, with their state and the way to more</code></li><li><code class="wrap">lists the members and the invite links</code></li><li><code class="wrap">warns before removing somebody, also of the subscription that goes on, and says what to do after</code></li><li><code class="wrap">warns before leaving, also of the subscription that goes on</code></li><li><code class="wrap">shows the usage and the planned prices where nothing is sold</code></li><li><code class="wrap">offers the plans with tax and a button each, and says why a purchase could not start</code></li><li><code class="wrap">words a subscription (%s) and the way to manage it</code></li><li><code class="wrap">takes an address for the news of paid plans, words what is wrong with it, and lets it be withdrawn</code></li><li><code class="wrap">asks for the word "delete" and says what is lost and when</code></li><li><code class="wrap">shows a scheduled deletion with the ways on</code></li></ul></div></td></tr>
 </tbody></table></div>
 </section>
 

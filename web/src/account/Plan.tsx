@@ -8,11 +8,11 @@
 import { Fragment } from 'preact';
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
-import { PLAN_PRICE_NOTE } from '../../../src/core/plans.js';
-import { EMAIL_INVALID, INTEREST_CONSENT, MANAGE_BILLING, PAID_PLANS, PLAN_CHANGE_NOTE, authorizeHref, billingFacts, billingNotice, canManageBilling, canSubscribe, failureText, planLabel, planRows, usageFacts, usageMeters, usageNotice, usageWarningNotice } from './account.js';
+import { t } from '../i18n/lang.js';
+import { PAID_PLANS, authorizeHref, billingFacts, billingNotice, canManageBilling, canSubscribe, failureText, planChangeNote, planLabel, planRows, usageFacts, usageMeters, usageNotice, usageWarningNotice } from './account.js';
 import type { Me } from './account.js';
 import type { AccountClient, Result } from './client.js';
-import { Problem, useBusy, useOnce } from './parts.js';
+import { Problem, useBusy, useOnce, useSaid } from './parts.js';
 import type { Refused } from './parts.js';
 import { Notice } from '../ui/Banner.js';
 import { Button } from '../ui/Button.js';
@@ -47,14 +47,14 @@ export function PlanSection({ client, me, onMe, refused, reveal, origin, go, che
   const owner = me.role === 'owner';
   const notice = owner ? billingNotice(me.billing) : undefined;
   const [busy, run] = useBusy();
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useSaid();
   /** Asks the server for a page of the payment service and sends the browser there: only to an address a browser may be sent to. */
   const leaveFor = (action: 'checkout' | 'portal', ask: () => Promise<Result<string>>): Promise<void> =>
     run(async () => {
       const result = await ask();
       if (!result.ok) return setProblem(refused(action, result));
       const address = authorizeHref(result.data, origin);
-      setProblem(address === undefined ? failureText(action, 0) : undefined);
+      setProblem(address === undefined ? () => failureText(action, 0) : undefined);
       if (address !== undefined) go(address);
     });
   /** The lines of the usage, each with its bar when it has a limit. */
@@ -64,11 +64,12 @@ export function PlanSection({ client, me, onMe, refused, reveal, origin, go, che
   useOnce(() => {
     if (reveal) (document.getElementById(PLAN_SECTION_ID) as HTMLElement).scrollIntoView();
   });
+  const words = t().account.plan;
   return (
     <Card as="section" id={PLAN_SECTION_ID} aria-labelledby="acct-plan">
-      <h2 id="acct-plan">プランと利用状況</h2>
+      <h2 id="acct-plan">{words.heading}</h2>
       <dl class="acct-facts">
-        <dt>現在のプラン</dt>
+        <dt>{words.current}</dt>
         <dd>{planLabel(me.plan)}</dd>
         {facts.map(({ term, text, meter }) => {
           return (
@@ -108,15 +109,15 @@ export function PlanSection({ client, me, onMe, refused, reveal, origin, go, che
           {warning}
         </Notice>
       )}
-      <h3 id="acct-plans">プランの一覧</h3>
+      <h3 id="acct-plans">{words.list}</h3>
       <div class="acct-scroll">
         <table class="acct-plans" aria-labelledby="acct-plans" aria-describedby={selling ? undefined : 'acct-price-note'}>
           <thead>
             <tr>
-              <th scope="col">プラン</th>
-              <th scope="col">{selling ? '月額（税込）' : '予定価格'}</th>
-              <th scope="col">AI による整理</th>
-              {choosing && <th scope="col">お申し込み</th>}
+              <th scope="col">{words.columnPlan}</th>
+              <th scope="col">{selling ? words.columnPrice : words.columnPlanned}</th>
+              <th scope="col">{words.columnAllows}</th>
+              {choosing && <th scope="col">{words.columnChoose}</th>}
             </tr>
           </thead>
           <tbody>
@@ -124,15 +125,15 @@ export function PlanSection({ client, me, onMe, refused, reveal, origin, go, che
               <tr key={row.id}>
                 <th scope="row">
                   {row.name}
-                  {row.current && <span class="acct-now">現在のプラン</span>}
+                  {row.current && <span class="acct-now">{words.current}</span>}
                 </th>
                 <td>{row.price}</td>
                 <td>{row.allows}</td>
                 {choosing && (
                   <td>
                     {row.id !== 'free' && !row.current && (
-                      <Button disabled={busy} aria-label={`${row.name}：このプランにする`} onClick={() => void leaveFor('checkout', () => client.checkout(row.id))}>
-                        このプランにする
+                      <Button disabled={busy} aria-label={words.chooseOf(row.name)} onClick={() => void leaveFor('checkout', () => client.checkout(row.id))}>
+                        {words.choose}
                       </Button>
                     )}
                   </td>
@@ -144,24 +145,23 @@ export function PlanSection({ client, me, onMe, refused, reveal, origin, go, che
       </div>
       {!selling && (
         <p class="muted" id="acct-price-note">
-          {PLAN_PRICE_NOTE}
+          {words.priceNote}
         </p>
       )}
       <p class="muted">
-        AI の利用時間は、AI が会議の整理に実際に使った時間で数えます（誰も発言していない時間は数えません）。
-        {selling ? 'お支払いはクレジットカードで、Stripe の決済ページで行います。毎月自動で更新され、いつでも解約できます。' : '有料プランのお申し込みは、まだできません。'} <Link href={plansHref('', 'account')}>料金のページを見る</Link>
+        {t().usage.sentences(words.metering, selling ? words.payment : words.notYet)} <Link href={plansHref('', 'account')}>{words.pricingPage}</Link>
       </p>
       {canManageBilling(me) && (
         <>
-          <p class="muted">カードの変更・領収書の確認・解約は、決済サービス（Stripe）の画面で行えます。{PLAN_CHANGE_NOTE}</p>
+          <p class="muted">{t().usage.sentences(words.manageNote, planChangeNote())}</p>
           <p>
             <Button disabled={busy} onClick={() => void leaveFor('portal', () => client.billingPortal())}>
-              {MANAGE_BILLING}
+              {words.manage}
             </Button>
           </p>
         </>
       )}
-      {selling && !owner && <p class="muted">プランの申し込み・解約は、アカウントのオーナーが行えます。</p>}
+      {selling && !owner && <p class="muted">{words.ownerOnly}</p>}
       {problem !== undefined && <Problem text={problem} />}
       <Interest client={client} me={me} onMe={onMe} refused={refused} open={!selling} />
     </Card>
@@ -179,9 +179,9 @@ function Interest({ client, me, onMe, refused, open }: Pick<Props, 'client' | 'm
   const [busy, run] = useBusy();
   /** What is wrong with the address (said at the field), or with the request (said under the form). */
   const [invalid, setInvalid] = useState(false);
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useSaid();
   /** What just happened, said once. */
-  const [done, setDone] = useState<string>();
+  const [done, setDone] = useSaid();
   const register = (event: Event): Promise<void> => {
     event.preventDefault();
     return run(async () => {
@@ -199,44 +199,45 @@ function Interest({ client, me, onMe, refused, open }: Pick<Props, 'client' | 'm
       const result = await client.removePlanInterest();
       setProblem(result.ok ? undefined : refused('withdraw', result));
       if (!result.ok) return;
-      setDone('お知らせの登録を取り消しました。保存していたメールアドレスは削除しました。');
+      setDone(() => t().account.interest.withdrawn);
       const { planInterest: _removed, ...rest } = me;
       onMe(rest);
     });
   const registered = me.planInterest;
   if (registered === undefined && !open) return done === undefined ? null : <p role="status">{done}</p>;
+  const words = t().account.interest;
   return (
     <div class="acct-interest">
-      <h3>有料プランが始まったら知らせる</h3>
+      <h3>{words.heading}</h3>
       {registered !== undefined ? (
         <>
           <p role="status">
-            <strong>{registered.email}</strong> に、有料プランの開始をお知らせします。{registered.plan !== undefined && `関心のあるプラン：${planLabel(registered.plan)}。`}
+            {words.beforeAddress}<strong>{registered.email}</strong>{words.afterAddress}{registered.plan !== undefined && words.about(planLabel(registered.plan))}
           </p>
-          <p class="muted">このメールアドレスは、このお知らせのためだけに保存しています。取り消すと、すぐに削除されます。</p>
+          <p class="muted">{words.stored}</p>
           <p>
             <Button disabled={busy} onClick={() => void withdraw()}>
-              取り消す
+              {words.withdraw}
             </Button>
           </p>
         </>
       ) : (
         <form class="acct-add" noValidate onSubmit={(event) => void register(event)}>
           {done !== undefined && <p role="status">{done}</p>}
-          <p class="muted">有料プランのお申し込みが始まったときに、メールで 1 度お知らせします。登録は任意で、料金はかかりません。</p>
-          <TextField id="acct-email" label="メールアドレス" type="email" required autocomplete="email" inputMode="email" maxLength={254} value={email} error={invalid ? EMAIL_INVALID : undefined} onInput={(event) => setEmail(event.currentTarget.value)} />
-          <SelectField id="acct-interest-plan" label="関心のあるプラン（任意）" value={plan} onChange={(event) => setPlan(event.currentTarget.value)}>
-            <option value="">まだ決めていない</option>
+          <p class="muted">{words.intro}</p>
+          <TextField id="acct-email" label={words.email} type="email" required autocomplete="email" inputMode="email" maxLength={254} value={email} error={invalid ? words.invalid : undefined} onInput={(event) => setEmail(event.currentTarget.value)} />
+          <SelectField id="acct-interest-plan" label={words.plan} value={plan} onChange={(event) => setPlan(event.currentTarget.value)}>
+            <option value="">{words.undecided}</option>
             {PAID_PLANS.map((id) => (
               <option key={id} value={id}>
                 {planLabel(id)}
               </option>
             ))}
           </SelectField>
-          <p class="muted">{INTEREST_CONSENT}</p>
+          <p class="muted">{words.consent}</p>
           <Stack direction="row" wrap align="center" gap={8}>
             <Button type="submit" disabled={busy || email === ''}>
-              知らせてもらう
+              {words.submit}
             </Button>
           </Stack>
         </form>

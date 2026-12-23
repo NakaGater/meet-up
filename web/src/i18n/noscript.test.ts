@@ -8,3 +8,10 @@ describe('the board page without JavaScript', () => {
     expect(page).toContain('<noscript>このページの表示には JavaScript が必要です。<span lang="en">This page needs JavaScript.</span></noscript>');
   });
 });
+
+describe('the account page without JavaScript', () => {
+  it('says it in both languages too', () => {
+    const page = readFileSync(new URL('../../account.html', import.meta.url), 'utf8');
+    expect(page).toContain('<noscript>このページの表示には JavaScript が必要です。<span lang="en">This page needs JavaScript.</span></noscript>');
+  });
+});

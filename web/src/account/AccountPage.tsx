@@ -4,23 +4,28 @@
  * out, disconnect Notion, leave, delete the account). An invite link opens it too: then it offers to join.
  *
  * Everything the API says is rendered as text (never as markup); an address of Notion becomes a link only when
- * it is one (`notionHref`). Nothing is kept in the browser: the session is the server's cookie.
+ * it is one (`notionHref`). Of the person nothing is kept in the browser (the session is the server's cookie);
+ * only the language they chose here is, the same choice as the board's (i18n/lang.ts).
  */
 import type { ComponentChildren, JSX } from 'preact';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
+import { useStoreState } from '../hooks.js';
+import { LANGUAGES, language, resolveLang, storeLang, storedLang, t } from '../i18n/lang.js';
+import type { Lang } from '../i18n/lang.js';
+import type { StorageLike } from '../prefs.js';
 import { formatDateTime } from '../time.js';
-import { DELETE_WORD, PAGE_LIMIT, SIGN_IN_PATH, SESSION_OVER_NOTICE, boardsLabel, failureText, isDeleteWord, notionHref, planLabel, scheduledNotice, stateLabel, viewAfterMe } from './account.js';
+import { PAGE_LIMIT, SIGN_IN_PATH, boardsLabel, failureText, isDeleteWord, notionHref, planLabel, scheduledNotice, stateLabel, viewAfterMe } from './account.js';
 import type { Action, BoardCount, Me, View } from './account.js';
 import type { AccountClient, Member, MyMeeting, Result, WatchedPage } from './client.js';
-import { Confirm, Problem, useBusy, useOnce } from './parts.js';
-import type { Refused } from './parts.js';
+import { Confirm, Problem, useBusy, useOnce, useSaid } from './parts.js';
+import type { Refused, Say } from './parts.js';
 import { PlanSection } from './Plan.js';
 import { DeletionScheduled, JoinLanding, MembersSection } from './Team.js';
 import { Button, ButtonLink } from '../ui/Button.js';
 import { PRODUCT_NAME } from '../ui/brand.js';
 import { Card } from '../ui/Card.js';
 import { ConfirmGroup } from '../ui/ConfirmGroup.js';
-import { Input, Select } from '../ui/Field.js';
+import { Input, Select, SelectField } from '../ui/Field.js';
 import { Stack } from '../ui/Stack.js';
 import { Notice } from '../ui/Banner.js';
 import { Link } from '../ui/Link.js';
@@ -30,7 +35,7 @@ interface Props {
   /** The token of the invite link the page was opened with, if it was. */
   invite?: string | undefined;
   /** What to tell the person of a join that just ended (see `joinNotice`). */
-  notice?: string | undefined;
+  notice?: Told;
   /** The address of this site (`location.origin`). */
   origin?: string | undefined;
   /** Sends the browser to another address. */
@@ -40,7 +45,30 @@ interface Props {
   /** The address asked for the plan section (`#plan`): it is brought into view once it is there. */
   revealPlan?: boolean;
   /** What to tell the person who comes back from the payment page (see `checkoutNotice`). */
-  checkout?: string | undefined;
+  checkout?: Told;
+  /** The languages the person reads, most wanted first. Absent: the page is in Japanese and offers no switch. */
+  languages?(): readonly string[];
+  /** Where the chosen language is kept. */
+  storage?: StorageLike;
+}
+
+/** Something to tell the person: the words, or the way to say them in the page's language (undefined: nothing). */
+type Told = string | (() => string | undefined) | undefined;
+const said = (told: Told): string | undefined => (typeof told === 'function' ? told() : told);
+/** A host that keeps nothing: the same to lang.ts as a storage that is unavailable. */
+const noStorage = {} as StorageLike;
+
+/** 日本語 / English, each named in itself, at the foot of the page. */
+function LanguageSwitch({ current, onChoose }: { current: Lang; onChoose(lang: Lang): void }): JSX.Element {
+  return (
+    <SelectField class="acct-lang" id="acct-lang" label={t().account.language} value={current} onChange={(event) => onChoose(event.currentTarget.value as Lang)}>
+      {LANGUAGES.map(([lang, name]) => (
+        <option key={lang} value={lang} lang={lang}>
+          {name}
+        </option>
+      ))}
+    </SelectField>
+  );
 }
 
 /** A link to Notion when the address is one of Notion's, otherwise the text alone. */
@@ -58,55 +86,74 @@ function NotionLink({ href, children }: { href: string; children: ComponentChild
 const nowhere = (): void => undefined;
 const noClipboard = (): Promise<void> => Promise.reject(new Error());
 
-export function AccountPage({ client, invite, notice, origin, go = nowhere, copy = noClipboard, revealPlan = false, checkout }: Props): JSX.Element {
-  const [view, setView] = useState<View>({ kind: 'loading' });
+export function AccountPage({ client, invite, notice, origin, go = nowhere, copy = noClipboard, revealPlan = false, checkout, languages, storage = noStorage }: Props): JSX.Element {
+  // The language is settled before the first words are drawn.
+  useState(() => language.set(resolveLang(storedLang(storage), languages?.() ?? [])));
+  const lang = useStoreState(language);
+  useEffect(() => {
+    if (!languages) return;
+    document.documentElement.lang = lang;
+    document.title = t().account.title;
+  }, [lang]);
+  /** The screen as a way to read it, so that its words follow the language. */
+  const [shown, setShown] = useState<{ read(): View }>({ read: () => ({ kind: 'loading' }) });
+  const view = shown.read();
   /** The invitation the person is asked about, until they answered. */
   const [asked, setAsked] = useState(invite);
-  const load = (): void => void client.me().then((result) => setView(viewAfterMe(result)));
+  const load = (): void => void client.me().then((result) => setShown({ read: () => viewAfterMe(result) }));
   useOnce(load);
-  if (asked !== undefined) {
-    return (
-      <main class="acct">
-        <h1>アカウント</h1>
-        <JoinLanding client={client} invite={asked} origin={origin} go={go} onSkip={() => setAsked(undefined)} />
-      </main>
-    );
-  }
-  return (
+  const frame = (content: ComponentChildren): JSX.Element => (
     <main class="acct">
-      <h1>アカウント</h1>
-      {notice !== undefined && (
-        <Card role="status">{notice}</Card>
+      <h1>{t().account.title}</h1>
+      {content}
+      {languages !== undefined && (
+        <LanguageSwitch
+          current={lang}
+          onChoose={(next) => {
+            storeLang(storage, next);
+            language.set(next);
+          }}
+        />
       )}
-      {view.kind === 'loading' && <p class="muted">読み込み中…</p>}
-      {view.kind === 'off' && <p>この環境では、サインインとアカウントの機能は使えません。</p>}
+    </main>
+  );
+  const joined = said(notice);
+  if (asked !== undefined) return frame(<JoinLanding client={client} invite={asked} origin={origin} go={go} onSkip={() => setAsked(undefined)} />);
+  return frame(
+    <>
+      {joined !== undefined && (
+        <Card role="status">{joined}</Card>
+      )}
+      {view.kind === 'loading' && <p class="muted">{t().account.loading}</p>}
+      {view.kind === 'off' && <p>{t().account.off}</p>}
       {view.kind === 'failed' && (
         <>
           <Problem text={view.text} />
           <Button onClick={() => {
-              setView({ kind: 'loading' });
+              setShown({ read: () => ({ kind: 'loading' }) });
               load();
             }}>
-            もう一度試す
+            {t().common.retry}
           </Button>
         </>
       )}
       {view.kind === 'out' && <SignedOut notice={view.notice} />}
-      {view.kind === 'in' && <SignedIn client={client} me={view.me} copy={copy} origin={origin} go={go} revealPlan={revealPlan} checkout={checkout} onMe={(me) => setView({ kind: 'in', me })} onOut={(why) => setView({ kind: 'out', notice: why })} />}
-    </main>
+      {view.kind === 'in' && <SignedIn client={client} me={view.me} copy={copy} origin={origin} go={go} revealPlan={revealPlan} checkout={said(checkout)} onMe={(me) => setShown({ read: () => ({ kind: 'in', me }) })} onOut={(why) => setShown({ read: () => ({ kind: 'out', notice: why?.() }) })} />}
+    </>,
   );
 }
 
 function SignedOut({ notice }: { notice: string | undefined }): JSX.Element {
+  const words = t().account.signedOut;
   return (
     <Card as="section" aria-labelledby="acct-in">
-      <h2 id="acct-in">サインインしていません</h2>
+      <h2 id="acct-in">{words.heading}</h2>
       {notice !== undefined && <p role="status">{notice}</p>}
-      <p>Notion でサインインすると、あなた用のアカウントができます。アカウントには、会議ボードを作りたい Notion のページを登録でき、そのページで始めた AI ミーティングノートに、自動でボードのリンクが書き込まれます。チームで使うときは、アカウントのオーナーが作る招待リンクから参加してください。</p>
-      <p>サインインしても、Notion のページや内容が変わることはありません。接続は、この画面からいつでも外せます。</p>
+      <p>{words.what}</p>
+      <p>{words.harmless}</p>
       <p>
         <ButtonLink variant="primary" href={SIGN_IN_PATH}>
-          Notion でサインイン
+          {words.signIn}
         </ButtonLink>
       </p>
     </Card>
@@ -119,7 +166,7 @@ interface SignedInProps {
   copy(text: string): Promise<void>;
   onMe(me: Me): void;
   /** The screen goes back to the signed-out view, with a word on why. */
-  onOut(notice?: string): void;
+  onOut(notice?: Say): void;
   revealPlan: boolean;
   origin: string | undefined;
   go(url: string): void;
@@ -130,23 +177,23 @@ function SignedIn({ client, me, copy, onMe, onOut, revealPlan, origin, go, check
   /** The members of the account: the members card shows them, and a page is handed over to one of them. */
   const [members, setMembers] = useState<Member[]>();
   /** What a failed request does: the session being over ends the screen; any other failure is worded where it happened. */
-  const refused = (action: Action, result: Result<unknown> & { ok: false }): string | undefined => {
+  const refused = (action: Action, result: Result<unknown> & { ok: false }): Say | undefined => {
     if (result.status === 401) {
-      onOut(SESSION_OVER_NOTICE);
+      onOut(() => t().account.sessionOver);
       return undefined;
     }
-    return failureText(action, result.status, result.code);
+    return () => failureText(action, result.status, result.code);
   };
   // While the deletion is scheduled there is nothing else to see or do.
   if (me.deletion !== undefined) return <DeletionScheduled client={client} me={me} deletion={me.deletion} onMe={onMe} onOut={onOut} refused={refused} />;
   return (
     <>
       <Card as="section" aria-labelledby="acct-who">
-        <h2 id="acct-who">サインイン中</h2>
+        <h2 id="acct-who">{t().account.who.heading}</h2>
         <dl class="acct-facts">
-          <dt>名前</dt>
-          <dd>{me.name === '' ? '（名前なし）' : me.name}</dd>
-          <dt>プラン</dt>
+          <dt>{t().account.who.name}</dt>
+          <dd>{me.name === '' ? t().account.noName : me.name}</dd>
+          <dt>{t().account.who.plan}</dt>
           <dd>{planLabel(me.plan)}</dd>
         </dl>
       </Card>
@@ -162,27 +209,28 @@ function SignedIn({ client, me, copy, onMe, onOut, revealPlan, origin, go, check
 
 function ConnectionSection({ client, me, onMe, refused }: { client: AccountClient; me: Me; onMe(me: Me): void; refused: Refused }): JSX.Element {
   const [busy, run] = useBusy();
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useSaid();
   const disconnect = (): Promise<void> =>
     run(async () => {
       const result = await client.disconnectNotion();
       if (result.ok) onMe({ ...me, notionConnected: false });
       else setProblem(refused('disconnect', result));
     });
+  const words = t().account.connection;
   return (
     <Card as="section" aria-labelledby="acct-conn">
-      <h2 id="acct-conn">Notion との接続</h2>
+      <h2 id="acct-conn">{words.heading}</h2>
       <p>
-        状態：<strong>{me.notionConnected ? '接続されています' : '接続されていません'}</strong>
+        {words.state}<strong>{me.notionConnected ? words.on : words.off}</strong>
       </p>
-      {!me.notionConnected && <p>あなたが読み取り担当のページは、接続し直すまで読み取れません。</p>}
+      {!me.notionConnected && <p>{words.unread}</p>}
       <Stack direction="row" wrap align="center" gap={8}>
         <ButtonLink href={SIGN_IN_PATH}>
-          {me.notionConnected ? 'Notion に接続し直す' : 'Notion に接続する'}
+          {me.notionConnected ? words.reconnect : words.connect}
         </ButtonLink>
         {me.notionConnected && (
-          <Confirm label="接続を外す" question="Notion との接続を外しますか？" confirmLabel="接続を外す" busy={busy} onConfirm={() => void disconnect()}>
-            <p class="muted">あなたが読み取り担当のページはそのまま残りますが、接続し直すか、ほかのメンバーが担当を引き継ぐまで読み取られません。進行中の会議は、元のページを読めなくなるため終わります。</p>
+          <Confirm label={words.disconnect} question={words.question} confirmLabel={words.disconnect} busy={busy} onConfirm={() => void disconnect()}>
+            <p class="muted">{words.consequence}</p>
           </Confirm>
         )}
       </Stack>
@@ -195,7 +243,7 @@ function PagesSection({ client, me, members, refused }: { client: AccountClient;
   const [pages, setPages] = useState<WatchedPage[]>();
   const [typed, setTyped] = useState('');
   const [busy, run] = useBusy();
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useSaid();
   const [removing, setRemoving] = useState<string>();
   /** The page whose reader is being chosen, and who is chosen. */
   const [handing, setHanding] = useState<string>();
@@ -233,85 +281,86 @@ function PagesSection({ client, me, members, refused }: { client: AccountClient;
         if (current.ok) setPages(current.data);
       }
     });
+  const words = t().account.pages;
   return (
     <Card as="section" aria-labelledby="acct-pages">
-      <h2 id="acct-pages">登録したページ</h2>
-      <p>ここに登録した Notion ページで AI ミーティングノートを始めると、会議ボードが作られ、そのページにリンクが書き込まれます。ページは、あなたの Notion 接続で読めるものに限ります（Notion でページを開き、「共有」から {PRODUCT_NAME} の接続を招待してください）。1 つのページを登録できるのは 1 つのアカウントだけで、最大 {PAGE_LIMIT} 件までです。</p>
-      <p class="muted">ページごとに「読み取り担当」（そのページを自分の Notion 接続で読み取るメンバー）がいます。アカウントのメンバーには、どのページが登録されていて誰が担当かだけが見えます。ページや会議の中身が見えるのは、Notion でそのページを開ける人だけです。</p>
+      <h2 id="acct-pages">{words.heading}</h2>
+      <p>{words.what(PRODUCT_NAME, PAGE_LIMIT)}</p>
+      <p class="muted">{words.reader}</p>
       <form class="acct-add" onSubmit={(event) => void add(event)}>
-        <label for="acct-page">Notion ページの URL または ID</label>
+        <label for="acct-page">{words.field}</label>
         <Stack direction="row" wrap align="center" gap={8}>
           <Input id="acct-page" type="text" autocomplete="off" value={typed} onInput={(event) => setTyped(event.currentTarget.value)} />
           <Button variant="primary" type="submit" disabled={busy || typed.trim() === ''}>
-            登録
+            {words.add}
           </Button>
         </Stack>
       </form>
       {problem !== undefined && <Problem text={problem} />}
       {pages === undefined ? (
-        problem === undefined && <p class="muted">読み込み中…</p>
+        problem === undefined && <p class="muted">{t().account.loading}</p>
       ) : pages.length === 0 ? (
-        <p class="muted">登録したページはまだありません。</p>
+        <p class="muted">{words.empty}</p>
       ) : (
         <ul class="acct-list">
           {pages.map((page) => (
             <li key={page.pageId}>
               <div class="acct-item">
                 <div class="acct-main">
-                  <NotionLink href={page.notionUrl}>{page.title ?? 'Notion のページを開く'}</NotionLink>
+                  <NotionLink href={page.notionUrl}>{page.title ?? words.untitled}</NotionLink>
                   <span class="muted acct-id">{page.pageId}</span>
                 </div>
                 <span class="muted">
-                  {formatDateTime(page.createdAt)} に登録 ・ 読み取り担当：{page.readerId === '' ? 'なし' : page.readerId === me.id ? 'あなた' : page.readerName === '' ? '（名前なし）' : page.readerName}
+                  {words.line(formatDateTime(page.createdAt), page.readerId === '' ? words.noReader : page.readerId === me.id ? words.you : page.readerName === '' ? t().account.noName : page.readerName)}
                 </span>
                 {owner ? (
-                  <Button disabled={busy} aria-label={`ページ ${page.pageId} の読み取り担当を変更`} onClick={() => setHanding(page.pageId)}>
-                    読み取り担当を変更
+                  <Button disabled={busy} aria-label={words.changeReaderOf(page.pageId)} onClick={() => setHanding(page.pageId)}>
+                    {words.changeReader}
                   </Button>
                 ) : (
                   page.readerId !== me.id && (
-                    <Button disabled={busy} aria-label={`ページ ${page.pageId} を自分が担当する`} onClick={() => void hand(page.pageId, me.id)}>
-                      自分が担当する
+                    <Button disabled={busy} aria-label={words.takeOf(page.pageId)} onClick={() => void hand(page.pageId, me.id)}>
+                      {words.take}
                     </Button>
                   )
                 )}
                 {(owner || page.readerId === me.id) && removing !== page.pageId && (
-                  <Button variant="danger" disabled={busy} aria-label={`ページ ${page.pageId} の登録を外す`} onClick={() => setRemoving(page.pageId)}>
-                    登録を外す
+                  <Button variant="danger" disabled={busy} aria-label={words.removeOf(page.pageId)} onClick={() => setRemoving(page.pageId)}>
+                    {words.remove}
                   </Button>
                 )}
               </div>
               {page.needsReader && (
                 <Notice tone="danger" role="status">
-                  このページは、いま読み取られていません（読み取り担当がいないか、担当の Notion 接続が外れています）。担当を決めないまま 14 日たつと、登録が自動で外れます。
+                  {words.notRead}
                 </Notice>
               )}
               {handing === page.pageId && (
-                <div class="ui-confirm" data-framed role="group" aria-label="読み取り担当の変更">
+                <div class="ui-confirm" data-framed role="group" aria-label={words.handOver}>
                   <p>
-                    <label for="acct-reader">このページを読み取るメンバー</label>
+                    <label for="acct-reader">{words.handOverField}</label>
                   </p>
-                  <p class="muted">選んだメンバー自身の Notion 接続でこのページを読めることが必要です。変更すると、このページの会議は新しい担当の一覧に移ります。</p>
+                  <p class="muted">{words.handOverNote}</p>
                   <Stack direction="row" wrap align="center" gap={8}>
                     <Select id="acct-reader" value={target} onChange={(event) => setTarget(event.currentTarget.value)}>
                       {members.map((member) => (
                         <option key={member.id} value={member.id}>
-                          {member.name === '' ? '（名前なし）' : member.name}
+                          {member.name === '' ? t().account.noName : member.name}
                         </option>
                       ))}
                     </Select>
                     <Button variant="primary" disabled={busy} onClick={() => void hand(page.pageId, target)}>
-                      変更する
+                      {words.handOverYes}
                     </Button>
                     <Button disabled={busy} onClick={() => setHanding(undefined)}>
-                      やめる
+                      {t().common.never}
                     </Button>
                   </Stack>
                 </div>
               )}
               {removing === page.pageId && (
-                <ConfirmGroup label="登録を外す確認" framed confirmLabel="外す" busy={busy} onConfirm={() => void remove(page.pageId)} onCancel={() => setRemoving(undefined)}>
-                  <p>このページの登録を外しますか？ 外すと、このページでは会議ボードが作られなくなります。Notion のページ自体は変わりません。</p>
+                <ConfirmGroup label={words.removeGroup} framed confirmLabel={words.removeYes} busy={busy} onConfirm={() => void remove(page.pageId)} onCancel={() => setRemoving(undefined)}>
+                  <p>{words.removeQuestion}</p>
                 </ConfirmGroup>
               )}
             </li>
@@ -328,7 +377,7 @@ function MeetingsSection({ client, refused }: { client: AccountClient; refused: 
   /** The first page: on its way, failed, or here. */
   const [first, setFirst] = useState<'loading' | 'failed' | 'done'>('loading');
   const [busy, run] = useBusy();
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useSaid();
   const more = (cursor: string | undefined): Promise<void> =>
     run(async () => {
       const result = await client.meetings(cursor);
@@ -343,23 +392,24 @@ function MeetingsSection({ client, refused }: { client: AccountClient; refused: 
       setNext(result.data.next);
     });
   useOnce(() => void more(undefined));
+  const words = t().account.meetings;
   return (
     <Card as="section" aria-labelledby="acct-meetings">
-      <h2 id="acct-meetings">自分の会議</h2>
-      <p>あなたが読み取り担当のページから作られた会議です。ほかのメンバーが担当するページの会議は、オーナーにも表示されません（会議ボードを開けるのは、リンクのある Notion ページを開ける人です）。一覧のリンクは Notion のページに移ります。会議ボードへのリンクは、その Notion ページの中にあります。</p>
+      <h2 id="acct-meetings">{words.heading}</h2>
+      <p>{words.what}</p>
       {problem !== undefined && <Problem text={problem} />}
-      {first === 'loading' && <p class="muted">読み込み中…</p>}
-      {first === 'done' && meetings.length === 0 && <p class="muted">まだ会議がありません。登録したページで AI ミーティングノートを始めると、ここに並びます。</p>}
+      {first === 'loading' && <p class="muted">{t().account.loading}</p>}
+      {first === 'done' && meetings.length === 0 && <p class="muted">{words.empty}</p>}
       {meetings.length > 0 && (
         <ul class="acct-list">
           {meetings.map((meeting) => (
             <li key={meeting.id}>
               <div class="acct-item">
                 <div class="acct-main">
-                  <NotionLink href={meeting.notionUrl}>{meeting.title === '' ? '（無題の会議）' : meeting.title}</NotionLink>
+                  <NotionLink href={meeting.notionUrl}>{meeting.title === '' ? words.untitled : meeting.title}</NotionLink>
                 </div>
                 <span class="muted">
-                  {stateLabel(meeting.state)} ・ {formatDateTime(meeting.createdAt)}
+                  {stateLabel(meeting.state)}{t().account.dot}{formatDateTime(meeting.createdAt)}
                 </span>
               </div>
             </li>
@@ -369,14 +419,14 @@ function MeetingsSection({ client, refused }: { client: AccountClient; refused: 
       {first === 'failed' && (
         <p>
           <Button disabled={busy} onClick={() => void more(undefined)}>
-            もう一度試す
+            {t().common.retry}
           </Button>
         </p>
       )}
       {next !== undefined && (
         <p>
           <Button disabled={busy} onClick={() => void more(next)}>
-            もっと見る
+            {words.more}
           </Button>
         </p>
       )}
@@ -384,16 +434,16 @@ function MeetingsSection({ client, refused }: { client: AccountClient; refused: 
   );
 }
 
-function LeaveSection({ client, me, onOut, refused }: { client: AccountClient; me: Me; onOut(notice?: string): void; refused: Refused }): JSX.Element {
+function LeaveSection({ client, me, onOut, refused }: { client: AccountClient; me: Me; onOut(notice?: Say): void; refused: Refused }): JSX.Element {
   const [busy, run] = useBusy();
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useSaid();
   const [word, setWord] = useState('');
   /** How many boards the deletion would lose, once the server said. */
   const [count, setCount] = useState<Result<BoardCount>>();
   const signOut = (): Promise<void> =>
     run(async () => {
       const result = await client.signOut();
-      if (result.ok) onOut('サインアウトしました。');
+      if (result.ok) onOut(() => t().account.leaving.signedOut);
       else setProblem(refused('signOut', result));
     });
   const preview = (): void =>
@@ -401,35 +451,36 @@ function LeaveSection({ client, me, onOut, refused }: { client: AccountClient; m
   const deleteAccount = (): Promise<void> =>
     run(async () => {
       const result = await client.deleteAccount();
-      if (result.ok) onOut(scheduledNotice(result.data));
+      if (result.ok) onOut(() => scheduledNotice(result.data));
       else setProblem(refused('deleteAccount', result));
     });
+  const words = t().account.leaving;
   return (
     <Card as="section" aria-labelledby="acct-leave">
-      <h2 id="acct-leave">サインアウトと削除</h2>
+      <h2 id="acct-leave">{words.heading}</h2>
       <p>
         <Button disabled={busy} onClick={() => void signOut()}>
-          サインアウト
+          {words.signOut}
         </Button>
       </p>
       {me.role === 'owner' ? (
-        <Confirm label="アカウントを削除する" question="アカウントの削除を予約しますか？" confirmLabel="削除を予約する" busy={busy} disabled={!isDeleteWord(word)} onAsk={preview} onConfirm={() => void deleteAccount()}>
-          <p>予約すると、すぐに会議の検出と AI による整理が止まり、メンバー全員がサインアウトされ、Notion との接続が外れます。30 日後に、このアカウントの登録ページ、メンバー、保存されている会議ボードがすべて消え、元に戻せなくなります。それまでは、オーナーがサインインすれば取り消せます（会議ボードは、その間もリンクから開けます）。Notion 側のページは変わりません。</p>
+        <Confirm label={words.remove} question={words.question} confirmLabel={words.yes} busy={busy} disabled={!isDeleteWord(word)} onAsk={preview} onConfirm={() => void deleteAccount()}>
+          <p>{words.consequence}</p>
           {count !== undefined &&
             (count.ok ? (
               <p>
-                <strong>失われる会議ボード：{boardsLabel(count.data)}</strong>
+                <strong>{words.lost(boardsLabel(count.data))}</strong>
               </p>
             ) : (
-              <p class="muted">失われる会議ボードの件数は、いま確認できませんでした。</p>
+              <p class="muted">{words.unknown}</p>
             ))}
           <p>
-            <label for="acct-word">確認のため「{DELETE_WORD}」と入力してください</label>
+            <label for="acct-word">{t().account.typeToConfirm(t().account.deleteWord)}</label>
           </p>
           <Input id="acct-word" type="text" autocomplete="off" value={word} onInput={(event) => setWord(event.currentTarget.value)} />
         </Confirm>
       ) : (
-        <p class="muted">アカウントの削除は、オーナーだけができます。</p>
+        <p class="muted">{words.ownerOnly}</p>
       )}
       {problem !== undefined && <Problem text={problem} />}
     </Card>

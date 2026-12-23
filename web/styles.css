@@ -893,6 +893,7 @@ body.demo-page #demo { height: 100%; }
 .banner > .ui-link { display: inline-flex; align-items: center; min-height: 24px; }
 
 /* ---------- the plan section of the account screen ---------- */
+.acct-lang { display: grid; gap: var(--sp-4); justify-items: start; margin-top: var(--sp-24); font-size: var(--fs-xs); } .acct .acct-lang .ui-input { width: auto; }
 .acct-meter { display: block; width: 100%; max-width: 280px; height: 8px; margin-top: var(--sp-4); border: 0; border-radius: var(--r-pill); overflow: hidden; background: var(--c-border); accent-color: var(--c-text); appearance: none; }
 .acct-meter::-webkit-progress-bar { background: var(--c-border); } .acct-meter::-webkit-progress-value { background: var(--c-text); border-radius: var(--r-pill); } .acct-meter::-moz-progress-bar { background: var(--c-text); }
 .acct .ui-notice { margin-top: var(--sp-12); }

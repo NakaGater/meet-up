@@ -21,6 +21,10 @@ When('{person}がアカウント画面を開く', async function (this: MeetUpWo
   else this.pages.set(name, await this.env.open(`${BASE}/account.html`, { board: false }));
 });
 
+When('{person}がブラウザーの言語を英語にしてアカウント画面を開く', async function (this: MeetUpWorld, name: string) {
+  this.pages.set(name, await this.env.open(`${BASE}/account.html`, { board: false, locale: 'en-US' }));
+});
+
 Then('サインインの入口はこのサイトのサインインの経路を指している', async function (this: MeetUpWorld) {
   equal(await this.page('訪問者').getByRole('link', { name: 'Notion でサインイン' }).getAttribute('href'), '/oauth/notion/start', 'the way in is the sign-in route of this site');
 });

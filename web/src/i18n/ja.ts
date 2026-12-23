@@ -3,10 +3,11 @@
  * from a catalogue, or one nobody else has, is a compile error. Words with something in them are functions.
  * Words that come from the meeting itself (cards, summary, names) are never translated.
  */
-import { USAGE_LIMIT_NOTICE } from '../../../src/core/plans.js';
+import { PLAN_PRICE_NOTE, USAGE_LIMIT_NOTICE } from '../../../src/core/plans.js';
 import type { NudgeKind } from '../../../src/core/nudges.js';
 import type { EditableField, ItemKind, ItemStatus, LinkType, Stamp } from '../../../src/core/types.js';
 import { MARKDOWN_WORDS } from '../../../src/core/view.js';
+import type { Action } from '../account/account.js';
 import { BOARD_NAME } from '../ui/brand.js';
 
 const WEEKDAYS = '日月火水木金土';
@@ -84,6 +85,9 @@ const relation: Record<LinkType, { name: string; meaning: string }> = {
 
 export const ja = {
   date,
+  /** `2026年1月31日` and `2月1日`: a day of Japan's calendar, given as that day's UTC midnight or later. */
+  jstDay: (at: Date): string => `${at.getUTCFullYear()}年${at.getUTCMonth() + 1}月${at.getUTCDate()}日`,
+  jstMonthDay: (at: Date): string => `${at.getUTCMonth() + 1}月${at.getUTCDate()}日`,
   /** `11月5日（木） 9:05`. */
   dateTime: (at: Date): string => `${date(at)} ${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`,
   list: (items: readonly string[]): string => items.join('、'),
@@ -460,6 +464,285 @@ export const ja = {
     rubber: '接続中の線',
     marquee: '選択範囲',
     name: 'マップ',
+  },
+
+  account: {
+    /** The page's heading and title. */
+    title: 'アカウント',
+    language: '言語',
+    loading: '読み込み中…',
+    off: 'この環境では、サインインとアカウントの機能は使えません。',
+
+    signedOut: {
+      heading: 'サインインしていません',
+      what: 'Notion でサインインすると、あなた用のアカウントができます。アカウントには、会議ボードを作りたい Notion のページを登録でき、そのページで始めた AI ミーティングノートに、自動でボードのリンクが書き込まれます。チームで使うときは、アカウントのオーナーが作る招待リンクから参加してください。',
+      harmless: 'サインインしても、Notion のページや内容が変わることはありません。接続は、この画面からいつでも外せます。',
+      signIn: 'Notion でサインイン',
+    },
+    who: { heading: 'サインイン中', name: '名前', plan: 'プラン' },
+    noName: '（名前なし）',
+    role: { owner: 'オーナー', member: 'メンバー' },
+    /** A plan this screen does not know is shown by its own name (`planLabel`). */
+    planName: { free: '無料プラン', personal: 'パーソナルプラン', team: 'チームプラン', business: 'ビジネスプラン' },
+    meetingState: { live: '進行中', ended: '終了' },
+    /** Between the parts of a line. */
+    dot: ' ・ ',
+
+    connection: {
+      heading: 'Notion との接続',
+      state: '状態：',
+      on: '接続されています',
+      off: '接続されていません',
+      unread: 'あなたが読み取り担当のページは、接続し直すまで読み取れません。',
+      reconnect: 'Notion に接続し直す',
+      connect: 'Notion に接続する',
+      disconnect: '接続を外す',
+      question: 'Notion との接続を外しますか？',
+      consequence: 'あなたが読み取り担当のページはそのまま残りますが、接続し直すか、ほかのメンバーが担当を引き継ぐまで読み取られません。進行中の会議は、元のページを読めなくなるため終わります。',
+    },
+
+    pages: {
+      heading: '登録したページ',
+      what: (product: string, limit: number): string => `ここに登録した Notion ページで AI ミーティングノートを始めると、会議ボードが作られ、そのページにリンクが書き込まれます。ページは、あなたの Notion 接続で読めるものに限ります（Notion でページを開き、「共有」から ${product} の接続を招待してください）。1 つのページを登録できるのは 1 つのアカウントだけで、最大 ${limit} 件までです。`,
+      reader: 'ページごとに「読み取り担当」（そのページを自分の Notion 接続で読み取るメンバー）がいます。アカウントのメンバーには、どのページが登録されていて誰が担当かだけが見えます。ページや会議の中身が見えるのは、Notion でそのページを開ける人だけです。',
+      field: 'Notion ページの URL または ID',
+      add: '登録',
+      empty: '登録したページはまだありません。',
+      untitled: 'Notion のページを開く',
+      line: (when: string, reader: string): string => `${when} に登録 ・ 読み取り担当：${reader}`,
+      noReader: 'なし',
+      you: 'あなた',
+      changeReader: '読み取り担当を変更',
+      changeReaderOf: (page: string): string => `ページ ${page} の読み取り担当を変更`,
+      take: '自分が担当する',
+      takeOf: (page: string): string => `ページ ${page} を自分が担当する`,
+      remove: '登録を外す',
+      removeOf: (page: string): string => `ページ ${page} の登録を外す`,
+      notRead: 'このページは、いま読み取られていません（読み取り担当がいないか、担当の Notion 接続が外れています）。担当を決めないまま 14 日たつと、登録が自動で外れます。',
+      handOver: '読み取り担当の変更',
+      handOverField: 'このページを読み取るメンバー',
+      handOverNote: '選んだメンバー自身の Notion 接続でこのページを読めることが必要です。変更すると、このページの会議は新しい担当の一覧に移ります。',
+      handOverYes: '変更する',
+      removeGroup: '登録を外す確認',
+      removeYes: '外す',
+      removeQuestion: 'このページの登録を外しますか？ 外すと、このページでは会議ボードが作られなくなります。Notion のページ自体は変わりません。',
+    },
+
+    meetings: {
+      heading: '自分の会議',
+      what: 'あなたが読み取り担当のページから作られた会議です。ほかのメンバーが担当するページの会議は、オーナーにも表示されません（会議ボードを開けるのは、リンクのある Notion ページを開ける人です）。一覧のリンクは Notion のページに移ります。会議ボードへのリンクは、その Notion ページの中にあります。',
+      empty: 'まだ会議がありません。登録したページで AI ミーティングノートを始めると、ここに並びます。',
+      untitled: '（無題の会議）',
+      more: 'もっと見る',
+    },
+
+    leaving: {
+      heading: 'サインアウトと削除',
+      signOut: 'サインアウト',
+      signedOut: 'サインアウトしました。',
+      remove: 'アカウントを削除する',
+      question: 'アカウントの削除を予約しますか？',
+      yes: '削除を予約する',
+      consequence: '予約すると、すぐに会議の検出と AI による整理が止まり、メンバー全員がサインアウトされ、Notion との接続が外れます。30 日後に、このアカウントの登録ページ、メンバー、保存されている会議ボードがすべて消え、元に戻せなくなります。それまでは、オーナーがサインインすれば取り消せます（会議ボードは、その間もリンクから開けます）。Notion 側のページは変わりません。',
+      lost: (boards: string): string => `失われる会議ボード：${boards}`,
+      unknown: '失われる会議ボードの件数は、いま確認できませんでした。',
+      ownerOnly: 'アカウントの削除は、オーナーだけができます。',
+      scheduled: (day: string, boards: string): string => `アカウントの削除を予約しました。${day}（日本時間）に、会議ボード ${boards} を含むすべてが削除されます。それまでは、オーナーがサインインすれば取り消せます。`,
+    },
+    /** The word a person types to delete the account, and what asks for it. */
+    deleteWord: '削除',
+    typeToConfirm: (word: string): string => `確認のため「${word}」と入力してください`,
+    boards: (count: number, more: boolean): string => `${count} 件${more ? '以上' : ''}`,
+
+    deleting: {
+      heading: 'アカウントの削除が予約されています',
+      when: '削除される日',
+      lost: '失われる会議ボード',
+      japanTime: (day: string): string => `${day}（日本時間）`,
+      stopped: 'いまは、会議の検出と AI による整理が止まっています。会議ボードは、削除される日までリンクから開けます。',
+      cancelNote: '取り消すと、アカウントは元どおり使えます（Notion との接続は、取り消したあとに、オーナーもメンバーも、もう一度サインインすると戻ります）。',
+      cancel: '削除を取り消す',
+      now: '今すぐ削除する',
+      nowQuestion: 'いますぐ完全に削除しますか？',
+      nowYes: '完全に削除する',
+      nowConsequence: (boards: string): string => `このアカウントの登録ページ、メンバー、保存されている会議ボード（${boards}）がすべて消えます。元に戻すことはできません。`,
+      deleted: 'アカウントを削除しました。',
+      ownerOnly: '取り消しと、いますぐの削除ができるのは、アカウントのオーナーだけです。',
+    },
+
+    invited: {
+      heading: 'チームへの招待',
+      what: '招待リンクから開きました。Notion でサインインすると、招待したチームのアカウントにメンバーとして参加します。',
+      after: '参加すると、チームのアカウントに自分の Notion ページを登録できます。あなたに見えるのは、あなたが読み取り担当のページの会議だけです。ほかのメンバーには、あなたの名前と、あなたが登録したページの場所が見えます。',
+      ownAccount: 'すでに自分のアカウントをお持ちの場合は、そのアカウントに登録ページ・会議・ほかのメンバーが無いときだけ参加でき、参加と同時にそのアカウントは削除されます。招待リンクは 1 人が 1 回だけ使えます。',
+      join: 'Notion でサインインして参加する',
+      skip: '参加しない',
+      joined: 'チームのアカウントに参加しました。',
+      unusable: 'この招待リンクは使えません（使用済み・期限切れ・取り消し済みのいずれかです）。招待した人に、新しいリンクを依頼してください。',
+      hasData: 'すでにお持ちのアカウントに、登録したページ・会議・ほかのメンバーのいずれかがあるため、参加できませんでした。データがアカウントをまたいで移されることはありません。先にそのアカウントでサインインし、アカウントを削除してから、もう一度招待リンクを開いてください。',
+      hasPlan: 'すでにお持ちのアカウントに有料プランまたは追加の利用時間があるため、参加できませんでした。参加するとそのアカウントは消去されます。先に運用者に連絡して、プランを解約してください。',
+      full: (limit: number): string => `参加先のアカウントは、メンバー数の上限（${limit} 人）に達しています。`,
+    },
+
+    members: {
+      heading: 'メンバー',
+      what: (limit: number): string => `このアカウントを一緒に使う人です。オーナーは、メンバーの招待・役割の変更・削除と、ページの読み取り担当の変更、アカウントの削除ができます。メンバーは、自分のページの登録と解除ができます。最大 ${limit} 人までです。`,
+      you: '（あなた）',
+      joined: (when: string): string => ` ・ ${when} に参加`,
+      makeRole: (role: string): string => `${role}にする`,
+      makeRoleOf: (name: string, role: string): string => `${name} を${role}にする`,
+      remove: '外す',
+      removeQuestion: (name: string): string => `${name} をアカウントから外しますか？`,
+      removeYes: 'アカウントから外す',
+      removeConsequence: '外すと、その人はすぐにサインアウトされ、Notion との接続も削除されます。その人が読み取り担当だったページは登録されたまま残りますが、ほかのメンバーが担当を引き継ぐまで読み取られません（14 日で登録が外れます）。',
+      removed: '外した人は、これまでに見た会議ボードのリンクを知っています。その人に見せたくない場合は、下の「すべての会議ボードのリンクを新しくする」を実行してください。',
+      leave: 'このアカウントから退出する',
+      leaveQuestion: 'このアカウントから退出しますか？',
+      leaveYes: '退出する',
+      leaveConsequence: '退出すると、すぐにサインアウトされ、Notion との接続も削除されます。あなたが読み取り担当のページは、ほかのメンバーが引き継ぐまで読み取られません。退出後にサインインすると、あなた用の新しいアカウントができます。',
+      left: 'アカウントから退出しました。',
+    },
+
+    invites: {
+      heading: '招待リンク',
+      what: 'リンクを受け取った人が Notion でサインインすると、メンバーとして参加します。1 本のリンクは 1 人が 1 回だけ使え、7 日で無効になります。メールは送られません。リンクは、信頼できる方法で本人に渡してください。',
+      create: '招待リンクを作る',
+      made: '作成した招待リンク',
+      once: 'このリンクは、いまだけ表示されます（保存されません）',
+      copy: 'コピー',
+      copied: 'コピーしました。',
+      copyFailed: 'コピーできませんでした。リンクを選択してコピーしてください。',
+      list: '有効な招待リンク',
+      until: (when: string): string => `${when} まで有効`,
+      revoke: '取り消す',
+      revokeOf: (when: string): string => `${when} まで有効な招待リンクを取り消す`,
+    },
+
+    rotate: {
+      heading: '会議ボードのリンク',
+      what: '会議ボードは、リンクを知っている人なら誰でも開けます。メンバーを外したあとなど、これまでのリンクを使えなくしたいときは、すべての会議ボードのリンクを新しくできます（自動では行われません）。',
+      action: 'すべての会議ボードのリンクを新しくする',
+      question: 'すべての会議ボードのリンクを新しくしますか？',
+      yes: 'リンクを新しくする',
+      consequence: 'Notion のページにあるリンクは、新しいものに書き換えられます。古いリンクでは開けなくなります（開いている人は、新しいリンクで開き直す必要があります）。読み取り担当がいないページの会議ボードも、古いリンクでは開けなくなります。新しいリンクは、読み取り担当が決まってから Notion のページに書き込まれます。',
+      done: (count: number): string => `${count} 件の会議ボードのリンクを新しくしました。古いリンクでは開けません。`,
+      pending: (done: string, count: number): string => `${done}このうち ${count} 件は、新しいリンクをまだ Notion のページに書けていません（ページに読み取り担当がいないか、Notion に書き込めなかったためです）。読み取り担当を決めると、新しいリンクが書き込まれます。終了した会議で 1 時間たっても書き込まれないときは、もう一度実行してください。`,
+    },
+
+    plan: {
+      heading: 'プランと利用状況',
+      current: '現在のプラン',
+      list: 'プランの一覧',
+      columnPlan: 'プラン',
+      columnPrice: '月額（税込）',
+      columnPlanned: '予定価格',
+      columnAllows: 'AI による整理',
+      columnChoose: 'お申し込み',
+      perMonth: (price: string): string => `${price} / 月`,
+      meetingsAllowed: (meetings: number, minutes: number): string => `AI が整理する会議は月 ${meetings} 件まで（1 件あたり ${minutes} 分まで）`,
+      hoursAllowed: (hours: number): string => `AI の利用時間 月 ${hours} 時間`,
+      choose: 'このプランにする',
+      chooseOf: (plan: string): string => `${plan}：このプランにする`,
+      priceNote: PLAN_PRICE_NOTE,
+      metering: 'AI の利用時間は、AI が会議の整理に実際に使った時間で数えます（誰も発言していない時間は数えません）。',
+      payment: 'お支払いはクレジットカードで、Stripe の決済ページで行います。毎月自動で更新され、いつでも解約できます。',
+      notYet: '有料プランのお申し込みは、まだできません。',
+      pricingPage: '料金のページを見る',
+      manage: 'お支払いと契約の管理',
+      manageNote: 'カードの変更・領収書の確認・解約は、決済サービス（Stripe）の画面で行えます。',
+      change: (manage: string): string => `プランを変えるときは、「${manage}」でいまの契約を解約し、契約が終了してから、新しいプランをお申し込みください。`,
+      stays: (manage: string): string => `このアカウントには有料プランの契約があります。契約はアカウントのもので、申し込んだ人がアカウントを離れても続き、支払いに使ったカードへの請求も続きます。請求を止めるときは、オーナーが「${manage}」から解約してください。`,
+      ownerOnly: 'プランの申し込み・解約は、アカウントのオーナーが行えます。',
+    },
+
+    usage: {
+      meetings: '今月の会議',
+      meetingsOf: (used: number, limit: number): string => `${used} / ${limit} 回`,
+      time: '今月の AI 利用時間',
+      reset: '次のリセット',
+      minutes: (minutes: number): string => `${minutes}分`,
+      hours: (hours: number): string => `${hours}時間`,
+      hoursMinutes: (hours: number, minutes: number): string => `${hours}時間${minutes}分`,
+      timeLimit: '今月の利用上限に達しました。次のリセットまで、AI による整理は行われません（ボードの作成と手作業での編集は続けられます）。',
+      meetingLimit: '今月の会議数の上限に達しました。次のリセットまで、新しい会議にもボードは作られますが、AI による整理は行われません。',
+      /** What the board says shortly before a limit, as a sentence of its own. */
+      sentence: (text: string): string => `${text}。`,
+    },
+
+    billing: {
+      ends: '契約の終了日',
+      renews: '次回の更新日',
+      pastDue: (manage: string): string => `お支払いを確認できませんでした。「${manage}」から、お支払い方法をご確認ください。再度のお支払いを試みている間は、いまのプランをそのままお使いいただけます。`,
+      incomplete: (manage: string): string => `お支払いが完了していないため、有料プランは有効になっていません。「${manage}」からご確認ください。`,
+      ending: (day: string, manage: string): string => `いまのプランは ${day}（日本時間）に終了し、そのあとは無料プランに戻ります。続ける場合は、「${manage}」から解約を取り消せます。`,
+      checkoutDone: 'お申し込みを受け付けました。お支払いの確認が済むと、プランが切り替わります（数秒かかることがあります。切り替わらないときは、画面を読み込み直してください）。',
+      checkoutCancelled: 'お申し込みは完了していません。料金は発生していません。',
+      hasPlan: (change: string): string => `すでに契約中のプランがあります。画面を読み込み直してください。${change}`,
+    },
+
+    interest: {
+      heading: '有料プランが始まったら知らせる',
+      /** Around the address, which stands out. */
+      beforeAddress: '',
+      afterAddress: ' に、有料プランの開始をお知らせします。',
+      about: (plan: string): string => `関心のあるプラン：${plan}。`,
+      stored: 'このメールアドレスは、このお知らせのためだけに保存しています。取り消すと、すぐに削除されます。',
+      withdraw: '取り消す',
+      withdrawn: 'お知らせの登録を取り消しました。保存していたメールアドレスは削除しました。',
+      intro: '有料プランのお申し込みが始まったときに、メールで 1 度お知らせします。登録は任意で、料金はかかりません。',
+      email: 'メールアドレス',
+      plan: '関心のあるプラン（任意）',
+      undecided: 'まだ決めていない',
+      consent: '入力したメールアドレスは、有料プランの開始をお知らせするためだけに保存します。いつでも取り消せます。',
+      submit: '知らせてもらう',
+      invalid: 'メールアドレスの形式を確認してください（例：name@example.com）。',
+    },
+
+    /** What could not be done, by what was asked for. */
+    failed: {
+      load: '読み込めませんでした。',
+      add: 'ページを登録できませんでした。',
+      remove: '登録を外せませんでした。',
+      meetings: '会議の一覧を読み込めませんでした。',
+      signOut: 'サインアウトできませんでした。',
+      disconnect: 'Notion との接続を外せませんでした。',
+      deleteAccount: 'アカウントを削除できませんでした。',
+      reader: '読み取り担当を変更できませんでした。',
+      members: 'メンバーの一覧を読み込めませんでした。',
+      role: '役割を変更できませんでした。',
+      removeMember: 'メンバーを外せませんでした。',
+      leave: 'アカウントから退出できませんでした。',
+      invite: '招待リンクを作れませんでした。',
+      revoke: '招待リンクを取り消せませんでした。',
+      join: '参加の手続きを始められませんでした。',
+      cancel: '削除を取り消せませんでした。',
+      rotate: '会議ボードのリンクを更新できませんでした。',
+      interest: 'お知らせの登録ができませんでした。',
+      withdraw: 'お知らせの登録を取り消せませんでした。',
+      checkout: 'お申し込みの手続きを始められませんでした。',
+      portal: 'お支払いの管理画面を開けませんでした。',
+    } satisfies Record<Action, string>,
+
+    refusal: {
+      pageAddress: 'Notion のページの URL かページ ID を入力してください。',
+      pageUnreadable: (product: string): string => `このページは、いまの Notion 接続では読み取れませんでした。Notion でそのページを開き、「共有」から ${product} の接続を招待してから、もう一度お試しください。`,
+      pagesFull: (limit: number): string => `登録できるページは ${limit} 件までです。使わないページの登録を外してから、もう一度お試しください。`,
+      pageRefused: 'このページは登録できません。',
+      pageGone: 'このページはすでに登録されていません。',
+      readerUnreadable: (product: string): string => `その人の Notion 接続では、このページを読み取れません。その人が Notion でこのページを開ける状態で、ページの「共有」から ${product} の接続を招待してから、もう一度お試しください。`,
+      readerGone: 'ページまたはメンバーが見つかりません。画面を読み込み直してください。',
+      ownerNeeded: 'アカウントにはオーナーが 1 人以上必要です。先にほかのメンバーをオーナーにしてください（1 人だけのアカウントは、アカウントの削除をご利用ください）。',
+      memberGone: 'このメンバーはすでにアカウントにいません。',
+      invitesFull: (limit: number): string => `有効な招待リンクは ${limit} 件までです。使わないリンクを取り消してから、もう一度お試しください。`,
+      inviteGone: 'この招待リンクはすでに無効です。',
+      paymentDown: '決済サービスに接続できませんでした。',
+      ownerOnly: 'この操作ができるのは、アカウントのオーナーだけです。',
+      busy: 'Notion かサーバーが混み合っています。',
+      tooMany: '操作が続いたため受け付けられませんでした。',
+      offline: '通信状況を確認して、もう一度お試しください。',
+      later: 'しばらくしてから、もう一度お試しください。',
+    },
+    sessionOver: 'サインインの有効期限が切れました。もう一度サインインしてください。',
   },
 };
 
