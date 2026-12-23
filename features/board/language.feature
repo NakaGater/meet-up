@@ -15,3 +15,12 @@ Feature: ブラウザーの言語に合わせて、ボードが日本語か英�
     And 佐藤の画面に「Share」ボタンはない
     When 佐藤が画面を再読み込みする
     Then 佐藤の画面に「共有」ボタンが表示される
+
+  @SPEC-LANG-06
+  Scenario: 英語で見ている人が「Markdown をコピー」すると、見出しは英語になる
+    Given 会議「デモ会議」が始まり、ボードのリンクがNotionのページに貼られている
+    And デモ会議の1行目から15行目が話され、AIが整理して15行目のカードがボードに出る
+    When 佐藤がブラウザーの言語を英語にして会議のボードを開く
+    And 佐藤が「More actions」ボタンを押す
+    And 佐藤が「Copy as Markdown」メニュー項目を押す
+    Then 佐藤がコピーしたMarkdownに、見出し「## Decisions」がある

@@ -313,6 +313,31 @@ describe('the English words', () => {
           "zoomOutTitle": "Zoom out (-)",
           "zoomResetTitle": "Zoom to 100% (0)",
         },
+        "markdown": {
+          "and": ", ",
+          "dropped": {
+            "rejected": "Rejected: “‹1›” (‹2›)",
+            "withdrawn": "Withdrawn: “‹1›” (‹2›)",
+          },
+          "fact": "Fact: ",
+          "meta": " (owner: ‹1›, due: ‹2›)",
+          "options": "Options: ",
+          "reason": "Reason: ",
+          "risk": "Risk: ",
+          "section": {
+            "action": "Action items",
+            "decided": "Decisions",
+            "open": "Open questions",
+            "parking": "Parking lot",
+            "premise": "Facts and risks",
+          },
+          "state": {
+            "converging": " (converging)",
+            "deferred": " (deferred)",
+            "diverging": " (diverging)",
+          },
+          "tentative": " (tentative)",
+        },
         "menu": {
           "end": "End meeting",
           "endConfirmLabel": "Confirm ending the meeting",

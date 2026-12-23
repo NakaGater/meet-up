@@ -9,13 +9,15 @@
  *  - Duplicate ids: the last item wins. Children and roots are sorted by `order`.
  *  - `optionState`: 'chosen' only while the issue is tentative / decided and lists the option; otherwise
  *    the option's own status ('rejected' / 'withdrawn'), else 'open'.
- *  - `toMarkdown`: sections 決定事項 / 未決事項 / アクション / 前提・リスク / パーキングロット; empty sections and an
+ *  - `toMarkdown`: its fixed words are in the language asked for (`MARKDOWN_WORDS`; the user's text is never
+ *    translated). Sections 決定事項 / 未決事項 / アクション / 前提・リスク / パーキングロット; empty sections and an
  *    empty summary are omitted; inside a section, cards without a topic come first, then one `###` block per
  *    topic that has entries. An item belongs to the topic whose subtree holds it. Resolved open questions,
  *    pro / con arguments, notes and links are not exported. Every user text is collapsed to one line and
  *    every Markdown-significant character is backslash-escaped (bare URLs, `www.` and e-mail autolinks are
  *    broken too), so content can never add structure, HTML or links.
  */
+import type { Language } from './language.js';
 import type { BoardItem, BoardSnapshot } from './types.js';
 
 export interface TreeNode {
@@ -98,62 +100,109 @@ function esc(text: string): string {
     .replace(/[\\`*_[\](){}<>~|&#!@=+-]|:(?=\/\/)|(?<=www)\.|(?<=\d)\./gi, '\\$&');
 }
 
-const ISSUE_STATE: Partial<Record<BoardItem['status'], string>> = { diverging: '発散中', converging: '収束中', deferred: '持ち越し' };
-const DROPPED = { rejected: '不採用', withdrawn: '撤回' } as const;
-
-/** 「（担当：x、期限：y）」 with only the parts that are set. */
-function meta(item: BoardItem): string {
-  const parts = [item.owner && `担当：${esc(item.owner)}`, item.due && `期限：${esc(item.due)}`].filter(Boolean);
-  return parts.length > 0 ? `（${parts.join('、')}）` : '';
+/** The fixed words of minutes written out: the Markdown export, and the results section (results.ts). */
+export interface MarkdownWords {
+  section: Record<'decided' | 'open' | 'action' | 'premise' | 'parking', string>;
+  /** What follows the text of an issue that is still open. */
+  state: Partial<Record<BoardItem['status'], string>>;
+  tentative: string;
+  dropped: Record<'rejected' | 'withdrawn', (text: string, reason: string) => string>;
+  /** Owner and due date after a card, with only the parts that are set. */
+  meta: (owner: string, due: string) => string;
+  /** Between the chosen options of a decision. */
+  and: string;
+  /** Before the reason of a decision, and before the options still on the table. */
+  reason: string;
+  options: string;
+  fact: string;
+  risk: string;
 }
 
-function decisionLines({ item, children }: TreeNode): string[] {
+const set = (parts: string[]): string[] => parts.filter(Boolean);
+/** `text` followed by the reason it was dropped for, if one is written. */
+const droppedJa = (label: string) => (text: string, reason: string) => `${label}「${text}」${reason && `：${reason}`}`;
+const droppedEn = (label: string) => (text: string, reason: string) => `${label}: “${text}”${reason && ` (${reason})`}`;
+
+export const MARKDOWN_WORDS: Record<Language, MarkdownWords> = {
+  ja: {
+    section: { decided: '決定事項', open: '未決事項', action: 'アクション', premise: '前提・リスク', parking: 'パーキングロット' },
+    state: { diverging: '（発散中）', converging: '（収束中）', deferred: '（持ち越し）' },
+    tentative: '（仮決定）',
+    dropped: { rejected: droppedJa('不採用'), withdrawn: droppedJa('撤回') },
+    meta: (owner, due) => {
+      const parts = set([owner && `担当：${owner}`, due && `期限：${due}`]);
+      return parts.length > 0 ? `（${parts.join('、')}）` : '';
+    },
+    and: '、',
+    reason: '理由：',
+    options: '選択肢：',
+    fact: '前提：',
+    risk: 'リスク：',
+  },
+  en: {
+    section: { decided: 'Decisions', open: 'Open questions', action: 'Action items', premise: 'Facts and risks', parking: 'Parking lot' },
+    state: { diverging: ' (diverging)', converging: ' (converging)', deferred: ' (deferred)' },
+    tentative: ' (tentative)',
+    dropped: { rejected: droppedEn('Rejected'), withdrawn: droppedEn('Withdrawn') },
+    meta: (owner, due) => {
+      const parts = set([owner && `owner: ${owner}`, due && `due: ${due}`]);
+      return parts.length > 0 ? ` (${parts.join(', ')})` : '';
+    },
+    and: ', ',
+    reason: 'Reason: ',
+    options: 'Options: ',
+    fact: 'Fact: ',
+    risk: 'Risk: ',
+  },
+};
+
+const meta = (item: BoardItem, words: MarkdownWords): string => words.meta(esc(item.owner), esc(item.due));
+
+function decisionLines({ item, children }: TreeNode, words: MarkdownWords): string[] {
   if (!isDecision(item)) return [];
   const options = children.filter((child) => child.item.kind === 'option').map((child) => ({ option: child.item, state: optionState(child.item, item) }));
-  const what = options.filter((o) => o.state === 'chosen').map((o) => esc(o.option.text)).join('、') || esc(item.detail);
-  const lines = [`- **${esc(item.text)}**${what && ` → ${what}`}${item.status === 'tentative' ? '（仮決定）' : ''}`];
-  if (item.rationale) lines.push(`  - 理由：${esc(item.rationale)}`);
+  const what = options.filter((o) => o.state === 'chosen').map((o) => esc(o.option.text)).join(words.and) || esc(item.detail);
+  const lines = [`- **${esc(item.text)}**${what && ` → ${what}`}${item.status === 'tentative' ? words.tentative : ''}`];
+  if (item.rationale) lines.push(`  - ${words.reason}${esc(item.rationale)}`);
   for (const { option, state } of options) {
-    if (state === 'rejected' || state === 'withdrawn') {
-      lines.push(`  - ${DROPPED[state]}「${esc(option.text)}」${option.rejectedReason && `：${esc(option.rejectedReason)}`}`);
-    }
+    if (state === 'rejected' || state === 'withdrawn') lines.push(`  - ${words.dropped[state](esc(option.text), esc(option.rejectedReason))}`);
   }
   return lines;
 }
 
-function openLines({ item, children }: TreeNode): string[] {
-  if (item.kind === 'open_question' && item.status === 'open') return [`- ${esc(item.text)}${meta(item)}`];
-  const state = item.kind === 'issue' ? ISSUE_STATE[item.status] : undefined;
+function openLines({ item, children }: TreeNode, words: MarkdownWords): string[] {
+  if (item.kind === 'open_question' && item.status === 'open') return [`- ${esc(item.text)}${meta(item, words)}`];
+  const state = item.kind === 'issue' ? words.state[item.status] : undefined;
   if (!state) return [];
   const options = children.filter((child) => child.item.kind === 'option' && child.item.status === 'open').map((child) => esc(child.item.text));
-  return [`- ${esc(item.text)}（${state}）`, ...(options.length > 0 ? [`  - 選択肢：${options.join(' / ')}`] : [])];
+  return [`- ${esc(item.text)}${state}`, ...(options.length > 0 ? [`  - ${words.options}${options.join(' / ')}`] : [])];
 }
 
 const byKind =
-  (prefixes: Partial<Record<BoardItem['kind'], (item: BoardItem) => string>>) =>
-  ({ item }: TreeNode): string[] => {
+  (prefixes: Partial<Record<BoardItem['kind'], (item: BoardItem, words: MarkdownWords) => string>>) =>
+  ({ item }: TreeNode, words: MarkdownWords): string[] => {
     const prefix = prefixes[item.kind];
-    return prefix ? [`- ${prefix(item)}${esc(item.text)}${meta(item)}`] : [];
+    return prefix ? [`- ${prefix(item, words)}${esc(item.text)}${meta(item, words)}`] : [];
   };
 
-const SECTIONS: ReadonlyArray<{ title: string; lines: (node: TreeNode) => string[] }> = [
-  { title: '決定事項', lines: decisionLines },
-  { title: '未決事項', lines: openLines },
-  { title: 'アクション', lines: byKind({ action_item: (item) => (item.status === 'done' ? '[x] ' : '[ ] ') }) },
-  { title: '前提・リスク', lines: byKind({ fact: () => '前提：', risk: () => 'リスク：' }) },
-  { title: 'パーキングロット', lines: byKind({ parking: () => '' }) },
+const SECTIONS: ReadonlyArray<{ title: keyof MarkdownWords['section']; lines: (node: TreeNode, words: MarkdownWords) => string[] }> = [
+  { title: 'decided', lines: decisionLines },
+  { title: 'open', lines: openLines },
+  { title: 'action', lines: byKind({ action_item: (item) => (item.status === 'done' ? '[x] ' : '[ ] ') }) },
+  { title: 'premise', lines: byKind({ fact: (_item, words) => words.fact, risk: (_item, words) => words.risk }) },
+  { title: 'parking', lines: byKind({ parking: () => '' }) },
 ];
 
 /** Meeting minutes as Markdown (see the file comment for the layout and escaping rules). */
-export function toMarkdown(meeting: BoardSnapshot['meeting'], view: BoardView): string {
+export function toMarkdown(meeting: BoardSnapshot['meeting'], view: BoardView, words: MarkdownWords = MARKDOWN_WORDS.ja): string {
   const blocks = [`# ${esc(meeting.title)}`, esc(meeting.summary)];
   const groups = [{ heading: '', nodes: flatten(view.unassigned) }, ...view.topics.map((topic) => ({ heading: `### ${esc(topic.item.text)}`, nodes: flatten(topic.children) }))];
   for (const section of SECTIONS) {
     const body = groups.flatMap(({ heading, nodes }) => {
-      const lines = nodes.flatMap(section.lines);
+      const lines = nodes.flatMap((node) => section.lines(node, words));
       return lines.length > 0 ? [heading, lines.join('\n')] : [];
     });
-    if (body.length > 0) blocks.push(`## ${section.title}`, ...body);
+    if (body.length > 0) blocks.push(`## ${words.section[section.title]}`, ...body);
   }
   return `${blocks.filter(Boolean).join('\n\n')}\n`;
 }

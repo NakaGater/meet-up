@@ -295,6 +295,31 @@ describe('the Japanese words', () => {
           "zoomOutTitle": "縮小（-）",
           "zoomResetTitle": "100% にする（0）",
         },
+        "markdown": {
+          "and": "、",
+          "dropped": {
+            "rejected": "不採用「‹1›」：‹2›",
+            "withdrawn": "撤回「‹1›」：‹2›",
+          },
+          "fact": "前提：",
+          "meta": "（担当：‹1›、期限：‹2›）",
+          "options": "選択肢：",
+          "reason": "理由：",
+          "risk": "リスク：",
+          "section": {
+            "action": "アクション",
+            "decided": "決定事項",
+            "open": "未決事項",
+            "parking": "パーキングロット",
+            "premise": "前提・リスク",
+          },
+          "state": {
+            "converging": "（収束中）",
+            "deferred": "（持ち越し）",
+            "diverging": "（発散中）",
+          },
+          "tentative": "（仮決定）",
+        },
         "menu": {
           "end": "会議を終了",
           "endConfirmLabel": "会議の終了の確認",

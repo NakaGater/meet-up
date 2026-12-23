@@ -32,6 +32,10 @@ Then('コピーされたMarkdownは会議タイトルの見出しで始まる', 
   check(markdown.startsWith(`# ${DEMO_TITLE}`), `the Markdown starts with the title: ${markdown.slice(0, 60)}`);
 });
 
+Then('{word}がコピーしたMarkdownに、見出し{text}がある', async function (this: MeetUpWorld, who: string, heading: string) {
+  await eventually('Markdown copied to the clipboard', () => clipboardText(this.page(who)), (text) => text.split('\n').includes(heading));
+});
+
 Then('コピーされたMarkdownでは{text}が{text}より先に並ぶ', function (this: MeetUpWorld, first: string, second: string) {
   check(markdownOf(this).indexOf(`## ${first}`) < markdownOf(this).indexOf(`## ${second}`), 'the decisions come first');
 });

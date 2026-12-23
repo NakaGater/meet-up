@@ -6,6 +6,7 @@
 import { USAGE_LIMIT_NOTICE } from '../../../src/core/plans.js';
 import type { NudgeKind } from '../../../src/core/nudges.js';
 import type { EditableField, ItemKind, ItemStatus, LinkType, Stamp } from '../../../src/core/types.js';
+import { MARKDOWN_WORDS } from '../../../src/core/view.js';
 import { BOARD_NAME } from '../ui/brand.js';
 
 const WEEKDAYS = '日月火水木金土';
@@ -100,6 +101,8 @@ export const ja = {
   tick: { tentative: '仮決定', decided: '決定', reverted: '撤回', topic: '議題' },
   doneToggle: { action_item: '完了', open_question: '解決済み' },
   relation,
+  /** The fixed words of "Copy as Markdown". */
+  markdown: MARKDOWN_WORDS.ja,
 
   common: {
     save: '保存',

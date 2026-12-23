@@ -222,6 +222,10 @@ describe('the board for someone whose browser does not ask for Japanese', () => 
     await h.settle();
     reads('Markdown copied');
     expectNoJapanese();
+    const markdown = h.copied.at(-1) ?? '';
+    expect(markdown).toContain('## Decisions');
+    expect(markdown).toContain('## Action items');
+    expect(markdown).not.toMatch(/[\u3040-\u30ff\u4e00-\u9fff]/u);
   });
 
   it('edits a card, the summary and adds a card with English forms', async () => {

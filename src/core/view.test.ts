@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { card, meeting as fullMeeting } from './fixture.test.helper.js';
 import type { BoardItem, BoardSnapshot } from './types.js';
-import { buildView, decisions, elapsedSeconds, isHidden, optionState, toMarkdown, type TreeNode } from './view.js';
+import { buildView, decisions, elapsedSeconds, isHidden, MARKDOWN_WORDS, optionState, toMarkdown, type TreeNode } from './view.js';
 
 /** "id(child child(grandchild))" rendering of trees, to compare shapes. */
 const shape = (nodes: TreeNode[]): string => nodes.map((n) => (n.children.length > 0 ? `${n.item.id}(${shape(n.children)})` : n.item.id)).join(' ');
@@ -319,5 +319,49 @@ ${escaped}
 
 - [ ] ${escaped}（担当：${escaped}、期限：${escaped}）
 `);
+  });
+});
+
+describe('toMarkdown in English', () => {
+  const items = [
+    card({ id: 'i1', kind: 'topic', text: '出荷' }),
+    card({ id: 'i2', kind: 'issue', parentId: 'i1', text: 'When', status: 'tentative', rationale: 'Safer', chosen: ['i3', 'i4'] }),
+    card({ id: 'i3', kind: 'option', parentId: 'i2', text: 'Friday', status: 'open' }),
+    card({ id: 'i4', kind: 'option', parentId: 'i2', text: 'Monday', status: 'open' }),
+    card({ id: 'i5', kind: 'option', parentId: 'i2', text: 'Never', status: 'rejected', rejectedReason: 'Too late' }),
+    card({ id: 'i6', kind: 'option', parentId: 'i2', text: 'Today', status: 'withdrawn' }),
+    card({ id: 'i7', kind: 'issue', parentId: 'i1', text: 'Who', status: 'diverging' }),
+    card({ id: 'i8', kind: 'option', parentId: 'i7', text: 'Ann', status: 'open' }),
+    card({ id: 'i9', kind: 'issue', parentId: 'i1', text: 'How', status: 'converging' }),
+    card({ id: 'i10', kind: 'issue', parentId: 'i1', text: 'Where', status: 'deferred' }),
+    card({ id: 'i11', kind: 'action_item', parentId: 'i1', text: 'Quote', status: 'todo', owner: 'Sam', due: 'Friday' }),
+    card({ id: 'i12', kind: 'fact', parentId: 'i1', text: 'Two days' }),
+    card({ id: 'i13', kind: 'risk', parentId: 'i1', text: 'Outage' }),
+    card({ id: 'i14', kind: 'parking', parentId: 'i1', text: 'Rebranding' }),
+  ];
+
+  it('writes its fixed words in English and leaves the words of the meeting as they are', () => {
+    const meeting = { title: '定例', summary: 'まとめ' } as BoardSnapshot['meeting'];
+    expect(toMarkdown(meeting, buildView(items), MARKDOWN_WORDS.en)).toBe(
+      [
+        '# 定例',
+        'まとめ',
+        '## Decisions',
+        '### 出荷',
+        '- **When** → Friday, Monday (tentative)\n  - Reason: Safer\n  - Rejected: “Never” (Too late)\n  - Withdrawn: “Today”',
+        '## Open questions',
+        '### 出荷',
+        '- Who (diverging)\n  - Options: Ann\n- How (converging)\n- Where (deferred)',
+        '## Action items',
+        '### 出荷',
+        '- [ ] Quote (owner: Sam, due: Friday)',
+        '## Facts and risks',
+        '### 出荷',
+        '- Fact: Two days\n- Risk: Outage',
+        '## Parking lot',
+        '### 出荷',
+        '- Rebranding',
+      ].join('\n\n') + '\n',
+    );
   });
 });

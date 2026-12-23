@@ -109,7 +109,7 @@ function Shell({ env, MapView, route, prefs, store, ctx }: SessionProps & { stor
       store.select([id]);
       if (view === 'focus' && issue) store.pinFocus(issue.id);
     },
-    copyMarkdown: () => copy(toMarkdown(model.meeting, model.view), t().app.markdownCopied),
+    copyMarkdown: () => copy(toMarkdown(model.meeting, model.view, t().markdown), t().app.markdownCopied),
     link,
     copyLink: () => copy(link, t().app.linkCopied),
     navigate(hash) {

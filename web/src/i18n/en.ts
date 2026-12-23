@@ -9,6 +9,7 @@
  *   担当 owner · 期限 due · 表示名 name · カード card · ボード board · 文字起こし transcript
  * The product's name and the board's name come from web/src/ui/brand.json, never from here.
  */
+import { MARKDOWN_WORDS } from '../../../src/core/view.js';
 import { BOARD_NAME_EN } from '../ui/brand.js';
 import { plural } from './format.js';
 import type { Messages } from './ja.js';
@@ -90,6 +91,7 @@ export const en: Messages = {
     leads: { name: 'Leads to', meaning: 'Grew out of it or changed it' },
     answers: { name: 'Answers', meaning: 'Responds to the concern or question' },
   },
+  markdown: MARKDOWN_WORDS.en,
 
   common: {
     save: 'Save',
