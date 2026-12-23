@@ -5,3 +5,5 @@ import brand from './brand.json' with { type: 'json' };
 export const PRODUCT_NAME: string = brand.name;
 /** What the live meeting board is called to people ("the live minutes board"). */
 export const BOARD_NAME: string = brand.boardName;
+/** The same, in the English version of the board. */
+export const BOARD_NAME_EN: string = brand.boardNameEn;

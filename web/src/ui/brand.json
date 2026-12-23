@@ -1,5 +1,6 @@
 {
   "name": "Patto",
   "boardName": "ライブ議事ボード",
+  "boardNameEn": "Live meeting board",
   "note": "The only place the product's name is written. The service name is not decided: renaming it is a change to this file alone (web/src/ui/brand.ts, the pages and the Storybook foundations read it)."
 }
