@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { PLAN_IDS, PLAN_PRICES_YEN, PLAN_PRICE_NOTE } from '../../src/core/plans.js';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { language } from './i18n/lang.js';
+import { en } from './i18n/en.js';
 import { PLANS_LINK, plansHref, stopNotice, warningText } from './usage.js';
 
 describe('warningText: what is said shortly before a limit', () => {
@@ -60,6 +62,15 @@ describe('plansHref', () => {
   });
 });
 
+describe('plansHref on a screen in English', () => {
+  afterEach(() => language.set('ja'));
+  it('asks for the English pricing page', () => {
+    language.set('en');
+    expect(plansHref('', 'board')).toBe('/api/go/plans?from=board&lang=en');
+    expect(plansHref('https://api.example', 'account')).toBe('https://api.example/api/go/plans?from=account&lang=en');
+  });
+});
+
 describe('the public pages say what the plan table says', () => {
   const page = (name: string): string => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
@@ -70,6 +81,15 @@ describe('the public pages say what the plan table says', () => {
     expect(pricing).toContain('href="./account.html#plan"');
     // The address is asked for on the account screen only: nothing is typed into the public page.
     expect(page('welcome.html')).not.toMatch(/<input|<form/);
+  });
+
+  it('the English pricing section shows the same prices, with the note, the currency and the way to the account screen', () => {
+    const pricing = page('welcome.en.html').split('<section id="pricing"')[1]?.split('</section>')[0] as string;
+    for (const id of PLAN_IDS) expect(pricing).toContain(`<p class="lp-price">¥${PLAN_PRICES_YEN[id].toLocaleString('en-US')}<span> / month</span></p>`);
+    expect(pricing).toContain(en.account.plan.priceNote);
+    expect(pricing).toContain('Prices are in Japanese yen, tax included');
+    expect(pricing).toContain('href="./account.html#plan"');
+    expect(page('welcome.en.html')).not.toMatch(/<input|<form/);
   });
 
   it('nowhere says that no e-mail address is stored', () => {

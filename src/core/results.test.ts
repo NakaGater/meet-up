@@ -314,7 +314,7 @@ describe('resultsBlocks of a meeting held in English', () => {
   ] as const)('says in English why the AI was stopped (%s), with the way to the plans where there is one', (usageStop, text) => {
     const url = 'https://meet.example/api/go/plans?from=notion';
     const [, stopped, notice] = resultsBlocks({ summary: 'Done.', usageLimited: true, usageStop }, [], url);
-    expect(stopped).toEqual(usageStop === 'system' ? paragraph(text) : { type: 'paragraph', text, link: { text: 'See plans', url } });
+    expect(stopped).toEqual(usageStop === 'system' ? paragraph(text) : { type: 'paragraph', text, link: { text: 'See plans', url: `${url}&lang=en` } });
     expect(notice).toEqual(
       paragraph(
         'This section was written automatically from the live meeting board. It is rewritten when the board changes after the meeting, so edits made here are not kept. Open the whole board with the “Live meeting board” link on this page (while the board still exists).',

@@ -202,7 +202,7 @@ POST /api/account/billing-portal
 <p>決済ページで支払う・やめると、ブラウザは <code>/account.html?checkout=success#plan</code>・<code>/account.html?checkout=cancelled#plan</code> に、管理画面からは <code>/account.html#plan</code> に戻ります（どれもサーバーが決めた固定のアドレス）。プランが変わるのは、支払いのあとに Stripe から届く Webhook を処理したときです（<a href="#ep-stripe">POST /webhooks/stripe</a>）。エラー：401（セッションが無い）、403 <code>forbidden</code>（CSRF のヘッダーが無い、メンバー）、400 <code>invalid</code>（<code>plan</code> が有料プランでない）、409 <code>conflict</code>（<code>checkout</code>：終わっていないサブスクリプションがある＝管理画面で解約し、終わってから申し込み直す／<code>billing-portal</code>：まだ顧客が無い／どちらも：アカウントの削除が予約されている）、429 <code>rate_limited</code>（1 つのアカウントで 1 日 20 回を超えた）、503 <code>busy</code>（Stripe が答えない。<code>retry-after</code> つき）。</p>
 <p>決済が有効なとき、<code>GET /api/me</code> には <code>billing</code> が加わります：サブスクリプションが無ければ <code>{}</code>、あれば <code>{"status":"active","currentPeriodEnd":"2027-01-20T03:00:00.000Z","cancelAtPeriodEnd":false}</code>（<code>status</code> は Stripe の状態の名前）。Stripe の ID は含みません。</p>
 
-<h3 id="ep-go-plans">GET /api/go/plans?from=…</h3>
+<h3 id="ep-go-plans">GET /api/go/plans?from=…[&amp;lang=en]</h3>
 <p>「プランを見る」のリンクの行き先です。<strong>だれでも呼べます</strong>（セッションも鍵も見ません。Cookie は付けません）。<code>from</code> は <code>board</code>・<code>notion</code>・<code>account</code> のどれかで、その回数を 1 つ数えてから、<strong>このサイトの料金の欄</strong>へ送ります（<a href="spec.html#ac-conv">SPEC-CONV-04・10</a>）。</p>
 <pre><code>GET /api/go/plans?from=board
 
@@ -210,7 +210,7 @@ POST /api/account/billing-portal
 location: https://&lt;サイト&gt;/welcome.html#pricing
 referrer-policy: no-referrer
 cache-control: no-store</code></pre>
-<p><code>from</code> がその 3 つ以外（無い場合を含む）なら 400 <code>invalid</code> で、何も数えません。行き先は固定で、要求のどの値からも作りません。</p>
+<p><code>from</code> がその 3 つ以外（無い場合を含む）なら 400 <code>invalid</code> で、何も数えません。行き先は固定の 2 つで、要求のどの値からも作りません。<code>lang</code> がちょうど <code>en</code> なら <code>/welcome.en.html#pricing</code>（英語の紹介ページ）、それ以外（省略、ほかの文字列）はすべて <code>/welcome.html#pricing</code> で、エラーにはしません。数え方は同じです（<a href="spec.html#ac-lang">SPEC-LANG-16</a>）。</p>
 
 <h3 id="ep-admin-interest">GET /api/admin/plan-interest、GET /api/admin/funnel</h3>
 <p>運用者（管理者キー）が、お知らせの申し込みの一覧と、月ごとの件数を読みます（<a href="spec.html#ac-conv">SPEC-CONV-09・10</a>、使い方は<a href="guide.html#plan-interest">手引き</a>）。</p>

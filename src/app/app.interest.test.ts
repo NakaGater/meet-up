@@ -288,6 +288,13 @@ describe('「プランを見る」: the one way to the plans, counted', () => {
     expect((await funnel(w)).plansOpened).toEqual({ board: 1, notion: 2, account: 1 });
   });
 
+  it("leads to the English page for exactly lang=en, counted like the others; any other word to the Japanese one", async () => {
+    const w = setup();
+    expect(await w.app.openPlans('board', 'en')).toBe(`${SITE}/welcome.en.html#pricing`);
+    for (const lang of [undefined, '', 'ja', 'EN', 'en ', 'en-US', 'https://evil.example', ['en']]) expect(await w.app.openPlans('account', lang), String(lang)).toBe(`${SITE}/welcome.html#pricing`);
+    expect((await funnel(w)).plansOpened).toMatchObject({ board: 1, account: 8 });
+  });
+
   it('counts nothing and leads nowhere for any other origin', async () => {
     const w = setup();
     for (const from of [undefined, '', 'Board', 'email', 'board ', 'https://evil.example', '__proto__', 'toString']) await expectAppError(w.app.openPlans(from), 'invalid');

@@ -8,7 +8,7 @@ import type { NudgeKind } from '../../../src/core/nudges.js';
 import type { EditableField, ItemKind, ItemStatus, LinkType, Stamp } from '../../../src/core/types.js';
 import { MARKDOWN_WORDS } from '../../../src/core/view.js';
 import type { Action } from '../account/account.js';
-import { BOARD_NAME } from '../ui/brand.js';
+import { BOARD_NAME, PRODUCT_NAME } from '../ui/brand.js';
 
 const WEEKDAYS = '日月火水木金土';
 /** `11月5日（木）` in the device's time zone. */
@@ -743,6 +743,24 @@ export const ja = {
       later: 'しばらくしてから、もう一度お試しください。',
     },
     sessionOver: 'サインインの有効期限が切れました。もう一度サインインしてください。',
+  },
+  /** The demo of the landing page: its own words around the real board. */
+  demo: {
+    pageTitle: `${PRODUCT_NAME} のデモ：会議ノートがボードになる様子`,
+    intro: 'Notion の会議ノートが、会議のあいだにボードになる様子を再生します。',
+    invite: 'ここからは、あなたの番です。カードを直す、仮決定を確定する、付箋を足す。このボードは本物です。',
+    noteLabel: '会議ノートの文字起こし',
+    noteKind: 'Notion の AI ミーティングノート',
+    transcribing: '文字起こし中',
+    transcript: '文字起こし',
+    lines: '発言',
+    controls: 'デモの操作',
+    pause: '一時停止',
+    play: '再生',
+    replay: 'もう一度再生',
+    skip: '最後まで進める',
+    take: 'クリックで一時停止して、ボードを操作できます',
+    progress: 'デモの進み具合',
   },
 };
 

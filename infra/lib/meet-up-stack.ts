@@ -162,10 +162,10 @@ export const OAUTH_PATH = '/oauth/*';
  * Security review, L4: the pages of the site that are never shown in a frame, also with `notionEmbed`
  * (every page but the board document and `SELF_FRAMED_PAGES`): the account screen, where a sign-in ends, the legal pages and the landing page.
  */
-export const UNFRAMED_PAGES = ['/account.html', '/connected.html', '/connect-failed.html', '/terms.html', '/privacy.html', '/tokushoho.html', '/welcome.html'];
+export const UNFRAMED_PAGES = ['/account.html', '/connected.html', '/connect-failed.html', '/terms.html', '/privacy.html', '/tokushoho.html', '/welcome.html', '/welcome.en.html'];
 /**
  * The one page that is shown in a frame by the site itself, and by no other origin: the demo of the landing
- * page (welcome.html shows demo.html in an iframe). It holds no account and no meeting: the board in it runs
+ * page (welcome.html and welcome.en.html show demo.html in an iframe). It holds no account and no meeting: the board in it runs
  * on a meeting scripted in the page.
  */
 export const SELF_FRAMED_PAGES = ['/demo.html'];

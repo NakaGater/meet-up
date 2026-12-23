@@ -1405,6 +1405,13 @@ describe('GET /oauth/notion/start and /oauth/notion/callback', () => {
         expect(w.errors).toEqual([]);
       });
 
+      it('GET /api/go/plans with lang=en leads to the English pricing section, and to nothing else the request names', async () => {
+        const w = oauthSetup(false);
+        const go = async (lang: string): Promise<string | undefined> => (await w.get('/api/go/plans', { from: 'notion', lang })).headers.location;
+        expect(await go('en')).toBe('https://board.example/welcome.en.html#pricing');
+        for (const other of ['ja', 'En', '//evil.example', '../en']) expect(await go(other), other).toBe('https://board.example/welcome.html#pricing');
+      });
+
       it('GET /api/go/plans works where nobody can sign in, too', async () => {
         const w = oauthSetup(false);
         expect((await w.get('/api/go/plans', { from: 'board' })).headers.location).toBe('https://board.example/welcome.html#pricing');

@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import { axeSource, launch, serve, site, TAGS, THEMES } from './support.mjs';
 
-const PAGES = ['welcome.html', 'demo.html', 'terms.html', 'privacy.html', 'tokushoho.html', 'connected.html', 'connect-failed.html'];
+const PAGES = ['welcome.html', 'welcome.en.html', 'demo.html', 'demo.html?lang=en', 'terms.html', 'privacy.html', 'tokushoho.html', 'connected.html', 'connect-failed.html'];
 const WIDTHS = [1000, 360, 320];
 
 let server;
@@ -27,8 +27,8 @@ after(async () => {
 });
 
 /** Opens a page. Motion is reduced unless `motion` is true (the demo then plays as soon as it is in view). */
-async function open(name, theme, width, motion = false) {
-  const context = await browser.newContext({ viewport: { width, height: 800 }, colorScheme: theme, reducedMotion: motion ? 'no-preference' : 'reduce' });
+async function open(name, theme, width, motion = false, locale = 'ja-JP') {
+  const context = await browser.newContext({ viewport: { width, height: 800 }, locale, colorScheme: theme, reducedMotion: motion ? 'no-preference' : 'reduce' });
   const page = await context.newPage();
   const problems = [];
   page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
@@ -37,7 +37,7 @@ async function open(name, theme, width, motion = false) {
   page.on('response', (response) => response.status() >= 400 && problems.push(`${response.status()}: ${response.url()}`));
   await page.goto(`${server.origin}/${name}`, { waitUntil: 'load' });
   // The demo draws itself: it is there once its controls are.
-  if (name === 'demo.html') await page.locator('.demo-bar button').first().waitFor();
+  if (name.startsWith('demo.html')) await page.locator('.demo-bar button').first().waitFor();
   // (A picture further down the page loads when it comes near the view: it is not waited for here.)
   await page.evaluate(() => Promise.all([...document.images].filter((image) => image.loading !== 'lazy').map((image) => image.decode().catch(() => undefined))));
   return { page, problems, close: () => context.close() };
@@ -82,7 +82,7 @@ describe('axe-core on the static pages, light and dark, wide, 360 px and 320 px'
             const known = (rule) => ['heading-order', 'label-content-name-mismatch'].includes(rule.id) && rule.nodes.every((node) => node.inBoard);
             assert.deepEqual(results.violations.filter((rule) => !known(rule)).map((rule) => `${rule.id}: ${rule.help}\n    ${rule.nodes.map((node) => `${node.target.join(' ')}\n      ${node.failureSummary}`).join('\n    ')}`), []);
             assert.equal(await page.locator('h1').count(), 1, 'exactly one h1');
-            for (const landmark of ['main', 'header', 'footer']) assert.ok((await page.locator(landmark).count()) >= (name === 'welcome.html' || landmark === 'main' ? 1 : 0), `a ${landmark} landmark`);
+            for (const landmark of ['main', 'header', 'footer']) assert.ok((await page.locator(landmark).count()) >= (name.startsWith('welcome') || landmark === 'main' ? 1 : 0), `a ${landmark} landmark`);
             const { scroll, client } = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
             assert.ok(scroll <= client, `the page scrolls sideways at ${width} px (content ${scroll} px wide in ${client} px)`);
           } finally {
@@ -180,6 +180,52 @@ describe('the landing page by keyboard and by its content', () => {
       await visibility('hidden');
     } finally {
       await close();
+    }
+  });
+});
+
+describe('the landing page in English', () => {
+  it('has the headline, all four plans, the beta wording, described pictures in both schemes, and a demo that speaks English', async () => {
+    for (const theme of THEMES) {
+      const { page, problems, close } = await open('welcome.en.html', theme, 320, false, 'en-US');
+      try {
+        assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'See what was decided, at a glance.');
+        const text = await page.locator('body').innerText();
+        for (const expected of ['¥0', '¥980', '¥4,980', '¥14,800', 'Planned prices. Free to try during the beta (prices may change).']) assert.ok(text.includes(expected), `${expected} is on the page`);
+        const images = await page.locator('main img').all();
+        assert.equal(images.length, 4);
+        for (const image of images) {
+          await image.scrollIntoViewIfNeeded();
+          await image.evaluate((element) => element.decode());
+          assert.match(await image.evaluate((element) => element.currentSrc), new RegExp(`/welcome-en-[a-z]+-${theme}\\.webp$`));
+          assert.ok((await image.getAttribute('alt')).length > 30);
+        }
+        await page.locator('.lp-frame').scrollIntoViewIfNeeded();
+        const frame = page.frameLocator('.lp-frame iframe');
+        await frame.getByRole('button', { name: 'Skip to the end' }).or(frame.getByRole('button', { name: 'Play', exact: true })).first().waitFor();
+        assert.equal(await frame.locator('html').getAttribute('lang'), 'en');
+        assert.equal(await frame.locator('.demo-board .top button[aria-label="Share"]').isVisible(), false);
+        assert.deepEqual(problems, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
+  it('leaves the demo of the Japanese page Japanese for a browser that asks for English, and follows that browser when the demo is opened alone', async () => {
+    const japanese = await open('welcome.html', 'light', 1000, false, 'en-US');
+    try {
+      await japanese.page.locator('.lp-frame').scrollIntoViewIfNeeded();
+      await japanese.page.frameLocator('.lp-frame iframe').getByRole('button', { name: '再生' }).waitFor();
+    } finally {
+      await japanese.close();
+    }
+    const alone = await open('demo.html', 'light', 1000, false, 'en-US');
+    try {
+      await alone.page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+      assert.deepEqual([await alone.page.title(), await alone.page.locator('html').getAttribute('lang')], ['Patto demo: a meeting note turning into a board', 'en']);
+    } finally {
+      await alone.close();
     }
   });
 });

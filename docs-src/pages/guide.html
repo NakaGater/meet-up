@@ -462,6 +462,7 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 
 <h3 id="landing-page">紹介ページ（最初に見る 1 ページ）</h3>
 <p><code>web/welcome.html</code>（<code>https://&lt;SiteUrl&gt;/welcome.html</code>）は、初めて来た人が最初に見る 1 ページです。Notion のインテグレーション審査に出す公開 URL にも使えます。主ボタン「無料で始める」（ヘッダー、最初の画面、Free プラン、ページの最後の 4 か所）は、アカウント画面と同じ <code>/oauth/notion/start</code> に進みます。ボードのリンク（<code>/#/m/…</code>）や Notion への埋め込みには触れず、会議のリンクが正しくない画面からこのページへ行けます（<code>/</code> をリンクなしで開いたときに見えるのは、その画面です）。</p>
+<p>英語版は <code>web/welcome.en.html</code>（<code>/welcome.en.html</code>）で、同じ部品・同じ順・同じ料金の別のページです。ヘッダーの「English」「日本語」で行き来します。<strong>片方を直したら、もう片方も直してください</strong>（節、部品、料金、リンク先、画像の対応はテストが確かめますが、文章の意味は確かめません）。画像は <code>web/welcome-en-*.webp</code> と <code>web/welcome-en-og.png</code> で、<code>?lang=en</code> のデモから日本語版と同じ寸法で撮ったものです（撮り直しの小さなスクリプトはリポジトリに置いていません）。<code>noindex</code> を外すときは両方のページから外します。</p>
 <div class="table-wrap"><table>
 <thead><tr><th>順</th><th>部分</th><th>内容と、その根拠</th></tr></thead>
 <tbody>
@@ -482,7 +483,7 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 <li><strong>スクリプトなしのとき</strong>：最初の画面と本文はそのまま読め、デモの枠にはボードの画像（<code>web/welcome-board-light.png</code>・<code>-dark.png</code>）が出ます。</li>
 <li><strong>ヘッダー</strong>：上に貼り付く細いヘッダーの主ボタンは、最初の画面の主ボタンが見えなくなってから現れます（<code>web/src/welcome/main.ts</code>。スクリプトなしでは常に表示）。</li>
 <li><strong>フレームとヘッダー</strong>：<code>/demo.html</code> だけは、同じサイトからに限ってフレームに入れられます（<code>frame-ancestors 'self'</code> と <code>X-Frame-Options: SAMEORIGIN</code>。デプロイでは <code>SELF_FRAMED_PAGES</code>、ローカルサーバーも同じ）。紹介ページ自体はこれまでどおり <code>UNFRAMED_PAGES</code> で、どこからもフレームに入れられません。CSP は変えていません（スクリプトと画像は同じオリジンだけ、インラインなし、外部の読み込みなし）。</li>
-<li><strong>画像の撮り直し</strong>：ボードの見た目や台本を変えたら、<code>node scripts/build-web.mjs &amp;&amp; node web/dev/lp-shots.mjs</code> で、デモ自身から <code>web/welcome-*.webp</code> と共有用の <code>web/welcome-og.png</code>（1200×630）を撮り直します（Playwright が必要。<code>docs/assets/screenshots</code> には触れません）。</li>
+<li><strong>画像の撮り直し</strong>：ボードの見た目や台本を変えたら、<code>node scripts/build-web.mjs &amp;&amp; node web/dev/lp-shots.mjs</code> で、デモ自身から <code>web/welcome-*.webp</code> と共有用の <code>web/welcome-og.png</code>（1200×630）を撮り直します。このスクリプトは日本語の画面を待つので、ブラウザーの言語が英語の環境では、開くアドレスに <code>&amp;lang=ja</code> を足すか <code>locale: 'ja-JP'</code> を指定する必要があります（Playwright が必要。<code>docs/assets/screenshots</code> には触れません）。</li>
 <li><strong>検査</strong>：<code>npm run a11y</code> が、紹介ページとデモを、ライト・ダーク、幅 1000・360・320 px で axe にかけ、h1 が 1 つ、横スクロールなし、Tab で主ボタンとリンクに届く（デモは飛ばせる）、デモがキーボードで止まる・進む・やり直せる、画面に入るまで始まらない、「動きを減らす」では何も動かない、エラーや失敗した読み込みがない、を確かめます。<code>features/welcome/landing.feature</code>（W1）は、見出し、デモに仮決定が出ること、見る人がそれを確定できること、料金の文言、「無料で始める」から Notion のサインインを通ってアカウント画面に着くことを通しで確かめます。</li>
 </ul>
 <p><strong>公開前に運営者が確認すること</strong>：</p>

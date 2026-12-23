@@ -61,6 +61,8 @@ interface ResultsWords {
   stopped: string;
   stoppedBy: Partial<Record<StopReason, string>>;
   plansLink: string;
+  /** Added to the address of the plans: which language of the page is asked for. */
+  plansQuery: string;
   more: (count: number) => string;
   /** A decision's reason, and the options still on the table, after the text of their issue. */
   reason: (why: string) => string;
@@ -93,6 +95,7 @@ const WORDS: Record<Language, ResultsWords> = {
       system: '無料プラン全体の利用が上限に達していたため、AI による整理は途中で止まりました。',
     },
     plansLink: RESULTS_PLANS_LINK,
+    plansQuery: '',
     more: (count) => `…ほか ${count} 件（ボードを参照）`,
     reason: (why) => `（理由：${why}）`,
     options: (options) => ` 選択肢：${options}`,
@@ -111,6 +114,7 @@ const WORDS: Record<Language, ResultsWords> = {
       system: 'The AI stopped partway because the free plan as a whole had reached its usage limit. ',
     },
     plansLink: 'See plans',
+    plansQuery: '&lang=en',
     more: (count) => `…and ${count} more (see the board)`,
     reason: (why) => ` (reason: ${why})`,
     options: (options) => ` Options: ${options}`,
@@ -122,7 +126,7 @@ function stoppedLine(words: ResultsWords, cause: StopReason | undefined, plansUr
   // (A cause that is not known, or has no words of its own, reads as the account's month.)
   const text = words.stoppedBy[cause as StopReason] ?? words.stopped;
   // The shared pool is not the customer's to change: no way forward is offered for it.
-  return cause === 'system' || plansUrl === '' ? { type: 'paragraph', text } : { type: 'paragraph', text, link: { text: words.plansLink, url: plansUrl } };
+  return cause === 'system' || plansUrl === '' ? { type: 'paragraph', text } : { type: 'paragraph', text, link: { text: words.plansLink, url: plansUrl + words.plansQuery } };
 }
 
 /** One line of at most NOTE_TEXT_MAX characters; a longer one is cut (never inside a surrogate pair) and ends with `…`. */

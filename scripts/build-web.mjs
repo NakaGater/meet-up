@@ -1,5 +1,5 @@
 // Builds the web frontend into dist/web:
-//   web/src/main.tsx -> dist/web/assets/app.js (esbuild bundle), index.html, account.html (+ assets/account.js), styles.css, connected.html, connect-failed.html, terms.html, privacy.html, tokushoho.html (drafts), welcome.html (the landing page, + assets/welcome.js) with its pictures, demo.html (+ assets/demo.js: the demo the landing page shows in a frame),
+//   web/src/main.tsx -> dist/web/assets/app.js (esbuild bundle), index.html, account.html (+ assets/account.js), styles.css, connected.html, connect-failed.html, terms.html, privacy.html, tokushoho.html (drafts), welcome.html and welcome.en.html (the landing page in Japanese and English, + assets/welcome.js) with its pictures, demo.html (+ assets/demo.js: the demo the landing page shows in a frame),
 //   styles.css = web/tokens.css (the design tokens) + web/styles.css; the product name in the pages comes from web/src/ui/brand.json,
 //   config.json {apiBaseUrl, wsUrl} from optional env API_BASE_URL / WS_URL
 //   (empty values make the app fall back to same-origin endpoints).
@@ -43,8 +43,8 @@ const page = async (name) => {
   await writeFile(path.join(out, name), html);
 };
 // The pages the install of the Notion connection ends on (connected.html, connect-failed.html) are static: no script, nothing of the install in them.
-for (const name of ['index.html', 'account.html', 'connected.html', 'connect-failed.html', 'terms.html', 'privacy.html', 'tokushoho.html', 'welcome.html', 'demo.html']) await page(name);
-// The landing page's pictures (web/welcome-*: the board in each theme, picked with prefers-color-scheme, and the picture of a link preview; web/dev/lp-shots.mjs takes them).
+for (const name of ['index.html', 'account.html', 'connected.html', 'connect-failed.html', 'terms.html', 'privacy.html', 'tokushoho.html', 'welcome.html', 'welcome.en.html', 'demo.html']) await page(name);
+// The landing page's pictures (web/welcome-*: the board in each theme, picked with prefers-color-scheme, and the picture of a link preview; web/dev/lp-shots.mjs takes the Japanese ones, welcome-en-* are their English counterparts).
 for (const name of (await readdir(path.join(root, 'web'))).filter((file) => /^welcome-[a-z-]+\.(png|webp)$/.test(file))) await copyFile(path.join(root, 'web', name), path.join(out, name));
 // One stylesheet for the pages: the tokens first, then the rules that use them.
 // The static pages run no script, so they cannot set data-theme: the dark tokens also apply by the system preference to a page that has not been given a theme (the board and the account screen set it themselves).

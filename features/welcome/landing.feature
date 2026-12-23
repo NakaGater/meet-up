@@ -29,3 +29,19 @@ Feature: 紹介ページ
     Then 利用者Aの画面に副見出し「サインイン中」が表示される
     And 利用者Aの画面に「無料プラン」の表示がある
     And 利用者Aの画面に「接続されています」の表示がある
+
+  @W2
+  Scenario: 英語の紹介ページは、英語でデモが流れて料金が分かり、日本語のページと行き来できる
+    Given 顧客のNotionワークスペースに、利用者Aと利用者Bがいる
+    When 利用者Aが英語の紹介ページを開く
+    Then 利用者Aの画面に見出し「See what was decided, at a glance.」が表示される
+    When 利用者Aが紹介ページのデモまで進む
+    Then 利用者Aが見ているデモの文字起こしに「OK, let’s do the staged rollout. Quality comes first.」と表示される
+    And 利用者Aが見ているデモのボードに「Tentative」と表示される
+    And 利用者Aの画面に副見出し「Pricing」が表示される
+    And 利用者Aの画面に「Planned prices. Free to try during the beta (prices may change).」の表示がある
+    And 利用者Aの画面に「¥4,980 / month」の表示がある
+    When 利用者Aが「日本語」リンクを押す
+    Then 利用者Aの画面に見出し「何が決まったか、パッと見える。」が表示される
+    When 利用者Aが「English」リンクを押す
+    Then 利用者Aの画面に見出し「See what was decided, at a glance.」が表示される

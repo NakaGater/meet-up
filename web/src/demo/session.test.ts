@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { FakeTimers } from '../fakeBackend.kit.js';
 import type { BoardSnapshot } from '../../../src/core/types.js';
-import { createSession, type DemoHost } from './session.js';
+import { createSession, demoLang, type DemoHost } from './session.js';
 import type { DemoStep } from './script.js';
 
 const STORY: DemoStep[] = [
@@ -83,5 +83,21 @@ describe('a run of the demo', () => {
   it('plays the landing page\'s story when given no other', () => {
     const session = createSession(host());
     expect(session.player.getState().total).toBeGreaterThan(10);
+  });
+});
+
+describe('the language of the demo', () => {
+  const storage = (stored: string | null) => ({ getItem: () => stored, setItem: () => {} });
+  it('is the one the framing page names, whatever is stored or asked by the browser', () => {
+    expect(demoLang('en', storage('ja'), ['ja'])).toBe('en');
+    expect(demoLang('ja', storage('en'), ['en-US'])).toBe('ja');
+  });
+  it('is otherwise decided as on the board; any other word is ignored', () => {
+    for (const asked of [null, '', 'EN', 'fr', 'en ']) {
+      expect(demoLang(asked, storage(null), ['en-US']), String(asked)).toBe('en');
+      expect(demoLang(asked, storage(null), ['ja']), String(asked)).toBe('ja');
+      expect(demoLang(asked, storage('en'), ['ja']), String(asked)).toBe('en');
+      expect(demoLang(asked, storage(null), []), String(asked)).toBe('ja');
+    }
   });
 });

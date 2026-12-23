@@ -322,8 +322,8 @@ export const MAX_USER_NAME = 100;
  * FUNNEL_PREFIX: system-wide counters `<prefix><period>:<event>` (FUNNEL_EVENTS in funnel.ts), kept like
  * the usage counters. No person and no account is in any of them.
  * PLANS_GO_PATH: the one address 「プランを見る」 leads to, with `?from=<one of PLANS_FROM>`; it counts the
- * origin and sends the browser on to ONE fixed page of this site (PRICING_PATH): nothing of the request
- * becomes part of where it leads.
+ * origin and sends the browser on to a fixed page of this site (PRICING_PATH, or PRICING_PATH_EN for
+ * `&lang=en`): nothing of the request becomes part of where it leads.
  */
 export const INTEREST_KIND = 'plan-interest';
 export const INTEREST_PREFIX = 'plan-interest:';
@@ -333,6 +333,7 @@ export const PLANS_GO_PATH = '/api/go/plans';
 export const PLANS_FROM = ['board', 'notion', 'account'] as const;
 export type PlansFrom = (typeof PLANS_FROM)[number];
 export const PRICING_PATH = '/welcome.html#pricing';
+export const PRICING_PATH_EN = '/welcome.en.html#pricing';
 export const PLAN_KEY = 'plan';
 export const USAGE_PREFIX = 'usage:';
 export const USAGE_TTL_SECONDS = 400 * 24 * 3600;

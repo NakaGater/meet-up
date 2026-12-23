@@ -16,6 +16,10 @@
     <meta property="og:image:alt" content="会議中のボード。論点「定期購入をいつリリースするか」に二つの選択肢と根拠が並び、AI の仮決定に「確定」のボタンが付いている。" />
     <meta name="twitter:card" content="summary_large_image" />
     <title>{{name}} — 何が決まったか、パッと見える。</title>
+    <link rel="canonical" href="{{origin}}/welcome.html" />
+    <link rel="alternate" hreflang="ja" href="{{origin}}/welcome.html" />
+    <link rel="alternate" hreflang="en" href="{{origin}}/welcome.en.html" />
+    <link rel="alternate" hreflang="x-default" href="{{origin}}/welcome.html" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body class="lp">
@@ -35,6 +39,7 @@
             <li><a href="#faq">よくある質問</a></li>
           </ul>
         </nav>
+        <a class="lp-lang" href="./welcome.en.html" hreflang="en" lang="en">English</a>
         <a class="btn lp-head-cta" data-tone="primary" href="/oauth/notion/start">無料で始める</a>
       </div>
     </header>
@@ -63,7 +68,7 @@
         </div>
         <a class="skip lp-skip" href="#after-demo">デモを飛ばして次へ</a>
         <div class="lp-frame">
-          <iframe src="./demo.html" title="デモ：会議の文字起こしがボードになる様子（再生・一時停止でき、ボードは操作できます）" loading="lazy"></iframe>
+          <iframe src="./demo.html?lang=ja" title="デモ：会議の文字起こしがボードになる様子（再生・一時停止でき、ボードは操作できます）" loading="lazy"></iframe>
         </div>
         <p class="lp-demo-note" id="after-demo" tabindex="-1"><strong>触ってみてください。このボードは本物です。</strong>製品と同じ画面と同じルールで動いていて、カードを直す、仮決定を確定する、付箋を足す、表示を切り替える、どれもできます。変更はこのページの中だけに残ります。</p>
         <details class="lp-alt">

@@ -1,4 +1,4 @@
-/** Steps about the landing page (web/welcome.html): the first page a new person sees. */
+/** Steps about the landing page (web/welcome.html, web/welcome.en.html): the first page a new person sees. */
 import { Then, When } from '@cucumber/cucumber';
 import { BASE } from '../support/app.js';
 import { absent, visible } from '../support/harness.js';
@@ -10,15 +10,23 @@ import type { MeetUpWorld } from '../support/world.js';
  * authorize page needs to be told which workspace and user consent: that is added to the one request that goes there
  * (the sign-in button itself is the real one, pressed by the person).
  */
-When('{person}が紹介ページを開く', async function (this: MeetUpWorld, name: string) {
+async function openLanding(this: MeetUpWorld, name: string, file: string): Promise<void> {
   const state = tenant(this);
   const who = name.endsWith('B') ? 'B' : 'A';
   const context = await this.env.context();
   state.contexts[who] = context;
   await context.route('**/dev/notion/oauth/authorize?*', (route: { request(): { url(): string }; continue(options: { url: string }): Promise<void> }) => route.continue({ url: `${route.request().url()}&workspace=${state.workspace}&user=${state.users[who]}` }));
-  const page = await this.env.open(`${BASE}/welcome.html`, { context, board: false });
+  const page = await this.env.open(`${BASE}/${file}`, { context, board: false });
   state.pages[who] = page;
   this.pages.set(name, page);
+}
+
+When('{person}が紹介ページを開く', async function (this: MeetUpWorld, name: string) {
+  await openLanding.call(this, name, 'welcome.html');
+});
+
+When('{person}が英語の紹介ページを開く', async function (this: MeetUpWorld, name: string) {
+  await openLanding.call(this, name, 'welcome.en.html');
 });
 
 /**

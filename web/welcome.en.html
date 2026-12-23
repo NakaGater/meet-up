@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Turn the transcript of your Notion AI meeting notes into a board of issues, options, decisions and action items while the meeting is still going. Everyone can edit it, and only a person confirms a decision. Free plan available." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="{{name}} — See what was decided, at a glance." />
+    <meta property="og:description" content="Turn the transcript of your Notion AI meeting notes into a board of issues, options, decisions and action items while the meeting is still going." />
+    <meta property="og:image" content="{{origin}}/welcome-en-og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A live meeting board. The issue “When do we ship subscriptions?” has two options with their pros and cons, and the AI’s tentative decision has a Confirm button." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <title>{{name}} — See what was decided, at a glance.</title>
+    <link rel="canonical" href="{{origin}}/welcome.en.html" />
+    <link rel="alternate" hreflang="ja" href="{{origin}}/welcome.html" />
+    <link rel="alternate" hreflang="en" href="{{origin}}/welcome.en.html" />
+    <link rel="alternate" hreflang="x-default" href="{{origin}}/welcome.html" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body class="lp">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="lp-head" id="top">
+      <div class="lp-head-in">
+        <p class="wordmark">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M7 9h10M7 13h6M7 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+          <span class="wordmark-name">{{name}}</span>
+        </p>
+        <nav aria-label="On this page">
+          <ul class="lp-nav">
+            <li><a href="#demo">Demo</a></li>
+            <li><a href="#features">Features</a></li>
+            <li><a href="#how">Get started</a></li>
+            <li><a href="#pricing">Pricing</a></li>
+            <li><a href="#faq">FAQ</a></li>
+          </ul>
+        </nav>
+        <a class="lp-lang" href="./welcome.html" hreflang="ja" lang="ja">日本語</a>
+        <a class="btn lp-head-cta" data-tone="primary" href="/oauth/notion/start">Try it free</a>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="lp-hero" aria-labelledby="lp-title">
+        <p class="lp-eyebrow"><span class="lp-chip" data-kind="issue">Works with Notion AI Meeting Notes</span></p>
+        <h1 id="lp-title">See what was decided, <span class="lp-keep"><span class="lp-mark">at a glance</span>.</span></h1>
+        <p class="lp-lead">{{name}} (from the Japanese “patto”: in a flash) turns the transcript of your Notion AI meeting notes into a board, organised by AI while you are still talking: the question on the table, the options, what speaks for and against, what was decided and who does what. Everyone in the meeting sees it and can <span class="lp-nb">fix it on the spot.</span></p>
+        <p class="lp-cta" id="lp-cta">
+          <a class="btn" data-tone="primary" data-size="lg" href="/oauth/notion/start">Try it free</a>
+          <a class="btn" data-size="lg" href="#demo">Watch the demo<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg></a>
+        </p>
+        <ul class="lp-assure">
+          <li>Free plan: 5 meetings a month, up to 60 minutes each</li>
+          <li>No credit card</li>
+          <li>Nothing to install</li>
+          <li>No bot joins your meeting</li>
+        </ul>
+      </section>
+
+      <section id="demo" class="lp-demo" aria-labelledby="lp-demo-title">
+        <div class="lp-demo-head">
+          <h2 id="lp-demo-title">It becomes a board as you talk.</h2>
+          <p>The real board grows each time more of Notion’s transcript arrives. When the replay ends, it is yours to try. You do not need to sign up.</p>
+        </div>
+        <a class="skip lp-skip" href="#after-demo">Skip the demo</a>
+        <div class="lp-frame">
+          <iframe src="./demo.html?lang=en" title="Demo: a meeting transcript turning into a board (you can play and pause it, and use the board)" loading="lazy"></iframe>
+        </div>
+        <p class="lp-demo-note" id="after-demo" tabindex="-1"><strong>Go ahead, try it. This board is real.</strong> It runs on the same screens and the same rules as the product: edit a card, confirm a tentative decision, add a sticky note, switch views. Your changes stay in this page only.</p>
+        <details class="lp-alt">
+          <summary>What happens in this demo (read it as text)</summary>
+          <ol>
+            <li>The meeting starts, and Notion’s transcript grows one line at a time.</li>
+            <li>“We need to settle the release timing” becomes the topic “Release timing”.</li>
+            <li>“Launch everywhere at once, or pilot in five stores first?” becomes an issue, with the two proposals as options A and B.</li>
+            <li>“In time for the holiday season” goes under its option as a pro, and “the integration tests may not finish” as a con.</li>
+            <li>“We haven’t decided which five stores” stays on as an open question.</li>
+            <li>At “Let’s do the staged rollout”, the AI proposes a tentative decision. When Maya, a participant, presses Confirm, it becomes a decision.</li>
+            <li>“I’ll take picking the five stores, by Friday” becomes an action item with an owner and a due date.</li>
+            <li>The meeting moves to the next topic, the announcement. Its issue is left with a tentative decision nobody has confirmed, and you can press Confirm yourself.</li>
+          </ol>
+          <p>The meeting in the demo is fictional. No AI runs on this page: it replays prepared lines, and the way they were organised, on the same screens and rules as the product.</p>
+        </details>
+      </section>
+
+      <section class="lp-section lp-why" aria-labelledby="lp-why-title">
+        <h2 id="lp-why-title">Sound familiar?</h2>
+        <ul class="lp-pains">
+          <li>
+            <p class="lp-kind" data-kind="con">Con</p>
+            <h3>The debate floats in mid-air</h3>
+            <p>Nobody can see what is being decided right now, so the same points come round again and again.</p>
+          </li>
+          <li>
+            <p class="lp-kind" data-kind="open">Open question</p>
+            <h3>“So what did we actually decide?”</h3>
+            <p>Time runs out, and what was decided and who will do it are both left vague.</p>
+          </li>
+          <li>
+            <p class="lp-kind" data-kind="parking">Deferred</p>
+            <h3>The minutes arrive after the meeting</h3>
+            <p>By then the discussion has gone cold, and in the end nobody reads them.</p>
+          </li>
+        </ul>
+        <div class="lp-turn">
+          <p class="lp-kind" data-kind="decision">Decided</p>
+          <p class="lp-turn-line">Help during the meeting, <wbr />not after it.</p>
+          <p>While you are talking, the issues and options line up on everyone’s screen. So people answer each other’s points there and then, and what was decided can be checked on the spot.</p>
+        </div>
+      </section>
+
+      <section class="lp-section" aria-labelledby="lp-diff-title">
+        <h2 id="lp-diff-title">How it differs from AI minutes that arrive afterwards</h2>
+        <div class="lp-table">
+          <table>
+            <thead>
+              <tr>
+                <td></td>
+                <th scope="col">AI minutes after the meeting</th>
+                <th scope="col" class="lp-us">{{name}}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">When it helps</th>
+                <td>A summary arrives after the meeting ends</td>
+                <td class="lp-us">Issues, options and decisions take shape during the meeting</td>
+              </tr>
+              <tr>
+                <th scope="row">Fixing mistakes</th>
+                <td>Whoever reads it later and notices fixes it</td>
+                <td class="lp-us">Everyone with the link can fix it on the spot</td>
+              </tr>
+              <tr>
+                <th scope="row">What counts as decided</th>
+                <td>Text written by AI reads like a decision</td>
+                <td class="lp-us">The AI only goes as far as “tentative”. A person confirms</td>
+              </tr>
+              <tr>
+                <th scope="row">How it joins the meeting</th>
+                <td>A recording bot joins the call</td>
+                <td class="lp-us">No bot joins. It only reads Notion’s transcript</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="lp-small">The left column describes a general tendency and does not apply to every product.</p>
+      </section>
+
+      <section id="features" class="lp-section" aria-labelledby="lp-features-title">
+        <h2 id="lp-features-title">See it at a glance. Fix it in a click. Keep it in Notion.</h2>
+        <div class="lp-feature">
+          <div class="lp-feature-text">
+            <p class="lp-kind" data-kind="issue">Issues and options</p>
+            <h3>Issues and options side by side keep the discussion on track</h3>
+            <p>Under each topic sit the questions you want answered (issues), and under those the options with their pros and cons. Facts and risks are placed where you can tell which issue they belong to.</p>
+            <p>Side tracks go to the parking lot. When talk returns to an issue, it builds on what is already there.</p>
+          </div>
+          <figure class="lp-shot">
+            <picture>
+              <source srcset="./welcome-en-map-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="./welcome-en-map-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="The board in Map view. Inside the frame of the topic “Release timing” are options A and B, each with its pros and cons, and an open question about which stores run the pilot." />
+            </picture>
+          </figure>
+        </div>
+        <div class="lp-feature" data-flip>
+          <div class="lp-feature-text">
+            <p class="lp-kind" data-kind="decision">Tentative and confirmed</p>
+            <h3>AI proposes. People decide</h3>
+            <p>When someone says “let’s go with this”, the AI proposes it as a tentative decision. Press Confirm to make it a decision, or Not yet to return it to discussion. Only a person can decide.</p>
+            <p>The AI does not overwrite fields a person has edited, and it does not bring back cards you deleted.</p>
+          </div>
+          <figure class="lp-shot">
+            <picture>
+              <source srcset="./welcome-en-decide-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="./welcome-en-decide-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Focus view. The issue “When do we ship subscriptions?” carries the tentative decision “Pilot in 5 stores, then roll out”, with the question “Is this decided?” and the buttons Confirm and Not yet." />
+            </picture>
+          </figure>
+        </div>
+        <div class="lp-feature">
+          <div class="lp-feature-text">
+            <p class="lp-kind" data-kind="action">Open questions and actions</p>
+            <h3>Open questions and action items, with owners and due dates</h3>
+            <p>“I’ll take it, by Friday” becomes an action item with an owner and a due date. What was not settled stays on as an open question.</p>
+            <p>Anything without an owner or a due date is gathered under “To check”, so you can fill it in before the meeting ends.</p>
+          </div>
+          <figure class="lp-shot">
+            <picture>
+              <source srcset="./welcome-en-outline-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="./welcome-en-outline-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Outline view. Under the issue are a pro for the staged rollout, the open question “Which 5 stores run the pilot?” and the action item “Pick the 5 pilot stores” (owner: Priya, due: Friday)." />
+            </picture>
+          </figure>
+        </div>
+        <div class="lp-feature" data-flip>
+          <div class="lp-feature-text">
+            <p class="lp-kind" data-kind="pro">Catch up</p>
+            <h3>Joining late? <span class="lp-nb">Catch up</span> in one panel</h3>
+            <p>The current topic, a summary, what is decided, what is tentative, open questions, action items and what to decide next. What a latecomer wants to know is on one screen.</p>
+            <p>No need to ask “Could you go over that again?”</p>
+          </div>
+          <figure class="lp-shot">
+            <picture>
+              <source srcset="./welcome-en-catchup-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="./welcome-en-catchup-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="The Catch up panel open on the right of the board, listing the current topic, what is decided, open questions and action items." />
+            </picture>
+          </figure>
+        </div>
+        <div class="lp-feature">
+          <div class="lp-feature-text">
+            <p class="lp-kind" data-kind="fact">After the meeting</p>
+            <h3>When the meeting ends, the results stay in your Notion page</h3>
+            <p>The final summary, decisions, open questions and action items are written into the Notion page of the meeting note. Action items become Notion to-dos with an owner and a due date.</p>
+            <p>If you edit the board after the meeting, the section in Notion is rewritten too.</p>
+          </div>
+          <div class="lp-doc" role="img" aria-label="Illustration of what is written into the Notion page, under four headings: final summary, decisions, open questions and action items (to-dos with owner and due date).">
+            <p class="lp-doc-kind">What is written into the Notion page (illustration)</p>
+            <p class="lp-doc-h">Final summary</p>
+            <p class="lp-doc-p">We will pilot in 5 stores, then roll out in stages. The announcement combines email and app notifications.</p>
+            <p class="lp-doc-h">Decisions</p>
+            <p class="lp-doc-p">• Pilot in 5 stores, then roll out (reason: Quality comes first)</p>
+            <p class="lp-doc-h">Open questions</p>
+            <p class="lp-doc-p">• Which 5 stores run the pilot?</p>
+            <p class="lp-doc-h">Action items</p>
+            <p class="lp-doc-p lp-doc-todo"><i></i>Pick the 5 pilot stores (owner: Priya, due: Friday)</p>
+          </div>
+        </div>
+        <ul class="lp-more">
+          <li>
+            <h3>Three views</h3>
+            <p>Map for the whole picture, Focus to show the current issue large, Outline for a quick read. Switch views of the same board to suit the moment.</p>
+          </li>
+          <li>
+            <h3>Trace a card to what was said</h3>
+            <p>Jump from a card to the transcript line it came from, and settle “did someone really say that?” on the spot.</p>
+          </li>
+          <li>
+            <h3>Look back over the discussion</h3>
+            <p>Use the timeline to replay when something became tentative and when it was reversed.</p>
+          </li>
+          <li>
+            <h3>Participants just open the link</h3>
+            <p>Only the person who adds the page signs in. Participants open the link in the Notion page, enter a name and start.</p>
+          </li>
+          <li>
+            <h3>Works on phones</h3>
+            <p>On a phone the board opens in the easy-to-read Outline view.</p>
+          </li>
+          <li>
+            <h3>Take it with you as Markdown</h3>
+            <p>Copy decisions and action items as Markdown.</p>
+          </li>
+        </ul>
+      </section>
+
+      <section id="how" class="lp-section" aria-labelledby="lp-how">
+        <h2 id="lp-how">Three steps to start</h2>
+        <ol class="lp-steps">
+          <li>
+            <h3>Sign in with Notion</h3>
+            <p>On Notion’s permission screen, choose the pages to use. Signing in changes nothing in your Notion pages or their content.</p>
+          </li>
+          <li>
+            <h3>Add your meeting notes page</h3>
+            <p>On your account page, add the Notion page where you write your meeting notes.</p>
+          </li>
+          <li>
+            <h3>Start your meeting as usual</h3>
+            <p>Start recording with AI Meeting Notes on that page. A board is created and its link is written into the page.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section id="data" class="lp-section" aria-labelledby="lp-data">
+        <h2 id="lp-data">What we read and what we store</h2>
+        <ul class="lp-trust">
+          <li>
+            <h3>We read only the pages you add</h3>
+            <p>We read the AI Meeting Notes transcript of the pages you add, and write the results back to the same page.</p>
+          </li>
+          <li>
+            <h3>We never handle audio</h3>
+            <p>Notion does the recording and transcription. We receive only the transcript text.</p>
+          </li>
+          <li>
+            <h3>We keep personal data to a minimum</h3>
+            <p>Your Notion user ID and display name, your Notion token (encrypted), and meeting boards and transcripts. Signing in does not give us your email address (we store one only if you ask to be told when paid plans start and enter it yourself).</p>
+          </li>
+          <li>
+            <h3>Who can open a board</h3>
+            <p>The link is written into your Notion page, so whoever can open that page can open the board. You can reissue the link.</p>
+          </li>
+          <li>
+            <h3>The AI does not overwrite your edits</h3>
+            <p>The AI does not rewrite fields a person has edited or pinned. Only a person can confirm a decision.</p>
+          </li>
+          <li>
+            <h3>Delete whenever you like</h3>
+            <p>You can permanently delete meetings one at a time, and disconnect Notion from your account page at any time.</p>
+          </li>
+        </ul>
+        <p>For details, see the <a href="./privacy.html">privacy policy (Japanese)</a> and the <a href="./terms.html">terms (Japanese)</a>. Both are drafts.</p>
+      </section>
+
+      <section id="pricing" class="lp-section" aria-labelledby="lp-pricing">
+        <h2 id="lp-pricing">Pricing</h2>
+        <div class="lp-free">
+          <div>
+            <p class="lp-kind" data-kind="pro">Start free</p>
+            <h3>Free</h3>
+            <p class="lp-price">¥0<span> / month</span></p>
+          </div>
+          <ul class="lp-ticks">
+            <li>AI organises up to 5 meetings a month</li>
+            <li>Up to 60 minutes of AI time per meeting</li>
+            <li>No credit card needed</li>
+          </ul>
+          <p class="lp-free-cta"><a class="btn" data-tone="primary" data-size="lg" href="/oauth/notion/start">Try it free</a></p>
+        </div>
+        <p class="lp-beta" role="note">Planned prices. Free to try during the beta (prices may change).</p>
+        <ul class="lp-plans">
+          <li>
+            <h3>Personal</h3>
+            <p class="lp-price">¥980<span> / month</span></p>
+            <p>10 hours of AI time a month.</p>
+          </li>
+          <li>
+            <h3>Team</h3>
+            <p class="lp-price">¥4,980<span> / month</span></p>
+            <p>40 hours of AI time a month.</p>
+          </li>
+          <li>
+            <h3>Business</h3>
+            <p class="lp-price">¥14,800<span> / month</span></p>
+            <p>150 hours of AI time a month.</p>
+          </li>
+        </ul>
+        <p class="lp-small">AI time is the time the AI actually spends organising your meetings (time when nobody speaks does not count). Paid plans cannot be bought yet. Prices are in Japanese yen, tax included, and billing is in yen. The terms, privacy policy and legal notice are in Japanese.</p>
+        <p class="lp-small">Already signed in? Under <a href="./account.html#plan">“Plan and usage” on your account page</a> you can check this month’s usage and ask to be told when paid plans start.</p>
+      </section>
+
+      <section id="faq" class="lp-section" aria-labelledby="lp-faq">
+        <h2 id="lp-faq">Frequently asked questions</h2>
+        <div class="lp-faq">
+          <details>
+            <summary>Does a bot join the meeting?</summary>
+            <p>No. It only reads, through Notion, the transcript that Notion AI Meeting Notes creates. There is nothing to invite to your meeting and nothing to install on your computer.</p>
+          </details>
+          <details>
+            <summary>Which Notion plan do I need?</summary>
+            <p>You need to be able to use Notion’s AI Meeting Notes. Check Notion’s pricing page for the plans that include it.</p>
+          </details>
+          <details>
+            <summary>Who can see a board?</summary>
+            <p>Anyone who knows its link. The link is written into the meeting note’s Notion page, so whoever can open that page can open and edit the board (there is no view-only link). Participants do not need to sign in. You can reissue the link, and the old one then stops working.</p>
+          </details>
+          <details>
+            <summary>Are recordings or transcripts stored?</summary>
+            <p>We neither receive nor store audio. The transcript text is stored as meeting data, for the AI to organise and to show what each card is based on. Meeting data is deleted automatically 90 days after it is created (current setting). You can also delete a meeting sooner.</p>
+          </details>
+          <details>
+            <summary>What if the AI gets something wrong?</summary>
+            <p>Fix it on the spot. The AI does not overwrite fields a person has edited or bring back deleted cards. Items the AI is not sure it heard correctly are marked “Check”.</p>
+          </details>
+          <details>
+            <summary>Does it work for meetings in English?</summary>
+            <p>The board and account screens are available in English and Japanese. Cards are meant to be written in the language spoken in the meeting, but we have not yet tested meetings in languages other than Japanese thoroughly.</p>
+          </details>
+          <details>
+            <summary>Can I use it with Zoom or Teams meetings?</summary>
+            <p>It reads only the transcript of Notion AI Meeting Notes. There is no direct connection to Zoom or Teams yet.</p>
+          </details>
+          <details>
+            <summary>How do I stop using it or delete my data?</summary>
+            <p>You can disconnect Notion from your account page at any time, and permanently delete meetings one at a time from the board’s Share dialog. You can schedule account deletion on your account page (there is a 30-day grace period). Paid plans cannot be bought yet, so there is nothing to cancel.</p>
+          </details>
+        </div>
+      </section>
+
+      <section class="lp-final" aria-labelledby="lp-final-title">
+        <h2 id="lp-final-title">Make your next meeting one where things get decided.</h2>
+        <p class="lp-cta"><a class="btn" data-tone="primary" data-size="lg" href="/oauth/notion/start">Try it free</a></p>
+        <p class="lp-final-note">Free plan: 5 meetings a month, up to 60 minutes each. No credit card, nothing to install.</p>
+      </section>
+    </main>
+
+    <footer class="lp-foot">
+      <nav aria-label="Footer">
+        <ul class="lp-nav">
+          <li><a href="./terms.html">Terms (draft, Japanese)</a></li>
+          <li><a href="./privacy.html">Privacy policy (draft, Japanese)</a></li>
+          <li><a href="./tokushoho.html">Legal notice (draft, Japanese)</a></li>
+          <li><a href="./account.html">Account</a></li>
+        </ul>
+      </nav>
+    </footer>
+    <script type="module" src="./assets/welcome.js"></script>
+  </body>
+</html>

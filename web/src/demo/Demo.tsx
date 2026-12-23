@@ -8,9 +8,9 @@ import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { App, type AppProps } from '../components/App.js';
 import { useMount, useStoreState } from '../hooks.js';
+import { language, t } from '../i18n/lang.js';
 import type { DemoLine } from './player.js';
 import { reveal } from './reveal.js';
-import { DEMO_TITLE } from './script.js';
 import { createSession, type DemoHost, type DemoSession } from './session.js';
 
 export interface DemoProps {
@@ -27,9 +27,6 @@ export interface DemoProps {
 /** A card the story is about is brought into view this long after its step: the board draws a change at the next frame. */
 export const REVEAL_MS = 250;
 
-const INTRO = 'Notion の会議ノートが、会議のあいだにボードになる様子を再生します。';
-const INVITE = 'ここからは、あなたの番です。カードを直す、仮決定を確定する、付箋を足す。このボードは本物です。';
-
 // Stryker disable all: decorative, aria-hidden icons — every button also carries its name in words.
 const icon = (path: JSX.Element): JSX.Element => (
   <svg class="ic" viewBox="0 0 24 24" aria-hidden="true">
@@ -42,17 +39,17 @@ const AgainIcon = icon(<path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5" stroke-widt
 const SkipIcon = icon(<path d="M5 5.5v13l9-6.5zM17 5h2.5v14H17z" fill="currentColor" />);
 // Stryker restore all
 
-function Note({ lines, live }: { lines: DemoLine[]; live: boolean }): JSX.Element {
+function Note({ title, lines, live }: { title: string; lines: DemoLine[]; live: boolean }): JSX.Element {
   return (
-    <section class="demo-note" aria-label="会議ノートの文字起こし">
-      <p class="demo-note-kind">Notion の AI ミーティングノート</p>
-      <p class="demo-note-title">{DEMO_TITLE}</p>
+    <section class="demo-note" aria-label={t().demo.noteLabel}>
+      <p class="demo-note-kind">{t().demo.noteKind}</p>
+      <p class="demo-note-title">{title}</p>
       <p class="demo-note-state" data-live={String(live)}>
         <i />
-        {live ? '文字起こし中' : '文字起こし'}
+        {live ? t().demo.transcribing : t().demo.transcript}
       </p>
       {/* It scrolls, so it takes the focus: the arrow keys read back through the meeting. */}
-      <div class="demo-note-scroll" role="group" aria-label="発言" tabIndex={0}>
+      <div class="demo-note-scroll" role="group" aria-label={t().demo.lines} tabIndex={0}>
         <ol class="demo-lines">
           {lines.map((line, index) => (
             <li key={index}>
@@ -67,6 +64,8 @@ function Note({ lines, live }: { lines: DemoLine[]; live: boolean }): JSX.Elemen
 }
 
 export function Demo({ host, MapView, still, watch, create = createSession }: DemoProps): JSX.Element {
+  // The language is settled before the first words are drawn.
+  useState(() => language.set(host.lang ?? 'ja'));
   /** The first run of a visitor who asked for reduced motion is shown finished; a run that was asked for plays. */
   const start = (asked: boolean): { session: DemoSession; asked: boolean } => {
     const session = create(host);
@@ -107,10 +106,10 @@ export function Demo({ host, MapView, still, watch, create = createSession }: De
     action();
   };
   const again = (): void => setRun(start(true));
-  const main = playing ? { icon: PauseIcon, label: '一時停止', action: () => player.pause() } : done ? (still && !asked ? { icon: PlayIcon, label: '再生', action: again } : { icon: AgainIcon, label: 'もう一度再生', action: again }) : { icon: PlayIcon, label: '再生', action: () => player.play() };
+  const main = playing ? { icon: PauseIcon, label: t().demo.pause, action: () => player.pause() } : done ? (still && !asked ? { icon: PlayIcon, label: t().demo.play, action: again } : { icon: AgainIcon, label: t().demo.replay, action: again }) : { icon: PlayIcon, label: t().demo.play, action: () => player.play() };
   return (
     <div class="demo" data-status={state.status}>
-      <section class="demo-ctl" aria-label="デモの操作">
+      <section class="demo-ctl" aria-label={t().demo.controls}>
         <div class="demo-bar">
           <button type="button" class="btn" data-tone="primary" onClick={act(main.action)}>
             {main.icon}
@@ -119,21 +118,21 @@ export function Demo({ host, MapView, still, watch, create = createSession }: De
           {!done && (
             <button type="button" class="btn" onClick={act(() => player.finish())}>
               {SkipIcon}
-              <span>最後まで進める</span>
+              <span>{t().demo.skip}</span>
             </button>
           )}
           <p class="demo-caption" role="status">
-            {done ? INVITE : state.caption || INTRO}
+            {done ? t().demo.invite : state.caption || t().demo.intro}
           </p>
-          <progress class="demo-progress" aria-label="デモの進み具合" max={state.total} value={state.played} />
+          <progress class="demo-progress" aria-label={t().demo.progress} max={state.total} value={state.played} />
         </div>
         {playing && (
           <button type="button" class="demo-take" onClick={act(() => player.pause())}>
-            <span>クリックで一時停止して、ボードを操作できます</span>
+            <span>{t().demo.take}</span>
           </button>
         )}
       </section>
-      <Note lines={state.lines} live={playing} />
+      <Note title={session.title} lines={state.lines} live={playing} />
       <div class="demo-board" ref={board} {...(playing ? { inert: true } : {})}>
         <App key={session} env={session.env} MapView={MapView} />
       </div>

@@ -699,6 +699,7 @@ html:has(> body.lp) { scroll-padding-top: 72px; }
 .lp-nav a { display: inline-flex; align-items: center; min-height: var(--target-min); padding: var(--sp-4) 0; }
 .lp-head .lp-nav a { color: var(--c-text-secondary); font-size: var(--fs-md); font-weight: var(--fw-semibold); text-decoration: none; }
 .lp-head .lp-nav a:hover { color: var(--c-text); text-decoration: underline; }
+.lp a.lp-lang { display: inline-flex; align-items: center; min-height: var(--target-min); font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--c-text-secondary); }
 .lp-head-cta { min-height: var(--control-h-lg); padding: 0 var(--sp-16); font-size: var(--fs-md); transition: opacity var(--dur-base), visibility var(--dur-base), transform var(--dur-base) var(--ease-out); }
 /* Set by the page's script while the hero's own button is in view (without the script the header's button is always there). */
 .lp-head[data-cta="hidden"] .lp-head-cta { opacity: 0; visibility: hidden; transform: translateY(-4px); }
@@ -813,7 +814,7 @@ html:has(> body.lp) { scroll-padding-top: 72px; }
 @media (max-width: 900px) {
   .lp-feature, .lp-feature[data-flip] { grid-template-columns: minmax(0, 1fr); gap: var(--sp-24); } .lp-feature[data-flip] > :first-child { order: 0; }
   .lp-free { grid-template-columns: minmax(0, 1fr); }
-  .lp-head nav { display: none; } .lp-head-cta { margin-left: auto; }
+  .lp-head nav { display: none; } .lp a.lp-lang { margin-left: auto; }
 }
 @media (max-width: 720px) {
   .lp-keep { white-space: normal; }
@@ -872,7 +873,7 @@ body.demo-page #demo { height: 100%; }
 .demo-board .panel { position: absolute; right: 0; top: 0; bottom: 0; box-shadow: var(--shadow-3); width: min(360px, 100%); }
 .demo-board .focus { grid-template-columns: 1fr; } .demo-board .frail { border-left: 0; border-top: 1px solid var(--c-border); min-height: 0; } .demo-board .fmain { padding: var(--sp-16) var(--sp-24) var(--sp-24); }
 /* Not offered in the demo: there is no link to share and no server to re-issue it. */
-.demo-board .top button[aria-label="共有"] { display: none; }
+.demo-board .top button[aria-label="共有"], .demo-board .top button[aria-label="Share"] { display: none; }
 /* On the landing page the "add" buttons are not dimmed at rest: a visitor should see that the board takes their own notes. */
 .demo-board .focus .addbar { opacity: 1; }
 @media (max-width: 720px) {

@@ -256,7 +256,7 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
     'GET',
     // 「プランを見る」, from a board, a Notion page or the account screen: counted, then on to a fixed page of this site.
     PLANS_GO_PATH,
-    async (app, _id, _key, request) => ({ status: 302, headers: { location: await app.openPlans(request.query.from), 'referrer-policy': 'no-referrer' } }),
+    async (app, _id, _key, request) => ({ status: 302, headers: { location: await app.openPlans(request.query.from, request.query.lang), 'referrer-policy': 'no-referrer' } }),
   ],
   // Members and invitations (owners invite; a person joins by signing in with the link's token bound to the sign-in).
   ['GET', '/api/members', async (app, _id, _key, request) => ok(await app.listMembers(callerOf(request)))],

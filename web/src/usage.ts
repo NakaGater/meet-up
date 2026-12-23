@@ -5,14 +5,14 @@
  */
 import type { StopReason, UsageWarning } from '../../src/core/plans.js';
 import { ja } from './i18n/ja.js';
-import { t } from './i18n/lang.js';
+import { language, t } from './i18n/lang.js';
 
 /** The link's words in Japanese, for the pages that are only in Japanese. */
 export const PLANS_LINK = ja.usage.plansLink;
 
-/** The one address 「プランを見る」 leads to (the server counts where from, and sends the browser on). */
+/** The one address 「プランを見る」 leads to (the server counts where from, and sends the browser on, to the page in the screen's language). */
 export function plansHref(apiBaseUrl: string, from: 'board' | 'account'): string {
-  return `${apiBaseUrl}/api/go/plans?from=${from}`;
+  return `${apiBaseUrl}/api/go/plans?from=${from}${language.getState() === 'en' ? '&lang=en' : ''}`;
 }
 
 /** What is said shortly before a limit ('' = nothing). */

@@ -1051,7 +1051,7 @@ describe('MeetUpStack configuration flags', () => {
     it('lets nothing but the board be framed: the account screen and the pages a sign-in ends on keep DENY and frame-ancestors none (security review, L4)', () => {
       // Every page of the site but the board itself.
       const pages = fs.readdirSync(path.resolve(infraDir, '..', 'web')).filter((name) => name.endsWith('.html') && name !== 'index.html').map((name) => `/${name}`).sort();
-      expect(pages).toEqual(['/account.html', '/connect-failed.html', '/connected.html', '/demo.html', '/privacy.html', '/terms.html', '/tokushoho.html', '/welcome.html']);
+      expect(pages).toEqual(['/account.html', '/connect-failed.html', '/connected.html', '/demo.html', '/privacy.html', '/terms.html', '/tokushoho.html', '/welcome.en.html', '/welcome.html']);
       // (The demo of the landing page is framed by the site itself, with or without the embedded board: see above.)
       expect([...UNFRAMED_PAGES, ...SELF_FRAMED_PAGES].sort()).toEqual(pages);
       const behaviors = distributionConfig(embedded).CacheBehaviors as any[];

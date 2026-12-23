@@ -14,7 +14,7 @@
  * The product's name and the board's name come from web/src/ui/brand.json, never from here.
  */
 import { MARKDOWN_WORDS } from '../../../src/core/view.js';
-import { BOARD_NAME_EN } from '../ui/brand.js';
+import { BOARD_NAME_EN, PRODUCT_NAME } from '../ui/brand.js';
 import { plural } from './format.js';
 import type { Messages } from './ja.js';
 
@@ -633,7 +633,7 @@ export const en: Messages = {
       metering: 'AI time is the time the AI actually spends on your meetings (time when nobody speaks does not count).',
       payment: 'Payment is by credit card on Stripe’s payment page. The plan renews every month and you can cancel at any time.',
       notYet: 'Paid plans cannot be bought yet.',
-      pricingPage: 'See the pricing page (Japanese)',
+      pricingPage: 'See the pricing page',
       manage: 'Manage billing',
       manageNote: 'Change your card, see receipts or cancel on the payment service’s (Stripe) screen.',
       change: (manage) => `To change plans, cancel the current subscription under “${manage}”, wait until it ends, then subscribe to the new plan.`,
@@ -726,5 +726,23 @@ export const en: Messages = {
       later: 'Try again in a moment.',
     },
     sessionOver: 'Your sign-in has expired. Sign in again.',
+  },
+
+  demo: {
+    pageTitle: `${PRODUCT_NAME} demo: a meeting note turning into a board`,
+    intro: 'Watch a Notion meeting note become a board while the meeting is still going.',
+    invite: 'Your turn. Edit a card, confirm a tentative decision, add a sticky note. This board is real.',
+    noteLabel: 'Meeting note transcript',
+    noteKind: 'Notion AI Meeting Notes',
+    transcribing: 'Transcribing',
+    transcript: 'Transcript',
+    lines: 'Spoken lines',
+    controls: 'Demo controls',
+    pause: 'Pause',
+    play: 'Play',
+    replay: 'Play again',
+    skip: 'Skip to the end',
+    take: 'Click to pause and use the board',
+    progress: 'Demo progress',
   },
 };

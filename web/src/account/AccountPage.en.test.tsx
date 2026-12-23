@@ -351,7 +351,8 @@ describe('the account screen in English: plan and usage', () => {
       ['Team plan', '¥4,980 / month', '40 hours of AI time a month'],
       ['Business plan', '¥14,800 / month', '150 hours of AI time a month'],
     ]);
-    reads(section(PLAN), 'Planned prices. Free to try during the beta', 'does not count). Paid plans cannot be bought yet. See the pricing page (Japanese)');
+    reads(section(PLAN), 'Planned prices. Free to try during the beta', 'does not count). Paid plans cannot be bought yet. See the pricing page');
+    expect(within(section(PLAN)).getByRole('link', { name: 'See the pricing page' }).getAttribute('href')).toBe('/api/go/plans?from=account&lang=en');
     expectNoJapanese();
   });
 
