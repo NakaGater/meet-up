@@ -117,7 +117,7 @@ const SHAPES: Array<{ pattern: string; build(captured: string[]): Thing }> = [
   { pattern: `${name}を含むボタン`, build: ([text]) => ({ at: (root) => root.getByRole('button', { name: new RegExp(escapeRe(resolveText(text as string))) }).first() }) },
   { pattern: `${name}で終わるボタン`, build: ([text]) => ({ at: (root) => root.getByRole('button', { name: new RegExp(`${escapeRe(text as string)}$`) }) }) },
   { pattern: `${name}リンク`, build: ([text]) => ({ at: (root) => root.getByRole('link', { name: text as string }) }) },
-  { pattern: `${name}メニュー項目`, build: ([text]) => ({ at: (root) => root.getByRole('menuitem', { name: text as string }) }) },
+  { pattern: `${name}メニュー項目`, build: ([text]) => ({ at: (root) => root.getByRole('menuitem', { name: text as string }).or(root.getByRole('menuitemradio', { name: text as string })) }) },
   { pattern: `${name}チェック`, build: ([text]) => ({ at: (root) => root.getByRole('checkbox', { name: text as string }) }) },
   { pattern: `${name}スライダー`, build: ([text]) => ({ at: (root) => root.getByRole('slider', { name: new RegExp(`^${escapeRe(text as string)}`) }) }) },
   { pattern: `項目`, build: () => ({ at: (root) => root.getByRole('listitem') }) },

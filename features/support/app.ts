@@ -172,6 +172,8 @@ export interface OpenOptions {
   /** Join with this context (shares localStorage and permissions) instead of a fresh one. */
   context?: BrowserContext;
   colorScheme?: 'light' | 'dark';
+  /** The browser's language (default ja-JP). */
+  locale?: string;
   /** Do not wait for the board (the link is expected to lead somewhere else). */
   board?: boolean;
   /** Install the observer that notes whether the page ever showed 再接続中… (window.__sawReconnecting). */
@@ -194,8 +196,8 @@ export class Env {
     this.allowed.push(pattern);
   }
 
-  async context(options: Pick<OpenOptions, 'device' | 'colorScheme'> = {}): Promise<BrowserContext> {
-    const context = await this.browser.newContext({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo', colorScheme: options.colorScheme ?? 'light', ...(options.device ?? DESKTOP) });
+  async context(options: Pick<OpenOptions, 'device' | 'colorScheme' | 'locale'> = {}): Promise<BrowserContext> {
+    const context = await this.browser.newContext({ locale: options.locale ?? 'ja-JP', timezoneId: 'Asia/Tokyo', colorScheme: options.colorScheme ?? 'light', ...(options.device ?? DESKTOP) });
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
     this.contexts.push(context);
     return context;
@@ -283,10 +285,10 @@ export class Env {
 
 /** Fills in the name form that stands before every board for a new browser profile. */
 export async function join(page: Page, name: string): Promise<void> {
-  const form = page.getByRole('form', { name: '表示名の入力' });
+  const form = page.getByRole('form', { name: /^(表示名の入力|Enter your name)$/ });
   await visible(form, 'the display-name form');
-  await form.getByRole('textbox', { name: '表示名' }).fill(name);
-  await form.getByRole('button', { name: '参加する' }).click();
+  await form.getByRole('textbox', { name: /^(表示名|Your name)$/ }).fill(name);
+  await form.getByRole('button', { name: /^(参加する|Join)$/ }).click();
 }
 
 export const escapeRe = (text: string): RegExp['source'] => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -19,7 +19,7 @@ export const locate = (world: MeetUpWorld, person: string, thing: Thing) => thin
 /* ---------- opening a board ---------- */
 
 /** A participant opens the board link in a fresh browser (the name form is filled in with their name), in a view, in dark mode, on a phone. */
-Given(/^(『[^』]+』|\S+?)が(ダークモードで|スマートフォンで|再接続の表示を見張りながら)?会議のボードを(?:(マップ|フォーカス|アウトライン)表示で)?開く$/, async function (this: MeetUpWorld, quoted: string, how: string | undefined, view: ViewName | undefined) {
+Given(/^(『[^』]+』|\S+?)が(ダークモードで|スマートフォンで|再接続の表示を見張りながら|ブラウザーの言語を英語にして)?会議のボードを(?:(マップ|フォーカス|アウトライン)表示で)?開く$/, async function (this: MeetUpWorld, quoted: string, how: string | undefined, view: ViewName | undefined) {
   const name = quoted.replace(/^『|』$/g, '');
   const handle = how === 'ダークモードで' ? `${name}（ダークモード）` : how === 'スマートフォンで' ? `${name}（スマートフォン）` : name;
   this.pages.set(handle, await this.env.open(this.target, {
@@ -28,6 +28,7 @@ Given(/^(『[^』]+』|\S+?)が(ダークモードで|スマートフォンで|�
     ...(how === 'ダークモードで' ? { colorScheme: 'dark' as const } : {}),
     ...(how === 'スマートフォンで' ? { device: PHONE } : {}),
     ...(how === '再接続の表示を見張りながら' ? { watchReconnect: true } : {}),
+    ...(how === 'ブラウザーの言語を英語にして' ? { locale: 'en-US' } : {}),
   }));
 });
 
