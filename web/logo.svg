@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="-6 -6 36 36">
+  <!-- The app mark (BrandMark, web/src/ui/Wordmark.tsx) in ink (the token c-text) on its own paper (c-bg), so that one file reads on light and on dark. -->
+  <rect x="-6" y="-6" width="36" height="36" fill="#f4f2ed" />
+  <rect x="2" y="3" width="20" height="18" rx="5" fill="none" stroke="#1e1d1a" stroke-width="2" />
+  <path d="M7 9h10M7 13h6M7 17h8" stroke="#1e1d1a" stroke-width="2" stroke-linecap="round" />
+</svg>

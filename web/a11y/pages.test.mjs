@@ -4,7 +4,7 @@
 // These pages keep no theme of their own: the colour scheme comes from the system preference (prefers-color-scheme), which is what is emulated here.
 // Run with `npm run a11y` (it builds the site first).
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import { axeSource, launch, serve, site, TAGS, THEMES } from './support.mjs';
 
@@ -42,6 +42,20 @@ async function open(name, theme, width, motion = false, locale = 'ja-JP') {
   await page.evaluate(() => Promise.all([...document.images].filter((image) => image.loading !== 'lazy').map((image) => image.decode().catch(() => undefined))));
   return { page, problems, close: () => context.close() };
 }
+
+describe('the icons of the built site', () => {
+  it('every page names them and nothing is left to substitute; each file is there', () => {
+    const pages = readdirSync(site).filter((name) => name.endsWith('.html'));
+    assert.equal(pages.length, 10);
+    for (const name of pages) {
+      const html = readFileSync(`${site}/${name}`, 'utf8');
+      assert.ok(!html.includes('{{icons}}'), name);
+      const icons = [...html.matchAll(/<link rel="(?:icon|apple-touch-icon)" href="\.\/([^"]+)"/g)].map((match) => match[1]);
+      assert.deepEqual(icons, ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png'], name);
+      for (const icon of icons) assert.ok(existsSync(`${site}/${icon}`), `${name}: ${icon}`);
+    }
+  });
+});
 
 describe('axe-core on the static pages, light and dark, wide, 360 px and 320 px', () => {
   for (const name of PAGES) {
