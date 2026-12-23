@@ -408,11 +408,16 @@ button.tick:hover, button.tick:focus-visible { transform: rotate(45deg) scale(1.
 .tl > .btn[aria-expanded] { flex: none; }
 
 /* ---------- responsive ---------- */
-@media (max-width: 1240px) { .tl-legend { display: none; } .top { gap: var(--sp-8); } }
+/* The meeting's title comes first: as the window narrows the controls give up their words before it gives up its room (their names stay). */
+@media (max-width: 1240px) { .tl-legend { display: none; } .top { gap: var(--sp-8); } .tbtn:not([data-icon]) > span:not(.n) { display: none; } .tbtn:not([data-icon]) { padding: 0 var(--sp-8); } .vsw button { padding: 0 var(--sp-8); } }
 @media (max-width: 1040px) {
-  .tbtn:not([data-icon]) > span:not(.n), .elapsed { display: none; } .tbtn:not([data-icon]) { padding: 0 var(--sp-8); } .vsw button { padding: 0 var(--sp-8); }
+  .elapsed { display: none; }
   .panel { position: absolute; right: 0; top: 0; bottom: 0; box-shadow: var(--shadow-3); width: min(360px, 100%); }
   .focus { grid-template-columns: 1fr; } .frail { border-left: 0; border-top: 1px solid var(--c-border); min-height: 0; } .fmain { padding: var(--sp-16) var(--sp-20) var(--sp-24); }
+}
+@media (min-width: 721px) and (max-width: 940px) {
+  /* The view switch keeps its icons; its words stay for screen readers (they are the buttons' names). */
+  .vsw button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } .brand { display: none; }
 }
 @media (max-width: 720px) {
   .top { grid-template-columns: 1fr auto; grid-template-rows: 44px 40px; padding: 0 var(--sp-8) 0 var(--sp-12); row-gap: 0; }

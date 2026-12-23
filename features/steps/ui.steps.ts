@@ -220,3 +220,26 @@ Then('{person}の画面を幅{int}にすると、表示の切り替えは題名�
   check(title!.x + title!.width <= views!.x, `${name}: the title runs into the view switch`);
   check(views!.x + views!.width <= right!.x, `${name}: the view switch runs into the controls on the right`);
 });
+
+/** The meeting's title keeps its room: as much of it is on the screen as `chars` full-width characters take (the part clipped away does not count). */
+Then('{person}の画面を幅{int}にすると、題名は全角{int}文字分以上が見える', async function (this: MeetUpWorld, name: string, width: number, chars: number) {
+  const page = this.page(name);
+  await page.setViewportSize({ width, height: 800 });
+  const title = page.getByRole('heading', { level: 1 });
+  await settled(title, 'the title');
+  const [shown, needed] = await title.evaluate((h1: HTMLElement, count: number) => {
+    const box = h1.getBoundingClientRect();
+    const side = h1.parentElement!.getBoundingClientRect();
+    return [Math.min(box.right, side.right) - box.left, count * parseFloat(getComputedStyle(h1).fontSize)];
+  }, chars);
+  check(shown! >= needed!, `${name}: ${Math.round(shown!)}px of the title are visible at width ${width}, ${needed}px are needed`);
+});
+
+Then('{person}の画面に参加者が{int}人並ぶ', async function (this: MeetUpWorld, name: string, count: number) {
+  const people = this.page(name).getByRole('list', { name: /^(参加者|Participants)$/ }).getByRole('listitem');
+  await eventually(`${name}: ${count} participants`, () => people.count(), (shown) => shown === count);
+});
+
+Then('{person}の画面の表示の切り替えには{text}ボタンがある', async function (this: MeetUpWorld, name: string, label: string) {
+  await visible(this.page(name).getByRole('navigation', { name: '表示の切り替え' }).getByRole('button', { name: label, exact: true }), `${name}: the view switch has a button named ${label}`);
+});
