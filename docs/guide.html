@@ -449,7 +449,7 @@ npx cdk deploy … -c stripePricePersonal=price_… -c stripePriceTeam=price_…
 <li>Stripe の Webhook の画面で、配信がすべて 200 になっている（400 が続くなら署名の秘密が違います。503 は Stripe が自動で送り直します）。</li>
 <li>アカウントの削除を予約すると、Stripe でサブスクリプションが解約されている。</li>
 <li>再試行をすべて失敗させると、サブスクリプションが <code>canceled</code> になり（<code>unpaid</code> で残らない）、アカウント画面で申し込み直せる。</li>
-<li>紹介ページ（<code>web/welcome.html</code>）の料金の欄の「予定価格」「ベータ期間中は無料」の文と、法務ページの草案（<a href="#legal-drafts">下</a>）を、有料の開始に合わせて書き換えた。お知らせを申し込んだ人（<a href="#plan-interest">一覧</a>）に知らせた。</li>
+<li>紹介ページ（<code>web/welcome.html</code>）の料金の欄の「予定価格」「ベータ期間中は無料」の文と、法務ページの草案（<a href="#legal-drafts">下</a>）を、有料の開始に合わせて書き換えた。お知らせを申し込んだ人に知らせた（<a href="#plan-announce">有料プラン開始の案内を送る</a>）。</li>
 </ul>
 <p><strong>運用で知っておくこと</strong>：</p>
 <ul>
@@ -475,8 +475,73 @@ curl "$API/api/admin/funnel?month=2026-12" -H "authorization: Bearer $ADMIN_KEY"
 <li><strong>件数の読み方</strong>：<code>stopped</code> は上限で AI が止まった会議の数（理由ごと。<code>system</code> が増えていたら、無料プラン全体の枠が足りていません：<a href="#ops-cost">費用の歯止め</a>）、<code>plansOpened</code> は「プランを見る」が開かれた回数（ボード・Notion のページ・アカウント画面のどこからか）、<code>interest</code> は申し込みと取り消しの数です。止まった会議に対して「プランを見る」がほとんど開かれていなければ、案内の文か上限を見直す材料になります。件数は個人もアカウントも特定しません。<code>/api/go/plans</code> はだれでも呼べるので、目安として読んでください。</li>
 <li><strong>一覧の扱い</strong>：応答はログに残りません（ログは件数だけ）。書き出したファイルは、送り終えたら消してください。本人が取り消した・アカウントから外れた・アカウントを削除した人は、一覧から消えます（送る直前に読み直してください）。</li>
 <li><strong>価格を変えるとき</strong>：予定価格は <code>src/core/plans.ts</code> の <code>PLAN_PRICES_YEN</code> と、紹介ページ（<code>web/welcome.html</code> の料金の欄）・利用規約の草案の 3 か所にあります。紹介ページと食い違うとテストが失敗します。</li>
-<li><strong>公開の前に決めること</strong>：お知らせの送信元と送り方、配信停止の案内、同意の記録（プライバシーポリシーと利用規約の草案に【要確認】として挙げています）。</li>
+<li><strong>公開の前に決めること</strong>：お知らせの送信元と送り方、配信停止の案内、同意の記録（プライバシーポリシーと利用規約の草案に【要確認】として挙げています。送り方と文面の案は<a href="#plan-announce">下</a>）。</li>
 </ul>
+
+<h4 id="plan-announce">有料プラン開始の案内を送る</h4>
+<p>一覧の使いみちは、有料の開始時に <strong>1 回だけ</strong>知らせることです（登録の画面でそう約束しています）。開始のあとは、アカウント画面は新しい登録を受け付けず、「このプランにする」のボタンが出ます。このシステムはメールを送りません。送る仕組みも作りません。</p>
+<ol>
+<li><strong>決済を有効にして、申し込めることを確かめる</strong>（<a href="#billing">決済を有効にする</a>）。案内はそのあとに送ります。</li>
+<li><strong>一覧を書き出す</strong>（<a href="api.html#ep-admin-interest">GET /api/admin/plan-interest</a>）。書き出したファイルにはメールアドレスがそのまま入るので、共有フォルダーやリポジトリの中に置かないでください。
+<pre><code>curl "$API/api/admin/plan-interest" -H "authorization: Bearer $ADMIN_KEY" &gt; plan-interest.json
+# 応答に next があれば、続きの 100 件を別のファイルに書き出す（next が無くなるまで）
+curl "$API/api/admin/plan-interest?cursor=&lt;next&gt;" -H "authorization: Bearer $ADMIN_KEY" &gt; plan-interest-2.json</code></pre>
+アドレスは <code>interests</code> の <code>email</code> の欄です。</li>
+<li><strong>自分のメールから送る</strong>：1 人ずつ送るか、まとめる場合は宛先（To）を自分のアドレスにして、相手は<strong>全員 BCC</strong> に入れます。<strong>複数のアドレスを To や CC に並べないでください</strong>（互いのアドレスが見えます）。1 通の宛先数の上限はメールのサービスによるので、超える場合は分けて送ります。同じアドレスが 2 回出たら 1 通にします。日本語と英語のどちらの画面で登録したかは記録していないので、下の 2 つの文を 1 通に続けて入れてください。</li>
+<li><strong>送り終えたら、書き出したファイルを消す</strong>（メールのソフトに作った宛先の一覧も）。保存しているアドレスの消し方は<a href="#plan-erase">下</a>。</li>
+</ol>
+<p>文面（【　】は送る前に書き換えます。金額は <code>src/core/plans.ts</code> の <code>PLAN_PRICES_YEN</code> と、実際に Stripe に作った価格が同じことを確かめてください）：</p>
+<pre><code>件名：【サービス名】有料プランのお申し込みを始めました
+
+有料プランの開始のお知らせを登録してくださった方へ
+
+【サービス名】の有料プランのお申し込みを始めました。
+
+・パーソナル：月額 980 円（税込）／ AI の整理は月 10 時間まで
+・チーム：月額 4,980 円（税込）／ 月 40 時間まで
+・ビジネス：月額 14,800 円（税込）／ 月 150 時間まで
+
+お申し込み：アカウント画面（https://【サイトのアドレス】/account.html#plan）の「プランと利用状況」の
+プランの表で「このプランにする」を押してください。お申し込みはアカウントのオーナーの方ができます。
+
+無料プラン（月 5 会議・1 回 60 分まで）は、これからもそのまま使えます。
+
+このメールは、アカウント画面で「有料プランが始まったら知らせる」にこのアドレスを入力された方へ、1 回だけお送りしています。
+今後の受信を望まない場合は、このメールに「配信停止」と返信してください。
+保存しているアドレスは、アカウント画面の「取り消す」を押すと削除されます。
+
+送信者：【事業者名】
+住所：【住所】
+お問い合わせ：【連絡先メールアドレス】</code></pre>
+<pre><code>Subject: [【product name】] Paid plans are now available
+
+Hello,
+
+You asked to be told when paid plans for 【product name】 start. They can be bought now.
+
+- Personal plan: JPY 980 per month (tax included), up to 10 hours of AI processing a month
+- Team plan: JPY 4,980 per month (tax included), up to 40 hours a month
+- Business plan: JPY 14,800 per month (tax included), up to 150 hours a month
+
+To subscribe: open your account page (https://【site address】/account.html#plan) and, in the table
+under "Plan and usage", press "Choose this plan". The owner of the account can subscribe.
+
+The free plan (5 meetings a month, up to 60 minutes each) stays as it is.
+
+You receive this once, because this address was entered at "Tell me when paid plans start" on the account page.
+If you do not want any more e-mail from us, reply with "unsubscribe".
+To delete the stored address, press "Withdraw" on the account page.
+
+From: 【business name】
+Address: 【postal address】
+Contact: 【contact e-mail address】</code></pre>
+<p><strong>送る前の確認（運用者用。法律の助言ではありません）</strong>【要確認：弁護士に、特定電子メール法（特定電子メールの送信の適正化等に関する法律）への当てはめと、下の項目・上の文面で足りるかを確かめる。海外の利用者がいる場合はその国の法令も】：</p>
+<ul>
+<li>受け取る同意があること：このメールの同意は、本人がアカウント画面でアドレスを自分で入力したことです。案内の範囲（有料プランの開始）を超える内容は書きません。同意の記録として何をいつまで残すか（一覧の <code>registeredAt</code> は登録の時刻）も確認する。</li>
+<li>どの通にも、送信者の氏名または名称と、問い合わせ先（住所・連絡先）を書く。</li>
+<li>どの通にも、受信を断る方法（返信先など）を書き、断った人には以後送らない。返信先は実際に受け取れるアドレスにする。</li>
+</ul>
+<p id="plan-erase"><strong>保存しているアドレスの消し方</strong>：本人がアカウント画面で「取り消す」を押すと、すぐに消えます（開始のあとも、登録した人の画面には出ます）。アカウントから外れた人・アカウントを削除した人の分も一緒に消えます（<a href="security.html#conversion">セキュリティ</a>）。<strong>運用者がまとめて、または 1 人分を消す管理の経路はありません</strong>（今後の課題）。返信で断られた場合は、次の送信から外し、「取り消す」の操作を案内してください。</p>
 
 <h3 id="manual">手動でボードを作る（管理者）<a class="anchor" href="#manual" aria-label="この見出しへのリンク">#</a></h3>
 <pre><code># 録音中（または終了から 30 分以内）のミーティングノートを持つ Notion ページから
@@ -489,7 +554,7 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 
 <h3 id="landing-page">紹介ページ（最初に見る 1 ページ）<a class="anchor" href="#landing-page" aria-label="この見出しへのリンク">#</a></h3>
 <p><code>web/welcome.html</code>（<code>https://&lt;SiteUrl&gt;/welcome.html</code>）は、初めて来た人が最初に見る 1 ページです。Notion のインテグレーション審査に出す公開 URL にも使えます。主ボタン「無料で始める」（ヘッダー、最初の画面、Free プラン、ページの最後の 4 か所）は、アカウント画面と同じ <code>/oauth/notion/start</code> に進みます。ボードのリンク（<code>/#/m/…</code>）や Notion への埋め込みには触れず、会議のリンクが正しくない画面からこのページへ行けます（<code>/</code> をリンクなしで開いたときに見えるのは、その画面です）。</p>
-<p>英語版は <code>web/welcome.en.html</code>（<code>/welcome.en.html</code>）で、同じ部品・同じ順・同じ料金の別のページです。ヘッダーの「English」「日本語」で行き来します。<strong>片方を直したら、もう片方も直してください</strong>（節、部品、料金、リンク先、画像の対応はテストが確かめますが、文章の意味は確かめません）。画像は <code>web/welcome-en-*.webp</code> と <code>web/welcome-en-og.png</code> で、<code>?lang=en</code> のデモから日本語版と同じ寸法で撮ったものです（撮り直しの小さなスクリプトはリポジトリに置いていません）。<code>noindex</code> を外すときは両方のページから外します。</p>
+<p>英語版は <code>web/welcome.en.html</code>（<code>/welcome.en.html</code>）で、同じ部品・同じ順・同じ料金の別のページです。ヘッダーの「English」「日本語」で行き来します。<strong>片方を直したら、もう片方も直してください</strong>（節、部品、料金、リンク先、画像の対応はテストが確かめますが、文章の意味は確かめません）。画像は <code>web/welcome-en-*.webp</code> と <code>web/welcome-en-og.png</code> で、<code>?lang=en</code> のデモから日本語版と同じ寸法で撮ったものです（撮り直しは <code>node web/dev/lp-shots.mjs --lang en</code>）。<code>noindex</code> を外すときは両方のページから外します。</p>
 <div class="table-wrap"><table>
 <thead><tr><th>順</th><th>部分</th><th>内容と、その根拠</th></tr></thead>
 <tbody>
@@ -510,7 +575,7 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 <li><strong>スクリプトなしのとき</strong>：最初の画面と本文はそのまま読め、デモの枠にはボードの画像（<code>web/welcome-board-light.png</code>・<code>-dark.png</code>）が出ます。</li>
 <li><strong>ヘッダー</strong>：上に貼り付く細いヘッダーの主ボタンは、最初の画面の主ボタンが見えなくなってから現れます（<code>web/src/welcome/main.ts</code>。スクリプトなしでは常に表示）。</li>
 <li><strong>フレームとヘッダー</strong>：<code>/demo.html</code> だけは、同じサイトからに限ってフレームに入れられます（<code>frame-ancestors 'self'</code> と <code>X-Frame-Options: SAMEORIGIN</code>。デプロイでは <code>SELF_FRAMED_PAGES</code>、ローカルサーバーも同じ）。紹介ページ自体はこれまでどおり <code>UNFRAMED_PAGES</code> で、どこからもフレームに入れられません。CSP は変えていません（スクリプトと画像は同じオリジンだけ、インラインなし、外部の読み込みなし）。</li>
-<li><strong>画像の撮り直し</strong>：ボードの見た目や台本を変えたら、<code>npm run build:web &amp;&amp; node web/dev/lp-shots.mjs</code> で、デモ自身から <code>web/welcome-*.webp</code> と共有用の <code>web/welcome-og.png</code>（1200×630）を撮り直します。<code>--lang en</code> を足すと英語版（<code>web/welcome-en-*</code>）を同じ構図で撮り、<code>--out &lt;ディレクトリ&gt;</code> を足すと <code>web/</code> を書き換えずに別の場所へ出して見比べられます（撮るたびにバイト列は少し変わります）。待ち時間には上限があり、撮れないときは失敗で終わります（Playwright が必要。<code>docs/assets/screenshots</code> には触れません）。スクリプトなしのときの画像（<code>web/welcome-board-*.png</code>）は、このスクリプトでは作りません。</li>
+<li><strong>画像の撮り直し</strong>：ボードの見た目や台本を変えたら、<code>npm run build:web &amp;&amp; node web/dev/lp-shots.mjs</code> で、デモ自身から <code>web/welcome-*.webp</code> と共有用の <code>web/welcome-og.png</code>（1200×630）を撮り直します。<code>--lang en</code> を足すと英語版（<code>web/welcome-en-*</code>）を同じ構図で撮り、<code>--out &lt;ディレクトリ&gt;</code> を足すと <code>web/</code> を書き換えずに別の場所へ出して見比べられます（撮るたびにバイト列は少し変わります）。待ち時間には上限があり、撮れないときは失敗で終わります（Playwright が必要。<code>docs/assets/screenshots</code> には触れません）。日本語のときは、スクリプトなしのときの画像（<code>web/welcome-board-*.png</code>、1600×1125）も同じスクリプトが撮ります。</li>
 <li><strong>検査</strong>：<code>npm run a11y</code> が、紹介ページとデモを、ライト・ダーク、幅 1000・360・320 px で axe にかけ、h1 が 1 つ、横スクロールなし、Tab で主ボタンとリンクに届く（デモは飛ばせる）、デモがキーボードで止まる・進む・やり直せる、画面に入るまで始まらない、「動きを減らす」では何も動かない、エラーや失敗した読み込みがない、を確かめます。<code>features/welcome/landing.feature</code>（W1）は、見出し、デモに仮決定が出ること、見る人がそれを確定できること、料金の文言、「無料で始める」から Notion のサインインを通ってアカウント画面に着くことを通しで確かめます。</li>
 </ul>
 <p><strong>公開前に運営者が確認すること</strong>：</p>
@@ -765,7 +830,7 @@ unset ORIGIN_SECRET</code></pre>
 <tr><th>サポートの連絡先</th><td>【運営者が決める】メールアドレスまたはフォーム。利用規約・特商法の表記と同じにする</td><td>[to be decided by the operator]</td></tr>
 <tr><th>事業者名・開発者名</th><td>【運営者が決める】</td><td>[to be decided by the operator]</td></tr>
 <tr><th>リダイレクト URI</th><td colspan="2"><code>https://&lt;サイト&gt;/oauth/notion/callback</code>（1 文字も違えない）</td></tr>
-<tr><th>ロゴ</th><td colspan="2">【運営者が用意する】大きさ・形式は未確認</td></tr>
+<tr><th>ロゴ</th><td colspan="2"><code>web/logo-1024.png</code>（大きさ・形式の条件は未確認）</td></tr>
 </tbody></table></div>
 <div class="callout unverified"><span class="label">提出の前に</span><p>説明の「会議のあいだに」は、Notion が録音中の文字起こしを API で返すことが前提です。まだ確かめていません（<a href="quality.html#gap-transcript">既知のギャップ 1</a>）。返らなかった場合は「会議の直後に」／「right after the meeting」に直します。</p></div>
 <p><strong>求める権限</strong>（<a href="#notion-oauth">手順 5</a> と同じ 3 つ。コメントの権限は使いません）：</p>
@@ -814,7 +879,7 @@ unset ORIGIN_SECRET</code></pre>
 <tr><th><code>web/welcome-en-outline-light.webp（-dark）</code></th><td>アウトライン表示：未決と、担当・期限つきのアクション。上端は途中から</td><td>1602×1000 WebP</td></tr>
 <tr><th><code>web/welcome-en-catchup-light.webp（-dark）</code></th><td>「Catch up」パネル：いまの議題、決定、未決、アクション</td><td>1602×1000 WebP</td></tr>
 </tbody></table></div>
-<p><strong>足りないもの</strong>：正方形のロゴの画像がありません。あるのはマーク（行の並んだページ）の SVG を HTML と <code>web/src/ui/Wordmark.tsx</code> に直接書いたもの（<code>viewBox</code> 24×24、色は <code>currentColor</code>）だけで、SVG や PNG のファイル、ファビコンはありません。色と背景を決めた正方形の画像を、求められる大きさ（<strong>未確認</strong>）で作ります。</p>
+<p><strong>ロゴ</strong>：<code>web/logo-1024.png</code>（1024×1024、アプリのマークを紙の色の正方形に置いたもの）、<code>web/icon-512.png</code>・<code>icon-192.png</code>、SVG は <code>web/logo.svg</code>（作り直しは <code>node web/dev/icons.mjs</code>）。求められる大きさは<strong>未確認</strong>です。</p>
 <p><strong>提出の前に確かめること</strong></p>
 <ul>
 <li>本番が動いていて、サインインから会議の結果の書き戻しまで通る</li>
