@@ -8,7 +8,7 @@
 <tr><th>会議に出ていて、ボードのリンクをもらった</th><td><a href="#participant">参加者向け</a>（<a href="#views">3 つの見方</a>、<a href="#editing">カードを直す</a>、<a href="#decisions-ui">決定を確認する</a>）</td></tr>
 <tr><th>まず手元で動かして見たい</th><td><a href="#local">手元で試す</a></td></tr>
 <tr><th>システムを動かす（運用者）</th><td><a href="#operator">運用者向け</a>（<a href="#deploy">デプロイ</a> → <a href="#notion">Notion の設定</a> → <a href="#smoke">動作確認</a>）</td></tr>
-<tr><th>有料で公開するまでの順番を知りたい（運用者）</th><td><a href="#launch">有料提供の開始までの手順</a>、<a href="#notion-application">Notion に登録する情報の草案</a></td></tr>
+<tr><th>有料で公開するまでの順番を知りたい（運用者）</th><td><a href="#launch">有料提供の開始までの手順</a>、<a href="#notion-application">Notion に登録する情報の草案</a>、<a href="#marketplace-listing">Marketplace の掲載文の案</a></td></tr>
 <tr><th>Slack のハドルでも使いたい（運用者）</th><td><a href="#slack-setup">Slack の設定（任意・未検証）</a>、<a href="#slack-use">Slack のハドルでの使い方</a></td></tr>
 <tr><th>機能を足す・直す（開発者）</th><td><a href="#developer">開発者向け</a>（シナリオを先に書く）</td></tr>
 <tr><th>困っている</th><td><a href="#faq">FAQ</a></td></tr>
@@ -761,6 +761,44 @@ unset ORIGIN_SECRET</code></pre>
 <tbody>
 <tr><td>文字起こしは、ボードを作るために AI の提供元（既定は Amazon Bedrock）に送ります。会議のデータは作成から 90 日で削除します（現在の設定）。Notion のトークンは AWS KMS で暗号化して保存します。サインインでメールアドレスは受け取りません。接続の解除とアカウントの削除は、アカウント画面から行えます。</td><td>Transcripts are sent to an AI provider (Amazon Bedrock by default) to build the board. Meeting data is deleted 90 days after creation (current setting). Notion tokens are stored encrypted with AWS KMS. No email address is received at sign-in. Users can disconnect Notion and delete their account from the account screen.</td></tr>
 </tbody></table></div>
+<h3 id="marketplace-listing">Marketplace の掲載文（英語の案・開始のあとに提出）</h3>
+<p>開始のあとに Marketplace へ出すときに貼る英語の下書きです。<strong>提出前です。</strong>内容は英語の紹介ページ（<code>web/welcome.en.html</code>）で述べていることと、その注意書きの範囲にとどめています。紹介ページを直したら、ここも直します。項目の分け方と文字数の上限は<strong>未確認</strong>なので、長さの違う案を用意しています。上の表の提供者の情報（URL・連絡先など）も合わせて使います。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>項目（名前・上限は未確認）</th><th>案（英語）</th></tr></thead>
+<tbody>
+<tr><th>Name</th><td>Patto</td></tr>
+<tr><th>Tagline（40 字以内、34 字）</th><td>See what was decided, at a glance.</td></tr>
+<tr><th>Tagline（80 字以内、77 字）</th><td>Turn Notion AI meeting notes into a shared board while you are still talking.</td></tr>
+<tr><th>Tagline（140 字以内、132 字）</th><td>A live board of issues, options, decisions and action items from your Notion AI meeting notes. Only a person can confirm a decision.</td></tr>
+<tr><th>Short description（300 字以内、283 字）</th><td>Patto turns the transcript of your Notion AI meeting notes into a board of issues, options, decisions and action items while you are still talking. Everyone with the link can fix it on the spot, only a person confirms a decision, and the results are written back to your Notion page.</td></tr>
+<tr><th>Long description（228 語）</th><td><p>Patto turns the transcript of your Notion AI meeting notes into a board, organised by AI while you are still talking: the question on the table, the options, what speaks for and against, what was decided and who does what.</p><p>When someone says “let’s go with this”, the AI proposes a tentative decision. Only a person can confirm it. The AI does not overwrite fields a person has edited, and it does not bring back deleted cards.</p><p>Participants open the link in the Notion page, enter a name and start. No bot joins your meeting and there is nothing to install. When the meeting ends, the final summary, decisions, open questions and action items are written into the same Notion page.</p><p>Patto reads only the pages you add. Notion does the recording and transcription; Patto never handles audio. Anyone who knows a board’s link can open and edit it; there is no view-only link. Meeting data is deleted 90 days after it is created (current setting).</p><p>You need to be able to use Notion’s AI Meeting Notes. The board is available in English and Japanese. We have not yet tested meetings in languages other than Japanese thoroughly.</p><p>The free plan covers 5 meetings a month, up to 60 minutes of AI time each. Prices are in Japanese yen, tax included. The terms and privacy policy are in Japanese.</p></td></tr>
+<tr><th>Features</th><td><ul><li>A board of issues, options, pros and cons, decisions and action items, built while you talk</li><li>Tentative decisions proposed by AI and confirmed only by a person</li><li>Everyone with the link can edit; participants do not sign in</li><li>Map, Focus and Outline views of the same board</li><li>Jump from a card to the transcript line it came from</li><li>Catch up panel for people who join late</li><li>Final summary, decisions, open questions and to-dos written back to the Notion page</li><li>No bot in the meeting, no audio handled, nothing to install</li></ul></td></tr>
+<tr><th>Category（推測・未確認）</th><td>Productivity。選べなければ Project management または Collaboration に近いもの</td></tr>
+<tr><th>Tags（推測・未確認）</th><td>meetings, meeting notes, decisions, action items, AI, collaboration</td></tr>
+</tbody></table></div>
+<div class="callout unverified"><span class="label">貼る前に直すかもしれない点</span><p>「while you are still talking」は、Notion が録音中の文字起こしを API で返すことが前提です（<a href="quality.html#gap-transcript">未確認</a>）。返らなければ「right after the meeting」に直します。料金の文は、提出の時点の紹介ページと料金に合わせます（いまの紹介ページは「予定価格」で、有料プランはまだ申し込めません。有料プランは Personal ¥980、Team ¥4,980、Business ¥14,800（月額・税込）の案です）。</p></div>
+<p><strong>掲載画像の候補</strong>（英語版。必要な枚数・大きさ・形式は<strong>未確認</strong>。WebP が使えなければ PNG で撮り直します）：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>ファイル</th><th>写っているもの</th><th>大きさ・形式</th></tr></thead>
+<tbody>
+<tr><th><code>web/welcome-en-og.png</code></th><td>左に文字起こし、右にボードのフォーカス表示（AI の仮決定と「Confirm」）。全体が分かるので 1 枚目の候補</td><td>1200×630 PNG</td></tr>
+<tr><th><code>web/welcome-en-decide-light.webp（-dark）</code></th><td>仮決定「Pilot in 5 stores, then roll out」と「Confirm」「Not yet」</td><td>1602×1000 WebP</td></tr>
+<tr><th><code>web/welcome-en-map-light.webp（-dark）</code></th><td>マップ表示：選択肢 A・B と根拠、未決。上端と下端でカードが切れている</td><td>1602×1000 WebP</td></tr>
+<tr><th><code>web/welcome-en-outline-light.webp（-dark）</code></th><td>アウトライン表示：未決と、担当・期限つきのアクション。上端は途中から</td><td>1602×1000 WebP</td></tr>
+<tr><th><code>web/welcome-en-catchup-light.webp（-dark）</code></th><td>「Catch up」パネル：いまの議題、決定、未決、アクション</td><td>1602×1000 WebP</td></tr>
+</tbody></table></div>
+<p><strong>足りないもの</strong>：正方形のロゴの画像がありません。あるのはマーク（行の並んだページ）の SVG を HTML と <code>web/src/ui/Wordmark.tsx</code> に直接書いたもの（<code>viewBox</code> 24×24、色は <code>currentColor</code>）だけで、SVG や PNG のファイル、ファビコンはありません。色と背景を決めた正方形の画像を、求められる大きさ（<strong>未確認</strong>）で作ります。</p>
+<p><strong>提出の前に確かめること</strong></p>
+<ul>
+<li>本番が動いていて、サインインから会議の結果の書き戻しまで通る</li>
+<li>名前「Patto」の商標と、ドメインを確認した（<strong>未確認</strong>。名前はまだ決定ではありません）</li>
+<li>利用規約・プライバシーポリシー・特定商取引法に基づく表記が確定し、紹介ページからリンクされている</li>
+<li>公開するページから <code>noindex</code> を外した</li>
+<li>サポートのメールアドレスを決め、届いて返信できる</li>
+<li>2 つ目のワークスペースから、公開コネクションの接続に成功した（<strong>未確認</strong>）</li>
+<li>料金を円で示している（税込・月額）</li>
+<li>審査の基準、画面の項目と上限、画像の仕様、カテゴリを実際の画面で確かめた（いまは<strong>未確認</strong>）</li>
+</ul>
 </section>
 
 <section class="card">
