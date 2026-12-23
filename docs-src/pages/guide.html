@@ -8,7 +8,7 @@
 <tr><th>会議に出ていて、ボードのリンクをもらった</th><td><a href="#participant">参加者向け</a>（<a href="#views">3 つの見方</a>、<a href="#editing">カードを直す</a>、<a href="#decisions-ui">決定を確認する</a>）</td></tr>
 <tr><th>まず手元で動かして見たい</th><td><a href="#local">手元で試す</a></td></tr>
 <tr><th>システムを動かす（運用者）</th><td><a href="#operator">運用者向け</a>（<a href="#deploy">デプロイ</a> → <a href="#notion">Notion の設定</a> → <a href="#smoke">動作確認</a>）</td></tr>
-<tr><th>有料で公開するまでの順番を知りたい（運用者）</th><td><a href="#launch">有料提供の開始までの手順</a>、<a href="#notion-application">Notion の申請の草案</a></td></tr>
+<tr><th>有料で公開するまでの順番を知りたい（運用者）</th><td><a href="#launch">有料提供の開始までの手順</a>、<a href="#notion-application">Notion に登録する情報の草案</a></td></tr>
 <tr><th>Slack のハドルでも使いたい（運用者）</th><td><a href="#slack-setup">Slack の設定（任意・未検証）</a>、<a href="#slack-use">Slack のハドルでの使い方</a></td></tr>
 <tr><th>機能を足す・直す（開発者）</th><td><a href="#developer">開発者向け</a>（シナリオを先に書く）</td></tr>
 <tr><th>困っている</th><td><a href="#faq">FAQ</a></td></tr>
@@ -532,7 +532,7 @@ curl -s -X POST "$SITE_URL/api/meetings" -H "Authorization: Bearer $ADMIN" -d '{
 <tr><th>AWS アカウント</th><td>検証用と本番用を<strong>別の AWS アカウントにする</strong>ことを勧めます。スタック名と SSM のパス（<code>/meet-up/</code>）が固定なので、同じアカウント・リージョンに 2 つは並べて置けません。</td></tr>
 <tr><th>販売事業者の情報</th><td>特定商取引法に基づく表記に載せる事業者名・代表者・住所・電話・問い合わせ先（下の一覧）</td></tr>
 <tr><th>Stripe の本番利用の申請</th><td>本番の鍵を使うための、事業者の情報と口座の登録。審査が何を求めるか（公開済みの表記や規約の URL を含むか）は<strong>未確認</strong>です。</td></tr>
-<tr><th>Notion の公開インテグレーション</th><td>申請する文面は<a href="#notion-application">下の草案</a>。公開 URL が要るので、提出はデプロイのあとです。審査の有無と期間は<strong>未確認</strong>です。</td></tr>
+<tr><th>Notion の公開コネクション</th><td>提供者の情報（名前・説明・サイト・規約とプライバシーポリシーの URL・問い合わせ先）を本番の内容にします。文面は<a href="#notion-application">下の草案</a>。<strong>他のワークスペースからつなぐのに Notion の審査は要りません</strong>（Notion の開発者向け文書、2026-12-22 に確認。別のワークスペースから実際につなぐ確認は<a href="#launch-2">段階 2</a>）。審査があるのは Marketplace（連携の一覧）への掲載で、任意です：開始のあとに行います。</td></tr>
 <tr><th>弁護士の確認</th><td>利用規約・プライバシーポリシー・特定商取引法に基づく表記（<a href="#legal-drafts">草案</a>）。下の【要確認】をすべて埋めるか消してから、草案の帯と <code>noindex</code> を外します。</td></tr>
 </tbody></table></div>
 <p>【要確認】は 74 か所あります（利用規約 27、プライバシーポリシー 32、特商法の表記 15）。行番号はこの節を書いた時点のもので、直すと動きます（<code>grep -n 【要確認 web/*.html</code> で数え直せます）。</p>
@@ -723,8 +723,8 @@ unset ORIGIN_SECRET</code></pre>
 <tr><th>費用を急いで止める</th><td><a href="#ops-cost">費用の歯止め</a>の緊急停止</td></tr>
 </tbody></table></div>
 
-<h3 id="notion-application">Notion の公開インテグレーションの申請（草案）</h3>
-<p>公開コネクションの登録と、審査を受ける場合の記入の下書きです。<strong>提出前です。</strong>Notion の申請画面の項目名・必須かどうか・文字数の上限・ロゴの仕様・審査の有無は、ネットワークに接続できない環境で書いたため<strong>未確認</strong>です。実際の画面に合わせて直してください。<code>https://&lt;サイト&gt;</code> は公開先の URL に置き換えます。</p>
+<h3 id="notion-application">Notion の公開コネクションの情報と、Marketplace への掲載（草案）</h3>
+<p>公開コネクションに登録する提供者の情報と、Marketplace（連携の一覧）に掲載する場合の記入の下書きです。<strong>提出前です。</strong>Notion の開発者向け文書（2026-12-22 に確認）によると、公開コネクションは掲載と関係なく OAuth で使え、掲載は任意です。掲載できるのは「どのワークスペースでも」入れられる公開コネクションで、名前と説明・カテゴリとタグ・画像とロゴを出し、Notion が全件を審査して 5〜10 営業日でメールで返事をします（直しを求められたら出し直せます）。審査の基準の中身、画面の項目名・必須かどうか・文字数の上限・ロゴの仕様は<strong>未確認</strong>です。実際の画面に合わせて直してください。<code>https://&lt;サイト&gt;</code> は公開先の URL に置き換えます。</p>
 <div class="table-wrap"><table>
 <thead><tr><th>項目（名前は未確認）</th><th>日本語の案</th><th>英語の案</th></tr></thead>
 <tbody>
