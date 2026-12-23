@@ -8,7 +8,7 @@
 import { Fragment } from 'preact';
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
-import { t } from '../i18n/lang.js';
+import { language, t } from '../i18n/lang.js';
 import { PAID_PLANS, authorizeHref, billingFacts, billingNotice, canManageBilling, canSubscribe, failureText, planChangeNote, planLabel, planRows, usageFacts, usageMeters, usageNotice, usageWarningNotice } from './account.js';
 import type { Me } from './account.js';
 import type { AccountClient, Result } from './client.js';
@@ -132,7 +132,7 @@ export function PlanSection({ client, me, onMe, refused, reveal, origin, go, che
                 {choosing && (
                   <td>
                     {row.id !== 'free' && !row.current && (
-                      <Button disabled={busy} aria-label={words.chooseOf(row.name)} onClick={() => void leaveFor('checkout', () => client.checkout(row.id))}>
+                      <Button disabled={busy} aria-label={words.chooseOf(row.name)} onClick={() => void leaveFor('checkout', () => client.checkout(row.id, language.getState()))}>
                         {words.choose}
                       </Button>
                     )}
@@ -155,7 +155,7 @@ export function PlanSection({ client, me, onMe, refused, reveal, origin, go, che
         <>
           <p class="muted">{t().usage.sentences(words.manageNote, planChangeNote())}</p>
           <p>
-            <Button disabled={busy} onClick={() => void leaveFor('portal', () => client.billingPortal())}>
+            <Button disabled={busy} onClick={() => void leaveFor('portal', () => client.billingPortal(language.getState()))}>
               {words.manage}
             </Button>
           </p>

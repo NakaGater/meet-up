@@ -55,6 +55,8 @@ export function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; 
     checkout: { ok: true, data: 'https://checkout.stripe.com/c/pay/cs_1' } as Result<string>,
     portal: { ok: true, data: 'https://billing.stripe.com/p/session/1' } as Result<string>,
   };
+  /** The language each page of the payment service was asked for in. */
+  const asked: Array<string | undefined> = [];
   let meetingCall = 0;
   /** While held, the answers of the calls named (all when none is named) wait for `release()`. */
   let gate: Promise<void> | undefined;
@@ -92,12 +94,13 @@ export function fake(initial: { me?: Result<Me>; pages?: Result<WatchedPage[]>; 
     deleteNow: () => answer('now', () => (calls.push('now'), state.now)),
     setPlanInterest: (email, plan) => answer('interest', () => (calls.push(`interest ${email} ${plan}`.trim()), state.interest)),
     removePlanInterest: () => answer('withdraw', () => (calls.push('withdraw'), state.withdraw)),
-    checkout: (plan) => answer('checkout', () => (calls.push(`checkout ${plan}`), state.checkout)),
-    billingPortal: () => answer('portal', () => (calls.push('portal'), state.portal)),
+    checkout: (plan, language) => answer('checkout', () => (calls.push(`checkout ${plan}`), asked.push(language), state.checkout)),
+    billingPortal: (language) => answer('portal', () => (calls.push('portal'), asked.push(language), state.portal)),
   };
   return {
     client,
     calls,
+    asked,
     state,
     hold,
     release: async (): Promise<void> => {

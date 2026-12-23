@@ -581,11 +581,11 @@ export interface BillingGateway {
   createCustomer(accountId: string): Promise<string>;
   /**
    * Begins the purchase of a subscription to `plan` for the customer, on a payment page of the provider:
-   * resolves with the address of that page. The provider sends the browser back to `successUrl` or `cancelUrl`.
+   * resolves with the address of that page, shown in `language`. The provider sends the browser back to `successUrl` or `cancelUrl`.
    */
-  createCheckout(input: { customerId: string; accountId: string; plan: PaidPlan; successUrl: string; cancelUrl: string }): Promise<string>;
-  /** The address of the provider's page on which the customer manages the subscription, the card and the invoices; it leads back to `returnUrl`. */
-  createPortal(input: { customerId: string; returnUrl: string }): Promise<string>;
+  createCheckout(input: { customerId: string; accountId: string; plan: PaidPlan; language: Language; successUrl: string; cancelUrl: string }): Promise<string>;
+  /** The address of the provider's page on which the customer manages the subscription, the card and the invoices, shown in `language`; it leads back to `returnUrl`. */
+  createPortal(input: { customerId: string; language: Language; returnUrl: string }): Promise<string>;
   /** The subscription as it is NOW; undefined when the provider knows none with this id. */
   subscription(id: string): Promise<Subscription | undefined>;
   /** Ends the subscription at once; resolves with what it is afterwards. */

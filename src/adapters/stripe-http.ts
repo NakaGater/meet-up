@@ -3,7 +3,7 @@
  * (no SDK), form-encoded, with a pinned API version, a deadline, and an idempotency key on every POST.
  *
  * What is sent to Stripe: the account id (as a label of the customer and of the purchase), the price of a
- * plan, and the addresses of this site to come back to. Nothing of a person: Stripe asks for the e-mail
+ * plan, the language of the page (`ja` or `en`), and the addresses of this site to come back to. Nothing of a person: Stripe asks for the e-mail
  * address and the card on its own pages, and keeps them.
  *
  * The secret key, the signing secret and the text of Stripe's answers never leave this file: a failure is
@@ -19,6 +19,7 @@
 import { randomUUID } from 'node:crypto';
 import { BillingError } from '../core/billing.js';
 import type { BillingEvent, PaidPlan, Subscription } from '../core/billing.js';
+import type { Language } from '../core/language.js';
 import type { BillingGateway } from '../core/ports.js';
 import { parseStripeEvent, parseStripeSubscription, stripeId, verifyStripeSignature } from '../core/stripe.js';
 
@@ -105,8 +106,8 @@ export class HttpStripeGateway implements BillingGateway {
     return id;
   }
 
-  async createCheckout(input: { customerId: string; accountId: string; plan: PaidPlan; successUrl: string; cancelUrl: string }): Promise<string> {
-    const { customerId, accountId, plan, successUrl, cancelUrl } = input;
+  async createCheckout(input: { customerId: string; accountId: string; plan: PaidPlan; language: Language; successUrl: string; cancelUrl: string }): Promise<string> {
+    const { customerId, accountId, plan, language, successUrl, cancelUrl } = input;
     return pageOf(
       await this.done('POST', '/v1/checkout/sessions', {
         mode: 'subscription',
@@ -115,7 +116,8 @@ export class HttpStripeGateway implements BillingGateway {
         'line_items[0][price]': this.options.prices[plan],
         'line_items[0][quantity]': '1',
         'payment_method_types[0]': 'card',
-        locale: 'ja',
+        // (Stripe names its locales as `Language` does.)
+        locale: language,
         success_url: successUrl,
         cancel_url: cancelUrl,
         'subscription_data[metadata][account]': accountId,
@@ -123,8 +125,8 @@ export class HttpStripeGateway implements BillingGateway {
     );
   }
 
-  async createPortal(input: { customerId: string; returnUrl: string }): Promise<string> {
-    return pageOf(await this.done('POST', '/v1/billing_portal/sessions', { customer: input.customerId, return_url: input.returnUrl, locale: 'ja' }));
+  async createPortal(input: { customerId: string; language: Language; returnUrl: string }): Promise<string> {
+    return pageOf(await this.done('POST', '/v1/billing_portal/sessions', { customer: input.customerId, return_url: input.returnUrl, locale: input.language }));
   }
 
   async subscription(id: string): Promise<Subscription | undefined> {

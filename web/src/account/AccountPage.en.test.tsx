@@ -384,6 +384,20 @@ describe('the account screen in English: plan and usage', () => {
     expectNoJapanese();
   });
 
+  it('asks the payment service for its pages in the language of the screen, as it is at that moment', async () => {
+    const h = await open({ f: paying({}) });
+    await h.user.click(button('Team plan: choose this plan'));
+    await choose('ja');
+    await h.user.click(button('チームプラン：このプランにする'));
+    expect(h.asked).toEqual(['en', 'ja']);
+    cleanup();
+    const managed = await open({ f: paying(ACTIVE, { plan: 'team' }) });
+    await managed.user.click(button('Manage billing'));
+    await choose('ja');
+    await managed.user.click(button('お支払いと契約の管理'));
+    expect(managed.asked).toEqual(['en', 'ja']);
+  });
+
   it.each([
     ['active', ACTIVE, ['Next renewal', 'Feb 1, 2026 (Japan time)'], []],
     ['past_due', { ...ACTIVE, status: 'past_due' as const }, ['Next renewal'], ['Your payment did not go through. Check your payment method under “Manage billing”.']],

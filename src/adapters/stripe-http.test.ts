@@ -56,8 +56,8 @@ async function failure(promise: Promise<unknown>): Promise<BillingError> {
   throw new Error('expected the call to fail');
 }
 
-const CHECKOUT = { customerId: 'cus_1', accountId: 'org_a', plan: 'team', successUrl: 'https://board.example/account.html?checkout=success#plan', cancelUrl: 'https://board.example/account.html?checkout=cancelled#plan' } as const;
-const PORTAL = { customerId: 'cus_1', returnUrl: 'https://board.example/account.html#plan' };
+const CHECKOUT = { customerId: 'cus_1', accountId: 'org_a', plan: 'team', language: 'ja', successUrl: 'https://board.example/account.html?checkout=success#plan', cancelUrl: 'https://board.example/account.html?checkout=cancelled#plan' } as const;
+const PORTAL = { customerId: 'cus_1', returnUrl: 'https://board.example/account.html#plan', language: 'ja' } as const;
 
 describe('every request', () => {
   it('goes to the Stripe API with the secret key as a bearer token, the pinned API version, a deadline, and follows no redirect', async () => {
@@ -215,6 +215,18 @@ describe('createCheckout', () => {
 
   it('fails as malformed when the answer names no address', async () => {
     for (const body of [{}, { url: null }, { url: 7 }, { url: '' }]) expect(await failure(setup(Response.json(body)).gateway.createCheckout(CHECKOUT))).toMatchObject({ code: 'malformed' });
+  });
+});
+
+describe('the language of Stripe\'s own pages', () => {
+  it('is the one asked for, on the payment page and in the portal', async () => {
+    for (const language of ['ja', 'en'] as const) {
+      const checkout = setup(Response.json({ url: 'https://checkout.stripe.com/x' }));
+      await checkout.gateway.createCheckout({ ...CHECKOUT, language });
+      const portal = setup(Response.json({ url: 'https://billing.stripe.com/x' }));
+      await portal.gateway.createPortal({ ...PORTAL, language });
+      expect([checkout.form().locale, portal.form().locale]).toEqual([language, language]);
+    }
   });
 });
 

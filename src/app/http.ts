@@ -250,8 +250,8 @@ const ROUTES: Array<[method: string, pattern: string, handler: Handler]> = [
     },
   ],
   // Paid subscriptions (owners): the answer names the page of the payment provider to go to.
-  ['POST', '/api/account/checkout', async (app, _id, _key, request) => ok(await app.startCheckout(callerOf(request), fieldIn(request.body, 'plan')))],
-  ['POST', '/api/account/billing-portal', async (app, _id, _key, request) => ok(await app.openBillingPortal(callerOf(request)))],
+  ['POST', '/api/account/checkout', async (app, _id, _key, request) => ok(await app.startCheckout(callerOf(request), fieldIn(request.body, 'plan'), fieldIn(request.body, 'language')))],
+  ['POST', '/api/account/billing-portal', async (app, _id, _key, request) => ok(await app.openBillingPortal(callerOf(request), fieldIn(request.body, 'language')))],
   [
     'GET',
     // 「プランを見る」, from a board, a Notion page or the account screen: counted, then on to a fixed page of this site.

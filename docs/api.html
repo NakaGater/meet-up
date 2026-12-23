@@ -215,15 +215,17 @@ DELETE /api/account/plan-interest        → 204（保存が無くても 204）<
 <h3 id="billing">POST /api/account/checkout、POST /api/account/billing-portal（有料プランの申し込みと管理）<a class="anchor" href="#billing" aria-label="この見出しへのリンク">#</a></h3>
 <p><strong>決済を有効にしたデプロイにだけ存在します</strong>（ほかは 404。<a href="spec.html#ac-bill">SPEC-BILL-01〜05</a>、設計は <a href="architecture.html#adr-billing">ADR-26</a>）。<a href="#ep-account">サインインした人の経路</a>と同じく、セッションの Cookie と、<code>X-Requested-With: meetup</code>・サイト自身の <code>Origin</code> が必要で、<strong>オーナーだけ</strong>が呼べます。どちらも、Stripe が作ったページのアドレスを返すだけです。画面はそのアドレスへブラウザを送ります。</p>
 <pre><code>POST /api/account/checkout
-{ "plan": "team" }                       # personal / team / business
+{ "plan": "team", "language": "en" }     # plan: personal / team / business。language: ja / en（省略可）
 
 200 OK
 { "url": "https://checkout.stripe.com/c/pay/cs_…" }
 
-POST /api/account/billing-portal         # 本文なし
+POST /api/account/billing-portal
+{ "language": "en" }                     # 本文は省略可
 
 200 OK
 { "url": "https://billing.stripe.com/p/session/…" }</code></pre>
+<p><code>language</code> は Stripe のページの言語で、アカウント画面の言語を送ります。<code>"en"</code> なら英語、それ以外（省略、ほかの文字列、文字列でない値、JSON でない本文）はすべて日本語です。エラーにはしません。送られた文字列を Stripe に渡すことはありません（<a href="spec.html#ac-lang">SPEC-LANG-13</a>）。</p>
 <p>決済ページで支払う・やめると、ブラウザは <code>/account.html?checkout=success#plan</code>・<code>/account.html?checkout=cancelled#plan</code> に、管理画面からは <code>/account.html#plan</code> に戻ります（どれもサーバーが決めた固定のアドレス）。プランが変わるのは、支払いのあとに Stripe から届く Webhook を処理したときです（<a href="#ep-stripe">POST /webhooks/stripe</a>）。エラー：401（セッションが無い）、403 <code>forbidden</code>（CSRF のヘッダーが無い、メンバー）、400 <code>invalid</code>（<code>plan</code> が有料プランでない）、409 <code>conflict</code>（<code>checkout</code>：終わっていないサブスクリプションがある＝管理画面で解約し、終わってから申し込み直す／<code>billing-portal</code>：まだ顧客が無い／どちらも：アカウントの削除が予約されている）、429 <code>rate_limited</code>（1 つのアカウントで 1 日 20 回を超えた）、503 <code>busy</code>（Stripe が答えない。<code>retry-after</code> つき）。</p>
 <p>決済が有効なとき、<code>GET /api/me</code> には <code>billing</code> が加わります：サブスクリプションが無ければ <code>{}</code>、あれば <code>{"status":"active","currentPeriodEnd":"2027-01-20T03:00:00.000Z","cancelAtPeriodEnd":false}</code>（<code>status</code> は Stripe の状態の名前）。Stripe の ID は含みません。</p>
 

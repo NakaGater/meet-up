@@ -423,10 +423,11 @@
 <dt>選択肢</dt><dd>(a) 翻訳のライブラリを入れる。(b) 手書きのカタログ（言語ごとのオブジェクト）。言語の決め方：URL、サーバーに保存する会議やアカウントの設定、端末ごとの設定。</dd>
 <dt>決定</dt><dd>(b) と、端末ごとの設定。<ul>
 <li><strong>カタログ</strong>（<code>web/src/i18n/</code>）：<code>ja.ts</code> の形が型 <code>Messages</code> で、<code>en.ts</code> はその型を満たします。欠けた鍵も余った鍵もコンパイルエラーになります。値が入る文言は関数で、英語の単数・複数は <code>format.ts</code> の <code>plural</code>、日付は <code>Intl</code>（<code>en-US</code>、端末の時刻帯）。言語は 2 つで文言は数百なので、依存を増やすほどの理由はありません。英語の用語の対応表は <code>en.ts</code> の先頭にあり、カードの種類はプロンプト（<code>src/core/prompt.ts</code>）と同じ名前です。</li>
-<li><strong>言語の決め方</strong>：本人の選択（<code>localStorage</code> の <code>meetup.lang</code>）→ ブラウザーの言語（<code>ja</code> があれば日本語、なければ英語）→ 日本語。会議の参加者は別々の言語を読むので、会議ではなく端末ごとです。サーバーへの往復も、言語の送信もありません。</li>
+<li><strong>言語の決め方</strong>：本人の選択（<code>localStorage</code> の <code>meetup.lang</code>）→ ブラウザーの言語（<code>ja</code> があれば日本語、なければ英語）→ 日本語。会議の参加者は別々の言語を読むので、会議ではなく端末ごとです。画面の文言のためにサーバーへ言語を送ることはありません（送るのは Stripe のページを開くときだけ）。</li>
 <li><strong>切り替え</strong>：ページに 1 つの小さなストア（<code>lang.ts</code> の <code>language</code>）。部品は描くときに <code>t()</code> を読み、定数に取り置きません。作った部品を使い回すマップは、言語も作り直しの条件に含めます。ブラウザーの言語を渡さないホスト（紹介ページのデモ）には、切り替えを出しません。</li>
 <li><strong>会議の内容は翻訳しない</strong>：カードと要約は AI が会議の言語で書くか人が書いたもので、翻訳すると決定の文言が変わります。</li>
 <li><strong>サインインの終わりのページは併記</strong>：<code>connected.html</code> と <code>connect-failed.html</code> はスクリプトを持たないので、カタログを使わず、日本語と英語を順に書きます（<a href="spec.html#ac-lang">SPEC-LANG-12</a>）。</li>
+<li><strong>Stripe のページは、開いた人の画面の言語</strong>：アカウント画面が申し込みと管理の要求に言語を添えます。サーバーは <code>"en"</code> かどうかだけを見て（ほかはすべて日本語）、ブラウザーの文字列は Stripe に渡しません。言語は保存しません（<a href="spec.html#ac-lang">SPEC-LANG-13</a>）。</li>
 <li><strong>「Markdown をコピー」は見ている人の言語</strong>：ブラウザーで作るので、固定の語をカタログから渡します（語そのものは <code>src/core/view.ts</code> にあり、結果の欄と共用）。</li>
 <li><strong>Notion のページに書く文章は会議の言語</strong>：ページは全員が読むので、端末の設定は使えません。会議の言語は保存していないので、<code>src/core/language.ts</code> が文字の種類で判定します（ひらがな・カタカナ・漢字があれば日本語、なければ英語、空なら日本語）。設定を足さないのは、会議は自動で作られて設定する人も画面も無く、ボードの言葉は AI が会議の言語で書くので、それを見れば足りるためです。どの文章を見るかは <a href="spec.html#ac-lang">SPEC-LANG-07</a>。</li>
 </ul></dd>
@@ -438,7 +439,6 @@
 <li>予約された名前の置き換え「AI（参加者）」（<code>src/app/config.ts</code>）。Notion の会議のボードでも使われますが、サーバーが名前の文字列として保存するので、画面のカタログでは置き換えません。</li>
 <li><code>index.html</code> の、JavaScript が動く前の <code>lang="ja"</code> とページのタイトル。<code>noscript</code> の案内は日英併記です。</li>
 <li>料金の注記（<code>src/core/plans.ts</code>。料金のページ）。利用上限の文と、アカウント画面の料金の注記は、カタログの英語を使います。</li>
-<li>Stripe の決済ページと契約の管理画面。サーバーが <code>locale: 'ja'</code> を指定します（<code>src/adapters/stripe-http.ts</code>）。画面の言語を渡すには API の約束を変える必要があります。</li>
 <li>アカウント画面から開く料金のページ（英語では「(Japanese)」と添えます）。</li>
 </ul></dd>
 </dl>

@@ -155,6 +155,13 @@ describe('the account client: answers', () => {
       ['POST', '/api/account/billing-portal', 'meetup', 'same-origin', undefined],
     ]);
   });
+  it('says which language the pages of the payment service are wanted in', async () => {
+    const s = server([200, { url: 'https://checkout.stripe.com/c/pay/cs_1' }], [200, { url: 'https://billing.stripe.com/p/session/1' }]);
+    const client = createAccountClient(s.fetch);
+    await client.checkout('team', 'en');
+    await client.billingPortal('en');
+    expect(s.calls.map((call) => call.body)).toEqual(['{"plan":"team","language":"en"}', '{"language":"en"}']);
+  });
   it('asks to be told when paid plans begin, names a plan only when one was chosen, and withdraws', async () => {
     const AT = '2026-12-01T00:00:00.000Z';
     const s = server([200, { interest: { email: 'a***@example.com', plan: 'team', registeredAt: AT } }], [200, { interest: { email: 'a***@example.com', registeredAt: AT } }], [204, null], [400, { error: 'invalid' }], [200, { interest: { email: 7 } }], [200, {}]);

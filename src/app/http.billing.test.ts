@@ -102,6 +102,34 @@ describe('POST /api/account/billing-portal', () => {
   });
 });
 
+describe('the language of the payment service\'s pages', () => {
+  /** The language Stripe was asked for, on the payment page and on the portal, when the browser sends `body` with what each route needs. */
+  async function asked(body: Record<string, unknown>): Promise<unknown[]> {
+    const w = world();
+    const a = await owner(w);
+    expect((await w.as(a, 'POST', '/api/account/checkout', { plan: 'team', ...body })).status).toBe(200);
+    expect((await w.as(a, 'POST', '/api/account/billing-portal', body)).status).toBe(200);
+    return w.stripe.requests.filter((request) => request.path.endsWith('/sessions')).map((request) => request.form.locale);
+  }
+
+  it('is English for the page of somebody who reads the site in English', async () => {
+    expect(await asked({ language: 'en' })).toEqual(['en', 'en']);
+  });
+
+  it.each([['ja'], [undefined], [''], ['fr'], ['EN'], ['en-US'], ['en; drop'], [123], [null], [['en']], [{ toString: 'en' }]])('is Japanese for %j, and nothing of what was sent reaches Stripe', async (language) => {
+    expect(await asked({ language })).toEqual(['ja', 'ja']);
+  });
+
+  it('is Japanese for the portal asked with no body, or with one that is no JSON', async () => {
+    const w = world();
+    const a = await owner(w);
+    await w.as(a, 'POST', '/api/account/checkout', { plan: 'team' });
+    expect((await w.as(a, 'POST', '/api/account/billing-portal')).status).toBe(200);
+    expect((await w.send('POST', '/api/account/billing-portal', { cookie: `${SESSION}=${a.session}`, origin: SITE, 'x-requested-with': 'meetup' }, '{oops')).status).toBe(200);
+    expect(w.stripe.requests.filter((request) => request.path === '/v1/billing_portal/sessions').map((request) => request.form.locale)).toEqual(['ja', 'ja']);
+  });
+});
+
 describe('GET /api/me', () => {
   it('says the state of the billing of the account while billing is on, and no id of anything at the provider', async () => {
     const w = world();

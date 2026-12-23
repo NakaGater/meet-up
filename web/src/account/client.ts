@@ -3,6 +3,7 @@
  * cookie the browser holds); one that changes something carries the header only a page of this site sends.
  * Answers are checked for their shape: whatever does not fit is "no usable answer" (status 0).
  */
+import type { Lang } from '../i18n/lang.js';
 import { isSubscriptionStatus } from '../../../src/core/billing.js';
 import type { Billing, BoardCount, Me, PlanInterest, Role, Usage } from './account.js';
 
@@ -78,10 +79,10 @@ export interface AccountClient {
   /** Asks to be told when paid plans begin (`plan` '' = none named): the answer is what is stored, with the address masked. */
   setPlanInterest(email: string, plan: string): Promise<Result<PlanInterest>>;
   removePlanInterest(): Promise<Result<null>>;
-  /** Begins the purchase of a paid plan; the answer is the payment page to go to. */
-  checkout(plan: string): Promise<Result<string>>;
-  /** The answer is the payment service's screen for the account's subscription. */
-  billingPortal(): Promise<Result<string>>;
+  /** Begins the purchase of a paid plan; the answer is the payment page to go to, asked for in `language`. */
+  checkout(plan: string, language?: Lang): Promise<Result<string>>;
+  /** The answer is the payment service's screen for the account's subscription, asked for in `language`. */
+  billingPortal(language?: Lang): Promise<Result<string>>;
 }
 
 /** The header (name and value) of a request that changes something: the server's CSRF defence reads it. */
@@ -275,7 +276,7 @@ export function createAccountClient(fetchFn: FetchLike): AccountClient {
     deleteNow: () => nothing('POST', '/api/account/deletion/now'),
     setPlanInterest: (email, plan) => read('PUT', '/api/account/plan-interest', (body) => parseInterest(body.interest), plan === '' ? { email } : { email, plan }),
     removePlanInterest: () => nothing('DELETE', '/api/account/plan-interest'),
-    checkout: (plan) => read('POST', '/api/account/checkout', urlOf, { plan }),
-    billingPortal: () => read('POST', '/api/account/billing-portal', urlOf),
+    checkout: (plan, language) => read('POST', '/api/account/checkout', urlOf, { plan, language }),
+    billingPortal: (language) => read('POST', '/api/account/billing-portal', urlOf, language && { language }),
   };
 }

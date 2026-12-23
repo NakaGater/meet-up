@@ -28,6 +28,7 @@
  */
 import { BillingError, billingView, entitles, isOver, isPaidPlan, planOfRow, withSubscription } from '../core/billing.js';
 import type { BillingRow, BillingView } from '../core/billing.js';
+import type { Language } from '../core/language.js';
 import type { BillingGateway } from '../core/ports.js';
 import type { Accounts, SessionCaller } from './accounts.js';
 import type { Deps } from './app.js';
@@ -253,6 +254,8 @@ export function createBilling(
   const { billing: gateway, config: system, clock, log } = deps;
   const { ask, rowOf, sync, ignored } = subscriptions;
   const site = config.publicBaseUrl;
+  /** The language of the provider's pages for what a browser sent: nothing of that string is passed on. */
+  const languageFor = (sent: unknown): Language => (sent === 'en' ? 'en' : 'ja');
 
   /** The owner of an account in use that the request is from (`not_found` while billing is off, before anybody is looked at). */
   async function owner(caller: SessionCaller): Promise<string> {
@@ -296,14 +299,15 @@ export function createBilling(
   return {
     /**
      * Owner only (`POST /api/account/checkout`). Begins the purchase of paid plan `plan` and resolves with
-     * the address of the provider's payment page. `not_found` while billing is off; `invalid` for what is
+     * the address of the provider's payment page, in English when `language` is 'en' and in Japanese for
+     * anything else. `not_found` while billing is off; `invalid` for what is
      * no paid plan; `conflict` with SUBSCRIBED while the account has a subscription that is not over (it
      * is ended in the portal first) and, like every account write, while its deletion is scheduled;
      * `rate_limited` beyond MAX_BILLING_PAGES_PER_DAY pages a day; `busy` when the provider cannot be asked
      * (within BILLING_BUDGET_MS for all of it).
      * Nothing changes the plan here: only the provider's word that the subscription is paid does.
      */
-    async startCheckout(caller: SessionCaller, plan: unknown): Promise<{ url: string }> {
+    async startCheckout(caller: SessionCaller, plan: unknown, language?: unknown): Promise<{ url: string }> {
       const orgId = await owner(caller);
       if (!isPaidPlan(plan)) throw new AppError('invalid');
       const row = await rowOf(orgId);
@@ -312,20 +316,20 @@ export function createBilling(
       // Both requests within one deadline, inside the time the function has.
       const provider = (gateway as BillingGateway).within(BILLING_BUDGET_MS);
       const customerId = await customerOf(orgId, row, provider);
-      return page(await ask((stripe) => stripe.createCheckout({ customerId, accountId: orgId, plan, successUrl: site + CHECKOUT_SUCCESS_PATH, cancelUrl: site + CHECKOUT_CANCEL_PATH }), provider));
+      return page(await ask((stripe) => stripe.createCheckout({ customerId, accountId: orgId, plan, language: languageFor(language), successUrl: site + CHECKOUT_SUCCESS_PATH, cancelUrl: site + CHECKOUT_CANCEL_PATH }), provider));
     },
 
     /**
      * Owner only (`POST /api/account/billing-portal`). Resolves with the address of the provider's portal
-     * for the account's customer (card, invoices, cancellation). `not_found` while billing is
+     * for the account's customer (card, invoices, cancellation), in the language as in `startCheckout`. `not_found` while billing is
      * off; `conflict` with NO_CUSTOMER for an account that never went to a payment page; otherwise as `startCheckout`.
      */
-    async openBillingPortal(caller: SessionCaller): Promise<{ url: string }> {
+    async openBillingPortal(caller: SessionCaller, language?: unknown): Promise<{ url: string }> {
       const orgId = await owner(caller);
       const row = await rowOf(orgId);
       if (row === undefined) throw new AppError('conflict', NO_CUSTOMER);
       await count(orgId);
-      return page(await ask((provider) => provider.createPortal({ customerId: row.customerId, returnUrl: site + BILLING_RETURN_PATH })));
+      return page(await ask((provider) => provider.createPortal({ customerId: row.customerId, language: languageFor(language), returnUrl: site + BILLING_RETURN_PATH })));
     },
 
     /**

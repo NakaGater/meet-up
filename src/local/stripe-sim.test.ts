@@ -6,6 +6,7 @@ import { StripeSimulator } from './stripe-sim.js';
 
 const T0 = Date.parse('2026-01-15T03:00:00.000Z');
 const URLS = { successUrl: 'https://board.example/account.html?checkout=success#plan', cancelUrl: 'https://board.example/account.html?checkout=cancelled#plan' };
+const ASKED = { language: 'ja' as const, ...URLS };
 
 function setup(options: ConstructorParameters<typeof StripeSimulator>[1] = {}) {
   let now = T0;
@@ -24,7 +25,7 @@ async function failure(promise: Promise<unknown>): Promise<BillingError> {
 /** A customer of account `account` who paid for `plan`. */
 async function subscribed(s: ReturnType<typeof setup>, account = 'org_a', plan: 'personal' | 'team' | 'business' = 'team') {
   const customerId = await s.gateway.createCustomer(account);
-  const url = await s.gateway.createCheckout({ customerId, accountId: account, plan, ...URLS });
+  const url = await s.gateway.createCheckout({ customerId, accountId: account, plan, ...ASKED });
   const subscription = s.sim.pay(url);
   return { customerId, url, subscriptionId: subscription.id };
 }
@@ -73,7 +74,7 @@ describe('the API', () => {
     expect(second).not.toBe(first);
     expect(s.sim.customers).toEqual([{ id: first, account: 'org_a', deleted: true }, { id: second, account: 'org_a', deleted: false }]);
     // It can be bought for.
-    expect(await s.gateway.createCheckout({ customerId: second, accountId: 'org_a', plan: 'team', ...URLS })).toContain('/checkout/');
+    expect(await s.gateway.createCheckout({ customerId: second, accountId: 'org_a', plan: 'team', ...ASKED })).toContain('/checkout/');
   });
 
   it('answers 404 to what is no route of it, and does nothing', async () => {
@@ -145,7 +146,7 @@ describe('customers', () => {
     const { customerId, subscriptionId } = await subscribed(s);
     s.sim.take();
     // (A subscription of the customer that had ended before is not ended, or spoken of, again.)
-    const earlier = s.sim.pay(await s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'personal', ...URLS }));
+    const earlier = s.sim.pay(await s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'personal', ...ASKED }));
     await s.gateway.cancelSubscription(earlier.id);
     s.sim.take();
     await s.gateway.deleteCustomer(customerId);
@@ -173,25 +174,25 @@ describe('Checkout', () => {
   it('gives a payment page for a customer and a price, with an address of its own on the pages of the simulator', async () => {
     const s = setup({ pagesUrl: 'http://127.0.0.1:1/dev/stripe' });
     const customerId = await s.gateway.createCustomer('org_a');
-    const url = await s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'business', ...URLS });
+    const url = await s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'business', ...ASKED });
     expect(url).toBe('http://127.0.0.1:1/dev/stripe/checkout/cs_sim1');
     expect(s.sim.sessions).toEqual([{ id: 'cs_sim1', url, customerId, account: 'org_a', price: 'price_simBusiness', ...URLS, paid: false }]);
-    expect(await s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'team', ...URLS })).toBe('http://127.0.0.1:1/dev/stripe/checkout/cs_sim2');
+    expect(await s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'team', ...ASKED })).toBe('http://127.0.0.1:1/dev/stripe/checkout/cs_sim2');
     // (Its pages are at stripe.test unless it is told where.)
     const plain = setup();
-    expect(await plain.gateway.createCheckout({ customerId: await plain.gateway.createCustomer('org_a'), accountId: 'org_a', plan: 'team', ...URLS })).toBe('https://stripe.test/checkout/cs_sim1');
+    expect(await plain.gateway.createCheckout({ customerId: await plain.gateway.createCustomer('org_a'), accountId: 'org_a', plan: 'team', ...ASKED })).toBe('https://stripe.test/checkout/cs_sim1');
   });
 
   it('refuses a customer it does not know or that was deleted, a price that is none of its own, and anything but a subscription', async () => {
     const s = setup();
-    expect(await failure(s.gateway.createCheckout({ customerId: 'cus_none', accountId: 'org_a', plan: 'team', ...URLS }))).toMatchObject({ status: 400, code: 'resource_missing' });
+    expect(await failure(s.gateway.createCheckout({ customerId: 'cus_none', accountId: 'org_a', plan: 'team', ...ASKED }))).toMatchObject({ status: 400, code: 'resource_missing' });
     const customerId = await s.gateway.createCustomer('org_a');
     const strange = new HttpStripeGateway({ secretKey: s.sim.secretKey, webhookSecret: '', prices: { ...s.sim.prices, team: 'price_unknown' }, fetch: s.sim.fetch });
-    expect(await failure(strange.createCheckout({ customerId, accountId: 'org_a', plan: 'team', ...URLS }))).toMatchObject({ status: 400, code: 'resource_missing' });
+    expect(await failure(strange.createCheckout({ customerId, accountId: 'org_a', plan: 'team', ...ASKED }))).toMatchObject({ status: 400, code: 'resource_missing' });
     const payment = await s.sim.fetch('https://api.stripe.com/v1/checkout/sessions', { method: 'POST', headers: { authorization: `Bearer ${s.sim.secretKey}`, 'idempotency-key': 'p' }, body: new URLSearchParams({ mode: 'payment', customer: customerId, 'line_items[0][price]': s.sim.prices.team }).toString() });
     expect(payment.status).toBe(400);
     await s.gateway.deleteCustomer(customerId);
-    expect(await failure(s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'team', ...URLS }))).toMatchObject({ status: 400, code: 'resource_missing' });
+    expect(await failure(s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'team', ...ASKED }))).toMatchObject({ status: 400, code: 'resource_missing' });
     expect(s.sim.sessions).toEqual([]);
   });
 
@@ -220,11 +221,11 @@ describe('Checkout', () => {
   it('a page is paid by its address or its id, once; nobody pays a page that is not there, or for a customer that is gone', async () => {
     const s = setup();
     const customerId = await s.gateway.createCustomer('org_a');
-    const url = await s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'team', ...URLS });
+    const url = await s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'team', ...ASKED });
     expect(s.sim.pay('cs_sim1').id).toBe('sub_sim1');
     expect(() => s.sim.pay(url)).toThrow('no open payment page');
     expect(() => s.sim.pay('cs_none')).toThrow('no open payment page');
-    const second = await s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'team', ...URLS });
+    const second = await s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'team', ...ASKED });
     await s.gateway.deleteCustomer(customerId);
     expect(() => s.sim.pay(second)).toThrow('no open payment page');
     expect(s.sim.subscriptions).toHaveLength(1);
@@ -235,12 +236,22 @@ describe('the customer portal', () => {
   it('gives a page for a customer that leads back to where it is told; not for a customer it does not have', async () => {
     const s = setup();
     const customerId = await s.gateway.createCustomer('org_a');
-    const url = await s.gateway.createPortal({ customerId, returnUrl: 'https://board.example/account.html#plan' });
+    const url = await s.gateway.createPortal({ language: 'ja', customerId, returnUrl: 'https://board.example/account.html#plan' });
     expect(url).toBe('https://stripe.test/portal/bps_sim1');
     expect(s.sim.portals).toEqual([{ id: 'bps_sim1', url, customerId, returnUrl: 'https://board.example/account.html#plan' }]);
-    expect(await failure(s.gateway.createPortal({ customerId: 'cus_none', returnUrl: 'https://board.example/' }))).toMatchObject({ status: 400, code: 'resource_missing' });
+    expect(await failure(s.gateway.createPortal({ language: 'ja', customerId: 'cus_none', returnUrl: 'https://board.example/' }))).toMatchObject({ status: 400, code: 'resource_missing' });
     await s.gateway.deleteCustomer(customerId);
-    expect(await failure(s.gateway.createPortal({ customerId, returnUrl: 'https://board.example/' }))).toMatchObject({ status: 400 });
+    expect(await failure(s.gateway.createPortal({ language: 'ja', customerId, returnUrl: 'https://board.example/' }))).toMatchObject({ status: 400 });
+  });
+});
+
+describe('the language of a page', () => {
+  it('is what the simulator was asked for, for the payment page and for the portal', async () => {
+    const s = setup();
+    const customerId = await s.gateway.createCustomer('org_a');
+    await s.gateway.createCheckout({ customerId, accountId: 'org_a', plan: 'team', ...URLS, language: 'en' });
+    await s.gateway.createPortal({ customerId, returnUrl: 'https://board.example/', language: 'en' });
+    expect(s.sim.requests.slice(1).map((request) => request.form.locale)).toEqual(['en', 'en']);
   });
 });
 
