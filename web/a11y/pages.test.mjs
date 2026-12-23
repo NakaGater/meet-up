@@ -1,5 +1,5 @@
 // Automated accessibility checks of the built static pages (dist/web): the landing page, its demo (demo.html, which the
-// landing page shows in a frame) and the drafts of the legal pages, in both colour schemes, at a desktop width, at 360 px
+// landing page shows in a frame), the drafts of the legal pages and the two pages a sign-in ends on, in both colour schemes, at a desktop width, at 360 px
 // and at 320 px (WCAG 2.2 AA, axe-core in real headless Chromium).
 // These pages keep no theme of their own: the colour scheme comes from the system preference (prefers-color-scheme), which is what is emulated here.
 // Run with `npm run a11y` (it builds the site first).
@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import { axeSource, launch, serve, site, TAGS, THEMES } from './support.mjs';
 
-const PAGES = ['welcome.html', 'demo.html', 'terms.html', 'privacy.html', 'tokushoho.html'];
+const PAGES = ['welcome.html', 'demo.html', 'terms.html', 'privacy.html', 'tokushoho.html', 'connected.html', 'connect-failed.html'];
 const WIDTHS = [1000, 360, 320];
 
 let server;
@@ -180,6 +180,38 @@ describe('the landing page by keyboard and by its content', () => {
       await visibility('hidden');
     } finally {
       await close();
+    }
+  });
+});
+
+describe('the pages a sign-in ends on, in Japanese and English', () => {
+  it('show the reason the address names in both languages, and no other reason', async () => {
+    const reasons = { signups: ['新規登録を一時的に停止しています', 'New sign-ups are paused'], membership: ['アカウントのメンバーから外されました', 'You were removed from the account'] };
+    for (const named of ['', ...Object.keys(reasons)]) {
+      for (const width of [1000, 320]) {
+        const { page, problems, close } = await open(named ? `connect-failed.html#${named}` : 'connect-failed.html', 'light', width);
+        try {
+          const text = await page.locator('body').innerText();
+          for (const [reason, words] of Object.entries(reasons)) for (const word of words) assert.equal(text.includes(word), reason === named, `#${named}: "${word}"`);
+          assert.ok(text.includes('何も変更されていません') && text.includes('Nothing was changed'));
+          assert.deepEqual(problems, []);
+        } finally {
+          await close();
+        }
+      }
+    }
+  });
+
+  it('can be scrolled to their end in a window too low for both languages', async () => {
+    for (const name of ['connected.html', 'connect-failed.html']) {
+      const { page, close } = await open(name, 'light', 320);
+      try {
+        await page.setViewportSize({ width: 320, height: 300 });
+        await page.mouse.wheel(0, 2000);
+        await page.waitForFunction(() => scrollY > 0 && document.querySelector('main').getBoundingClientRect().bottom <= innerHeight + 1);
+      } finally {
+        await close();
+      }
     }
   });
 });

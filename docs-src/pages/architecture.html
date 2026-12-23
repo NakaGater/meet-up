@@ -399,6 +399,7 @@
 <li><strong>言語の決め方</strong>：本人の選択（<code>localStorage</code> の <code>meetup.lang</code>）→ ブラウザーの言語（<code>ja</code> があれば日本語、なければ英語）→ 日本語。会議の参加者は別々の言語を読むので、会議ではなく端末ごとです。サーバーへの往復も、言語の送信もありません。</li>
 <li><strong>切り替え</strong>：ページに 1 つの小さなストア（<code>lang.ts</code> の <code>language</code>）。部品は描くときに <code>t()</code> を読み、定数に取り置きません。作った部品を使い回すマップは、言語も作り直しの条件に含めます。ブラウザーの言語を渡さないホスト（紹介ページのデモ）には、切り替えを出しません。</li>
 <li><strong>会議の内容は翻訳しない</strong>：カードと要約は AI が会議の言語で書くか人が書いたもので、翻訳すると決定の文言が変わります。</li>
+<li><strong>サインインの終わりのページは併記</strong>：<code>connected.html</code> と <code>connect-failed.html</code> はスクリプトを持たないので、カタログを使わず、日本語と英語を順に書きます（<a href="spec.html#ac-lang">SPEC-LANG-12</a>）。</li>
 <li><strong>「Markdown をコピー」は見ている人の言語</strong>：ブラウザーで作るので、固定の語をカタログから渡します（語そのものは <code>src/core/view.ts</code> にあり、結果の欄と共用）。</li>
 <li><strong>Notion のページに書く文章は会議の言語</strong>：ページは全員が読むので、端末の設定は使えません。会議の言語は保存していないので、<code>src/core/language.ts</code> が文字の種類で判定します（ひらがな・カタカナ・漢字があれば日本語、なければ英語、空なら日本語）。設定を足さないのは、会議は自動で作られて設定する人も画面も無く、ボードの言葉は AI が会議の言語で書くので、それを見れば足りるためです。どの文章を見るかは <a href="spec.html#ac-lang">SPEC-LANG-07</a>。</li>
 </ul></dd>
@@ -410,7 +411,6 @@
 <li>予約された名前の置き換え「AI（参加者）」（<code>src/app/config.ts</code>）。Notion の会議のボードでも使われますが、サーバーが名前の文字列として保存するので、画面のカタログでは置き換えません。</li>
 <li><code>index.html</code> の、JavaScript が動く前の <code>lang="ja"</code> とページのタイトル。<code>noscript</code> の案内は日英併記です。</li>
 <li>料金の注記（<code>src/core/plans.ts</code>。料金のページ）。利用上限の文と、アカウント画面の料金の注記は、カタログの英語を使います。</li>
-<li>サインインの終わりの静的ページ（<code>connected.html</code>、<code>connect-failed.html</code>）。スクリプトを持たないページなので、同じ仕組みを使っていません。</li>
 <li>Stripe の決済ページと契約の管理画面。サーバーが <code>locale: 'ja'</code> を指定します（<code>src/adapters/stripe-http.ts</code>）。画面の言語を渡すには API の約束を変える必要があります。</li>
 <li>アカウント画面から開く料金のページ（英語では「(Japanese)」と添えます）。</li>
 </ul></dd>
