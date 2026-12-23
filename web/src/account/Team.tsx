@@ -71,7 +71,7 @@ interface ScheduledProps {
   me: Me;
   deletion: BoardCount & { purgeAt: string };
   onMe(me: Me): void;
-  onOut(notice?: Say): void;
+  onOut(notice: Say): void;
   refused: Refused;
 }
 
@@ -139,7 +139,7 @@ interface MembersProps {
   members: Member[] | undefined;
   onMembers(members: Member[]): void;
   copy(text: string): Promise<void>;
-  onOut(notice?: Say): void;
+  onOut(notice: Say): void;
   refused: Refused;
 }
 

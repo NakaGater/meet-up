@@ -138,7 +138,7 @@ export function AccountPage({ client, invite, notice, origin, go = nowhere, copy
         </>
       )}
       {view.kind === 'out' && <SignedOut notice={view.notice} />}
-      {view.kind === 'in' && <SignedIn client={client} me={view.me} copy={copy} origin={origin} go={go} revealPlan={revealPlan} checkout={said(checkout)} onMe={(me) => setShown({ read: () => ({ kind: 'in', me }) })} onOut={(why) => setShown({ read: () => ({ kind: 'out', notice: why?.() }) })} />}
+      {view.kind === 'in' && <SignedIn client={client} me={view.me} copy={copy} origin={origin} go={go} revealPlan={revealPlan} checkout={said(checkout)} onMe={(me) => setShown({ read: () => ({ kind: 'in', me }) })} onOut={(why) => setShown({ read: () => ({ kind: 'out', notice: why() }) })} />}
     </>,
   );
 }
@@ -166,7 +166,7 @@ interface SignedInProps {
   copy(text: string): Promise<void>;
   onMe(me: Me): void;
   /** The screen goes back to the signed-out view, with a word on why. */
-  onOut(notice?: Say): void;
+  onOut(notice: Say): void;
   revealPlan: boolean;
   origin: string | undefined;
   go(url: string): void;
@@ -434,7 +434,7 @@ function MeetingsSection({ client, refused }: { client: AccountClient; refused: 
   );
 }
 
-function LeaveSection({ client, me, onOut, refused }: { client: AccountClient; me: Me; onOut(notice?: Say): void; refused: Refused }): JSX.Element {
+function LeaveSection({ client, me, onOut, refused }: { client: AccountClient; me: Me; onOut(notice: Say): void; refused: Refused }): JSX.Element {
   const [busy, run] = useBusy();
   const [problem, setProblem] = useSaid();
   const [word, setWord] = useState('');
