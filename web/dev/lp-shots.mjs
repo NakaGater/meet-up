@@ -1,11 +1,11 @@
-// Takes the landing page's pictures (web/welcome-*.webp, web/welcome-og.png) from the built demo (dist/web/demo.html):
+// Takes the landing page's pictures (web/welcome-*.webp, web/welcome-og.png) and the still picture of the demo without
+// scripts (web/welcome-board-*.png, Japanese only) from the built demo (dist/web/demo.html):
 // the real board, driven by the demo's own controls, in both colour schemes. Run after `npm run build:web`:
 //   node web/dev/lp-shots.mjs                 the Japanese pictures
 //   node web/dev/lp-shots.mjs --lang en       the English ones (welcome-en-*), framed the same way
 //   node web/dev/lp-shots.mjs --out <dir>     write somewhere else than web/ (to compare before replacing)
 // It serves dist/web itself (no dev server), every wait has a limit, and it exits non-zero when a picture could not be taken.
 // Nothing here is deployed; the pictures it writes are (scripts/build-web.mjs copies them).
-// welcome-board-*.png (the still picture of demo.html without scripts) are not made here.
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -13,6 +13,8 @@ import { launch, root, serve, site } from '../a11y/support.mjs';
 
 const WIDTH = 800;
 const HEIGHT = 500;
+/** The still picture of demo.html: the board as large as this (with its scale: 1600 x 1125 pixels). */
+const STILL = { width: 1280, height: 900, scale: 1.25 };
 /** The limit of one wait; the story reaches its last pictured step in about half of it. */
 const STEP_MS = 60_000;
 /** The limit of the whole run. */
@@ -24,6 +26,7 @@ const WORDS = {
     locale: 'ja-JP',
     prefix: 'welcome-',
     pause: '一時停止',
+    fit: '全体を表示',
     options: '選択肢と根拠',
     catchup: 'ここまでの要点',
     after: { open: '決まっていないことは「未決」として残ります。', action: 'アクションには、担当と期限が付きます。', tentative: 'AI は「仮決定」として提案するだけです。決定にできるのは人だけです。' },
@@ -119,6 +122,27 @@ async function take(browser, origin) {
       await page.close();
     }
     await context.close();
+  }
+
+  // What demo.html shows without scripts: the finished meeting on the map (a visitor who asked for reduced motion is shown it at once).
+  if (values.lang === 'ja') {
+    for (const theme of (process.env.THEME ?? 'light,dark').split(',')) {
+      const context = await newContext(browser, { viewport: { width: Math.round(STILL.width / 0.7), height: STILL.height + 60 }, deviceScaleFactor: STILL.scale, colorScheme: theme, reducedMotion: 'reduce' });
+      const page = await context.newPage();
+      await page.goto(`${origin}/demo.html?view=map&lang=ja`);
+      await page.locator('.demo-board .card').first().waitFor();
+      const bar = await page.locator('.demo-bar').boundingBox();
+      await page.setViewportSize({ width: Math.round(STILL.width / 0.7), height: Math.ceil(STILL.height + bar.height) });
+      // The whole meeting, not only the card the story ended on.
+      await page.getByRole('button', { name: words.fit, exact: true }).click();
+      await page.waitForTimeout(1500);
+      const file = path.join(out, `welcome-board-${theme}.png`);
+      // (Cut to the size itself: 70 % of a whole-numbered window is a fraction of a pixel off.)
+      const board = await page.locator('.demo-board').boundingBox();
+      await page.screenshot({ path: file, clip: { x: board.x, y: board.y, width: STILL.width, height: STILL.height } });
+      console.log(file);
+      await context.close();
+    }
   }
 
   // The picture of a link preview (1200 x 630): the note and the board with the AI's tentative decision.
