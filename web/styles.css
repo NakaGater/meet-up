@@ -77,8 +77,9 @@ button.tm { padding: var(--sp-2) var(--sp-4); border-radius: var(--r-6); } butto
 .check input { width: 18px; height: 18px; margin: 0; accent-color: var(--kind-action); }
 
 /* ---------- top bar ---------- */
-.top { min-height: 52px; flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: var(--sp-16); padding: 0 var(--sp-12) 0 var(--sp-16); background: var(--c-surface); border-bottom: 1px solid var(--c-border); z-index: var(--z-bar); }
-.tl-left { display: flex; align-items: center; gap: var(--sp-12); min-width: 0; }
+/* The controls on the right can be wider than half the bar: that side takes what it needs, the title gives way and the view switch moves over, never under it. */
+.top { min-height: 52px; flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: var(--sp-16); padding: 0 var(--sp-12) 0 var(--sp-16); background: var(--c-surface); border-bottom: 1px solid var(--c-border); z-index: var(--z-bar); }
+.tl-left { display: flex; align-items: center; gap: var(--sp-12); min-width: 0; overflow: hidden; }
 .brand { color: var(--c-text); display: grid; flex: none; } .brand .ic { width: 22px; height: 22px; }
 .top h1 { font-size: var(--fs-lg); font-weight: var(--fw-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: .01em; }
 .livepill { display: inline-flex; align-items: center; gap: var(--sp-6); font-size: var(--fs-2xs); font-weight: var(--fw-heavy); letter-spacing: .06em; color: var(--c-on-live); background: var(--c-live); padding: var(--sp-4) var(--sp-8); border-radius: var(--r-pill); flex: none; }
@@ -92,8 +93,6 @@ button.tm { padding: var(--sp-2) var(--sp-4); border-radius: var(--r-6); } butto
 .vsw button:hover { color: var(--c-text); }
 .vsw button[aria-current="page"] { background: var(--c-surface); color: var(--c-text); box-shadow: var(--shadow-1); }
 .tl-right { display: flex; align-items: center; gap: var(--sp-4); justify-content: flex-end; min-width: 0; }
-/* English labels are wider than half the bar: the right side takes what it needs and the view switch moves over, never under it. */
-@media (min-width: 721px) { html:lang(en) .top { grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); } }
 .avatars { display: flex; align-items: center; margin-right: var(--sp-8); } .avatars li { display: flex; margin-left: calc(var(--sp-6) * -1); } .avatars li:first-child { margin-left: 0; }
 .tbtn { display: inline-flex; align-items: center; gap: var(--sp-6); height: 32px; padding: 0 var(--sp-12); border-radius: var(--r-8); font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--c-text-secondary); position: relative; flex: none; }
 .tbtn:hover, .tbtn[aria-pressed="true"], .tbtn[aria-expanded="true"] { background: var(--c-canvas); color: var(--c-text); }
@@ -411,7 +410,7 @@ button.tick:hover, button.tick:focus-visible { transform: rotate(45deg) scale(1.
 /* ---------- responsive ---------- */
 @media (max-width: 1240px) { .tl-legend { display: none; } .top { gap: var(--sp-8); } }
 @media (max-width: 1040px) {
-  .tbtn:not([data-icon]) > span:not(.n), .elapsed { display: none; } .tbtn:not([data-icon]) { padding: 0 var(--sp-8); }
+  .tbtn:not([data-icon]) > span:not(.n), .elapsed { display: none; } .tbtn:not([data-icon]) { padding: 0 var(--sp-8); } .vsw button { padding: 0 var(--sp-8); }
   .panel { position: absolute; right: 0; top: 0; bottom: 0; box-shadow: var(--shadow-3); width: min(360px, 100%); }
   .focus { grid-template-columns: 1fr; } .frail { border-left: 0; border-top: 1px solid var(--c-border); min-height: 0; } .fmain { padding: var(--sp-16) var(--sp-20) var(--sp-24); }
 }

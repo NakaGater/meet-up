@@ -1111,6 +1111,8 @@
 {{T:src/local/only-pages.test.ts|pass the language of the board link through}}</td></tr>
 <tr><th class="min"><span class="id">SPEC-LANG-08</span></th><td>ボードのページは、JavaScript が無いときの案内を日本語と英語の順に併記する。</td><td>
 {{T:web/src/i18n/noscript.test.ts|says in Japanese, then in English, that it needs JavaScript}}</td></tr>
+<tr><th class="min"><span class="id">SPEC-LANG-09</span></th><td>ボードの上部の帯は、どちらの言語でも、表示の切り替えが題名や右側の操作に重ならない。右側の操作が帯の半分より広いときは右側が必要な幅を取り、題名が省略され、表示の切り替えが左に寄る。</td><td>
+{{T:features/board/accessibility.feature|幅1100の画面でも、上部の表示の切り替えは、どちらの言語でも題名と右側の操作に重ならない}}</td></tr>
 </tbody></table></div>
 </section>
 

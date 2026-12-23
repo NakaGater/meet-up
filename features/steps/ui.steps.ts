@@ -9,7 +9,7 @@ import { absent, check, equal, eventually, visible } from '../support/harness.js
 import { PHONE, lines, viewButton, viewLabel, type ViewName } from '../support/app.js';
 import type { Thing } from '../support/parameters.js';
 import { activeLabel, focusInEditor, tabTo, unnamedInteractive } from '../support/page-helpers.js';
-import { snapshot } from '../support/app.js';
+import { settled, snapshot } from '../support/app.js';
 import { MEETING_ATTRIBUTES } from '../support/parameters.js';
 import type { MeetUpWorld } from '../support/world.js';
 
@@ -206,4 +206,17 @@ Then('{person}の{screen}に会議の{meetingAttribute}が表示される', asyn
 Then('{person}の画面には名前から作られた要素もイベント属性もない', async function (this: MeetUpWorld, name: string) {
   equal(await this.page(name).locator('img[src="x"]').count(), 0, 'no element was injected through the name');
   equal(await this.page(name).locator('[onerror]').count(), 0, 'no event handler attribute was injected');
+});
+
+/* ---------- layout ---------- */
+
+/** The top bar at a width: the title ends before the view switch, which ends before the first thing on the right (the participants). */
+Then('{person}の画面を幅{int}にすると、表示の切り替えは題名と右側の操作に重ならない', async function (this: MeetUpWorld, name: string, width: number) {
+  const page = this.page(name);
+  await page.setViewportSize({ width, height: 800 });
+  const nav = page.getByRole('navigation', { name: /^(表示の切り替え|Switch view)$/ });
+  const boxes = [page.getByRole('heading', { level: 1 }), nav, page.getByRole('list', { name: /^(参加者|Participants)$/ })];
+  const [title, views, right] = await Promise.all(boxes.map((locator) => settled(locator, 'the top bar')));
+  check(title!.x + title!.width <= views!.x, `${name}: the title runs into the view switch`);
+  check(views!.x + views!.width <= right!.x, `${name}: the view switch runs into the controls on the right`);
 });
